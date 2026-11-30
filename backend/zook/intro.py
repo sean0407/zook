@@ -116,7 +116,7 @@ class Intros:
         if os.environ.get('ZOOK_NO_INTRO') == '1': return  # tests whose fake CLIs count every call
         with self.store.lock:
             queue = self.__dict__.setdefault('intro_queue', [])
-            if bot_id not in queue and len(queue) < INTRO_QUEUE_MOST: queue.append(bot_id)
+            if bot_id not in queue and bot_id not in self.__dict__.get('intro_generating', ()) and len(queue) < INTRO_QUEUE_MOST: queue.append(bot_id)  # being made now: not again
             if self.__dict__.get('intro_working'): return
             self.intro_working = True
         threading.Thread(target=self._intro_worker, daemon=True).start()
@@ -137,6 +137,16 @@ class Intros:
         return ((provider, model, account or ''), '') if not why else (None, why)
 
     def make_intro(self, bot_id):
+        """One greeting at a time per Bot: a second request while it is being made does nothing, so the model is never paid twice."""
+        with self.store.lock:
+            generating = self.__dict__.setdefault('intro_generating', set())
+            if bot_id in generating: return
+            generating.add(bot_id)
+        try: self._make_intro(bot_id)
+        finally:
+            with self.store.lock: generating.discard(bot_id)
+
+    def _make_intro(self, bot_id):
         store = self.store; failed = self.__dict__.setdefault('intro_failed', {})
         for key in [k for k, (_, at) in failed.items() if time.time() - at > 86400]: failed.pop(key, None)
         with store.lock:
