@@ -19,7 +19,7 @@
     const others = Object.keys(names).filter(t => t !== tab).map(t => [t, dirMatches(t, q)]).filter(x => x[1]);
     return `<div class="blank">${esc(names[tab])}裡沒有符合「${esc(state.dirQuery)}」的項目。${others.length ? `<br>搜尋框是三個分頁共用的，其他分頁有符合的：<div class="setting-actions" style="justify-content:center">${others.map(([t, n]) => `<button class="secondary" data-action="dir-tab" data-id="${t}">看${names[t]}（${n} 個）</button>`).join('')}</div>` : ''}</div>`;
   }
-  // #303: adding a connector by hand is for what the catalog above does not have, so it waits under 進階.
+  // #303: adding a connector by hand is for what the catalog does not have, so it waits under 進階, after the catalog.
   function mcpAdvanced() {
     const open = !!state.mcpAdvancedOpen;
     return `<section class="dir-section"><h2><button class="dir-fold" data-up="mcp-advanced" aria-expanded="${open}"><span>進階</span><span class="dir-chev" aria-hidden="true">${open ? '⌃' : '⌄'}</span></button></h2>${open ? '<div class="dir-add"><button class="secondary" data-action="connector-add">＋ 自己新增</button><span class="muted small">目錄裡沒有的連接器，填網址或這台 Mac 上的程式自己加入。新增後會先測試一次連線，成功才開啟給所有 Bot。</span></div>' : ''}</section>`;

@@ -1,4 +1,4 @@
-# Settings packs, Skills and connector inventory, icons, schedule rules. Loaded by backend/server.py into one shared namespace.
+# Skills and connector inventory, icons, schedule rules. Loaded by backend/server.py into one shared namespace.
 def connector_keep_secrets(record, found):
     """Put a copied connector's keys in the Keychain. The first is the one the edit form shows; the rest are kept by name."""
     saved = []
@@ -14,94 +14,6 @@ def connector_keep_secrets(record, found):
 
 def connector_secret_ids(record):
     return [x for x in [record.get('secretId')] + list((record.get('moreSecrets') or {}).values()) if x]  # sign-in tokens are removed with oauth_logout
-
-
-def pack_export(store):
-    """Zook's own Skills and connectors as one zip file. Keys stay in the Keychain and are never included."""
-    import io, zipfile
-    with store.lock:
-        skills = copy.deepcopy(store.data['skills']); connectors = copy.deepcopy(store.data['connectors'])
-        off = set(store.data['settings']['disabledSkills']); on = set(store.data['settings'].get('sharedMcp') or [])
-    manifest = dict(format='zook-pack', version=1, skills=[], connectors=[]); buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as z:
-        for record in skills:
-            try: files = skill_files(store.dir / 'skills' / record['folder'])
-            except (OSError, ValueError): continue
-            if not files: continue
-            manifest['skills'].append(dict(name=record['name'], folder=record['folder'], on=ZOOK_SKILL + record['id'] not in off))
-            for relative, path in files: z.write(str(path), 'skills/%s/%s' % (record['folder'], relative))
-        for c in connectors:
-            manifest['connectors'].append(dict(name=c['name'], transport=c['transport'], command=c.get('command', ''), url=c.get('url', ''), env=c.get('env') or {},
-                headers=c.get('headers') or {}, secretName=c.get('secretName', ''), moreSecrets=sorted(c.get('moreSecrets') or {}), on='zook:' + c['id'] in on))
-        z.writestr('zook.json', json.dumps(manifest, ensure_ascii=False, indent=1))
-    raw = buffer.getvalue()
-    if len(raw) > PACK_BYTES: raise ValueError('設定包超過 150 MB，無法匯出。請先移除用不到的 Skill。')
-    return raw, len(manifest['skills']), len(manifest['connectors'])
-
-
-def pack_import(store, raw):
-    """Add the Skills and connectors from a pack. Names Zook already has are left alone; connectors that need a key wait for it."""
-    import io, zipfile
-    bad = ValueError('這不是 Zook 的設定包，或檔案已損壞。')
-    try: z = zipfile.ZipFile(io.BytesIO(raw))
-    except (zipfile.BadZipFile, ValueError): raise bad
-    result = dict(skills=[], connectors=[], skipped=[], needKeys=[])
-    with z:
-        infos = z.infolist()
-        try: manifest = json.loads(z.read('zook.json').decode('utf-8'))
-        except (KeyError, ValueError, zipfile.BadZipFile): raise bad
-        if not isinstance(manifest, dict) or manifest.get('format') != 'zook-pack' or not isinstance(manifest.get('skills'), list) or not isinstance(manifest.get('connectors'), list): raise bad
-        if manifest.get('version') != 1: raise ValueError('這個設定包是較新版的 Zook 匯出的，請先更新 Zook。')
-        if len(infos) > 20000: raise bad
-        home = skills_home(store)
-        for item in manifest['skills'][:1024]:
-            if not isinstance(item, dict) or not isinstance(item.get('name'), str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,80}', str(item.get('folder'))): continue
-            prefix = 'skills/%s/' % item['folder']; temp = pathlib.Path(tempfile.mkdtemp(prefix='.incoming-', dir=str(home)))
-            try:
-                total = count = 0
-                for info in infos:
-                    if not info.filename.startswith(prefix) or info.is_dir(): continue
-                    parts = info.filename[len(prefix):].split('/'); count += 1
-                    if '\\' in info.filename or any(x in ('', '.', '..') or x in SKILL_SKIP for x in parts) or (info.external_attr >> 16) & 0o170000 == 0o120000 or count > SKILL_FILES: raise ValueError()
-                    with z.open(info) as source: content = source.read(SKILL_BYTES - total + 1)
-                    total += len(content)
-                    if total > SKILL_BYTES: raise ValueError()
-                    out = temp.joinpath(*parts); out.parent.mkdir(parents=True, exist_ok=True); out.write_bytes(content)
-                    if (info.external_attr >> 16) & 0o111: out.chmod(0o755)
-                if not (temp / 'SKILL.md').is_file(): raise ValueError()
-                name, _ = skill_title(temp, item['name'][:200])
-                with store.lock: have = {same_name(x['name']) for x in store.data['skills']}; taken = {x['folder'].lower() for x in store.data['skills']}
-                if same_name(name) in have: raise KeyError(name)
-                folder = skill_folder(name, taken); os.replace(str(temp), str(home / folder))
-            except KeyError: shutil.rmtree(str(temp), ignore_errors=True); result['skipped'].append(item['name'][:200]); continue
-            except (ValueError, OSError, zipfile.BadZipFile, RuntimeError): shutil.rmtree(str(temp), ignore_errors=True); result['skipped'].append(item['name'][:200]); continue
-            record = dict(id=ID(), name=name, folder=folder, origin='pack', originPath='', stamp='')
-            with store.lock:
-                store.data['skills'].append(record)
-                store.data['settings']['disabledSkills'].append(ZOOK_SKILL + record['id'])  # off until the user turns it on here: it can carry programs
-                store.save()
-            result['skills'].append(name)
-        for item in manifest['connectors'][:200]:
-            if not isinstance(item, dict): continue
-            try:
-                record, _ = connector_fields(dict(name=item.get('name'), transport=item.get('transport'), command=item.get('command'), url=item.get('url'), env=item.get('env') or {}))
-                headers, more, secret_name = item.get('headers') or {}, item.get('moreSecrets') or [], item.get('secretName') or ''
-                if not isinstance(headers, dict) or any(not isinstance(k, str) or not isinstance(v, str) or not re.fullmatch(r'[A-Za-z0-9-]{1,80}', k) or len(v) > 2000 or '\n' in v or '\r' in v
-                                                       or k.lower() == 'authorization' or runtime_module().SECRET_KEY.search(k) for k, v in headers.items()): raise ValueError()
-                if not isinstance(more, list) or len(more) > 20 or any(not isinstance(k, str) or not ENV_NAME.fullmatch(k) for k in more): raise ValueError()
-                if not isinstance(secret_name, str) or (secret_name and not ENV_NAME.fullmatch(secret_name)): raise ValueError()
-            except ValueError: result['skipped'].append(str(item.get('name'))[:80]); continue
-            record['headers'] = headers; record['moreSecrets'] = {k: '' for k in more}
-            record['secretName'] = ('Authorization' if secret_name else '') if record['transport'] == 'http' else secret_name
-            waiting = bool(record['secretName'] or more)
-            with store.lock:
-                if any(same_name(c['name']) == same_name(record['name']) for c in store.data['connectors']): result['skipped'].append(record['name']); continue
-                store.data['connectors'].append(record)
-                # A pack never turns a connector on: it can start a program, so the user turns it on here (Skills 與連接器).
-                store.save()
-            result['connectors'].append(record['name'])
-            if waiting: result['needKeys'].append(record['name'])
-    return result
 
 
 _discovered = {}   # home folder -> (when, what was found). Looking through every Skill folder takes seconds, so it is not redone for every message.

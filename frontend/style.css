@@ -2314,13 +2314,7 @@ label.attach-btn { display: inline-flex; align-items: center; justify-content: c
 .cli-table span { flex: none; }
 .cli-table b { text-align: right; font-weight: 500; }
 
-/* 常用 in the sidebar, 從這裡開始, 說明 (#308 #66① #272) */
-.side-nav { margin-bottom: 4px; }
-.nav-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border-radius: 10px; text-align: left; font-size: 13.5px; color: #333; min-height: 34px; }
-.nav-row:hover { background: #efefef; }
-.nav-row.active { background: #e9e9e9; }
-.side-nav.closed .nav-row { display: none; }
-.nav-ico { width: 20px; text-align: center; color: #6b6b6b; flex: none; }
+/* 從這裡開始, 說明 (#308 #66① #272) */
 .start-card { margin: 26px auto 0; padding: 14px 18px; border: 1px solid #ececec; border-radius: 14px; background: #fafafa; width: 100%; max-width: 560px; text-align: left; }
 .page-inner > .start-card { margin: 0 0 22px; max-width: 760px; }
 .start-card .guide-head { flex-wrap: wrap; row-gap: 2px; }
@@ -2340,13 +2334,6 @@ label.attach-btn { display: inline-flex; align-items: center; justify-content: c
 @media (max-width: 699px) {
   .start-steps li { flex-wrap: wrap; }
   .start-steps .small-btn { margin-left: 34px; }
-  /* the sidebar is only 40% of a phone screen: 常用 becomes one or two lines of chips */
-  .side-nav { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 4px 8px; }
-  .side-nav .section-head { display: none; }
-  .side-nav.closed .nav-row { display: flex; }
-  .nav-row { width: auto; min-height: 32px; padding: 4px 11px; border-radius: 99px; background: #f1f1f1; font-size: 13px; }
-  .nav-row.active { background: #222; color: #fff; }
-  .nav-ico { display: none; }
 }
 /* #305: 第 1／2 版 under a reply answered again; #265: 先規劃 on the question */
 .reply-versions { display: flex; flex-basis: 100%; align-items: center; gap: 6px; margin: 2px 0 6px 44px; color: var(--muted); font-size: 12.5px; }

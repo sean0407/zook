@@ -145,9 +145,6 @@ class PageSource(unittest.TestCase):
         self.assertIn('data-action="jump-templates"', models)
         self.assertIn('id="skill-templates"', source('39-upkeep.js'))
 
-    def test_pack_says_what_it_is(self):
-        self.assertIn('.zookpack', source('20-models.js'))
-
     def test_page_survives_reload(self):
         last = source('34c-lastopen.js')
         self.assertIn('restorePage', last)

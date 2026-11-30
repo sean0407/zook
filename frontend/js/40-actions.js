@@ -535,35 +535,6 @@
           toast(made.on ? '已加入，連線正常' : made.test?.status === 'ready' ? '已加入，連線正常。原本是關閉的，要用時再打開' : connectorAddedNote(made));
           break;
         }
-        case 'pack-export': {
-          el.disabled = true;
-          const pack = await api('pack');
-          el.disabled = false;
-          if (!pack.skills && !pack.connectors) { toast('還沒有可以匯出的內容'); break; }
-          const raw = atob(pack.data), bytes = new Uint8Array(raw.length);
-          for (let n = 0; n < raw.length; n++) bytes[n] = raw.charCodeAt(n);
-          download(bytes, pack.name, 'application/zip');
-          toast(`已匯出 ${pack.skills} 個 Skill、${pack.connectors} 個連接器`);
-          break;
-        }
-        case 'pack-import': {
-          const input = document.createElement('input');
-          input.type = 'file'; input.accept = '.zookpack,.zip';
-          input.onchange = async () => {
-            const file = input.files[0];
-            if (!file) return;
-            if (file.size > 150 * 1024 * 1024) { toast('設定包超過 150 MB，無法匯入'); return; }
-            if (!(await ask({title: `匯入「${file.name}」？`, lines: ['會加入裡面的 Skills 和連接器，所有 Bot 共用；已經有的會略過。', '設定包可以在這台 Mac 上執行程式，只匯入你自己匯出的檔案。'], ok: '匯入'}))) return;
-            try {
-              const text = await new Promise((done, fail) => { const reader = new FileReader(); reader.onload = () => done(reader.result); reader.onerror = fail; reader.readAsDataURL(file); });
-              const r = await post('pack', {data: String(text).split(',')[1] || ''});
-              state.integrations = await api('integrations'); await refresh();
-              toast([`已匯入 ${r.skills.length} 個 Skill、${r.connectors.length} 個連接器`, r.skipped.length ? `${r.skipped.length} 個已經有或無法匯入，已略過` : '', r.needKeys.length ? `${r.needKeys.length} 個連接器需要重新貼上金鑰` : ''].filter(Boolean).join('，'));
-            } catch (error) { toast(error.message || '匯入失敗'); }
-          };
-          input.click();
-          break;
-        }
         case 'catalog-why': catalogWhy(id); break;
         case 'jump-templates': $('#skill-templates')?.scrollIntoView({behavior: 'smooth', block: 'start'}); break;
         case 'found-toggle': state.foundOpen = !state.foundOpen; render(true); break;
