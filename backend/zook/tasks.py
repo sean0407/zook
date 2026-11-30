@@ -126,7 +126,7 @@ def task_busy_lanes(store):
 
 def task_lane(store, bot):
     """Which CLI and account a member's task runs on, for the limits: (CLI, account or '')."""
-    provider = bot_model(store, bot)[0] if bot else ''
+    provider = bot_model(store, bot)[0] if bot and not bot.get('preparing') else ''  # #374: no lane until it is ready
     account = find_account(bot.get('account'), provider)
     return provider, (account or {}).get('id', '') if isinstance(account, dict) else ''
 
@@ -144,6 +144,7 @@ def task_quota_why(store, bot):
 def task_member_ok(store, bot):
     """Whether a Bot can take a task: its CLI must be able to use Zook's tools, since the report goes through them."""
     if not bot: return '找不到這位成員。'
+    if bot.get('preparing'): return ''  # #374: can take work; its turn waits until it is ready
     provider = bot_model(store, bot)[0]
     if provider_kind(provider) not in PLAN_KINDS: return '它的模型不能使用 Zook 的工具，無法回報結果。'
     if not find_cli(provider): return '它的模型還沒有安裝。'
@@ -298,9 +299,9 @@ def task_roster(store, group, run):
     for bot in [store.find('bots', x) for x in group['botIds']]:
         if not bot or bot['id'] == run['hostId']: continue
         why = task_member_ok(store, bot)
-        provider = bot_model(store, bot)[0]
+        provider = '' if bot.get('preparing') else bot_model(store, bot)[0]
         lines.append('- %s%s%s：%s；模型：%s%s' % (bot['name'], '（%s）' % bot['jobTitle'] if bot.get('jobTitle') else '', CHECKER_TAG if bot['id'] in checking else '',
-                     (bot.get('persona') or bot.get('instructions') or '一般助理')[:150].replace('\n', ' '), provider_label(provider),
+                     (bot.get('persona') or bot.get('instructions') or '一般助理')[:150].replace('\n', ' '), provider_label(provider) if provider else '正在準備',
                      '；不能接工作：' + why if why else ''))
     return '\n'.join(lines) or '（沒有其他成員）'
 

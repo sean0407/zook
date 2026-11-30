@@ -118,6 +118,27 @@ class SimpleCreateSyncTest(unittest.TestCase):
             self.assertIn('bots:p1', m.sync_items(store))
 
 
+class NotReadyTest(unittest.TestCase):
+    def test_a_task_check_waits_for_a_member_being_prepared(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('zook_server_for_prep_task', SERVER); m = importlib.util.module_from_spec(spec); sys.path.insert(0, str(SERVER.parent)); spec.loader.exec_module(m)
+        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup); root = Path(temp.name)
+        (root / 'bin').mkdir(); cli = root / 'bin/claude'; cli.write_text('#!/bin/sh\nexit 0\n'); cli.chmod(0o755)
+        old = os.environ.get('PATH', ''); os.environ['PATH'] = str(root / 'bin') + os.pathsep + '/usr/bin:/bin'; self.addCleanup(os.environ.__setitem__, 'PATH', old)
+        store = m.Store(root / 'data')
+        with store.lock:
+            store.data['settings'].update(provider='codex', model='gpt-default'); store.data['settings']['addedProviders'] = ['codex', 'claude']
+            worker = dict(id='w', name='工程師', provider='codex', model='', messages=[], chats=[])
+            new = dict(id='n', name='查核小編', provider='auto', model='', account='', messages=[], chats=[], preparing=True)
+            store.data['bots'] += [worker, new]
+            group = dict(id='g', name='小組', botIds=['w', 'n'], messages=[])
+            task = dict(id='t', assignee='w', attempts=[dict(state='reported', cli='codex')])
+            with self.assertRaises(m.NotReady): m.bot_model(store, new)  # never the default in its place
+            self.assertEqual(m.task_pick_verifier(store, group, {}, task, set()), 'wait')  # nothing picked, no model saved
+            new.pop('preparing'); new.update(provider='claude', model='haiku-x')  # ready: matched to its own model
+            self.assertEqual(m.task_pick_verifier(store, group, {}, task, set()), ('n', ['claude', 'haiku-x']))
+
+
 def source(name): return (JS / name).read_text(encoding='utf-8')
 
 

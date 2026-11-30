@@ -94,6 +94,7 @@ def task_pick_verifier(store, group, run, task, working):
     checking = group_checkers(store, group, engine=True); members = sorted(members, key=lambda b: (b['id'] in checking) != (group.get('checkMode') == 'pick'))  # #296: the checker the user named comes first  # #245: a 查核員 has its own check task; it verifies a single finished task only when nobody else can
     for bot in members:
         if bot['id'] == task['assignee'] or task_member_ok(store, bot): continue
+        if bot.get('preparing'): busy = True; continue  # #374: picked (and its model saved) only once it is ready
         provider = bot.get('provider') or (store.data.get('settings') or {}).get('provider') or ''
         if provider_kind(provider) == kind or task_quota_why(store, bot): continue
         pick = (bot['id'], list(bot_model(store, bot)))  # pinned: a backup model could be the worker's own vendor
