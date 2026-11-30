@@ -466,8 +466,9 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             # In 謹慎 only Zook's tools are available, because built-in tools cannot ask before each action.
             with store.lock:
                 planning = bool((store.find('jobs', job_id) or {}).get('plan'))
+                script = (store.find('jobs', job_id) or {}).get('origin') == 'script'  # #364: a local script never gets the whole Mac without a gate
                 streaming = stream_on(store)
-                native = permission_mode(store, bot, kind) in ('auto', 'bypass') and not planning  # a Claude or Cursor Bot: always, behind the boundary gate
+                native = permission_mode(store, bot, kind) in ('auto', 'bypass') and not planning and not (script and not gated_bot(bot, kind, store.data))  # a Claude or Cursor Bot: always, behind the boundary gate
             selected = kind in PLAN_KINDS  # Zook tools need MCP support in the CLI; other CLIs run as plain chat.
             workspace = store.dir / 'workspaces' / bot['id']; workspace.mkdir(parents=True, exist_ok=True, mode=0o700)
             # The access scope applies to every CLI. Grok and plain CLIs cannot ask before each action, so with 主動性 謹慎 they stay in the workspace.
@@ -897,22 +898,6 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             if job.get('plan') or job.get('origin') == 'script': return 'manual'  # a local script never gets Zook's tools without the user's say
             return permission_mode(self.store, self.store.find('bots', bot_id) or {}, (self.store.find('jobs', job_id) or {}).get('runKind') if job_id else None)
 
-    def release_approvals(self):
-        """After a permission change, let waiting actions through when the new mode no longer asks for them."""
-        ask = runtime_module().ASK_IN_MODE; released = 0
-        with self.store.lock:
-            for job in self.store.data['jobs']:
-                if job.get('status') != 'running': continue
-                mode = 'manual' if job.get('plan') or job.get('origin') == 'script' else permission_mode(self.store, self.store.find('bots', job['botId']) or {}, job.get('runKind'))  # a read-only reply always asks
-                for approval in job.get('approvals', []):
-                    if approval.get('status') != 'pending' or not approval.get('category') or approval['category'] in ask[mode]: continue
-                    approval.update(status='approved', autoApproved=True); released += 1
-                    call = next((c for c in job.get('toolCalls', []) if c['id'] == approval.get('toolCallId')), None)
-                    if call: call['autoApproved'] = True
-                    event = self.approval_events.get(approval['id'])
-                    if event: event.set()
-            if released: self.store.save()
-        return released
 
     def note_provider_issue(self, provider, issue, unsure=False):
         """Remember whether the CLI's own sign-in can actually be used, for its card. When the check could not tell, keep what was known and try later."""

@@ -109,21 +109,21 @@ class UpkeepTest(unittest.TestCase):
     def test_activity_records_changes_not_messages(self):
         self.req('PATCH', '/api/bots/' + self.bot['id'], {'persona': '你很簡潔。', 'pinned': True})
         self.req('PATCH', '/api/bots/' + self.bot['id'], {'pinned': False})  # layout only: not recorded
-        self.req('PATCH', '/api/settings', {'permissionMode': 'auto'})
+        self.req('PATCH', '/api/settings', {'webSearch': True})
         self.ask('這句話不該出現在紀錄裡')
         self.req('DELETE', '/api/bots/' + self.bot['id'])
         out = self.req('GET', '/api/activity?kind=admin')[1]  # changes and approvals; each reply has a line of its own (#304)
         texts = [x['text'] for x in out['items']]
         work = self.req('GET', '/api/activity?kind=work')[1]['items']
         self.assertEqual([(x['text'], x['result']) for x in work], [('回覆你的訊息', 'ok')])
-        self.assertEqual(texts[:4], ['刪除 Bot「小幫手」', '變更設定：主動性', '修改 Bot「小幫手」：人格檔案', '新增 Bot「小幫手」'])
+        self.assertEqual(texts[:4], ['刪除 Bot「小幫手」', '變更設定：上網搜尋', '修改 Bot「小幫手」：人格檔案', '新增 Bot「小幫手」'])
         self.assertFalse(any('這句話' in t for t in texts))
         self.assertTrue(all(x['by'] == '這台 Mac' for x in out['items']))
         only = self.req('GET', '/api/activity?kind=setting')[1]['items']
-        self.assertEqual([x['text'] for x in only], ['變更設定：主動性'])
+        self.assertEqual([x['text'] for x in only], ['變更設定：上網搜尋'])
         self.assertEqual(oct((self.root / 'data/activity.jsonl').stat().st_mode & 0o777), '0o600')
         # A failed request leaves no line.
-        self.req('PATCH', '/api/settings', {'permissionMode': 'nope'})
+        self.req('PATCH', '/api/settings', {'webSearch': 'nope'})
         self.assertEqual(len(self.req('GET', '/api/activity?kind=admin')[1]['items']), len(texts))
 
     def test_rules_reach_every_bot(self):
@@ -131,10 +131,10 @@ class UpkeepTest(unittest.TestCase):
         self.assertEqual(self.req('PATCH', '/api/settings', {'rules': '一律用繁體中文回答。'})[0], 200)
         self.ask()
         prompt = (self.root / 'bin/codex.prompt').read_text()
-        self.assertIn('【固定規則】', prompt); self.assertIn('一律用繁體中文回答。', prompt)
+        self.assertIn('【自訂指示】', prompt); self.assertIn('一律用繁體中文回答。', prompt)
         self.req('PATCH', '/api/settings', {'rules': ''})
         self.ask()
-        self.assertNotIn('【固定規則】', (self.root / 'bin/codex.prompt').read_text())
+        self.assertNotIn('【自訂指示】', (self.root / 'bin/codex.prompt').read_text())
 
     def test_budget_counts_and_stops(self):
         self.assertEqual(self.req('PATCH', '/api/settings', {'budgets': {'codex': 123}})[0], 400)

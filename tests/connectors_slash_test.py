@@ -140,10 +140,10 @@ class PageSource(unittest.TestCase):
     def test_removed_template_comes_back(self):
         self.assertIn('state.templates = null', case(source('40-actions.js'), 'skill-remove'))
 
-    def test_templates_reachable_from_top(self):
-        models = source('20-models.js')
-        self.assertIn('data-action="jump-templates"', models)
-        self.assertIn('id="skill-templates"', source('39-upkeep.js'))
+    def test_templates_are_in_the_new_skill_form(self):  # #364: moved into 新增 Skill
+        self.assertNotIn('jump-templates', source('20-models.js'))
+        self.assertIn("${item ? '' : templateSections()}", source('38d-skillforms.js'))
+        self.assertIn('class="advanced skill-templates"', source('39-upkeep.js'))
 
     def test_page_survives_reload(self):
         last = source('34c-lastopen.js')

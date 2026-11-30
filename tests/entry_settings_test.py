@@ -47,13 +47,10 @@ class Entries(unittest.TestCase):
 
 class SettingsPage(unittest.TestCase):
     def test_advanced_is_folded_by_default(self):
-        page = body('page')
-        self.assertIn('advancedSettings()', page)
-        adv = body('advancedSettings')
-        for part in ('syncSection()', 'updateSection()'):
-            self.assertIn(part, adv)
-            self.assertNotIn('+ ' + part + ' +', page.split('advancedSettings()')[0][-400:])
-        self.assertIn("state.folds.settingsAdvanced ? 'open' : ''", adv)  # closed unless opened
+        # #364: 設定 has tabs; what is set once sits in a 進階 fold inside its tab (裝置: 中繼伺服器 and 多台 Mac 同步)
+        self.assertNotIn('advancedSettings', JS)
+        self.assertIn("${state.folds[key] ? 'open' : ''}", JS)  # closed unless opened
+        self.assertIn("settingsFold('settingsDevice', `<div class=\"setting-list\">${relay}</div>${syncSection()}`)", body('deviceTab'))
 
     def test_everything_saves_when_changed(self):
         for word in ('儲存規則', '儲存模型設定', 'data-unsaved hidden>尚未儲存', '改完要按'):

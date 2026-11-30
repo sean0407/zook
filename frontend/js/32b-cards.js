@@ -218,27 +218,11 @@
   // The setting stays a list of account keys ('codex', 'codex::<id>'), as before the families: a family comes where its first
   // account comes, and its accounts keep their order inside it.
   const cardKey = (p, a) => a ? p.id + '::' + a.id : p.id;
-  const CARD_SORTS = [{id: 'custom', name: '自訂（可拖動）'}, {id: 'auto', name: '自動（剩最多的在前）'}];
-  // 自動: [rank, percent] like the Mac's usage_card_focus. 0 has figures, 1 none (API keys too), 2 used up, 3 not signed in. The percent is
-  // that of the limit worth watching now: the five-hour one when there is one, otherwise the weekly one.
-  function cardFocus(p, a) {
-    if ((a || p).status !== 'logged_in') return [3, 0];
-    const q = quotaFor(p.id, a ? a.id : undefined), s = q?.quota, rows = (s?.windows || []).filter(w => typeof w.usedPercent === 'number').map(w => ({label: String(w.label || ''), left: windowLeft(w)}));  // a limit without a figure is skipped, as on the Mac
-    if (q?.apiBilling || (a && a.type === 'key')) return [1, 0];  // paid by use: a subscription's old figures say nothing about it
-    if (q?.view?.level === 'unknown') return [1, 0];  // 無法確定 (#323): not sorted by a figure Zook does not trust, as on the phone
-    if (limitNow(s) || rows.some(r => r.left <= 0)) return [2, 0];
-    if (!rows.length) return [1, 0];
-    const focus = rows.find(r => r.label.includes('小時')) || rows.find(r => r.label.includes('週')) || rows[0];
-    return [0, focus.left];
-  }
   function orderedCards(shown) {
     const cards = shown.flatMap(p => [{p, a: null}, ...(p.profiles || []).map(a => ({p, a}))]).map((c, i) => ({...c, key: cardKey(c.p, c.a), i}));
     const saved = Array.isArray(state.data?.settings?.usageCardOrder) ? state.data.settings.usageCardOrder : [];
     const place = k => { const n = saved.indexOf(k); return n < 0 ? saved.length : n; };
-    cards.sort((x, y) => place(x.key) - place(y.key) || x.i - y.i);  // new accounts after the saved ones; removed ones are simply gone
-    if (state.data?.settings?.usageCardSort !== 'auto') return cards;
-    cards.forEach((c, n) => { c.n = n; c.f = cardFocus(c.p, c.a); });
-    return cards.sort((x, y) => x.f[0] - y.f[0] || y.f[1] - x.f[1] || x.n - y.n);
+    return cards.sort((x, y) => place(x.key) - place(y.key) || x.i - y.i);  // new accounts after the saved ones; removed ones are simply gone
   }
   // The accounts in order, grouped by CLI: in 自動 the family whose best account has most left comes first.
   function usageFamilies(shown) {
@@ -296,18 +280,12 @@
     if (!list) return `<section class="usage-block"><h2>剩餘額度</h2>${loadingBlock('正在向各家 CLI 確認登入狀態，第一次打開約需 10 秒…')}</section>`;
     const shown = list.filter(p => p.installed || p.install?.state === 'running');  // a failed install is retried from ＋ 新增模型
     const waiting = list.length - shown.length;
-    const sort = `<div class="card-sort"><span class="usage-auto-label">排序</span>${dropdown('usageCardSort', state.data?.settings?.usageCardSort === 'auto' ? 'auto' : 'custom', CARD_SORTS, 'data-card-sort')}</div>`;
     const fams = usageFamilies(shown), statuses = new Map();
     for (const f of fams) for (const r of f.rows) { r.lv = r.p.installed ? accountLevel(r.p.id, r.a ? r.a.id : '') : {level: ''}; statuses.set(r.key, cardStatus(r.p, r.a, r.lv)); }
-    return `<section class="usage-block"><div class="overview-head"><h2>剩餘額度</h2>${shown.length ? sort : ''}</div>${detectStamp()}${shown.length ? `<div class="usage-grid">${fams.map(f => familyGroup(f, statuses)).join('')}</div>` : '<div class="blank">還沒有安裝任何模型，按右上角「＋ 新增模型」。</div>'}${waiting ? `<p class="muted small">另有 ${waiting} 個已加入但尚未安裝的模型，可在「＋ 新增模型」安裝。</p>` : ''}</section>`;
+    return `<section class="usage-block"><div class="overview-head"><h2>剩餘額度</h2></div>${detectStamp()}${shown.length ? `<div class="usage-grid">${fams.map(f => familyGroup(f, statuses)).join('')}</div>` : '<div class="blank">還沒有安裝任何模型，按右上角「＋ 新增模型」。</div>'}${waiting ? `<p class="muted small">另有 ${waiting} 個已加入但尚未安裝的模型，可在「＋ 新增模型」安裝。</p>` : ''}</section>`;
   }
-  document.addEventListener('change', e => {
-    if (e.target.dataset?.cardSort === undefined) return;
-    saveCardOrder({usageCardSort: e.target.value === 'auto' ? 'auto' : 'custom'});
-    toast(e.target.value === 'auto' ? '剩餘額度依剩下多少自動排序' : '剩餘額度照你拖動的順序');
-  });
   // Dragging: a card goes before or after another card of the same CLI; a CLI's title row (its handle) moves all its cards before or
-  // after another CLI, and the line above or below the whole CLI shows where it lands (#317). Either way the order becomes 自訂.
+  // after another CLI, and the line above or below the whole CLI shows where it lands (#317). (#364: the only order; no 自動 sort.)
   let draggingUsage = null;
   const clearCardMarks = () => document.querySelectorAll('.usage-family:is(.drop-before, .drop-after), .usage-card:is(.drop-before, .drop-after)').forEach(el => el.classList.remove('drop-before', 'drop-after'));
   const cardDrop = e => {
@@ -351,8 +329,7 @@
   const shownFamilies = () => [...document.querySelectorAll('[data-card-key]')].map(el => ({key: el.dataset.cardKey, rows: [...el.querySelectorAll('[data-row-key]')].map(r => r.dataset.rowKey)}));
   const saveMoved = keys => {
     if (!keys) return false;
-    if (state.data?.settings?.usageCardSort === 'auto') toast('已改成自訂順序');
-    saveCardOrder({usageCardOrder: keys, usageCardSort: 'custom'});
+    saveCardOrder({usageCardOrder: keys});
     return true;
   };
   const moveUsage = kind => (moving, target, after) => saveMoved(moving ? usageOrderAfterMove(shownFamilies(), kind, moving, target, after) : null);

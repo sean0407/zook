@@ -58,7 +58,7 @@ class LiveOutputs(unittest.TestCase):
 
     def test_only_running_replies_and_only_where_the_bot_may_write(self):
         made = self.root / 'x.txt'; made.write_bytes(b'x')
-        self.bot['access'] = 'workspace'; self.running('j5')
+        self.bot['localLimit'] = True; self.running('j5')  # held to its workspace (#364: the only narrow Bot)
         self.feed('j5', 'claude', [dict(type='assistant', message=dict(content=[dict(type='tool_use', id='w', name='Write', input=dict(file_path=str(made)))])),
                                    dict(type='user', message=dict(content=[dict(type='tool_result', tool_use_id='w', content='ok')]))])
         self.assertNotIn('x.txt', [o['name'] for o in self.m.bot_outputs(self.store, self.bot)])  # outside its working folder

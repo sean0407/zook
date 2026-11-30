@@ -51,12 +51,6 @@ class FormWords(unittest.TestCase):
         self.assertIn("f.noValidate = true", code)  # 「＋ 帳號」 with no name said something too (#209): every window, not only the Bot form
         self.assertIn('.form-need', css())
 
-    def test_folder_not_picked_points_at_the_row(self):
-        code = js()
-        self.assertIn('needFolder(form)', code); self.assertNotIn("&& !data.accessFolder) { toast('請先選擇資料夾'); return; }", code)
-        self.assertIn('存取範圍選了「指定資料夾」', code)
-        self.assertIn('recheckForm(form); }', code)  # picking the folder takes the line away
-
     def test_limits_and_counts(self):
         code = js()
         self.assertIn('instructions: 10000', code); self.assertIn('instructions.maxLength = TEXT_LIMITS.instructions', code)

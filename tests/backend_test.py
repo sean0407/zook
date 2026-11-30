@@ -312,33 +312,6 @@ class UsageTest(unittest.TestCase):
             self.assertEqual(restored.data['jobs'][0]['status'], 'failed')
             self.assertEqual(restored.data['bots'][0]['messages'][0]['status'], 'failed')
 
-    def test_daily_deltas_and_stream_deduplication(self):
-        spec = importlib.util.spec_from_file_location('swarmr_server', SERVER)
-        module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
-        with tempfile.TemporaryDirectory() as directory:
-            home = Path(directory); cp = home/'.codex/sessions/2026/11/01'; cp.mkdir(parents=True)
-            cl = home/'.claude/projects/test'; cl.mkdir(parents=True)
-            def event(day, payload, kind='event_msg'):
-                return {'timestamp':'2026-11-%02dT00:00:00Z'%day, 'type':kind, 'payload':payload}
-            def snap(day, inp, out):
-                return event(day, {'type':'token_count', 'info':{'total_token_usage':{'input_tokens':inp,'output_tokens':out}}})
-            records = [event(1, {'model':'model-a'}, 'turn_context'), snap(1, 100, 10), snap(1, 100, 10), snap(2, 150, 20), snap(2, 10, 2), snap(2, 'bad', 4)]
-            (cp/'a.jsonl').write_text(''.join(json.dumps(x)+'\n' for x in records))
-            def assistant(day, mid, inp, out):
-                return {'timestamp':'2026-11-%02dT00:00:00Z'%day, 'type':'assistant','message':{'id':mid,'model':'model-b','usage':{'input_tokens':inp,'output_tokens':out}}}
-            records = [assistant(1, 'm1', 10, 1), assistant(1, 'm1', 10, 5), assistant(2, 'm2', 20, 4), assistant(2, 'm3', 'bad', 4), assistant(3, 'm4', 0, 0)]
-            (cl/'a.jsonl').write_text(''.join(json.dumps(x)+'\n' for x in records))
-            with mock.patch.object(module.pathlib.Path, 'home', return_value=home): result = module.usage()
-            groups = {(x['date'], x['provider']):x for x in result['groups']}
-            self.assertEqual((groups['2026-11-01','codex']['inputTokens'], groups['2026-11-01','codex']['outputTokens']), (100,10))
-            self.assertEqual((groups['2026-11-02','codex']['inputTokens'], groups['2026-11-02','codex']['outputTokens']), (60,12))
-            self.assertEqual(groups['2026-11-02','codex']['model'], 'model-a')
-            self.assertEqual((groups['2026-11-01','claude']['inputTokens'], groups['2026-11-01','claude']['outputTokens']), (10,5))
-            self.assertEqual(groups['2026-11-02','claude']['inputTokens'], 20)
-            self.assertTrue(all(x['sessions'] == 1 for x in groups.values()))
-            self.assertEqual(result['sessionCount'], 2)
-            self.assertNotIn(('2026-11-03','claude'), groups)
-
 if __name__ == '__main__': unittest.main()
 
 class WorkerSecurityTest(unittest.TestCase):

@@ -1,14 +1,3 @@
-  async function saveBotDefault(input) {
-    const key = input.dataset.botDefault, st = state.data.settings; let body;
-    if (key === 'access') {
-      if (input.value === 'folder' && !st.accessFolder) { const picked = (await post('choose-folder')).path; if (!picked) { render(true); return; } body = {access: 'folder', accessFolder: picked}; }
-      else body = {access: input.value, accessFolder: st.accessFolder || ''};
-    } else if (key === 'effort') body = {effort: input.value};
-    else body = {features: {...(st.features || {}), [key]: input.checked}};
-    const title = rowTitle(input.closest('.setting-row')) || 'Bot 預設';  // say which one (#76③)
-    try { state.data.settings = await post('settings', body, 'PATCH'); toast('已更新「' + title + '」'); } catch (error) { toast(error.message); }
-    render(true);
-  }
   async function switchConnectorAccount(input) {
     const id = input.dataset.connector;
     try {
@@ -22,14 +11,12 @@
     if (['providerChoice', 'fallbackChoice'].includes(e.target.name) && e.target.closest('#bot-form')) syncFeatureRows(e.target.closest('#bot-form'));
     if (e.target.name === 'target' && e.target.closest('#schedule-form')) scheduleTargetWarn(e.target.closest('#schedule-form'));
     if (e.target.dataset.showScripts) { state.showScripts = {...state.showScripts, [e.target.dataset.showScripts]: e.target.checked}; render(true); }  // 產出: a Bot's build scripts (#176)
-    if (e.target.dataset.botDefault) saveBotDefault(e.target);
     if (e.target.name === 'connectorAccount') switchConnectorAccount(e.target);
     if (e.target.name === 'botIds' && e.target.closest('#group-form')) syncGroupHost(e.target.closest('#group-form'));
     if (['botIds', 'hostId', 'checkMode'].includes(e.target.name) && e.target.closest('#group-form')) syncChecker(e.target.closest('#group-form'));  // #296
     if (['botIds', 'hostId', 'mode', 'checkMode', 'checkerId'].includes(e.target.name) && e.target.closest('#group-form')) groupFormNote(e.target.closest('#group-form'));
     if (e.target.id === 'group-file-input' && activeGroup()) uploadGroupFiles(activeGroup(), [...e.target.files]);
     if (e.target.id === 'attach-input') { addFiles([...e.target.files]); e.target.value = ''; }
-    if (e.target.name === 'access' && e.target.closest('#bot-form')) e.target.closest('form').querySelector('[data-access-folder]').hidden = e.target.value !== 'folder';
     if (e.target.name === 'transport' && e.target.closest('#connector-form')) e.target.closest('form').querySelectorAll('[data-for]').forEach(x => x.hidden = x.dataset.for !== e.target.value);
     if (e.target.name === 'accountType' && e.target.closest('#profile-form')) e.target.closest('form').querySelector('[data-key-field]').hidden = e.target.value !== 'key';
   });
@@ -98,11 +85,6 @@
       await loadRemote(true);
       return;
     }
-    if (e.target.dataset.remoteExpiry !== undefined) {
-      try { state.data.settings = await post('settings', {remoteExpiryDays: Number(e.target.value)}, 'PATCH'); toast(Number(e.target.value) ? '已更新自動失效期限' : '已改為永久有效，手機遺失時記得撤銷'); }
-      catch (err) { toast(err.message); }
-      render(true); return;
-    }
     if (e.target.dataset.fallbackSlot !== undefined) {
       const picks = [...document.querySelectorAll('[data-fallback-slot]')].map(x => x.value).filter(Boolean);
       try { state.data.settings = await post('settings', {fallbacks: [...new Set(picks)]}, 'PATCH'); toast(picks.length ? '備用順序：' + [...new Set(picks)].map(providerShort).join(' → ') : '已關閉自動換模型'); }
@@ -124,24 +106,12 @@
       e.target.closest('.sched-when').dataset.repeat = e.target.value;
       return;
     }
-    if (e.target.dataset.scheduleNotify !== undefined) {
-      try { state.data.settings = await post('settings', {scheduleNotify: e.target.checked}, 'PATCH'); toast(e.target.checked ? '會跳出排程通知' : '已關閉排程通知'); }
-      catch (err) { e.target.checked = !e.target.checked; toast(err.message); }
-      return;
-    }
-    if (e.target.dataset.phoneNotify !== undefined) {
-      const label = e.target.getAttribute('aria-label') || '手機通知';
-      try { state.data.settings = await post('settings', {phoneNotify: {[e.target.dataset.phoneNotify]: e.target.checked}}, 'PATCH'); toast((e.target.checked ? '已開啟' : '已關閉') + label.replace('手機：', '手機「') + '」'); }
-      catch (err) { e.target.checked = !e.target.checked; toast(err.message); }
-      return;
-    }
     if (e.target.dataset.scheduleSwitch !== undefined) {
       const on = e.target.checked;
       try { await post('schedules/' + encodeURIComponent(e.target.dataset.id), {on}, 'PATCH'); await refresh(); toast(on ? '已啟用排程' : '已停用排程'); }
       catch (err) { e.target.checked = !on; toast(err.message); }
       return;
     }
-    if (e.target.dataset.dirFilter !== undefined) { state.dirFilter = e.target.value; render(true); return; }
     if (e.target.dataset.dirSwitch !== undefined) {
       const kind = e.target.dataset.kind, id = e.target.dataset.id;
       const key = kind === 'skill' ? 'disabledSkills' : kind === 'mcp' ? 'sharedMcp' : 'disabledPlugins', set = new Set(state.data.settings[key] || []);
@@ -156,29 +126,6 @@
         toast(name ? (turnOn ? `已開啟「${name}」，移到「已開啟」，所有 Bot 都能用` : `已關閉「${name}」，移到「已關閉」，所有 Bot 都不會再用它`)
           : turnOn ? `已開放${what}給所有 Bot` : `已停用${what}，所有 Bot 都不會再用它`);
       } catch (err) { e.target.checked = !turnOn; e.target.disabled = false; toast(err.message); }
-      return;
-    }
-    if (e.target.dataset.autoUpdate !== undefined) {
-      try { state.data.settings = await post('settings', {autoUpdateCheck: e.target.checked}, 'PATCH'); toast(e.target.checked ? '會自動檢查更新' : '已關閉自動檢查更新'); }
-      catch (err) { e.target.checked = !e.target.checked; toast(err.message); }
-      return;
-    }
-    if (e.target.dataset.browserAutomation !== undefined) {
-      try { state.data.settings = await post('settings', {browserAutomation: e.target.checked}, 'PATCH'); render(true); toast(e.target.checked ? '排程與觸發也能用內建瀏覽器' : '只有你送出的訊息能用內建瀏覽器'); }
-      catch (error) { toast(error.message); render(true); }
-      return;
-    }
-    if (e.target.dataset.webSearch !== undefined) {
-      try { state.data.settings = await post('settings', {webSearch: e.target.checked}, 'PATCH'); render(true); toast(e.target.checked ? '所有 Bot 已可上網搜尋' : '已關閉上網搜尋'); }
-      catch (err) { e.target.checked = !e.target.checked; toast(err.message); }
-      return;
-    }
-    if (e.target.dataset.permissionMode !== undefined && e.target.name === 'permissionMode' && !e.target.closest('form')) {
-      const previous = state.data.settings.permissionMode || 'manual';
-      try {
-        state.data.settings = await post('settings', {permissionMode: e.target.value}, 'PATCH');
-        render(true); toast('主動性已改為「' + permissionName(e.target.value) + '」');
-      } catch (err) { toast(err.message); state.data.settings.permissionMode = previous; render(true); }
       return;
     }
     if (e.target.dataset.pluginToggle) {
@@ -315,11 +262,8 @@
         if (!form.botBase) for (const key of ['persona', 'instructions']) if (!data[key]) delete data[key];  // #374: opened while being prepared: what it writes stays
         if (!form.botBase && d.get('providerChoice') === form.dataset.firstChoice) { delete data.provider; delete data.model; delete data.account; }  // and its model is matched when preparing ends
         if (d.has('fallbackChoice') && d.get('fallbackChoice') !== firstFallback) data.fallbacks = d.get('fallbackChoice') === '__none' ? [] : !d.get('fallbackChoice') || d.get('fallbackChoice') === '__default' ? null : [d.get('fallbackChoice')];
-        // G45 (#256 #332①): Claude and Cursor hide 存取範圍. What that menu still holds is not sent and stops nothing.
-        const accessShown = !form.querySelector('[data-access-row]')?.hidden;
-        if (accessShown) Object.assign(data, {access: d.get('access') || '', accessFolder: d.get('access') === 'folder' ? d.get('accessFolder') || '' : ''});
-        if (d.get('heldAccess') === 'full' && !form.querySelector('[data-held-access]').hidden) Object.assign(data, {access: 'full', accessFolder: ''});  // #284: back behind the gate
-        if (accessShown && data.access === 'folder' && !data.accessFolder) { needFolder(form); return; }
+        // #364: 存取範圍 is fixed; only a Bot Zook held in can be given the whole Mac back (#284: a Claude or Cursor Bot, behind the gate).
+        if (d.get('heldAccess') === 'full' && !form.querySelector('[data-held-access]').hidden) Object.assign(data, {access: 'full', accessFolder: ''});
         if (form.botBase) data.base = form.botBase;  // G46 (#162)
         let result;
         try { result = await post('bots/' + encodeURIComponent(id), data, 'PATCH'); }
@@ -385,7 +329,8 @@
         closeModal(); delete state.mcpTests[made.id];
         if (made.test) state.mcpTests[made.id] = made.test;  // a new one is tested at once and switched on only when it worked (#303)
         state.integrations = await api('integrations'); await refresh();
-        toast(id ? '已儲存。按「測試連線」確認能不能用' : connectorAddedNote(made), id ? 3000 : 6000);
+        if (id) { await retestConnector(made.id); render(true); }  // #364: tested when its settings change, no button
+        toast(id ? '已儲存並重新測試連線' : connectorAddedNote(made), id ? 3000 : 6000);
       } else if (form.id === 'profile-form') {
         const d = new FormData(form), type = d.get('accountType');
         if (type === 'key' && !d.get('key').trim()) { toast('請貼上 API 金鑰'); return; }
@@ -449,8 +394,6 @@
         const next = scheduleNext(saved || {});
         const renamed = !id && saved?.name && saved.name !== data.name ? `已有相同的排程，這筆叫「${saved.name}」。` : '';  // #299
         toast(renamed + (next ? `已儲存排程，下次執行：${nextLabel(next)}` : '已儲存排程'));
-      } else if (form.id === 'know-search-form') {
-        await knowSearch(form);  // 試搜尋 (36c-knowledge.js)
       } else if (form.id === 'note-form') {
         try { knowError(form, ''); await saveNote(form, form.dataset.id ? '' : onceId(form)); }  // 36c-knowledge.js; a typed one is made once however often 儲存 is pressed
         catch (err) { if (!form.isConnected) throw err; knowError(form, err.message); }  // said beside the field, and the window stays (#339③)

@@ -384,7 +384,7 @@ class Handler(BaseHTTPRequestHandler):
             if parts[:2] == ['api', 'accounts']:
                 return self.accounts(parts)
             if path == '/api/update' and self.command == 'GET':
-                if self.server.store.data['settings'].get('autoUpdateCheck', True): threading.Thread(target=self.server.updater.check, daemon=True).start()
+                threading.Thread(target=self.server.updater.check, daemon=True).start()
                 return self.respond(200, self.server.updater.view())
             if path in ('/api/update/check', '/api/update/download', '/api/update/apply') and self.command == 'POST':
                 try:
@@ -655,7 +655,6 @@ class Handler(BaseHTTPRequestHandler):
                     except ValueError: after = 0
                     return self.respond(200, notices_for(self.server, after, device=bool(self.device)))  # a phone gets only its four kinds (phonenotice.py)
                 if self.command == 'GET' and path == '/api/diagnostics': return self.respond(200, dict(providers=provider_info(), python=__import__('platform').python_version(), system=__import__('platform').system()))
-                if self.command == 'GET' and path == '/api/usage': return self.respond(200, usage())
                 if self.command == 'POST' and path == '/api/export': return self.respond(200, store.data)
                 if parts[:2] == ['api', 'backups'] or path in ('/api/activity', '/api/budget'): return upkeep_route(self, store, parts, path)
                 if self.command == 'GET' and (path == '/api/search' or (len(parts) == 4 and parts[:2] == ['api', 'bots'] and parts[3] in ('messages', 'export'))): return paging_route(self, store, parts, path)
@@ -849,7 +848,6 @@ class Handler(BaseHTTPRequestHandler):
                     body = self.body()
                     if edit_conflict(bot, body): return self.error(409, EDIT_CONFLICT)  # #162: changed elsewhere since the form opened
                     candidate = copy.deepcopy(bot); update(candidate, body, 'bot'); validate_selection(candidate, inventory); local_choice(bot, candidate, body, local=not self.via_bridge and self.device is None); notice = auto_on_edit(store, bot, candidate, body); bot.clear(); bot.update(candidate); store.save()
-                    if 'permissionMode' in body: self.server.release_approvals()
                     if (bot.get('intro') or {}).get('source') != intro_source(bot): bot.pop('intro', None); store.save(); self.server.want_intro(bot['id'])  # what it is changed: a new greeting
                     return self.respond(200, dict(bot, **({'autoNotice': notice} if notice else {})))
                 if len(parts) == 3 and parts[:2] == ['api', 'bots'] and self.command == 'DELETE':
@@ -865,7 +863,6 @@ class Handler(BaseHTTPRequestHandler):
                 if path == '/api/settings' and self.command == 'PATCH':
                     body = self.body(); settings_patch(store, body)  # with the change count of a connector switched on or off (myskills.py)
                     if 'remote' in body: threading.Thread(target=self.server.sync_remote, daemon=True).start()
-                    if 'permissionMode' in body: self.server.release_approvals()
                     return self.respond(200, store.data['settings'])
                 if path == '/api/knowledge' or (len(parts) == 3 and parts[:2] == ['api', 'knowledge']): return knowledge_route(self, store, parts, path)  # 知識庫 (knowledge.py)
             if self.command == 'GET' and not path.startswith('/api/'):

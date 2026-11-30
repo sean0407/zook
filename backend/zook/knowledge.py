@@ -81,7 +81,6 @@ def _knowledge_bot(store, body):
 def knowledge_route(handler, store, parts, path):
     """Typed items: add, change, delete. Lock held."""
     method = handler.command
-    if path == '/api/knowledge/search' and method == 'POST': return knowledge_search_route(handler, store)  # 試搜尋 (knowsearch.py)
     if path == '/api/knowledge' and method == 'POST':
         item = dict(id=ID(), title='', content='', tags=[], botId='', createdAt=NOW(), updatedAt=NOW()); body = handler.body()
         if (again := create_seen(handler, 'knowledge', body)): return handler.respond(200, dict(again, duplicate=True))

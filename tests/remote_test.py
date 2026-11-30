@@ -76,7 +76,7 @@ class BackendRulesTest(unittest.TestCase):
         for method, path, body in blocked:
             status, data = self.req(method, path, body, token='bridge-token', device=self.device)
             self.assertEqual(status, 403, path)
-        self.assertEqual(self.store.data['settings']['permissionMode'], 'manual')
+        self.assertNotIn('permissionMode', self.store.data['settings'])
         self.assertTrue(self.store.data['remoteDevices'][0]['lastSeenAt'])
 
     def test_unknown_or_revoked_device_is_refused(self):
@@ -107,10 +107,12 @@ class BackendRulesTest(unittest.TestCase):
     def test_damaged_setting_is_repaired_and_counts_from_now(self):
         for damaged in ('x', {'days': 15}, {'days': 7, 'since': 'garbage'}, {'days': True, 'since': self.ago(100)}):
             settings = {'remoteExpiry': damaged}; m.remote_expiry_repair(settings)
-            self.assertIn(settings['remoteExpiry']['days'], (7, 30))
+            self.assertEqual(settings['remoteExpiry']['days'], 30)
             device = dict(createdAt=self.ago(400), lastSeenAt=self.ago(300))
             self.assertFalse(m.remote_expired(settings, device), damaged)
-        good = {'days': 90, 'since': self.ago(5)}; kept = {'remoteExpiry': dict(good)}; m.remote_expiry_repair(kept)
+        old = {'remoteExpiry': {'days': 90, 'since': self.ago(200)}}; m.remote_expiry_repair(old)  # an older version's period: fixed 30, counted from now
+        self.assertEqual(old['remoteExpiry']['days'], 30); self.assertFalse(m.remote_expired(old, dict(createdAt=self.ago(400), lastSeenAt=self.ago(300))))
+        good = {'days': 30, 'since': self.ago(5)}; kept = {'remoteExpiry': dict(good)}; m.remote_expiry_repair(kept)
         self.assertEqual(kept['remoteExpiry'], good)  # a sound setting is left as it is
 
     def test_device_unused_longer_than_the_period_stops_working(self):
@@ -125,49 +127,21 @@ class BackendRulesTest(unittest.TestCase):
 
     def test_never_used_device_counts_from_pairing(self):
         self.pair()
-        self.store.data['settings']['remoteExpiry'] = dict(days=7, since=self.ago(100))
-        self.store.data['remoteDevices'][0].update(createdAt=self.ago(8), lastSeenAt=None)
+        self.store.data['settings']['remoteExpiry'] = dict(days=30, since=self.ago(100))
+        self.store.data['remoteDevices'][0].update(createdAt=self.ago(31), lastSeenAt=None)
         self.assertEqual(self.status_devices(), [])  # dropped even while connected and idle
         self.assertEqual(self.req('GET', '/api/remote')[1]['devices'], [])
 
     def test_expired_device_leaves_the_mac_list(self):
         self.pair()
-        self.store.data['settings']['remoteExpiry'] = dict(days=7, since=self.ago(100))
-        self.store.data['remoteDevices'][0].update(createdAt=self.ago(9), lastSeenAt=self.ago(8))
+        self.store.data['settings']['remoteExpiry'] = dict(days=30, since=self.ago(100))
+        self.store.data['remoteDevices'][0].update(createdAt=self.ago(40), lastSeenAt=self.ago(31))
         self.assertEqual(self.req('GET', '/api/remote')[1]['devices'], [])
-
-    def test_choosing_the_period(self):
-        set_days = lambda days: self.req('PATCH', '/api/settings', {'remoteExpiryDays': days})
-        for days in (7, 30, 90, 365, 0):
-            status, settings = set_days(days)
-            self.assertEqual((status, settings['remoteExpiry']['days']), (200, days))
-        for bad in (1, 10, -1, '30', True, None, 30.5):
-            self.assertEqual(set_days(bad)[0], 400, bad)
-        self.assertEqual(self.store.data['settings']['remoteExpiry']['days'], 0)
 
     def test_phone_cannot_change_the_period(self):
         self.pair()
         self.assertEqual(self.req('PATCH', '/api/settings', {'remoteExpiryDays': 0}, token='bridge-token', device=self.device)[0], 403)
         self.assertEqual(self.store.data['settings']['remoteExpiry']['days'], 30)
-
-    def test_forever_keeps_an_old_device(self):
-        self.pair()
-        self.assertEqual(self.req('PATCH', '/api/settings', {'remoteExpiryDays': 0})[0], 200)
-        self.store.data['remoteDevices'][0].update(createdAt=self.ago(900), lastSeenAt=self.ago(800))
-        self.assertEqual(self.req('GET', '/api/state', token='bridge-token', device=self.device)[0], 200)
-
-    def test_a_new_period_counts_from_when_it_was_chosen(self):
-        self.pair()
-        self.store.data['settings']['remoteExpiry'] = dict(days=90, since=self.ago(200))
-        self.store.data['remoteDevices'][0].update(createdAt=self.ago(60), lastSeenAt=self.ago(20))
-        self.assertEqual(self.req('PATCH', '/api/settings', {'remoteExpiryDays': 7})[0], 200)
-        self.assertEqual(self.status_devices(), [self.device])  # 20 days unused, but 7 days are counted from now
-        self.store.data['settings']['remoteExpiry']['since'] = self.ago(8)
-        self.assertEqual(self.status_devices(), [])
-        # Choosing the same period again does not restart the count.
-        self.pair(); self.store.data['remoteDevices'][0].update(createdAt=self.ago(10), lastSeenAt=self.ago(10))
-        self.assertEqual(self.req('PATCH', '/api/settings', {'remoteExpiryDays': 7})[0], 200)
-        self.assertEqual(self.status_devices(), [])
 
     def test_bridge_paths_need_the_bridge_and_the_bridge_cannot_act_as_the_owner(self):
         self.assertEqual(self.req('GET', '/api/remote/bridge/devices')[0], 403)              # the app's own token is not the bridge

@@ -115,7 +115,7 @@ class Words(unittest.TestCase):
             self.assertFalse(word in JS, word)
 
     def test_new_words_are_there(self):
-        for word in ('預設用哪家 AI', '備用 AI ', '分工給小幫手', 'Bot 提問時顯示按鈕', '接著問時回得更快', '自己輸入型號…'):
+        for word in ('預設用哪家 AI', '備用 AI ', '分工給小幫手', '自己輸入型號…'):  # #364: the conversation switches are fixed, not shown
             self.assertTrue(word in JS, word)
 
 class Saving(unittest.TestCase):
@@ -132,7 +132,8 @@ class Saving(unittest.TestCase):
 
     def test_settings_menus_are_drawn_alike_and_have_a_table_of_contents(self):
         self.assertTrue('function mirrorSelects(form)' in JS, 'function mirrorSelects(form)')
-        self.assertTrue('content = settingsNav() + lookSection()' in JS, 'content = settingsNav() + lookSection()')
+        self.assertTrue('content = settingsPage();' in JS, 'content = settingsPage();')  # #364: five tabs instead of a table of contents
+        self.assertTrue('role="tablist" aria-label="設定分頁"' in JS)
 
 
 if __name__ == '__main__': unittest.main()

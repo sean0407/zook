@@ -45,17 +45,11 @@ class MobileViewsTest(unittest.TestCase):
         for path in ('/api/mobile/home', '/api/mobile/bots/abc', '/api/mobile/groups/abc'): self.assertTrue(m.device_may('GET', path))
         self.assertFalse(m.device_may('POST', '/api/mobile/home'))
 
-    def test_access_scope_is_per_bot_defaults_to_the_whole_mac_and_cannot_be_set_from_the_phone(self):
+    def test_access_scope_is_the_whole_mac_and_cannot_be_set_from_the_phone(self):
         ws = pathlib.Path(self.tmp.name) / 'ws'; ws.mkdir(); bot = dict(self.bot)
-        self.assertEqual(m.bot_access(bot, ws), ('full', pathlib.Path.home()))          # nothing chosen yet: like using the CLI directly
-        m.update(bot, {'access': 'workspace'}, 'bot'); self.assertEqual(m.bot_access(bot, ws), ('workspace', ws))
-        m.update(bot, {'access': 'folder', 'accessFolder': self.tmp.name}, 'bot')
-        self.assertEqual(m.bot_access(bot, ws), ('folder', pathlib.Path(self.tmp.name).resolve()))
-        for bad in ({'access': 'everything'}, {'access': 'folder', 'accessFolder': ''}, {'access': 'folder', 'accessFolder': 'relative/dir'}, {'access': 'folder', 'accessFolder': self.tmp.name + '/missing'}):
-            with self.assertRaises(ValueError): m.update(dict(self.bot), bad, 'bot')
-        m.update(bot, {'access': 'full'}, 'bot'); self.assertEqual(bot['accessFolder'], '')
-        gone = dict(self.bot, access='folder', accessFolder=self.tmp.name + '/missing')
-        with self.assertRaises(RuntimeError): m.bot_access(gone, ws)                      # a missing folder stops the Bot instead of widening its reach
+        self.assertEqual(m.bot_access(bot, ws), ('full', pathlib.Path.home()))          # fixed like Grok Bot (#364)
+        m.update(bot, {'access': 'workspace'}, 'bot'); self.assertEqual(m.bot_access(bot, ws), ('full', pathlib.Path.home()))  # no longer chosen
+        self.assertEqual(m.bot_access(dict(bot, localLimit=True), ws), ('workspace', ws))  # held in by this Mac
         self.assertFalse(m.device_may('POST', '/api/choose-folder')); self.assertFalse(m.device_may('PATCH', '/api/bots/' + self.bot['id']))
         made = m.mobile_create_bot(self.store, dict(name='手機 Bot', access='workspace', accessFolder='/'))
         self.assertEqual((made['access'], made['localLimit']), ('workspace', True)); self.assertNotIn('accessFolder', made)  # held in until the Mac widens it

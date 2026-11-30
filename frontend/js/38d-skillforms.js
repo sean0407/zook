@@ -5,10 +5,9 @@
   }
   // How many entries of a tab match the search, the catalog and the templates included: shown on the tab while searching.
   function dirMatches(tab, q) {
-    const filter = state.dirFilter || 'all', has = text => String(text || '').toLowerCase().includes(q);
-    const own = directoryItems(tab).filter(i => has(i.name + ' ' + i.description + ' ' + i.group) && (filter === 'all' || (filter === 'on') === i.on)).length;
-    const extra = tab === 'skills' ? (state.templates || []).filter(t => !t.added && has(t.name + t.description + t.category)).length
-      : tab === 'mcp' ? (state.catalog || []).filter(i => !i.added && has(i.name + i.about + i.category)).length : 0;
+    const has = text => String(text || '').toLowerCase().includes(q);
+    const own = directoryItems(tab).filter(i => has(i.name + ' ' + i.description + ' ' + i.group)).length;
+    const extra = tab === 'mcp' ? (state.catalog || []).filter(i => !i.added && i.auth !== 'manual' && has(i.name + i.about + i.category)).length : 0;
     return own + extra;
   }
   // #288②: the one search box is shared by the three tabs, so an empty tab says where the matches are.
@@ -42,7 +41,7 @@
     return r.on;
   }
   function skillModal(item) {
-    modal(item ? '編輯 Skill' : '新增 Skill', `<form id="skill-form" data-id="${esc(item?.id || '')}"><div class="modal-body"><p class="muted">Skill 是寫給 Bot 的做事方法。存好後所有 Bot、所有模型都會用；Bot 遇到相關的工作會先讀它。</p><label class="field">名稱<input name="name" required maxlength="80" placeholder="例如：客服回覆" value="${esc(item?.name || '')}"></label><label class="field">能做什麼（一句話）<input name="description" required maxlength="500" placeholder="例如：依公司語氣回覆客戶的問題" value="${esc(item?.description || '')}"><small class="muted">Bot 看這句話決定什麼時候用它。</small></label><label class="field">內容<textarea name="body" required rows="10" maxlength="20000" placeholder="使用時機：…&#10;做法：&#10;1. …">${esc(item?.body || '')}</textarea><small class="muted">寫給 Bot 看的說明，只是文字，不能執行程式。Bot 照著做的每個動作，仍然照你的核准設定先問你。</small></label><p class="form-error" role="alert" hidden></p></div><div class="modal-foot"><button type="button" class="secondary" data-action="close-modal">取消</button><button class="primary">${item ? '儲存' : '新增'}</button></div></form>`);
+    modal(item ? '編輯 Skill' : '新增 Skill', `<form id="skill-form" data-id="${esc(item?.id || '')}"><div class="modal-body"><p class="muted">Skill 是寫給 Bot 的做事方法。存好後所有 Bot、所有模型都會用；Bot 遇到相關的工作會先讀它。</p><label class="field">名稱<input name="name" required maxlength="80" placeholder="例如：客服回覆" value="${esc(item?.name || '')}"></label><label class="field">能做什麼（一句話）<input name="description" required maxlength="500" placeholder="例如：依公司語氣回覆客戶的問題" value="${esc(item?.description || '')}"><small class="muted">Bot 看這句話決定什麼時候用它。</small></label><label class="field">內容<textarea name="body" required rows="10" maxlength="20000" placeholder="使用時機：…&#10;做法：&#10;1. …">${esc(item?.body || '')}</textarea><small class="muted">寫給 Bot 看的說明，只是文字，不能執行程式。Bot 照著做的每個動作，仍然照你的核准設定先問你。</small></label><p class="form-error" role="alert" hidden></p>${item ? '' : templateSections()}</div><div class="modal-foot"><button type="button" class="secondary" data-action="close-modal">取消</button><button class="primary">${item ? '儲存' : '新增'}</button></div></form>`);
   }
   document.addEventListener('click', async e => {
     const el = e.target.closest?.('[data-up="skill-new"], [data-up="skill-edit"], [data-up="mcp-advanced"]');

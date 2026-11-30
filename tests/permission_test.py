@@ -75,48 +75,17 @@ class PermissionTest(unittest.TestCase):
         s.call('zook_create_bot', {'name': 'C'}); self.assertEqual(len(asked), 2)  # unknown -> manual
         s.close()
 
-    def test_switching_mode_releases_waiting_approvals(self):
-        import threading
-        with tempfile.TemporaryDirectory() as d:
-            store = server.Store(Path(d)); app = server.App(('127.0.0.1', 0), store, d, 't')
-            try:
-                bot = store.data['bots'][0]
-                store.data['settings']['permissionMode'] = 'manual'
-                store.data['jobs'].append(dict(id='j', botId=bot['id'], status='running', toolCalls=[
-                    dict(id='c1', name='zook_create_bot', category='internal', arguments={}), dict(id='c2', name='x', category='danger', arguments={})], approvals=[]))
-                results = {}
-                def ask(call_id, cat):
-                    store.data['jobs'][0]['toolCalls'][[c['id'] for c in store.data['jobs'][0]['toolCalls']].index(call_id)]['category'] = cat
-                    results[call_id] = app.approve('j', call_id, 'zook_create_bot', {}, 'builtin:zook')
-                t1 = threading.Thread(target=ask, args=('c1', 'internal')); t2 = threading.Thread(target=ask, args=('c2', 'danger'))
-                t1.start(); t2.start()
-                for _ in range(50):
-                    if len(store.data['jobs'][0]['approvals']) == 2: break
-                    threading.Event().wait(0.02)
-                store.data['settings']['permissionMode'] = 'bypass'
-                self.assertEqual(app.release_approvals(), 1)
-                t1.join(2)
-                self.assertTrue(results.get('c1'))
-                approvals = {a['toolCallId']: a for a in store.data['jobs'][0]['approvals']}
-                self.assertEqual((approvals['c1']['status'], approvals['c1'].get('autoApproved')), ('approved', True))
-                self.assertEqual(approvals['c2']['status'], 'pending')  # dangerous actions still wait for a person
-                store.data['jobs'][0]['status'] = 'cancelled'; app.expire_job('j'); t2.join(2)
-            finally: app.server_close()
-
     def test_unknown_mode_falls_back_to_manual(self):
         s = self.session('yolo', [])
         self.assertEqual(s.permission_mode, 'manual'); s.close()
 
-    def test_bot_overrides_global_default(self):
+    def test_mode_is_fixed_and_no_longer_chosen(self):  # #364: 全部允許 like Grok Bot; only a held-in Bot is 謹慎
         with tempfile.TemporaryDirectory() as d:
             store = server.Store(Path(d))
-            self.assertEqual(store.data['settings']['permissionMode'], 'manual')
-            store.data['settings']['permissionMode'] = 'auto'
-            self.assertEqual(server.permission_mode(store, {'permissionMode': ''}), 'auto')
-            self.assertEqual(server.permission_mode(store, {'permissionMode': 'bypass'}), 'bypass')
-            with self.assertRaises(ValueError): server.update({}, {'permissionMode': 'yolo'}, 'settings')
-            with self.assertRaises(ValueError): server.update({}, {'permissionMode': ''}, 'settings')
-            target = {}; server.update(target, {'permissionMode': ''}, 'bot'); self.assertEqual(target, {'permissionMode': ''})
-
+            self.assertNotIn('permissionMode', store.data['settings'])
+            self.assertEqual(server.permission_mode(store, {'permissionMode': 'manual'}), 'bypass')
+            self.assertEqual(server.permission_mode(store, {'localLimit': True}), 'manual')
+            target = {}; server.update(target, {'permissionMode': 'yolo'}, 'settings'); self.assertEqual(target, {})  # ignored, never stored
+            target = {}; server.update(target, {'permissionMode': 'manual'}, 'bot'); self.assertEqual(target, {})
 
 if __name__ == '__main__': unittest.main()

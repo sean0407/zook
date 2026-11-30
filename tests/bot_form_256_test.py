@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """#256 #332① #162 #56③ #103②④ #147① #159 #251 #281② #189⑦ #257⑥ (G44–G46、G48): the Bot form.
-- A Claude or Cursor Bot hides 存取範圍; what that hidden menu still holds is not sent, and never stops the form (G45).
+- 存取範圍 is fixed (#364): only a Bot Zook held in shows it, to lift it; nothing hidden is sent or stops the form (G45).
 - Two windows editing one Bot: the second save sees the first one's change and says 「這個 Bot 已在別處修改」 instead of
   overwriting it (G46).
 - The model part sits at the top, is chosen from a menu only, says 重新整理清單, is locked while its list is read, and a new
@@ -24,16 +24,13 @@ def bot_form_submit():
 
 
 class HiddenAccess(unittest.TestCase):
-    def test_hidden_access_is_not_sent_and_does_not_block(self):
+    """#364: 存取範圍 is fixed; the form sends it only to lift a Bot Zook held in, and nothing about it stops the form."""
+    def test_only_a_held_bot_sends_access(self):
         code = bot_form_submit()
-        self.assertIn("accessShown = !form.querySelector('[data-access-row]')?.hidden", code)
-        self.assertIn('if (accessShown) Object.assign(data, {access:', code)
-        self.assertIn("if (accessShown && data.access === 'folder' && !data.accessFolder)", code)
-        self.assertNotIn("toast('請先選擇資料夾')", code)  # nothing hidden can stop the form any more
+        self.assertIn("if (d.get('heldAccess') === 'full' && !form.querySelector('[data-held-access]').hidden) Object.assign(data, {access: 'full', accessFolder: ''});", code)
+        self.assertNotIn("data.access === 'folder'", code); self.assertNotIn("toast('請先選擇資料夾')", code)
 
-    def test_fixed_access_is_said_instead(self):
-        self.assertIn('data-access-fixed', JS)
-        self.assertIn("form.querySelector('[data-access-fixed]')", JS)
+    def test_shared_skills_are_said(self):
         self.assertIn('Skills 和連接器由所有 Bot 共用', JS)
 
 

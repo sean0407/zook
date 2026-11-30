@@ -207,15 +207,3 @@ def knowledge_group_ask(group, fix='', hidden=()):
     kept), then the last few messages it may see, newest first (a hidden one never steers what it reads)."""
     said = [m['content'][:1000] for m in group.get('messages') or [] if m.get('content') and m.get('role') != 'system' and not m.get('waiting') and m.get('id') not in hidden][-3:]
     return '\n'.join([str(fix or '')[:1000]] + said[::-1])
-
-
-def knowledge_search_route(handler, store):
-    """試搜尋 on the 知識庫 page: the passages a Bot would get for a question. Lock held."""
-    body = handler.body()
-    query, bot_id = body.get('query'), body.get('botId', '')
-    if bot_id is None: bot_id = ''
-    if not isinstance(query, str) or not query.strip() or len(query) > 2000: raise ValueError('請輸入要試搜尋的問題（2,000 字以內）。')
-    if not isinstance(bot_id, str) or (bot_id and not store.find('bots', bot_id)): raise ValueError('找不到這個 Bot，請重新選擇。')
-    mode, found = knowledge_pick(store, bot_id, query)
-    return handler.respond(200, dict(mode=mode, passages=[dict(title=p['title'], source=p['source'], label=knowledge_label(p), text=p['text'][:400],
-                                                               chars=len(p['text'])) for p in found]))

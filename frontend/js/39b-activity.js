@@ -1,16 +1,12 @@
   // The activity record as an audit page (#304 #247, decisions #12 #27): what Zook did for you, one line per reply of a Bot or a group,
   // with its result, model and, for a failure, why and what next; settings changes and approvals stay under 設定與核准. Filters are
-  // dropdowns (分類、Bot、群組、結果、日期) plus a search box, kept per window; lines come 50 at a time; a line goes back to where it happened.
-  const ACTIVITY_EXAMPLES = {work: 'Bot 或群組每次回覆', admin: '設定變更、核准、備份', approval: '核准或拒絕 Bot 的動作', tool: 'Bot 沒先問就做的事、清理暫存資料夾', bot: '新增、修改、刪除 Bot 或群組',
-    setting: '變更設定、用量預算提醒', connector: '加入或移除 Skills、連接器', schedule: '新增、修改或手動執行排程', data: '新增或刪除知識、記憶', backup: '備份、還原與同步', device: '配對或移除手機'};
-  const ACTIVITY_FILTERS = [['activityKind', 'kind'], ['activityBot', 'bot'], ['activityGroup', 'group'], ['activityResult', 'result'], ['activityRange', 'range'], ['activityQ', 'q']];
+  // dropdowns (Bot、群組、結果、日期; #364: no 分類) plus a search box, kept per window; lines come 50 at a time; a line goes back to where it happened.
+  const ACTIVITY_FILTERS = [['activityBot', 'bot'], ['activityGroup', 'group'], ['activityResult', 'result'], ['activityRange', 'range'], ['activityQ', 'q']];
   const ACTIVITY_SAVED = 'zook-activity-filters';
   function activityFiltered() { return ACTIVITY_FILTERS.some(([key]) => state[key]); }
   function activityEmpty(names) {
     if (!activityFiltered()) return '還沒有紀錄。Bot 或群組每次回覆、設定變更和核准都會記在這裡。';
     if (state.activityQ) return `沒有符合「${state.activityQ}」的紀錄。可以換個關鍵字，或把篩選改回「全部」。`;
-    if (state.activityKind && !state.activityBot && !state.activityGroup && !state.activityResult && !state.activityRange)
-      return `這個分類目前沒有紀錄（例如${ACTIVITY_EXAMPLES[state.activityKind] || '這一類的變更'}會記在這裡）。可以改選其他分類。`;
     return '沒有符合這些篩選的紀錄。可以把其中幾個改回「全部」。';
   }
   // Where a line happened, when that Bot or group is still here.
@@ -36,7 +32,7 @@
   function activityFilters(a) {
     const all = name => [{id: '', name}];
     const pick = (label, key, attr, options) => `<div class="act-filter"><span>${label}</span>${dropdown(key, state[key] || '', options, attr)}</div>`;
-    return `<div class="act-filters">${pick('分類', 'activityKind', 'data-activity-kind', all('全部').concat(a.categories || []))}${pick('Bot', 'activityBot', 'data-activity-bot', all('全部 Bot').concat(a.bots || []))}${pick('群組', 'activityGroup', 'data-activity-group', all('全部群組').concat(a.groups || []))}${pick('結果', 'activityResult', 'data-activity-result', all('全部').concat(a.results || []))}${pick('日期', 'activityRange', 'data-activity-range', all('全部日期').concat(a.ranges || []))}</div><input id="act-search" class="act-search" type="search" placeholder="搜尋紀錄：Bot、做了什麼、模型、原因" aria-label="搜尋紀錄" autocomplete="off" maxlength="100" value="${esc(state.activityQ || '')}">`;
+    return `<div class="act-filters">${pick('Bot', 'activityBot', 'data-activity-bot', all('全部 Bot').concat(a.bots || []))}${pick('群組', 'activityGroup', 'data-activity-group', all('全部群組').concat(a.groups || []))}${pick('結果', 'activityResult', 'data-activity-result', all('全部').concat(a.results || []))}${pick('日期', 'activityRange', 'data-activity-range', all('全部日期').concat(a.ranges || []))}</div><input id="act-search" class="act-search" type="search" placeholder="搜尋紀錄：Bot、做了什麼、模型、原因" aria-label="搜尋紀錄" autocomplete="off" maxlength="100" value="${esc(state.activityQ || '')}">`;
   }
   function activityPage() {
     const a = state.activity;

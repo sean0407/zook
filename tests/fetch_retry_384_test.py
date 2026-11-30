@@ -38,7 +38,7 @@ class FetchRetryTest(unittest.TestCase):
 
     def test_usage_page_offers_retry(self):
         self.assertIn('data-action="page" data-id="${esc(state.page)}">重試', CHAT)
-        for f in ('32-usage.js', '32b-cards.js', '20-models.js'): self.assertIn('offlineText(', (ROOT / 'frontend/js' / f).read_text(encoding='utf-8'))
+        for f in ('32-usage.js', '32b-cards.js'): self.assertIn('offlineText(', (ROOT / 'frontend/js' / f).read_text(encoding='utf-8'))  # 20-models.js's local all-CLI record is gone (#364)
 
 
 if __name__ == '__main__':

@@ -117,7 +117,7 @@ class SyncTest(unittest.TestCase):
         self.a.req('PATCH', '/api/settings', {'permissionMode': 'bypass'})
         self.join(self.a); self.join(self.b, 'replace')
         got = self.b.bots()['權限測試']
-        self.assertNotEqual(got.get('permissionMode'), 'bypass'); self.assertEqual(self.b.state()['settings']['permissionMode'], 'manual')
+        self.assertNotEqual(got.get('permissionMode'), 'bypass'); self.assertNotIn('permissionMode', self.b.state()['settings'])  # #364: not in 設定 any more
         text = next(self.folder.glob('zook-sync-*.json')).read_text()
         for word in ('permissionMode', 'accessFolder', 'accounts', 'secretId', 'remoteDevices'): self.assertNotIn(word, text)
         # A file someone else put in the folder is only data: wrong shapes are ignored, and it cannot raise permissions.

@@ -5,7 +5,7 @@ the same order: the head (CLI, account, sign-in method, 預設), one status badg
 line only when one is needed, 綁定 Bot, and at the foot 詳細 (no 自動選用 switch, #359). API keys and CLIs without figures use the same card.
 The cards of one CLI come together under a title row with ＋ 帳號 and a drag handle (#317: no sentence or help text on top;
 the CLIs are put in order by dragging or with the arrow keys on the handle).
-The saved order (usageCardOrder / usageCardSort) keeps working and stays a list of the same keys (#242)."""
+The saved order (usageCardOrder) keeps working and stays a list of the same keys (#242)."""
 import importlib.util, json, re, shutil, subprocess, sys, unittest
 from pathlib import Path
 
@@ -166,11 +166,9 @@ class Cards(unittest.TestCase):
         got = run(SETUP + "state.data.settings = {usageCardOrder: ['claude', 'codex', 'codex::w', 'codex::k', 'codex::n', 'grok', 'gemini', 'gemini::g1', 'antigravity', 'antigravity::agw']}; console.log(JSON.stringify(keysOf(usageFamilies(P)).map(f => f[0])))")
         self.assertEqual(got, ['claude', 'codex', 'grok', 'gemini', 'antigravity', 'cursor'])
 
-    def test_saved_order_and_auto_sort_still_apply(self):
+    def test_saved_order_still_applies(self):
         got = run(SETUP + "state.data.settings = {usageCardOrder: ['grok', 'codex::w', 'claude', 'codex', 'gone::x'], usageCardSort: 'custom'}; console.log(JSON.stringify(keysOf(usageFamilies(P)).slice(0, 3)))")
         self.assertEqual(got, [['grok', ['grok']], ['codex', ['codex::w', 'codex', 'codex::k', 'codex::n']], ['claude', ['claude']]])
-        got = run(SETUP + "state.data.settings = {usageCardSort: 'auto'}; console.log(JSON.stringify(keysOf(usageFamilies(P)).map(f => f[0])))")
-        self.assertEqual(got[:3], ['codex', 'antigravity', 'claude'])  # five hours: Codex 95% left, Antigravity's Waifdance 90%; Claude's week 15%
 
     def test_dragging_saves_the_same_list_of_keys(self):
         fams = "const fams = [{key: 'claude', rows: ['claude', 'claude::sub']}, {key: 'codex', rows: ['codex', 'codex::w', 'codex::k']}, {key: 'grok', rows: ['grok']}];"
@@ -192,7 +190,7 @@ class Cards(unittest.TestCase):
         self.assertNotIn('display:contents', fam.replace(' ', '')); self.assertIn('subgrid', fam)
         self.assertRegex(css, r'\.usage-family\.drop-before'); self.assertRegex(css, r'\.usage-family\.drop-after')
         cards = (JS / '32b-cards.js').read_text(encoding='utf-8')
-        self.assertNotIn('<select', cards); self.assertIn("dropdown('usageCardSort'", cards)
+        self.assertNotIn('<select', cards); self.assertNotIn('usageCardSort', cards)  # #364: no sort menu
 
 
 class BackendBilling(unittest.TestCase):
@@ -208,11 +206,6 @@ class BackendBilling(unittest.TestCase):
         self.assertRegex(src, r"'api_key': 'API 金鑰'")
         handler = (ROOT / 'backend/zook/handler.py').read_text(encoding='utf-8')
         self.assertNotIn("in ('Anthropic Console', 'API 金鑰')", handler)
-
-    def test_phone_order_puts_billed_after_figures_even_with_old_limits(self):
-        import time
-        billed = dict(id='claude', status='logged_in', apiBilling=True, quota=dict(windows=[dict(label='每週', usedPercent=100, resetsAt=time.time() + 3600)], updatedAt='2026-11-25T00:00:00+00:00'))
-        self.assertEqual(self.m.usage_card_focus(billed), (1, 0.0))
 
 
 if __name__ == '__main__': unittest.main()
