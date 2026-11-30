@@ -37,9 +37,10 @@ class ConnectorFailureTest(unittest.TestCase):
     def test_even_when_the_cli_said_auth(self):
         self.assertEqual(info(OLD, 'auth')['kind'], 'connector')
 
-    def test_a_connector_without_a_name_still_goes_to_the_connectors_page(self):
-        f = info('有一個連接器的授權被拒絕。')
-        self.assertEqual(f['kind'], 'connector'); self.assertNotIn('name', f['actions'][0]); self.assertIn('連接器頁', f['next'])
+    def test_only_the_whole_sentence_zook_writes_counts(self):
+        for text in ('有一個連接器的授權被拒絕。', '連接器的授權被拒絕', '連接器「Supabase」的授權被拒絕', '前面還有字：' + OLD, OLD + '後面還有字',
+                     '連接器「Supabase」這次無法使用：連不上這個網址。', '模型「X」的授權被拒絕。請到連接器頁重新登入或更新金鑰，或先關閉這個連接器。'):
+            self.assertNotEqual(info(text)['kind'], 'connector', text)
 
     def test_other_failures_that_name_a_connector_keep_their_kind(self):
         self.assertEqual(info('Claude 的額度已用完，連接器「Supabase」也沒用到。')['kind'], 'quota')

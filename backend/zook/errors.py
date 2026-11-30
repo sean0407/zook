@@ -81,7 +81,7 @@ FAILURE_MARKS = (('privacy', ('macOS', '隱私')), ('approval', ('核准',)), ('
                  ('timeout', ('逾時', '時間上限')), ('quota', ('額度', '用量預算')), ('connector', ()), ('other', ('沒有完成這次回覆',)), ('auth', ('登入',)), ('network', ('連不上',)),
                  ('busy', ('太忙', '太多請求')), ('context', ('對話太長',)), ('model', ('不支援目前選的模型',)), ('interrupted', ('工作已中斷',)))
 # #369: only a connector's refused or missing sign-in, in the words runtime.py (and Zook 0.12 and earlier) used for it.
-CONNECTOR_REFUSED = re.compile(r'連接器(「[^」]{1,80}」)?(的授權被拒絕|這次無法使用：(需要登入|授權被拒絕))')
+CONNECTOR_REFUSED = re.compile(r'連接器「[^」]{1,80}」(的授權被拒絕。請到連接器頁重新登入或更新金鑰，或先關閉這個連接器。|這次無法使用：(需要登入|授權被拒絕，請重新登入或更新金鑰))')
 FAILURE_OF_KIND = dict(quota='quota', auth='auth', denied='auth', network='network', rate='busy', busy='busy', context='context', model='model',
                        privacy='privacy', automation='privacy')
 
@@ -90,7 +90,7 @@ def failure_info(job):
     """For a failed job: dict(kind, label, retry, next, actions[, resetAt]). None for any other job."""
     if not isinstance(job, dict) or job.get('status') != 'failed': return None
     text = str(job.get('error') or '')
-    kind = next((k for k, marks in FAILURE_MARKS if (CONNECTOR_REFUSED.search(text) if k == 'connector' else any(m in text for m in marks))), '') or FAILURE_OF_KIND.get(job.get('errorKind') or '', 'other')
+    kind = next((k for k, marks in FAILURE_MARKS if (CONNECTOR_REFUSED.fullmatch(text.strip()) if k == 'connector' else any(m in text for m in marks))), '') or FAILURE_OF_KIND.get(job.get('errorKind') or '', 'other')
     label, retry, step, actions = FAILURE_KINDS[kind]
     out = dict(kind=kind, label=label, retry=retry, next=step, actions=[dict(a) for a in actions])
     if kind == 'privacy':
