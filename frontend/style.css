@@ -2128,7 +2128,7 @@ html.zoomed .modal { max-height:calc((100vh - 80px) / var(--zoom, 1)); }
 .connector-panes > [data-for] { grid-area: 1 / 1; }
 .connector-panes > [data-for][hidden] { display: block; visibility: hidden; }  /* both kinds take the same room: switching does not move the buttons */
 .template-card .dir-desc { display: block; -webkit-line-clamp: unset; }
-.dir-card.fresh { outline: 2px solid #2585f6; outline-offset: 4px; border-radius: 10px; }
+.dir-card.fresh, .usage-card.fresh { outline: 2px solid #2585f6; outline-offset: 4px; border-radius: 10px; }
 .page:has(.dir-bar) { scrollbar-gutter: stable; }
 @media (max-width: 940px) { .dir-search { order: 3; flex: 1 0 100%; width: 100%; margin-left: 0; } }
 /* #176: 產出's switch for the scripts a Bot wrote to make its files */
