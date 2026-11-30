@@ -70,6 +70,57 @@ class IntroParseTest(unittest.TestCase):
             for t in threads: t.join()
         self.assertEqual(len(runs), 1); self.assertEqual(len(store.data['bots'][0]['messages']), 1)
 
+    def test_on_the_default_account_the_greeting_uses_the_chosen_default(self):
+        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        store = self.m.Store(Path(temp.name) / 'data'); self.m._active['data'] = store.data
+        a, b = 'a' * 32, 'b' * 32
+        store.data['accounts'] = [dict(id=a, provider='codex', name='個人', type='login'), dict(id=b, provider='codex', name='工作', type='login')]
+        store.data['settings']['defaultAccounts'] = {'codex': a}  # #386
+        store.data['autoStatus'] = {k: dict(signedIn=True, billed=False, checkedAt=time.time()) for k in ('codex', 'codex@' + a, 'codex@' + b)}
+        app = type('App', (self.m.Intros,), {})(); app.store = store
+        on_default, own = dict(id='x', name='x', provider='codex', account=''), dict(id='y', name='y', provider='codex', account=b)
+        self.assertEqual(app._intro_choice(on_default)[0][2], a); self.assertEqual(self.m.intro_keys(store, on_default), ['codex@' + a])
+        self.assertEqual(app._intro_choice(own)[0][2], b)  # an account of its own: that one
+
+    def test_a_default_removed_while_the_greeting_is_checked_stops_it(self):
+        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        store = self.m.Store(Path(temp.name) / 'data'); self.m._active['data'] = store.data
+        a = 'a' * 32
+        store.data['accounts'] = [dict(id=a, provider='codex', name='個人', type='login')]
+        store.data['settings']['defaultAccounts'] = {'codex': a}
+        store.data['autoStatus'] = {k: dict(signedIn=True, billed=False, checkedAt=time.time()) for k in ('codex', 'codex@' + a)}
+        store.data['bots'] = [dict(id='b', name='x', provider='codex', account='', messages=[])]
+        runs, seen = [], []
+        class App(self.m.Intros):
+            def __init__(s): s.store = store
+            def _intro_tmp(s): return Path(temp.name)
+            def _intro_run(s, *args, **k): runs.append(args); return dict(content='嗨，我是 x。', usage={'input': 1})
+        app = App()
+        def removed(store_, keys):  # between the two locks: the removal check sees the greeting, then the account goes anyway
+            with store.lock: seen.append(dict(app.intro_ran)); store.data['accounts'] = []
+        with mock.patch.object(self.m, 'find_cli', return_value='/bin/true'), mock.patch.object(self.m, 'auto_recheck', removed), mock.patch.object(self.m, 'budget_add') as spent:
+            app.make_intro('b')
+        self.assertEqual(seen, [{'b': a}]); self.assertEqual(runs, []); spent.assert_not_called()  # never on the CLI's own sign-in, nothing counted
+        self.assertNotIn('greeted', store.data['bots'][0]); self.assertEqual(app.intro_ran, {})
+
+    def test_an_api_key_the_user_chose_is_used_for_the_greeting(self):
+        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        store = self.m.Store(Path(temp.name) / 'data'); self.m._active['data'] = store.data
+        k = 'c' * 32
+        store.data['accounts'] = [dict(id=k, provider='codex', name='金鑰', type='key')]
+        store.data['autoStatus'] = {'codex': dict(signedIn=True, billed=True, checkedAt=time.time())}  # the CLI's own sign-in is billed
+        app = type('App', (self.m.Intros,), {})(); app.store = store
+        on_default, own = dict(id='x', name='x', provider='codex', account=''), dict(id='y', name='y', provider='codex', account=k)
+        self.assertTrue(app._intro_choice(on_default)[1])  # not the user's choice and billed per use: still blocked
+        self.assertEqual(self.m.intro_blocked(store, {}, 'codex', k), 'API 計費')  # one Zook would pick itself (prepare.py): still blocked
+        self.assertEqual(app._intro_choice(own), (('codex', '', k), ''))  # the Bot's own API key: the user agreed to pay per use
+        store.data['settings']['defaultAccounts'] = {'codex': k}
+        self.assertEqual(app._intro_choice(on_default), (('codex', '', k), ''))  # the 預設 the user chose
+        with mock.patch.object(self.m, 'secret_get', return_value='sk-test'):
+            env = self.m.intro_env('codex', store.data['accounts'][0])
+        self.assertEqual((env.get('CODEX_API_KEY'), env.get('OPENAI_API_KEY')), ('sk-test', 'sk-test'))  # runs on that key, never the CLI's own sign-in
+        self.assertNotIn('ANTHROPIC_API_KEY', env)
+
     def test_options_are_read_from_the_end_and_taken_out_of_the_text(self):
         made = self.m.parse_intro('嗨，我是小香。\n要先看哪一款？\n\n【選項】\n- 體香膏\n- 香水')
         self.assertEqual(made, dict(greeting='嗨，我是小香。\n要先看哪一款？', options=['體香膏', '香水']))

@@ -245,7 +245,7 @@ class Teams:
             existing = [b['name'] for b in store.data['bots']]
             provider, model, account = bot_model(store, {}) + ('',)  # the default in 設定: Zook never picks a model (#359)
             helper = dict(id=ID(), botId=carrier['id'], messageId='', status='running', content='', createdAt=NOW(), toolCalls=[], approvals=[], plan=True, noResume=True, internal='team')
-            store.data['jobs'].append(helper); bot = dict(copy.deepcopy(carrier), account=account)  # the chosen sign-in, never an account the carrier Bot happens to have
+            store.data['jobs'].append(helper); bot = pin_attempt(store, helper['id'], dict(copy.deepcopy(carrier), account=account), provider, model)  # the chosen sign-in, never an account the carrier Bot happens to have; fixed before the lock is let go (#386)
         try: self._run_attempt(helper['id'], TEAM_ASK % TEAM_MEMBERS + goal.strip(), provider, model, bot, inventory, True)
         finally:
             with store.lock: store.data['jobs'][:] = [j for j in store.data['jobs'] if j['id'] != helper['id']]
