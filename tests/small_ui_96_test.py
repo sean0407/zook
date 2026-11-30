@@ -110,21 +110,5 @@ class ModelLine(unittest.TestCase):
         self.assertIn('botModelLine(b', JS['10-chat.js'])
 
 
-@unittest.skipUnless(NODE, 'needs node to run the page code')
-class LeftoverCheck(unittest.TestCase):
-    def test_no_loop_once_the_mac_said_it_ended(self):
-        fn = block('35-groups.js', '  const groupNeedsPoll', '\n')
-        code = 'const state = {groupQuiet: {}}; const groupMsgs = g => g.messages; const groupFileMark = g => g.messages.length + ":" + g.messages.map(m => m.status).join();\n' + fn + '''
-const g = {id: 'g', status: 'idle', messages: [{id: 'a', status: 'completed'}, {id: 'c', checkOf: 'a', status: 'running'}]};
-const before = groupNeedsPoll(g);
-state.groupQuiet.g = groupFileMark(g);  // what pollGroup notes when the Mac says the run is over
-const after = groupNeedsPoll(g);
-g.messages.push({id: 'd', checkOf: 'a', status: 'running'});
-const changed = groupNeedsPoll(g);
-console.log(JSON.stringify([before, after, changed, groupNeedsPoll({id: 'h', status: 'running', messages: []})]));'''
-        self.assertEqual(run(code), [True, False, True, True])
-        self.assertIn('state.groupQuiet[groupId] = groupFileMark(data.group)', JS['10-chat.js'])
-
-
 if __name__ == '__main__':
     unittest.main()

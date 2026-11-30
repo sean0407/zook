@@ -77,7 +77,7 @@ def gate(h):
     h.engine()
     ask = {'name': 'zook_task_gate', 'arguments': {'question': '要用哪個方案？', 'options': ['A 方案', 'B 方案'], 'tasks': ['2']}}
     h.rules([{'match': PLAN, 'calls': [create(1, '甲'), create(2, '乙'), ask], 'reply': '分好了'}, {'match': '=== 工作', 'calls': [done()]}, {'match': WAKE, 'reply': SUMMARY}])
-    h.req('POST', '/api/groups/%s/messages' % h.group['id'], {'content': '做事', 'mode': 'auto'})
+    h.req('POST', '/api/groups/%s/messages' % h.group['id'], {'content': '做事'})
     end, run = time.time() + 20, {}
     while time.time() < end:
         group = h.req('GET', '/api/groups/' + h.group['id'])[1]['group']; run = group.get('taskRun') or {}
@@ -96,7 +96,7 @@ def gate(h):
 def confirm(h):
     h.engine(); h.autoconfirm = False
     h.rules([{'match': PLAN, 'calls': [create(1, '甲')], 'reply': '分好了'}, {'match': '=== 工作', 'calls': [done()]}, {'match': WAKE, 'reply': SUMMARY}])
-    h.req('POST', '/api/groups/%s/messages' % h.group['id'], {'content': '做事', 'mode': 'auto'})
+    h.req('POST', '/api/groups/%s/messages' % h.group['id'], {'content': '做事'})
     end = time.time() + 15
     while time.time() < end and not (h.req('GET', '/api/groups/' + h.group['id'])[1]['group'].get('taskRun') or {}).get('awaitingConfirm'): time.sleep(0.1)
     time.sleep(1.5); early = not workers(h)
@@ -163,7 +163,7 @@ def live_one(port, goal, helper):
     folder = pathlib.Path(tempfile.mkdtemp(prefix='zook-eval-'))
     z = acc.Zook(folder, port)
     try:
-        z.req('PATCH', 'settings', dict(permissionMode='auto', taskEngine=True))
+        z.req('PATCH', 'settings', dict(permissionMode='auto'))
         host = z.req('POST', 'bots', dict(name='統籌', provider='claude'))
         a = z.req('POST', 'bots', dict(name='小柯', provider='grok', jobTitle='研究'))
         b = z.req('POST', 'bots', dict(name='小克', provider='claude', jobTitle='文案'))

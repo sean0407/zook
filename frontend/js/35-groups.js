@@ -1,11 +1,13 @@
   // Group discussions: host, discussion mode, turn limit, conclusion cards, cross-checks and shared files.
   // #106: what each way does, in plain words; 主持人分工 (one pass, in the conversation) and 自動 (a task board, several rounds) say how they differ.
-  const GROUP_MODE_OPTIONS = [{id: 'free', name: '自由', hint: '跟問題有關的成員回覆，彼此可以 @ 接話；有主持人時由他帶討論和收尾'}, {id: 'turns', name: '輪流', hint: '每位成員依序各講一次，後面的人看得到前面說的'}, {id: 'debate', name: '辯論', hint: '成員分正反兩方，各講兩輪互相反駁，最後裁定哪邊站得住'}, {id: 'split', name: '主持人分工', hint: '一輪做完：主持人在對話裡分好工，成員同時各做一部分，主持人核對後合成一份答案'}, {id: 'compare', name: '比較', hint: '每位成員各自回答同一題、互相看不到，最後列出異同和最值得採用的'}];
-  if (!state.groupMode) state.groupMode = {};
+  // #379: three ways; 輪流 became 自由, and 辯論、比較 are under 進階 at the end of the menu.
+  const GROUP_MODE_OPTIONS = [{id: 'free', name: '自由', hint: '跟問題有關的成員回覆，彼此可以 @ 接話；有主持人時由他帶討論和收尾'}, {id: 'split', name: '主持人分工', hint: '一輪做完：主持人在對話裡分好工，成員同時各做一部分，主持人核對後合成一份答案'}, {id: 'auto', name: '自動（主持人決定）', hint: '多步驟的工作：主持人拆成幾項、列在「任務板」派給成員，交出後由別家模型驗收，可以來回好幾輪直到完成'},
+    {id: 'debate', name: '辯論', hint: '成員分正反兩方，各講兩輪互相反駁，最後裁定哪邊站得住', group: '進階'}, {id: 'compare', name: '比較', hint: '每位成員各自回答同一題、互相看不到，最後列出異同和最值得採用的', group: '進階'}];
+  const savedGroupMode = g => GROUP_MODE_OPTIONS.some(o => o.id === g.mode) ? g.mode : 'free';  // a group saved as 輪流 discusses 自由
   if (!state.groupFiles) state.groupFiles = {};
   const groupHostId = g => 'hostId' in g ? g.hostId : (groupMembers(g).find(b => b.isAdmin)?.id || '');
   const autoReady = g => !!groupHostId(g) && groupMembers(g).length >= 2;  // 自動 needs a host and two members (#218)
-  const currentGroupMode = g => { const mode = state.groupMode[g.id] || g.mode || 'free'; return mode === 'auto' && (!taskEngineOn() || !autoReady(g)) ? 'free' : mode; };
+  const currentGroupMode = g => { const mode = savedGroupMode(g); return mode === 'auto' && !autoReady(g) ? 'free' : mode; };
   const hostOptions = ids => [{id: '', name: '不設主持人'}, ...ids.map(id => state.data.bots.find(b => b.id === id)).filter(Boolean).map(b => ({id: b.id, name: b.name}))];
   // #296 驗收方式: who checks the work once it is handed in. A group from before it keeps telling the checker by its name until changed.
   const CHECK_MODES = ['auto', 'none', 'same', 'pick'];
@@ -45,8 +47,13 @@
     slot.innerHTML = checkerRow(ids, host, form.elements.checkerId?.value || '');
   }
   function groupSettingRows(g, chosen) {
+    const host = g.id ? groupHostId(g) : '';
+    return `<div class="setting-list in-form"><div data-host-field>${settingRow('主持人', '負責開場分派、收斂討論和總結', dropdown('hostId', host, hostOptions([...chosen])))}</div>${settingRow('討論方式', '', dropdown('mode', savedGroupMode(g), GROUP_MODE_OPTIONS))}</div><p class="small error-text" data-group-problem role="alert" hidden></p><p class="muted small" data-group-hint hidden></p>`;
+  }
+  // #379: 回合上限 and 驗收方式 are under 更多選項; the defaults are enough for most groups.
+  function groupMoreRows(g, chosen) {
     const host = g.id ? groupHostId(g) : '', limit = g.turnLimit || 4;
-    return `<div class="setting-list in-form"><div data-host-field>${settingRow('主持人', '負責開場分派、收斂討論和總結', dropdown('hostId', host, hostOptions([...chosen])))}</div>${settingRow('討論方式', '送出時也能在輸入框旁，只對這一則訊息改用別的方式', dropdown('mode', g.mode === 'auto' && !taskEngineOn() ? 'free' : g.mode || 'free', groupModeOptions()))}${settingRow('回合上限', '要回答的成員都回一次算 1 回合；自動轉交和追問也算在內，到了就先停下（「自動」做到目標達成為止）', dropdown('turnLimit', String(limit), [4, 5, 8, 12, 16].map(n => ({id: String(n), name: n + ' 回合'}))))}${settingRow('驗收方式', '成員交件後要不要請另一位成員查核', dropdown('checkMode', checkModeOf(g), checkModeOptions(g)))}<div data-checker-field ${checkModeOf(g) === 'pick' ? '' : 'hidden'}>${checkerRow([...chosen], host, g.checkerId || '')}</div></div><p class="muted small" data-check-hint hidden></p><p class="small error-text" data-group-problem role="alert" hidden></p><p class="muted small" data-group-hint hidden></p>`;
+    return `<div class="setting-list in-form">${settingRow('回合上限', '要回答的成員都回一次算 1 回合；自動轉交和追問也算在內，到了就先停下（「自動」做到目標達成為止）', dropdown('turnLimit', String(limit), [4, 5, 8, 12, 16].map(n => ({id: String(n), name: n + ' 回合'}))))}${settingRow('驗收方式', '成員交件後要不要請另一位成員查核', dropdown('checkMode', checkModeOf(g), checkModeOptions(g)))}<div data-checker-field ${checkModeOf(g) === 'pick' ? '' : 'hidden'}>${checkerRow([...chosen], host, g.checkerId || '')}</div></div><p class="muted small" data-check-hint hidden></p>`;
   }
   function syncGroupHost(form) {
     const ids = new FormData(form).getAll('botIds'), slot = form.querySelector('[data-host-field]'), now = form.elements.hostId.value;
@@ -69,8 +76,7 @@
     const families = members.map(botFamily), one = members.length >= 2 && families.every(f => f && f === families[0]);
     const el = form.querySelector('[data-group-problem]'), hint = form.querySelector('[data-group-hint]');
     if (el) { el.textContent = problem; el.hidden = !problem; }
-    const kept = groupKeepsAuto(form) ? '這個群組設定為「自動」，但任務引擎已關閉，所以暫時用「自由」討論；儲存不會改掉，到「設定 → 進階」打開群組自動分工就會恢復。' : '';
-    const words = [kept, one && mode === 'auto' ? `成員都是 ${providerShort(families[0])}，沒有跨家驗收：結果要你自己看，或加一位別家的 Bot。` : '', mode === 'auto' && form.elements.checkMode?.value !== 'pick' ? '「自動」討論方式會另外請別家成員驗收每一項工作，不受「驗收方式」影響（指定查核員除外）。' : '', splitNoHost(form, mode, host, members)].filter(Boolean).join(' ');
+    const words = [one && mode === 'auto' ? `成員都是 ${providerShort(families[0])}，沒有跨家驗收：結果要你自己看，或加一位別家的 Bot。` : '', mode === 'auto' && form.elements.checkMode?.value !== 'pick' ? '「自動」討論方式會另外請別家成員驗收每一項工作，不受「驗收方式」影響（指定查核員除外）。' : '', splitNoHost(form, mode, host, members)].filter(Boolean).join(' ');
     if (hint) { hint.textContent = words; hint.hidden = !words; }
     const check = form.querySelector('[data-check-hint]'), said = mode === 'auto' ? '' : checkHint(form, ids, host || '');
     if (check) { check.textContent = said; check.hidden = !said; }
@@ -84,34 +90,8 @@
     const lead = members.find(b => b.id !== checker) || members[0], known = ['auto', 'same', 'pick', 'none'].includes(cm);  // 照名稱判斷 (an older group): worked out on the Mac
     return `「主持人分工」沒有設主持人：這次會由${known ? `「${lead.name}」` : '第一位不是查核員的成員'}分工和合併。要指定誰來分工，請在「主持人」選一位。`;
   }
-  // #223②: a group saved as 自動 while the task engine is off shows 自由; left on 自由 (and still with a host and two members), saving keeps 自動.
-  function groupKeepsAuto(form) {
-    const g = form.dataset.id && (state.data.groups || []).find(x => x.id === form.dataset.id), d = new FormData(form);
-    return !!g && g.mode === 'auto' && !taskEngineOn() && (d.get('mode') || 'free') === 'free' && !!d.get('hostId') && d.getAll('botIds').filter(id => state.data.bots.some(b => b.id === id)).length >= 2;
-  }
-  const groupModeControl = g => `<div class="effort-pick group-mode" title="討論方式">${dropdown('groupMode', currentGroupMode(g), groupModeOptions().filter(o => o.id !== 'auto' || autoReady(g)))}</div>`;
-
-  // 預計用量: updated while typing, and never uses a model.
-  function groupEstimateLine(g) {
-    if (g.status === 'running') return `<div class="group-estimate" id="group-estimate" role="status">${esc(groupWaitText(g))}</div>`;  // 插話 is not a new round
-    const key = g.id + currentGroupMode(g) + ':' + (g.messages || []).length;
-    if (state.groupEstimate?.key !== key) setTimeout(updateGroupEstimate, 0);
-    return `<div class="group-estimate" id="group-estimate">${esc(state.groupEstimate?.key === key ? state.groupEstimate.text : '')}</div>`;
-  }
-  async function updateGroupEstimate() {
-    const g = activeGroup();
-    if (!g || g.status === 'running') return;
-    const key = g.id + currentGroupMode(g) + ':' + (g.messages || []).length;
-    try {
-      const e = await post('groups/' + encodeURIComponent(g.id) + '/estimate', {content: $('#chat-input')?.value || '', mode: currentGroupMode(g)});
-      const fallback = currentGroupMode(g) === 'auto' && e.upTo ? `預計至少 ${e.replies} 次回覆：主持人規劃、每位成員做事各算一次，驗收和重做會再多幾次`  // #223①: 自動 has no upper bound
-        : `預計${e.upTo ? '最多 ' : ' '}${e.replies} 次回覆${e.most ? `（主持人退回修正時最多 ${e.most} 次）` : ''}`;
-      const text = groupMembers(g).length < 2 ? '' : e.text || fallback;  // #333⑦: 成員不足 above the box already says it; no 預計 1 次回覆  // in rounds, worded by the Mac (#174); the token figure meant nothing to people and looked alarming
-      state.groupEstimate = {key, text};
-      const el = $('#group-estimate');
-      if (el && activeGroup()?.id === g.id) el.textContent = text;
-    } catch (_) {}
-  }
+  // Under the message box while a discussion runs: who is answering now (#379: no 預計回覆次數 any more).
+  const groupWaitLine = g => g.status === 'running' ? `<div class="group-estimate" id="group-estimate" role="status">${esc(groupWaitText(g))}</div>` : '';
   // While it runs (#95, #203③): who is answering now and how far this ask is, e.g. 「正在等 研究助手 發言（2／3）」. The count is
   // the members who have answered or are answering since the user's last message; once everyone has spoken it is left out.
   function groupWaitText(g) {
@@ -124,64 +104,19 @@
     const n = new Set([...done, ...now.map(m => m.botId)]).size;
     return `正在等 ${names.join('、')} 發言` + (total > 1 && done.size < total && n <= total ? `（${n}／${total}）` : '');
   }
-  function scheduleGroupEstimate() { clearTimeout(scheduleGroupEstimate.timer); scheduleGroupEstimate.timer = setTimeout(updateGroupEstimate, 400); }
 
   function groupRunBar(g) {
-    if (g.status === 'running') return '';
-    if (g.paused) return `<div class="group-bar"><span>這次詢問已達 ${esc(String(g.turnLimit || 4))} 回合上限，討論還沒結束。按「繼續」再進行 ${esc(String(g.turnLimit || 4))} 回合。</span><button type="button" class="secondary small-btn" data-action="group-discard">結束</button><button type="button" class="primary small-btn" data-action="group-continue">繼續</button></div>`;
-    let after = g.afterAsk;  // worked out over the whole discussion by the Mac, since the page may hold only its newest part
-    if (!after) { const messages = groupMsgs(g), lastAsk = messages.map(m => m.role).lastIndexOf('user'), since = messages.slice(lastAsk + 1).filter(m => m.role === 'assistant' && m.content && !m.checkOf); after = {replies: since.length, card: since.some(m => m.card)}; }
-    return after.replies >= 2 && !after.card ? `<div class="group-bar"><span></span><button type="button" class="secondary small-btn" data-action="group-summarize" title="請主持人（沒有主持人時由第一位成員）把這次的討論整理成結論">請大家做個總結（會多用 1 次額度）</button></div>` : '';
+    if (g.status === 'running' || !g.paused) return '';
+    return `<div class="group-bar"><span>這次詢問已達 ${esc(String(g.turnLimit || 4))} 回合上限，討論還沒結束。按「繼續」再進行 ${esc(String(g.turnLimit || 4))} 回合。</span><button type="button" class="secondary small-btn" data-action="group-discard">結束</button><button type="button" class="primary small-btn" data-action="group-continue">繼續</button></div>`;
   }
 
   const CARD_PARTS = [['conclusion', '結論'], ['decisions', '需要你決定'], ['actions', '待辦'], ['questions', '仍有疑問']];
   const cardText = card => [card.body, ...CARD_PARTS.filter(([k]) => card[k]).map(([k, name]) => `【${name}】\n${card[k]}`)].filter(Boolean).join('\n\n');
   function groupCardView(m) {
-    return `<div class="group-card">${m.card.body ? `<section><div class="md">${markdown(m.card.body)}</div></section>` : ''}${CARD_PARTS.filter(([k]) => m.card[k]).map(([k, name]) => `<section><h4>${name}</h4><div class="md">${markdown(m.card[k])}</div></section>`).join('')}<div class="group-card-actions"><button type="button" class="link" data-action="card-copy" data-id="${esc(m.id)}">複製</button><button type="button" class="link" data-action="card-save" data-id="${esc(m.id)}">存到知識庫</button></div></div>`;
+    return `<div class="group-card">${m.card.body ? `<section><div class="md">${markdown(m.card.body)}</div></section>` : ''}${CARD_PARTS.filter(([k]) => m.card[k]).map(([k, name]) => `<section><h4>${name}</h4><div class="md">${markdown(m.card[k])}</div></section>`).join('')}<div class="group-card-actions"><button type="button" class="link" data-action="card-copy" data-id="${esc(m.id)}">複製</button></div></div>`;
   }
-  // 請其他成員查核: what came back is shown under the reply it checks. A check that failed says why in plain words and offers to try
-  // again; an older failure that a later check replaced is not shown. What the Mac refused (nobody can check, or only the same
-  // vendor can) is said right there too, instead of in a notice that fades.
-  const othersIn = (g, m) => (g.botIds || []).some(x => x !== m.botId && state.data.bots.some(b => b.id === x));  // someone besides the author is in the group
-  const checksOf = (g, m) => { const all = groupMsgs(g).filter(x => x.checkOf === m.id); return all.filter((c, i) => (c.status === 'completed' && c.content) || c.status === 'running' || i === all.length - 1); };
-  const checkFailed = c => c.status !== 'running' && !(c.status === 'completed' && c.content);
-  function groupChecks(g, m) {
-    const checks = checksOf(g, m), note = (state.verifyNotes || {})[m.id];
-    if (!checks.length && !note) return '';
-    const cls = {'同意': 'ok', '有疑慮': 'warn', '有錯誤': 'bad', '無法查核': 'warn'}, label = {'無法查核': '無法查核（讀不到檔案）'};
-    return `<div class="group-checks">${checks.map(c => {
-      const b = state.data.bots.find(x => x.id === c.botId);
-      if (c.status === 'running') return `<div class="group-check"><strong>${esc(b?.name || '成員')}</strong> 正在查核…</div>`;
-      if (checkFailed(c)) {
-        const why = c.error || (c.status === 'cancelled' ? '查核已停止。' : '') || Object.values(state.jobDetails).find(j => j.messageId === c.id)?.error || '查核沒有完成。';
-        return `<div class="group-check failed"><div class="group-check-head"><strong>${esc(b?.name || '成員')} 查核失敗</strong></div><p>${esc(why)}</p>${g.status !== 'running' && othersIn(g, m) && !(state.verifyNotes || {})[m.id] ? `<button type="button" class="link" data-action="group-verify" data-id="${esc(m.id)}">再試一次</button>` : ''}</div>`;
-      }
-      return `<div class="group-check"><div class="group-check-head"><strong>${esc(b?.name || '成員')} 查核</strong><span class="pill ${cls[c.verdict] || ''}">${esc(label[c.verdict] || c.verdict || '未判定')}</span></div><div class="md">${markdown(c.content.replace(/【判定】\s*(同意|有疑慮|有錯誤|無法查核)/, '').trim())}</div></div>`;
-    }).join('')}${note ? `<div class="group-check failed"><p>${esc(note.text)}</p>${note.confirm && othersIn(g, m) ? `<button type="button" class="link" data-action="group-verify-anyway" data-id="${esc(m.id)}">仍要查核</button> ` : ''}<button type="button" class="link" data-action="group-verify-dismiss" data-id="${esc(m.id)}">${note.confirm ? '取消' : '知道了'}</button></div>` : ''}</div>`;
-  }
-  // One button per reply, and none when nobody else is in the group, while a check runs, or when the failed check already offers 再試一次.
-  const groupVerifyButton = (g, m) => {
-    if (g.status === 'running' || m.status !== 'completed' || !m.content || (state.verifyNotes || {})[m.id]) return '';
-    if (!othersIn(g, m)) return '';
-    const last = checksOf(g, m).slice(-1)[0];
-    if (last && (last.status === 'running' || checkFailed(last))) return '';
-    return `<div class="msg-actions"><button type="button" class="link" data-action="group-verify" data-id="${esc(m.id)}" title="請另一位成員（優先找別家的模型）核對這則回覆的事實、數字和檔案，結果寫在這則下面">請其他成員查核</button>${groupMsgs(g).filter(x => x.role === 'assistant' && !x.checkOf && x.content).slice(-1)[0]?.id === m.id ? '<span class="verify-hint">另一位成員核對事實、數字和檔案，會多用 1 次額度</span>' : ''}</div>`;  // said once, under the newest reply (#95)
-  };
-
-  async function verifyGroupMessage(g, id, anyway = false) {
-    const res = await fetch('/api/groups/' + encodeURIComponent(g.id) + '/messages/' + encodeURIComponent(id) + '/verify', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(anyway ? {confirm: true} : {})});
-    const body = await res.json().catch(() => ({}));
-    state.verifyNotes = state.verifyNotes || {};
-    if (!res.ok) { state.verifyNotes[id] = {text: body.error || '沒辦法查核這則回覆，請稍後再試。', confirm: !!body.needsConfirm}; render(true); return; }
-    delete state.verifyNotes[id];
-    await refresh(); pollGroup(g.id);
-  }
-  // A check that is still running is read again every few seconds until it finishes or fails, even if the discussion's own
-  // polling stopped early (a dropped request, a reply that arrived while an older full refresh was still on its way).
-  // #215②: a check still marked 「正在查核」 after the Mac said the run is over (left behind) is not asked about again and again;
-  // only when the discussion changes after that.
-  if (!state.groupQuiet) state.groupQuiet = {};
-  const groupNeedsPoll = g => g.status === 'running' || (groupMsgs(g).some(x => x.checkOf && x.status === 'running') && state.groupQuiet[g.id] !== groupFileMark(g));
+  // A running discussion is read again every few seconds, even if its own polling stopped early (a dropped request).
+  const groupNeedsPoll = g => g.status === 'running';
   setInterval(() => {
     const g = state.data && state.page === 'chat' && state.groupId ? activeGroup() : null;
     if (g && !state.groupPollers[g.id] && groupNeedsPoll(g)) pollGroup(g.id);
@@ -285,22 +220,19 @@
 
   // #223①: a group with nothing in it yet says what happens when you send, in the way it is set to discuss.
   function groupEmptyView(g) {
-    const mode = currentGroupMode(g), opt = groupModeOptions().find(o => o.id === mode) || GROUP_MODE_OPTIONS[0];
+    const mode = currentGroupMode(g), opt = GROUP_MODE_OPTIONS.find(o => o.id === mode) || GROUP_MODE_OPTIONS[0];
     const host = groupMembers(g).find(b => b.id === groupHostId(g)), hostName = host ? host.name : '主持人';
     const steps = mode === 'auto' ? [
       '在下方說出要完成的事，例如「整理這三份報價，做成一張比較表」。',
       `${esc(hostName)} 會把工作拆成幾項，列在對話裡的「任務板」：每項寫明誰負責、做到哪裡，最上面的「下一步」會說要不要你做什麼。`,
-      state.data.settings.taskExecution === 'lowrisk' ? '只讀資料的工作會直接開始；會改檔案或對外動作的，要你按「照這個做」才開始。' : '工作排好後，要你按「照這個做」才會開始；不想做就按「不要，停止」。',
-      '成員各自做，交出後由別家的模型驗收；全部完成後主持人整理結果。',
-      '輸入框下方會寫預計幾次回覆和回合上限；驗收和重做會再多幾次。'
+      '工作排好後，要你按「照這個做」才會開始；不想做就按「不要，停止」。',
+      '成員各自做，交出後由別家的模型驗收；全部完成後主持人整理結果。'
     ] : [
       `目前的討論方式是「${esc(opt.name)}」：${esc(opt.hint)}。`,
       host ? `主持人是 ${esc(host.name)}，負責開場分派、收斂討論和總結。` : '沒有設主持人：按上方群組名稱可以指定一位。',
-      '直接發訊息就會開始；用 @ 可以只問某位成員。輸入框旁的下拉可以只對下一則換別的討論方式。'
+      '直接發訊息就會開始；用 @ 可以只問某位成員。'
     ];
     return `<div class="empty-chat">${avatarStack(g, 'hero')}<h1>${esc(g.name)}</h1><ol class="group-howto">${steps.map(s => `<li>${s}</li>`).join('')}</ol></div>`;
   }
-  // Another way picked beside the message box: an empty group's explanation follows it (after 50-forms.js has noted the choice).
-  document.addEventListener('change', e => { if (e.target.name === 'groupMode' && activeGroup() && !(activeGroup().messages || []).length) setTimeout(() => render(true), 0); });
   // #132②: the member list says the access in a few words; the full sentence is in the tooltip.
   const memberAccess = b => b.provider !== 'auto' && gatedCli(b.provider) && b.gateFull ? '整台 Mac（危險動作先問你）' : permText(b);

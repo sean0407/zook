@@ -15,7 +15,7 @@ def set_group_fields(store, group, body, creating=False):
         group['hostId'] = body['hostId']
     if old_host and old_host not in group['botIds'] and not (body.get('hostId') in group['botIds']): drop_group_host(store, group)
     if 'mode' in body:
-        if body['mode'] not in GROUP_MODES or (body['mode'] == 'auto' and not task_on(store)): raise ValueError('討論方式無效。')
+        if body['mode'] not in GROUP_MODES: raise ValueError('討論方式無效。')
         group['mode'] = body['mode']
     if group.get('mode') == 'auto' and ('mode' in body or 'hostId' in body):  # chosen now: a host gone on its own already turned it back to 自由 (#218)
         if not (group_host(store, group) if 'hostId' in group or not creating else None): raise ValueError('「自動」討論方式要由主持人拆工作、派給成員，請在「主持人」選一位成員，或改用其他討論方式。')

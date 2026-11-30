@@ -82,7 +82,7 @@ class OriginTest(unittest.TestCase):
 
     def test_discussion_started_by_a_schedule_is_not_a_user_turn(self):
         other = self.req('POST', '/api/bots', {'name': '乙', 'provider': 'claude'})[1]
-        group = self.req('POST', '/api/groups', {'name': 'G', 'botIds': [self.bot['id'], other['id']], 'mode': 'turns', 'turnLimit': 4})[1]
+        group = self.req('POST', '/api/groups', {'name': 'G', 'botIds': [self.bot['id'], other['id']], 'mode': 'compare', 'turnLimit': 4})[1]
         sched = self.req('POST', '/api/schedules', {'groupId': group['id'], 'content': '討論一下', 'time': '00:00', 'repeat': 'daily', 'on': False})[1]
         self.req('POST', '/api/schedules/%s/run' % sched['id'], {})
         end = time.time() + 25

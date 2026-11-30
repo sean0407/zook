@@ -23,7 +23,7 @@ class DeletedMember(choices_test.ChoicesTest):
         status, out = self.req('POST', '/api/groups/%s/messages' % group['id'], {'content': '大家好'})
         self.assertEqual(status, 409); self.assertIn('只剩 1 位成員', out['error'])
         groups = (ROOT / 'backend/zook/groups.py').read_text(encoding='utf-8')
-        self.assertEqual(groups.count('group_enough(self.store, group)'), 3)  # a message (any sender), 繼續, 整理結論
+        self.assertEqual(groups.count('group_enough(self.store, group)'), 2)  # a message (any sender), 繼續
 
     def test_the_page_warns_before_and_after(self):
         actions = (ROOT / 'frontend/js/34f-multiselect.js').read_text(encoding='utf-8'); chat = (ROOT / 'frontend/js/10-chat.js').read_text(encoding='utf-8')
