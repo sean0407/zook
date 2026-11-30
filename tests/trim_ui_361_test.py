@@ -29,8 +29,7 @@ class NoQuickNav(unittest.TestCase):
             self.assertIn("'%s'" % page, menu, page); self.assertIn(name, menu, name)
 
     def test_start_card_points_at_where_help_now_is(self):
-        self.assertNotIn('在左邊「說明」', JS)
-        self.assertIn('我的工作區', body('startCard'))
+        self.assertNotIn('在左邊「說明」', JS)  # #380: the card is only in 說明 itself now
 
 
 class NoSettingsPack(unittest.TestCase):

@@ -119,11 +119,9 @@ class DateCheck(unittest.TestCase):
         self.assertEqual(groups.count('date_check_message(message)'), 2)  # a new round and 插話
         self.assertIn("'datecheck'", (ROOT / 'backend/server.py').read_text(encoding='utf-8'))
 
-    def test_the_page_shows_the_note_under_the_users_message(self):
+    def test_the_page_does_not_show_the_note(self):  # #380: only the Bots are told
         js = ''.join(p.read_text(encoding='utf-8') for p in sorted((ROOT / 'frontend/js').glob('*.js')))
-        self.assertIn('window.dateNote', js)
-        chat = (ROOT / 'frontend/js/10-chat.js').read_text(encoding='utf-8')
-        self.assertEqual(chat.count('dateNote(m)'), 2)  # one Bot, and a group
+        self.assertNotIn('dateNote', js)
 
 
 class DateCheckLive(choices_test.ChoicesTest):

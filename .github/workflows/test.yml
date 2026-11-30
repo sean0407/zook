@@ -23,3 +23,31 @@ jobs:
         run: bash scripts/build.sh
       - name: Check the built app
         run: /usr/bin/python3 scripts/check_app.py build/Zook.app
+
+  e2e:  # key user journeys in a real browser (loop/journeys.md J01–J17); fake CLIs, no AI accounts
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: tests/e2e/package-lock.json
+      - name: Install Playwright
+        working-directory: tests/e2e
+        run: npm ci --no-audit --no-fund && npx playwright install --with-deps chromium
+      - name: Browser tests
+        working-directory: tests/e2e
+        env:
+          CI: '1'
+        run: npx playwright test
+      - name: Keep screenshots and traces of failures
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-results
+          path: |
+            tests/e2e/test-results/
+            tests/e2e/playwright-report/
+          retention-days: 14

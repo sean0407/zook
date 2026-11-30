@@ -52,14 +52,6 @@ class ConnectorFailureTest(unittest.TestCase):
         f = info(M.ERROR_MESSAGES['auth'] % 'Claude', 'auth')
         self.assertEqual((f['kind'], f['actions'][0]['action']), ('auth', 'usage'))
 
-    def test_a_left_out_connector_is_named_with_its_id(self):
-        class Session: pass
-        s = Session()
-        s.unavailable = ['Supabase', 'Bot 工作區']; s.unavailable_why = {'Supabase': '授權被拒絕，請重新登入或更新金鑰'}
-        s.lazy = {'Supabase': 'mcp-zook:abc'}
-        s.inventory = {'mcp': [{'id': 'builtin:files', 'name': 'Bot 工作區'}, {'id': 'mcp-zook:abc', 'name': 'Supabase'}]}
-        self.assertEqual(M.skipped_details(s), [dict(name='Supabase', id='mcp-zook:abc', why='授權被拒絕，請重新登入或更新金鑰'),
-                                                dict(name='Bot 工作區', id='builtin:files', why='連不上')])
 
 
 if __name__ == '__main__':

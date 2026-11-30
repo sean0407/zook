@@ -77,15 +77,6 @@
     const result = await post('knowledge/search', {query, botId});
     state.knowSearch = {query, botId, result}; render(true);
   }
-  // The 知識庫 tab of a Bot's details: what is only for it, and how many items every Bot shares.
-  function knowledgeDetail(b) {
-    const own = state.data.knowledge.filter(n => n.botId === b.id), shared = state.data.knowledge.filter(n => !n.botId && (n.status || 'ready') === 'ready').length;  // what it really reads
-    knowWatch();
-    const rows = own.map(n => `<button class="note-row" data-action="edit-note" data-id="${esc(n.id)}"><strong>${esc(n.title)}</strong><small>${esc((n.status && n.status !== 'ready' ? KNOW_STATE[n.status] + (n.status === 'failed' && n.error ? '：' + n.error : '') + ' · ' : '') + String(n.content || '').slice(0, 120))}</small></button>`).join('');
-    const sharedLine = shared ? `<div class="detail-empty">${own.length ? '另有' : '這個 Bot 會參考'} ${shared} 份所有 Bot 共用的知識。<button class="link" data-action="page" data-id="knowledge">查看知識庫</button></div>` : '';
-    // ＋ 新增 opens the same window as the 知識庫 page, so 「給誰用」 starts at 所有 Bot there too (decided 2026-11-26).
-    return `<div class="detail-title">知識庫 <button class="link" data-action="new-note">＋ 新增</button></div>${rows}${sharedLine}${own.length || shared ? '' : '<div class="detail-empty">知識庫是空的。加入資料，讓 Bot 有更多背景。</div>'}`;
-  }
   // While a file is being read, look again every 2 seconds (not while a window or a menu is open, so nothing typed is lost).
   function knowWatch() {
     if (state.knowTimer || !state.data.knowledge.some(n => n.status === 'processing')) return;
