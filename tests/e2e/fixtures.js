@@ -61,7 +61,7 @@ const test = base.test.extend({
 });
 
 // Shared steps
-const sidebar = page => page.getByTestId('sidebar');
+const sidebar = page => page.locator('aside.sidebar');  // the unnamed complementary region on the left
 const botButton = (page, name) => sidebar(page).getByRole('button', { name: new RegExp('^' + name + ' ') });
 const sidebarNames = async page => (await sidebar(page).getByRole('button').allInnerTexts()).map(t => t.trim().split('\n')[0]).filter(Boolean);
 
