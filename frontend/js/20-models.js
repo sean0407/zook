@@ -520,7 +520,7 @@
   }
 
   function render(keepScroll = false) {
-    if (state.expired) return;  // 連線已過期 stays (#388)
+    if (expired) return;  // 連線已過期 stays (#388)
     applyLook();
     let settingsForm = $('#settings-form');
     let settingsDraft = settingsForm ? Object.fromEntries(new FormData(settingsForm)) : null;
