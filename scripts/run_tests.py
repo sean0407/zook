@@ -19,6 +19,9 @@ TIMES = ROOT / 'tests' / '.times.json'  # how long each file took last time, so 
 FILE_TIMEOUT = 900  # seconds one test file may take
 # Switches a caller may have in its own environment that would change what a test checks; each test sets what it needs.
 CLEAR_ENV = ('ZOOK_NO_INTRO',)
+# This Mac's own setup stays out of the tests, as on GitHub: no CLIs found in its install folders (a test lists its own),
+# and no login shell read for its variables. Each test can still set them itself.
+TEST_ENV = {'ZOOK_CLI_DIRS': '', 'ZOOK_SHELL_ENV': '0'}
 
 
 RUN_MARK = 'zt%d-%s' % (os.getpid(), os.urandom(4).hex())  # in the environment of everything a test file starts
@@ -60,6 +63,7 @@ def sweep(mark):
 def run_one(name):
     started = time.monotonic()
     env = {k: v for k, v in os.environ.items() if k not in CLEAR_ENV}; env['PYTHONDONTWRITEBYTECODE'] = '1'
+    env.update(TEST_ENV)
     mark = '%s-%s' % (RUN_MARK, name); env['ZOOK_TEST_RUN'] = mark
     proc = subprocess.Popen([sys.executable, '-m', 'unittest', 'discover', '-s', 'tests', '-p', name + '.py'], cwd=str(ROOT),
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, start_new_session=True)
