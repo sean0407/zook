@@ -49,4 +49,4 @@
 
   // The CLI's own sign-in by its name (the email it signed in with, before the @ so the menu stays short), so the main account is
   // not only 「預設」 (#281③ #333⑥). The 各模型使用量 page shows the whole address.
-  const mainAccountName = id => String((state.accounts?.providers || []).find(p => p.id === id)?.email || '').split('@')[0];
+  const mainAccountName = id => { const p = (state.accounts?.providers || []).find(p => p.id === id); return p && defaultOf(p) ? defaultOf(p).name : String(p?.email || '').split('@')[0]; };  // or the 預設 set on its card (#386)

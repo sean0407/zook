@@ -140,13 +140,13 @@ def run_problem(store, bot, provider, account):
     only on a sign-in checked lately (time and sign-in files, auto_billing_problem) to be a subscription; API billing or one not
     confirmed is skipped. Only the model the user chose for a Bot is not held to this. account None: that CLI's own sign-in, unless
     the Bot's account is one of it."""
-    return auto_billing_problem(store, provider, account if account is not None else (find_account(bot.get('account'), provider) or {}).get('id', ''))
+    return auto_billing_problem(store, provider, account if account is not None else (bot_account(bot, provider) or {}).get('id', ''))
 
 
 def backup_skip_error(store, bot, first, why, provider, account, problem):
     """Lock held. The reply's error when the last backup could not be used: what failed first, and why the backup was not used."""
-    mine = first[2] if first[2] is not None else (find_account(bot.get('account'), first[0]) or {}).get('id', '')
-    named = lambda p, a: auto_choice_name(p, a if a is not None else (find_account(bot.get('account'), p) or {}).get('id', ''))
+    mine = first[2] if first[2] is not None else (bot_account(bot, first[0]) or {}).get('id', '')
+    named = lambda p, a: auto_choice_name(p, a if a is not None else (bot_account(bot, p) or {}).get('id', ''))
     return '%s 沒有回覆（%s）；備用的 %s 沒有改用：%s。Zook 只用訂閱額度，不用 API 計費。' % (auto_choice_name(first[0], mine), why or '無法回覆', named(provider, account), problem)
 
 
@@ -160,13 +160,13 @@ def next_backup(store, bot):
     chain = [x for x in held_backups(bot, provider, [first] + [(x[0], x[1], None, False) for x in provider_chain(store, bot, provider, first[1])[1:]]) if x != first]
     status, kept = store.data.get('autoStatus') or {}, [first] + chain
     for p, m, a, check in [first] + chain:  # as _run_job: one that cannot be used is dropped, but the last one left is still tried
-        own = None if a is not None else find_account(bot.get('account'), p)
+        own = None if a is not None else bot_account(bot, p)
         if (not find_cli(p) or quota_exhausted(store, p + '@' + (a or own['id']) if a or own else p) or budget_blocks(store, p)) and len(kept) > 1: kept.remove((p, m, a, check))
     rest = backups_with_room(store, bot, kept[1:] if kept[0] == first else kept)
     for p, m, a, check in rest:  # the first that passes the check right before it runs (run_problem); a check that is only old counts, as it is asked again then
         known = status.get(auto_billing_keys(store, bot, [(p, m, a, check)])[0]) or {}
         if known.get('signedIn') is True and known.get('billed') is False:
-            return auto_choice_name(p, a if a is not None else (find_account(bot.get('account'), p) or {}).get('id', ''))
+            return auto_choice_name(p, a if a is not None else (bot_account(bot, p) or {}).get('id', ''))
     return ''
 
 

@@ -145,7 +145,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not account: raise ValueError('帳號無效。')
                 if flow and flow.state == 'running': flow.cancel()
                 with store.lock:
-                    if any(j['status'] == 'running' and (store.find('bots', j['botId']) or {}).get('account') == account['id'] for j in store.data['jobs']): raise RuntimeError('有 Bot 正在用這個帳號回覆，等它完成後再移除。')
+                    if any(j['status'] == 'running' and account['id'] in ((bot_account(store.find('bots', j['botId']) or {}, provider) or {}).get('id'), (j.get('ran') or ['', '', ''])[2]) for j in store.data['jobs']): raise RuntimeError('有 Bot 正在用這個帳號回覆，等它完成後再移除。')
                 logins.pop(login_key, None)
                 with store.lock:
                     store.data['accounts'] = [a for a in store.data['accounts'] if a['id'] != account['id']]
@@ -160,7 +160,7 @@ class Handler(BaseHTTPRequestHandler):
                         for b in users: b['account'] = account['id']
                         store.save()
                     return self.error(500, problem)
-                if users: log_activity(store, 'bot', '移除帳號「%s」後，這些 Bot 改用 %s 的預設登入：%s。可以在編輯 Bot 改。' % (account.get('name', ''), auto_choice_name(provider), '、'.join(b['name'] for b in users)), by='Zook')
+                if users: log_activity(store, 'bot', '移除帳號「%s」後，這些 Bot 改用 %s 的預設帳號：%s。可以在編輯 Bot 改。' % (account.get('name', ''), auto_choice_name(provider, (default_account(provider) or {}).get('id', '')), '、'.join(b['name'] for b in users)), by='Zook')
                 return self.respond(200, {'ok': True})
             if action == 'add':
                 with self.server.store.lock:

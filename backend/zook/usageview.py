@@ -40,7 +40,7 @@ USAGE_CARD_SORTS = ('custom', 'auto')
 
 
 def usage_card_fields(body, changes):
-    """Checks the two settings. Used by upkeep_fields."""
+    """Checks the card settings. Used by upkeep_fields."""
     if 'usageCardSort' in body:
         if body['usageCardSort'] not in USAGE_CARD_SORTS: raise ValueError('排序方式無效。')
         changes['usageCardSort'] = body['usageCardSort']
@@ -48,6 +48,11 @@ def usage_card_fields(body, changes):
         order = body['usageCardOrder']
         if not isinstance(order, list) or len(order) > 200 or any(not isinstance(k, str) or not k or len(k) > 120 for k in order): raise ValueError('卡片順序無效。')
         changes['usageCardOrder'] = list(dict.fromkeys(order))
+    if 'defaultAccounts' in body:  # #386: {CLI: account id, '' for its own sign-in}, the 預設 set on a card; this Mac only
+        chosen = body['defaultAccounts']
+        if not isinstance(chosen, dict) or any(not isinstance(a, str) or a and not find_account(a, p) for p, a in chosen.items()): raise ValueError('帳號無效。')
+        saved = (_active['data'].get('settings') or {}).get('defaultAccounts')
+        changes['defaultAccounts'] = {p: a for p, a in dict(saved if isinstance(saved, dict) else {}, **chosen).items() if a}
 
 
 def api_billed_method(method):

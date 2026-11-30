@@ -33,6 +33,9 @@
           }
           break;
         }
+        case 'set-default-account':
+          await saveCardOrder({defaultAccounts: {...state.data.settings.defaultAccounts, [id]: el.dataset.account || ''}});
+          break;
         case 'account-detail':
           accountDetail(id, el.dataset.account || '');
           break;

@@ -127,7 +127,7 @@ def task_busy_lanes(store):
 def task_lane(store, bot):
     """Which CLI and account a member's task runs on, for the limits: (CLI, account or '')."""
     provider = bot_model(store, bot)[0] if bot else ''
-    account = find_account(bot.get('account'), provider)
+    account = bot_account(bot, provider)
     return provider, (account or {}).get('id', '') if isinstance(account, dict) else ''
 
 

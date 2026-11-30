@@ -182,9 +182,11 @@
     return '下一步：按「詳細」看原因和怎麼處理。';
   }
   // The Bots that answer with this account: their own model and account, or the default model when they have none.
+  // #386: the account the user set as this CLI's 預設 (null: the CLI's own sign-in, also when that account was removed).
+  const defaultOf = p => (p.profiles || []).find(x => x.id === state.data?.settings?.defaultAccounts?.[p.id]) || null;
   function boundBots(p, a) {
-    const dflt = state.data?.settings?.provider || 'codex', acct = a ? a.id : '';
-    return (state.data?.bots || []).filter(b => (b.provider || dflt) === p.id && (b.account || '') === acct);
+    const dflt = state.data?.settings?.provider || 'codex', acct = a ? a.id : '', own = b => (p.profiles || []).some(x => x.id === b.account) ? b.account : defaultOf(p)?.id || '';
+    return (state.data?.bots || []).filter(b => (b.provider || dflt) === p.id && own(b) === acct);
   }
   document.addEventListener('toggle', e => { if (e.target.dataset?.bound) (state.boundOpen ||= {})[e.target.dataset.bound] = e.target.open; }, true);
   // #321③: what Zook itself sent through this account, in small type under the bars.
@@ -196,14 +198,14 @@
   }
   function usageCard(r, slots, many, st) {
     const {p, a} = r, who = a || p, q = quotaFor(p.id, a ? a.id : undefined), lv = r.lv, key = r.key;
-    const name = a ? a.name : p.email || '預設帳號', method = a ? (a.type === 'key' ? 'API 金鑰' : a.method || '登入帳號') : p.method || 'CLI 自己的登入';
+    const isDefault = (a ? a.id : '') === (defaultOf(p)?.id || ''), name = a ? a.name : p.email || (isDefault ? '預設帳號' : '原本的登入'), method = a ? (a.type === 'key' ? 'API 金鑰' : a.method || '登入帳號') : p.method || 'CLI 自己的登入';
     const sub = [method, a && a.email && a.email !== name ? a.email : ''].filter(Boolean).join(' · ');
     // ② The status badge sits beside the name, so it takes no row of its own; its short note follows the sign-in method.
     const badge = `<span class="status-badge ${st.cls}" ${st.note ? `title="${esc(st.note)}"` : ''}>${st.text}</span>`;
-    const head = `<header class="uc-head"><div class="uc-title"><span class="uc-family">${esc(cliShort(p))}</span>${a ? '' : '<span class="uc-default">預設</span>'}</div><div class="uc-name-row"><strong class="uc-name" title="${esc(name)}">${esc(name)}</strong>${badge}</div><small class="uc-method" title="${esc([sub, st.note].filter(Boolean).join(' · '))}">${esc(sub)}${st.note ? `<span class="uc-note"> · ${esc(st.note)}</span>` : ''}</small></header>`;
+    const head = `<header class="uc-head"><div class="uc-title"><span class="uc-family">${esc(cliShort(p))}</span>${isDefault ? '<span class="uc-default">預設</span>' : ''}</div><div class="uc-name-row"><strong class="uc-name" title="${esc(name)}">${esc(name)}</strong>${badge}</div><small class="uc-method" title="${esc([sub, st.note].filter(Boolean).join(' · '))}">${esc(sub)}${st.note ? `<span class="uc-note"> · ${esc(st.note)}</span>` : ''}</small></header>`;
     const quota = cardQuota(p, a, q, slots), next = cardNext(p, a, lv, st);
     const bots = boundBots(p, a), bound = bots.length ? `<details class="uc-bots" data-bound="${esc(key)}" ${state.boundOpen?.[key] ? 'open' : ''}><summary>綁定 Bot：${bots.length} 個</summary><div class="uc-bot-list">${bots.map(b => `<button class="link" data-action="select-bot" data-id="${esc(b.id)}">${esc(b.name)}</button>`).join('')}</div></details>` : '<p class="uc-bots none">綁定 Bot：0 個</p>';
-    return `<article class="left-card account-card usage-card uc-${st.cls}" ${many ? 'draggable="true" title="拖動可以調整同一家帳號的順序" ' : ''}data-row-key="${esc(key)}"><div class="uc-main">${head}<div class="uc-quota">${quota.body}${zookLine(q)}</div><div class="uc-reset"><span class="uc-label">重置時間</span>${quota.reset && quota.reset.startsWith('<') ? quota.reset : `<div><span>${esc(quota.reset || '—')}</span></div>`}</div>${next ? `<p class="uc-next">${esc(next)}</p>` : ''}${bound}</div><footer class="account-foot"><div class="card-actions"><button class="secondary small-btn" data-action="account-detail" data-id="${esc(p.id)}" data-account="${esc(a ? a.id : '')}">詳細</button></div></footer></article>`;
+    return `<article class="left-card account-card usage-card uc-${st.cls}" ${many ? 'draggable="true" title="拖動可以調整同一家帳號的順序" ' : ''}data-row-key="${esc(key)}"><div class="uc-main">${head}<div class="uc-quota">${quota.body}${zookLine(q)}</div><div class="uc-reset"><span class="uc-label">重置時間</span>${quota.reset && quota.reset.startsWith('<') ? quota.reset : `<div><span>${esc(quota.reset || '—')}</span></div>`}</div>${next ? `<p class="uc-next">${esc(next)}</p>` : ''}${bound}</div><footer class="account-foot"><div class="card-actions">${isDefault ? '' : `<button class="secondary small-btn" data-action="set-default-account" data-id="${esc(p.id)}" data-account="${esc(a ? a.id : '')}">設為預設</button>`}<button class="secondary small-btn" data-action="account-detail" data-id="${esc(p.id)}" data-account="${esc(a ? a.id : '')}">詳細</button></div></footer></article>`;
   }
   // One CLI: a title row with ＋ 帳號 across the whole grid, then a card per account. The wrapper takes no room in the grid.
   function familyGroup(f, statuses) {

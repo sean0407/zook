@@ -88,7 +88,7 @@ def claude_scope(store, provider, bot, scope, root, workspace, job=None):
     """(scope, folder) for a Claude reply: the whole Mac only once its hook was seen checking a tool in this Claude setup. Until then
     the reply keeps every built-in tool, Bash too (job['gateProbe']), held to its workspace by the gate: the first tool it uses
     leaves the mark, and the next reply has the whole Mac."""
-    with store.lock: seen = claude_gate_seen(store, provider_env(provider, find_account(bot.get('account'), provider)))
+    with store.lock: seen = claude_gate_seen(store, provider_env(provider, bot_account(bot, provider)))
     if scope != 'full' or seen: return scope, root
     if job is not None: job['gateProbe'] = True
     return 'workspace', workspace
@@ -158,7 +158,7 @@ def claude_gate_after(store, env, gate, used_tools):
             log_activity(store, 'tool', 'Claude 用了內建工具，但這一次 Zook 的安全檢查沒有執行（可能被管理政策關掉）。之後 Claude 的 Bot 先只在工作資料夾裡做事，直到再看到安全檢查生效。', by='Zook')
             if was:  # only when it changes: the Bots that had the whole Mac in this Claude setup
                 try: names = [b.get('name') for b in store.data['bots'] if gated_bot(b, None, store.data) and provider_kind(_bot_provider(b, store.data)) == 'claude'
-                              and claude_gate_key(provider_env(_bot_provider(b, store.data), find_account(b.get('account'), _bot_provider(b, store.data)))) == key]
+                              and claude_gate_key(provider_env(_bot_provider(b, store.data), bot_account(b, _bot_provider(b, store.data)))) == key]
                 except Exception: names = ['Claude 的 Bot']  # telling never stops the reply
                 held_tell(store, names, 'Claude 這一次沒有執行 Zook 的安全檢查（可能被管理政策關掉）', '只限工作資料夾', '下次看到安全檢查生效時會自動恢復整台 Mac，不用另外設定。')
     return ran
@@ -356,7 +356,7 @@ def billing_still_ok(store, job_id, bot, provider, account, fixed):
     if not fixed: return True
     auto_recheck_live(store, bot, provider, account)
     with store.lock:
-        key_account = account if account is not None else (find_account(bot.get('account'), provider) or {}).get('id', '')
+        key_account = account if account is not None else (bot_account(bot, provider) or {}).get('id', '')
         problem = auto_billing_problem(store, provider, key_account)
         if problem:
             stale = auto_billing_stale(store, auto_billing_keys(store, bot, [(provider, '', account, False)]))

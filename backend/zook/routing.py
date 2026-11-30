@@ -127,7 +127,7 @@ def backup_low(store, provider, account_id=''):
 def backups_with_room(store, bot, backups):
     """The backups in order, those with less than 20% left moved after the rest: a nearly used-up account answers only when nothing else can."""
     def low(x):
-        own = None if x[2] is not None else find_account(bot.get('account'), x[0])
+        own = None if x[2] is not None else bot_account(bot, x[0])
         account = x[2] or (own or {}).get('id') or ''
         return backup_low(store, x[0], account)
     marks = [low(x) for x in backups]
@@ -147,8 +147,10 @@ def match_choices(store, task):
     for p in AUTO_TASKS[task][1]:
         if p in AUTO_DEFAULT_OFF or not (P.spec(store.data, p) and find_cli(p)): continue
         if task == 'image' and not ability_on(store, p, 'images'): continue
-        if sub(p): out.append((p, ''))
-        out += [(p, a['id']) for a in auto_accounts(store, p) if a.get('type') != 'key' and sub(auto_account_key(a))]
+        chosen = default_account(p)  # the 預設 the user set (#386) comes first; one not confirmed a subscription is skipped
+        extra = [(p, a['id']) for a in auto_accounts(store, p) if a.get('type') != 'key' and sub(auto_account_key(a))]
+        if chosen: out += sorted(extra, key=lambda x: x[1] != chosen['id'])  # '' would run on it too: it is not listed again
+        else: out += ([(p, '')] if sub(p) else []) + extra
     return out
 
 
@@ -267,7 +269,7 @@ def auto_billing_keys(store, bot, chain):
     """Lock held. The sign-ins a fixed Bot's tries really use, as autoStatus keys."""
     keys = []
     for p, _, a, _ in chain:
-        acct = a if a is not None else (find_account(bot.get('account'), p) or {}).get('id', '')
+        acct = a if a is not None else (bot_account(bot, p) or {}).get('id', '')
         account = find_account(acct, p) if acct else None
         keys.append(auto_account_key(account) if account else p)
     return keys

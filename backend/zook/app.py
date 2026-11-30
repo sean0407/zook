@@ -200,7 +200,8 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
         if redo_who and not model: job.update(redoWho=redo_who, redoNote=msg['note'])  # the model is added when the CLI says which it ran
         job['effort'] = effort
         if use and replaces: job['userNamed'] = True  # 換模型重答 with a model the user picked: never held to the checks of Zook's own picks (#132)
-        if use and place and (use[0], ((resume_of.get('ran') or ['', '', ''])[2:3] or [''])[0] or '') != (bot.get('provider') or store.data['settings'].get('provider', 'codex'), bot.get('account') or ''): job['resumedBackup'] = True  # it was answering with a backup Zook picked: checked as one again (#132)
+        own = bot.get('provider') or store.data['settings'].get('provider', 'codex')
+        if use and place and (use[0], ((resume_of.get('ran') or ['', '', ''])[2:3] or [''])[0] or '') != (own, (bot_account(bot, own) or {}).get('id', '')): job['resumedBackup'] = True  # it was answering with a backup Zook picked: checked as one again (#132)
         if plan: job['plan'] = True
         if long: job['long'] = True; msg['long'] = True
         if chat.get('compactDue') and compact_on(store) and not use and not replaces: job['compact'] = True
@@ -386,7 +387,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             first, skipped = chain[0], {}
             for x in chain[:]:
                 p, a = x[0], x[2]
-                own = None if a is not None else find_account(bot.get('account'), p)  # the account this try really uses
+                own = None if a is not None else bot_account(bot, p)  # the account this try really uses
                 used_up = quota_exhausted(store, p + '@' + (a or own['id'])) if a or own else quota_exhausted(store, p)
                 reason = '尚未安裝' if not find_cli(p) else '額度已用完' if used_up else '用量預算已用完' if budget_blocks(store, p) else None  # 'stop' too: a backup that is over its own budget must not answer instead
                 if reason and len(chain) > 1: skipped[x] = reason; chain.remove(x)
@@ -400,16 +401,18 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
         why, compacted, reattach = skipped.get(first), bool(job.get('reattach')), bool(job.get('reattach'))
         for index, (p, m, a, check) in enumerate(chain):
             final = index == len(chain) - 1
-            run_bot = bot if a is None else dict(bot, account=a); backup = not fixed and not reattach and (p, a) != (first[0], first[2]); guard = fixed or backup or not reattach and bool(job.get('resumedBackup')); guard and auto_recheck_live(store, bot, p, a)  # asked of the CLI now when Zook cannot watch it
+            run_bot = bot if a is None else dict(bot, account=a); backup = not fixed and not reattach and (p, a) != (first[0], first[2]); guard = fixed or backup or not reattach and bool(job.get('resumedBackup'))
+            with store.lock:  # #386: resolved once, so every check and the run use the same account; ran says it at once, so it cannot be removed meanwhile
+                run_bot = dict(run_bot, account=(bot_account(run_bot, p) or {}).get('id', ''), pinnedAccount=True); (store.find('jobs', job_id) or {})['ran'] = [p, m, run_bot['account']]
+            guard and auto_recheck_live(store, run_bot, p, a)  # asked of the CLI now when Zook cannot watch it
             with store.lock:
-                problem = run_problem(store, bot, p, a) if guard else ''  # #132: a 自動配 model and every backup, checked lately to be a subscription (quotasource.py)
+                problem = run_problem(store, run_bot, p, a) if guard else ''  # #132: a 自動配 model and every backup, checked lately to be a subscription (quotasource.py)
                 if problem:
                     if (p, a) == (first[0], first[2]): why = problem
                     if not final: backup and (store.find('jobs', job_id) or {}).setdefault('attempts', []).append(dict(provider=p, reason=problem)); continue  # said in the reply (#132)
                     job = store.find('jobs', job_id) or {}
-                    job.update(status='failed', error=backup_skip_error(store, bot, first, why, p, a, problem) if (p, a) != (first[0], first[2]) else '自動配的 %s 現在不能用（%s）。Zook 只用訂閱額度，請到「各模型使用量」確認，或在編輯 Bot 換模型。' % (auto_choice_name(p, (find_account(bot.get('account'), p) or {}).get('id', '')), problem), finishedAt=NOW())
+                    job.update(status='failed', error=backup_skip_error(store, bot, first, why, p, a, problem) if (p, a) != (first[0], first[2]) else '自動配的 %s 現在不能用（%s）。Zook 只用訂閱額度，請到「各模型使用量」確認，或在編輯 Bot 換模型。' % (auto_choice_name(p, (bot_account(bot, p) or {}).get('id', '')), problem), finishedAt=NOW())
                     store.finish_message(job, '', 'failed'); store.save(); return
-                (store.find('jobs', job_id) or {})['ran'] = [p, m, run_bot.get('account') or '']  # what really runs, for the task limits
             if job.get('compact') and not compacted: compacted = True; prompt = self.compact_chat(job_id, prompt, (p, m), run_bot, inventory)  # two long replies in a row: start this one from a summary
             with store.lock: before = len(store.find('jobs', job_id).get('toolCalls') or [])
             self._run_attempt(job_id, prompt, p, m, run_bot, inventory, final)
@@ -419,19 +422,19 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 acted = any(c.get('category') not in ('read', 'external_read') for c in (job.get('toolCalls') or [])[before:])
                 retry = job.get('status') == 'running' and job.get('resumed') and job.get('resumeGone') and not acted
                 if retry: job.update(noResume=True, resumeLost=True, resumed=False, resumeGone=False); self.attempt_errors.pop(job_id, None)
-            if retry and billing_still_ok(store, job_id, bot, p, a, guard): self._run_attempt(job_id, prompt, p, m, run_bot, inventory, final)  # the CLI could not continue: the saved conversation
+            if retry and billing_still_ok(store, job_id, run_bot, p, a, guard): self._run_attempt(job_id, prompt, p, m, run_bot, inventory, final)  # the CLI could not continue: the saved conversation
             with store.lock:
                 job = store.find('jobs', job_id) or {}
                 tidy = job.get('status') == 'running' and job.get('errorKind') == 'context' and not job.get('compactTried') and not acted and can_compact(store, job)
                 if tidy: job.update(compactTried=True); job.pop('errorKind', None); self.attempt_errors.pop(job_id, None)
-            if tidy and billing_still_ok(store, job_id, bot, p, a, guard):  # too long: the earlier part becomes a summary, and this reply is tried once more
+            if tidy and billing_still_ok(store, job_id, run_bot, p, a, guard):  # too long: the earlier part becomes a summary, and this reply is tried once more
                 prompt = self.compact_chat(job_id, prompt, (p, m), run_bot, inventory)
-                if billing_still_ok(store, job_id, bot, p, a, guard): self._run_attempt(job_id, prompt, p, m, run_bot, inventory, final)  # asked again after the summary
+                if billing_still_ok(store, job_id, run_bot, p, a, guard): self._run_attempt(job_id, prompt, p, m, run_bot, inventory, final)  # asked again after the summary
             with store.lock:
                 job = store.find('jobs', job_id)
                 if not job: return
                 if job['status'] == 'completed' and (p, a) != (first[0], first[2]):
-                    note = '這次改用 %s（%s %s）' % (auto_choice_name(p, a or ''), auto_choice_name(first[0], first[2] if first[2] is not None else (find_account(bot.get('account'), first[0]) or {}).get('id', '')), why or '無法回覆')
+                    note = '這次改用 %s（%s %s）' % (auto_choice_name(p, a or ''), auto_choice_name(first[0], first[2] if first[2] is not None else (bot_account(bot, first[0]) or {}).get('id', '')), why or '無法回覆')
                     job['fallback'] = dict(provider=p, original=provider, reason=why or '無法回覆')
                     owner = store.find('groups', job['groupId']) if job.get('groupId') else store.find('bots', job['botId'])
                     message = find_message(owner, job['messageId'])
@@ -478,7 +481,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             # Grok reads Zook's tool settings from the folder it starts in, and its sandbox keeps it inside that folder. So for a chosen
             # folder it starts there (Zook's settings go into a .grok folder that is removed afterwards); otherwise in the workspace.
             cli_cwd = root if kind == 'grok' and scope == 'folder' else workspace if kind in ('grok', 'antigravity', 'cursor') else root
-            account = find_account(bot.get('account'), provider)  # an extra account only applies to the provider it belongs to
+            account = bot_account(bot, provider)  # an extra account only applies to the provider it belongs to
             env = provider_env(provider, account)
             env['ZOOK_DATA_DIR'] = str(store.dir)  # zook_gate.py asks before a Bot changes Zook's own data
             for key in ('ZOOK_SCRATCH', 'ZOOK_SCRATCH_ID'): env.pop(key, None)  # never one inherited from elsewhere
