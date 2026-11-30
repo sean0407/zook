@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+"""自動配 (#359): a Bot made on 自動配 is matched once and keeps that model; Zook never picks one for a message."""
 import http.client, json, os, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 
@@ -27,8 +28,7 @@ class AutoModelTest(unittest.TestCase):
         self.proc = subprocess.Popen([sys.executable, str(SERVER), '--port', '0', '--data-dir', str(self.root / 'data'), '--assets', str(self.root / 'assets')],
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
         ready = json.loads(self.proc.stdout.readline()); self.port, self.token = ready['port'], ready['token']
-        self.req('PATCH', '/api/settings', {'autoModels': ['codex', 'claude']})
-        self.bot = self.req('POST', '/api/bots', {'name': 'Auto', 'provider': 'auto', 'model': 'x'})[1]
+        self.bot = self.req('POST', '/api/bots', {'name': 'Auto', 'provider': 'auto', 'model': 'x'})[1]  # the sign-ins are checked first, once
         self.ready()
 
     def tearDown(self):
@@ -66,50 +66,37 @@ class AutoModelTest(unittest.TestCase):
         ready = json.loads(self.proc.stdout.readline()); self.port, self.token = ready['port'], ready['token']
         self.ready()
 
-    def test_task_picks_model_and_says_why(self):
-        self.assertEqual(self.bot['model'], '')
+    def test_auto_is_matched_once_and_every_message_uses_that_model(self):  # #359: no pick per message
+        self.assertEqual((self.bot['provider'], self.bot['account']), ('claude', '')); self.assertTrue(self.bot['autoAssigned'])
         reply = self.send('幫我修這段 python 的 bug')
-        self.assertEqual(reply['auto'], 'Codex code'); self.assertNotIn('note', reply); self.assertEqual(self.log.read_text().split(), ['codex'])
-        reply = self.send('請分析這兩個方案的優缺點')
-        self.assertEqual(reply['auto'], 'Claude analysis'); self.assertIn('長篇分析', reply['autoWhy'])
+        self.assertNotIn('auto', reply); self.assertNotIn('note', reply)
+        self.send('請分析這兩個方案的優缺點')
+        self.assertEqual(self.log.read_text().split(), ['claude', 'claude'])
 
-    def test_low_quota_is_skipped(self):
-        self.quota('codex', 95)
+    def test_a_used_up_model_never_moves_to_a_model_zook_picks(self):  # nothing in the backup list: no other CLI, no other account
+        self.quota('claude', 100)
+        self.send('寫一個 python 函式')
+        self.assertNotIn('codex', self.log.read_text().split() if self.log.exists() else [])
+
+    def test_the_backup_list_the_user_set_is_still_used(self):
+        self.quota('claude', 100)
+        self.req('PATCH', '/api/settings', {'fallbacks': ['codex']})
         reply = self.send('寫一個 python 函式')
-        self.assertEqual(reply['auto'], 'Claude code'); self.assertIn('Codex 額度不足', reply['autoWhy'])
+        self.assertEqual(self.log.read_text().split(), ['codex']); self.assertIn('這次改用 Codex', reply.get('note', ''))
 
-    def test_all_low_tells_the_user_and_sends_nothing(self):
-        self.req('PATCH', '/api/settings', {'autoModels': ['codex']})
-        self.quota('codex', 95)
-        status, body = self.req('POST', '/api/chat', {'botId': self.bot['id'], 'content': '你好'})
-        self.assertEqual(status, 400); self.assertIn('額度都低於 10%', body['error']); self.assertIn('付費', body['error'])
-        self.assertFalse(self.log.exists())
-
-    def test_api_billing_is_never_picked_even_when_turned_on(self):
-        path = self.root / 'data/swarmr.json'
-        self.quota('none', 0)
-        self.proc.terminate(); self.proc.wait(timeout=5); self.proc.stdout.close()
-        env = dict(os.environ, PATH=str(self.root / 'bin') + os.pathsep + '/usr/bin:/bin', ZOOK_SKIP_UPDATE_CHECK='1', ZOOK_NO_INTRO='1', AUTO_LOG=str(self.log), CLAUDE_METHOD='api_key')
-        self.proc = subprocess.Popen([sys.executable, str(SERVER), '--port', '0', '--data-dir', str(self.root / 'data'), '--assets', str(self.root / 'assets')], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
-        ready = json.loads(self.proc.stdout.readline()); self.port, self.token = ready['port'], ready['token']
-        for _ in range(100):
-            if (self.req('GET', '/api/state')[1].get('autoStatus') or {}).get('claude', {}).get('billed'): break
-            time.sleep(.1)
-        reply = self.send('請分析這兩個方案')
-        self.assertEqual(reply['auto'], 'Codex analysis'); self.assertEqual(self.log.read_text().split(), ['codex'])
-
-    def test_named_redo_does_not_fall_back_to_other_models(self):
+    def test_named_redo_uses_the_model_named(self):
         self.send('寫 python')
-        status, job = self.req('POST', '/api/chat/redo', {'botId': self.bot['id'], 'mode': 'again', 'provider': 'claude'})
+        status, job = self.req('POST', '/api/chat/redo', {'botId': self.bot['id'], 'mode': 'again', 'provider': 'codex'})
         self.assertEqual(status, 202)
         for _ in range(100):
             found = next(j for j in self.req('GET', '/api/state')[1]['jobs'] if j['id'] == job['jobId'])
             if found['status'] != 'running': break
             time.sleep(.1)
-        self.assertEqual(found['autoChain'], [['claude', '', '']]); self.assertTrue(found['autoNamed'])  # its own sign-in, as named
+        self.assertEqual(self.log.read_text().split(), ['claude', 'codex']); self.assertNotIn('autoChain', found)
 
     def test_settings_reject_unknown_models_and_auto_as_default(self):
-        self.assertEqual(self.req('PATCH', '/api/settings', {'autoModels': ['nope']})[0], 400)
+        self.assertEqual(self.req('PATCH', '/api/settings', {'autoModels': ['nope'], 'autoAccounts': {'x': True}})[0], 200)  # old 自動選用 values: ignored (#359)
+        self.assertNotIn('autoModels', self.req('GET', '/api/state')[1]['settings'])
         self.assertEqual(self.req('PATCH', '/api/settings', {'provider': 'auto'})[0], 400)
 
     def test_named_model_bot_is_unchanged(self):

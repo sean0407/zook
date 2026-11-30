@@ -134,7 +134,7 @@ def _team_role_for(subject, roles):
 
 
 def team_effort_ok(store, provider):
-    """Lock held. Whether the thinking level can be set for this CLI (自動選擇: each message's model uses it when it can)."""
+    """Lock held. Whether the thinking level can be set for this CLI (自動配: the model it is given uses it when it can)."""
     if provider == AUTO: return True
     return len(cli_row_view(store, provider)['efforts']) > 1  # clitable.py, with what this version lost
 
@@ -149,7 +149,7 @@ def team_provider_problem(store, provider):
 
 
 def team_models(store, goal, roles):
-    """Lock held. Each role's model for the preview: the one named, 自動選擇 (with what it would pick now), or '' with the reason when
+    """Lock held. Each role's model for the preview: the one named, 自動配 (with what it would be given now), or '' with the reason when
     the named one cannot be used here and the user has to choose. Returns (choices for the dropdown, warnings for the whole team)."""
     low, warnings = goal.lower(), []
     for role in roles:  # what the model wrote is kept only when the sentence names it at all
@@ -159,7 +159,7 @@ def team_models(store, goal, roles):
         role = _team_role_for(subject, roles)
         if role: role[key] = value
         else: warnings.append('句子裡「%s%s%s」沒有對應到唯一的成員，請在下面替%s選擇%s。' % (subject, '用 ' if key == 'wanted' else '要', word, '要用它的成員' if key == 'wanted' else '成員', '模型' if key == 'wanted' else '思考強度'))
-    choices = [dict(id=AUTO, name='自動選擇', problem='', effort=True)]
+    choices = [dict(id=AUTO, name='自動配', problem='', effort=True)]
     choices += [dict(id=pid, name=provider_label(pid).split('（')[0], problem=team_provider_problem(store, pid), effort=team_effort_ok(store, pid)) for pid in P.active_ids(store.data)]
     for role in roles:
         wanted = role.pop('wanted', '') or ''
@@ -170,8 +170,8 @@ def team_models(store, goal, roles):
             warnings.append('「%s」用的 %s 不能調整思考強度，指定的強度沒有套用。' % (role['name'], provider_label(role['provider']).split('（')[0])); role['effort'] = ''
         if role['provider'] == AUTO and 'autoStatus' in store.data:
             task = bot_work(dict(name=role['name'], jobTitle=role['jobTitle'], persona=role.get('persona', '')), False)
-            try: role['autoPick'] = auto_choice_name(*auto_choices(store, task, AUTO_TASKS[task][1])[0])
-            except ValueError: pass
+            found = match_choices(store, task)
+            if found: role['autoPick'] = auto_choice_name(*found[0])
     return choices, warnings
 
 
@@ -192,11 +192,11 @@ def tool_bot_fields(store, args):
     fields, notes = {}, []
     provider = str(args.get('provider') or '').strip()
     if provider:
-        if provider.startswith(P.CUSTOM_PREFIX): notes.append('Bot 新增的 Bot 不能用自訂 CLI「%s」，改用自動選擇；要用請在 Mac 上設定。' % provider)
-        elif provider != AUTO and not P.spec(store.data, provider): notes.append('找不到模型「%s」，改用自動選擇。' % provider)
+        if provider.startswith(P.CUSTOM_PREFIX): notes.append('Bot 新增的 Bot 不能用自訂 CLI「%s」，改用自動配；要用請在 Mac 上設定。' % provider)
+        elif provider != AUTO and not P.spec(store.data, provider): notes.append('找不到模型「%s」，改用自動配。' % provider)
         else: fields['provider'] = provider
     if args.get('model'):
-        if fields.get('provider', AUTO) == AUTO: notes.append('自動選擇的 Bot 每則訊息自己挑模型，沒有套用「%s」。' % args['model'])
+        if fields.get('provider', AUTO) == AUTO: notes.append('自動配的 Bot 建立時才配好模型，沒有套用「%s」。' % args['model'])
         else: fields['model'] = str(args['model'])[:100]
     wanted = str(args.get('account') or '').strip()
     if wanted:
@@ -219,7 +219,7 @@ def tool_bot_fields(store, args):
 
 
 def team_role_model(store, raw, name):
-    """Lock held. {provider, effort} the user confirmed for one role. A role sent without a model (an older window) is 自動選擇; one
+    """Lock held. {provider, effort} the user confirmed for one role. A role sent without a model (an older window) is 自動配; one
     left on 「請選擇」, or with a model this Mac cannot use, stops the whole team before anything is made."""
     provider = raw.get('provider')
     provider = AUTO if provider is None else str(provider).strip()
@@ -243,8 +243,7 @@ class Teams:
             carrier = next((b for b in store.data['bots'] if b.get('isAdmin')), None) or next(iter(store.data['bots']), None)
             if not carrier: raise ValueError('請先新增一個 Bot，再建立團隊。')
             existing = [b['name'] for b in store.data['bots']]
-            try: provider, model, account = pick_auto(store, '請分析並規劃', plan=True)[0][0] if store.data.get('autoStatus') else bot_model(store, {}) + ('',)
-            except ValueError: provider, model, account = bot_model(store, {}) + ('',)
+            provider, model, account = bot_model(store, {}) + ('',)  # the default in 設定: Zook never picks a model (#359)
             helper = dict(id=ID(), botId=carrier['id'], messageId='', status='running', content='', createdAt=NOW(), toolCalls=[], approvals=[], plan=True, noResume=True, internal='team')
             store.data['jobs'].append(helper); bot = dict(copy.deepcopy(carrier), account=account)  # the chosen sign-in, never an account the carrier Bot happens to have
         try: self._run_attempt(helper['id'], TEAM_ASK % TEAM_MEMBERS + goal.strip(), provider, model, bot, inventory, True)
@@ -282,7 +281,7 @@ class Teams:
         sections = store.data['settings'].setdefault('sections', [])
         if team not in sections: sections.append(team)
         if body.get('kickoff') is True: self.post_group_message(group, TEAM_KICKOFF)
-        store.save(); watch_auto_status(store, bots[0])
+        store.save()
         log_activity(store, 'bot', '建立團隊「%s」：%s' % (team, '、'.join(b['name'] for b in bots)))
         for b in bots: self.want_intro(b['id'])  # each new member's greeting, one at a time in the background
         return dict(group=group, bots=[dict(id=b['id'], name=b['name']) for b in bots])

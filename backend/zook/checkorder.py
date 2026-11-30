@@ -40,9 +40,8 @@ CHECK_MODES = ('auto', 'none', 'same', 'pick')  # the group form's 驗收方式 
 
 
 def bot_vendor(store, bot):
-    """Which vendor a member's replies come from; '' when 自動選擇 picks it per reply (not known ahead)."""
-    provider = (bot or {}).get('provider') or (store.data.get('settings') or {}).get('provider') or ''
-    return '' if provider == AUTO else provider_kind(provider)
+    """Which vendor a member's replies come from: its own model (#359)."""
+    return provider_kind(bot_model(store, bot or {})[0])
 
 
 def group_checkers(store, group, engine=False):

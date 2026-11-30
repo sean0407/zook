@@ -15,7 +15,7 @@ def set_group_fields(store, group, body, creating=False):
         group['hostId'] = body['hostId']
     if old_host and old_host not in group['botIds'] and not (body.get('hostId') in group['botIds']): drop_group_host(store, group)
     if 'mode' in body:
-        if body['mode'] not in GROUP_MODES or (body['mode'] == 'auto' and not task_on(store)): raise ValueError('討論方式無效。')
+        if body['mode'] not in GROUP_MODES: raise ValueError('討論方式無效。')
         group['mode'] = body['mode']
     if group.get('mode') == 'auto' and ('mode' in body or 'hostId' in body):  # chosen now: a host gone on its own already turned it back to 自由 (#218)
         if not (group_host(store, group) if 'hostId' in group or not creating else None): raise ValueError('「自動」討論方式要由主持人拆工作、派給成員，請在「主持人」選一位成員，或改用其他討論方式。')
@@ -80,16 +80,7 @@ def update(target, body, kind):
             if not isinstance(value, str) or len(value) > limit or (key == 'name' and not value.strip()): raise ValueError(field_words(key, value, limit))
             if key == 'provider' and not ((kind == 'bot' and value in ('', AUTO)) or P.spec(_active['data'], value)): raise ValueError('供應商無效。')
             changes[key] = value.strip() if key == 'jobTitle' else value
-    if kind == 'settings' and 'autoModels' in body:
-        value = body['autoModels']
-        if not isinstance(value, list) or any(x not in AUTO_MODELS for x in value): raise ValueError('自動選擇的模型無效。')
-        changes['autoModels'] = list(dict.fromkeys(value))
-    if kind == 'settings' and 'autoAccounts' in body:
-        value = body['autoAccounts']; extras = {a['id']: a for a in _active['data'].get('accounts') or [] if a.get('provider') in AUTO_MODELS}
-        if not isinstance(value, dict) or any(k not in extras or not isinstance(v, bool) for k, v in value.items()): raise ValueError('自動選擇的帳號無效。')
-        known = _active['data'].get('autoStatus') or {}
-        if any(v and (extras[k].get('type') == 'key' or auto_known_billed(known.get(auto_account_key(extras[k])))) for k, v in value.items()): raise ValueError('API 計費的帳號不會被自動選用。')
-        changes['autoAccounts'] = dict(target.get('autoAccounts') or {}, **value)
+    if kind == 'settings': target.pop('autoModels', None); target.pop('autoAccounts', None)  # the old 自動選用 switches (#359): ignored, never an error
     if kind == 'bot':
         for key in ('enabledSkills', 'enabledMcp'):
             if key in body:
@@ -180,7 +171,7 @@ def update(target, body, kind):
         if not isinstance(tags, list) or len(tags)>30 or any(not isinstance(t, str) or len(t)>100 for t in tags): raise ValueError('標籤無效。')
         changes['tags'] = tags
     if kind == 'settings': upkeep_fields(_active['data'], body, changes)
-    if kind == 'bot' and changes.get('provider') == AUTO: changes.update(model='', account='')  # each reply picks its own model
+    if kind == 'bot' and changes.get('provider') == AUTO: changes.update(model='', account='')  # 自動配: matched once right after (auto_on_create)
     target.update(changes)
 
 

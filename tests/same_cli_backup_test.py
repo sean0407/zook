@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-"""#33 through a real reply: a Bot set to Codex's own sign-in, used up, answers with the same Codex's other account (the model kept)
-before any other CLI, and the reply says which account. An account known to be API billing is never switched to."""
+"""#358 through a real reply (使用者 2026-11-27，合規): a Bot set to Codex's own sign-in, used up, never answers with the same Codex's other
+account, whatever its backup settings; only another CLI in the list the user set."""
 import http.client, json, os, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 
@@ -64,12 +64,11 @@ class SameCliBackupTest(unittest.TestCase):
                           'codex@' + W1: {'windows': [{'label': '5 小時', 'usedPercent': 40, 'resetsAt': now + 3600}], 'updatedAt': '2026-11-27T00:00:00+00:00'}}
         data.write_text(json.dumps(state)); self.start()
 
-    def test_the_other_codex_account_answers(self):
+    def test_the_other_codex_account_never_answers(self):
         self.with_account(False)
         message, job = self.ask('hello')
-        self.assertEqual((message['status'], message['content']), ('completed', 'codex w1 says hi'))
-        self.assertIn('改用 Codex（Waifdance）', message['note']); self.assertIn('額度已用完', message['note'])
-        self.assertEqual(job['ran'][2], W1)
+        self.assertNotEqual(message.get('content'), 'codex w1 says hi'); self.assertNotIn('Waifdance', message.get('note') or '')
+        self.assertNotEqual((job.get('ran') or ['', '', ''])[2], W1)
 
     def test_an_api_billed_account_is_never_switched_to(self):
         self.with_account(True)
@@ -77,13 +76,12 @@ class SameCliBackupTest(unittest.TestCase):
         self.assertNotEqual(message.get('content'), 'codex w1 says hi')
         self.assertNotEqual((job.get('ran') or ['', '', ''])[2], W1)
 
-    def test_with_no_backups_at_all_the_same_cli_still_takes_over(self):
+    def test_with_no_backups_at_all_nothing_takes_over(self):
         self.req('PATCH', '/api/settings', {'fallbacks': []})  # 設定: 不使用 for both
         self.assertEqual(self.req('PATCH', '/api/bots/' + self.bot['id'], {'fallbacks': []})[0], 200)  # and 不自動換 on the Bot
         self.with_account(False)
         message, job = self.ask('hello')
-        self.assertEqual((message['status'], message['content']), ('completed', 'codex w1 says hi'))  # 不自動換 only keeps other CLIs out (2026-11-27)
-        self.assertIn('改用 Codex（Waifdance）', message['note'])
+        self.assertNotEqual(message.get('content'), 'codex w1 says hi'); self.assertNotEqual((job.get('ran') or ['', '', ''])[2], W1)
 
     def test_an_account_switched_to_an_api_key_since_is_not_used(self):
         folder = self.root / 'data/accounts' / W1; folder.mkdir(parents=True); (folder / 'apikey').write_text('')  # signed in with a key outside Zook

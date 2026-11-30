@@ -19,16 +19,16 @@
     h.tabIndex = -1; h.focus({preventScroll: true});  // the keyboard goes on from that section
   });
 
-  // 進階 (#300, decision 2026-11-26): 任務引擎、多台 Mac 同步、更新 under one fold, closed until opened; it stays as left while the page is drawn again.
+  // 進階 (#300, decision 2026-11-26): 多台 Mac 同步、更新 under one fold, closed until opened; it stays as left while the page is drawn again.
   function advancedSettings() {
-    return `<details class="settings-adv" data-fold="settingsAdvanced" ${state.folds.settingsAdvanced ? 'open' : ''}><summary><h2 class="settings-h">進階</h2><span class="muted small">群組自動分工、多台 Mac 同步、版本更新</span></summary>${taskSection()}${syncSection()}${updateSection()}</details>`;
+    return `<details class="settings-adv" data-fold="settingsAdvanced" ${state.folds.settingsAdvanced ? 'open' : ''}><summary><h2 class="settings-h">進階</h2><span class="muted small">多台 Mac 同步、版本更新</span></summary>${syncSection()}${updateSection()}</details>`;
   }
 
   // 模型: every choice here is saved the moment it changes, like the rest of the page (#300).
   // The model row lets its note run under the whole row, so a long note never squeezes the title into one character a line (#75①, #188②).
   function modelSection(s) {
     const fallbacks = s.fallbacks || [];
-    return `<h2 class="settings-h">模型</h2><p class="muted small settings-note">沒有另外指定的 Bot 用這裡的 AI。改了就會存好。</p><form id="settings-form" class="setting-list">${settingRow('預設用哪家 AI', '新的 Bot 和沒有另外指定的 Bot 用這一家', `<select name="provider" class="plain-select" aria-label="預設用哪家 AI">${providerOptions(s.provider || 'codex', false)}</select>`)}<div class="setting-row model-row"><div class="setting-copy"><strong>預設型號</strong><span>同一家 AI 的不同版本。不確定就選「建議的型號」</span></div><div class="setting-control">${modelPicker(s.model || '', true)}</div></div></form><div class="setting-list">${[0, 1].map(i => settingRow('備用 AI ' + (i + 1), i ? '另一家備用' : 'Bot 的 AI 額度用完、未登入或連不上時，依序改用：同一家其他帳號（開著「自動選用」的訂閱帳號）→ 備用 AI（剩餘額度多的先）；剩不到 20% 的帳號排最後，API 計費或還沒確認是訂閱的不會換上。都選「不使用」就不換別家。回覆裡會註明改用哪一個', dropdown('fallback' + i, fallbacks[i] || '', [{id: '', name: '不使用'}, ...providerList().map(p => ({...p, name: p.name + troubleMark(modelTrouble(p.id, ''))}))], 'data-fallback-slot'))).join('')}</div>`;
+    return `<h2 class="settings-h">模型</h2><p class="muted small settings-note">沒有另外指定的 Bot 用這裡的 AI。改了就會存好。</p><form id="settings-form" class="setting-list">${settingRow('預設用哪家 AI', '新的 Bot 和沒有另外指定的 Bot 用這一家', `<select name="provider" class="plain-select" aria-label="預設用哪家 AI">${providerOptions(s.provider || 'codex', false)}</select>`)}<div class="setting-row model-row"><div class="setting-copy"><strong>預設型號</strong><span>同一家 AI 的不同版本。不確定就選「建議的型號」</span></div><div class="setting-control">${modelPicker(s.model || '', true)}</div></div></form><div class="setting-list">${[0, 1].map(i => settingRow('備用 AI ' + (i + 1), i ? '另一家備用' : 'Bot 的 AI 額度用完、未登入或連不上時，依序改用這裡選的別家 AI；剩不到 20% 的排最後，API 計費或還沒確認是訂閱的不會換上，也不會換同一家的其他帳號。都選「不使用」就不換。回覆裡會註明改用哪一個', dropdown('fallback' + i, fallbacks[i] || '', [{id: '', name: '不使用'}, ...providerList().map(p => ({...p, name: p.name + troubleMark(modelTrouble(p.id, ''))}))], 'data-fallback-slot'))).join('')}</div>`;
   }
 
   // The settings page draws its two lists of choices (provider, model) like every other menu (#188⑥).

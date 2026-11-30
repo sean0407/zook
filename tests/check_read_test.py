@@ -622,47 +622,8 @@ class TextVersions(unittest.TestCase):
 
 class Verdicts(unittest.TestCase):
     def test_a_check_that_could_not_read_the_files(self):
-        self.assertEqual(server.group_verdict('【判定】無法查核\n報價單.xlsx 打不開'), '無法查核')
-        for rule in (server.MODERATOR_RULES['verify'][0], server.MODERATOR_RULES['split_check'][1]): self.assertIn('【判定】無法查核', rule)
+        self.assertIn('【判定】無法查核', server.MODERATOR_RULES['split_check'][1])
         self.assertIn('讀不到', ''.join(server.MODERATOR_RULES['split_merge']))
-
-
-class Picking(unittest.TestCase):
-    """請其他成員查核 (#149, #49①, #273③)."""
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(); self.store = server.Store(Path(self.tmp.name) / 'data')
-        self.store.data['bots'] = [dict(id=i, name=n, provider=p) for i, n, p in (('host', '主持', 'claude'), ('maker', '報價專員', 'codex'), ('qa', '查核員', 'codex'), ('other', '企劃', 'codex'))]
-        self.patch = mock.patch.object(server, 'find_cli', return_value='/bin/true'); self.patch.start()
-
-    def tearDown(self): self.patch.stop(); self.tmp.cleanup()
-
-    def group(self, ids, **fields):
-        messages = [dict(id='u1', role='user', content='做報價單'), dict(id='m1', role='assistant', botId='maker', content='已存好報價單.xlsx', status='completed', savedFiles=['報價單.xlsx']),
-                    dict(id='m2', role='assistant', botId='host', content='【結論】報價單.xlsx 完成', status='completed')]
-        group = dict(id='g1', name='G', botIds=ids, hostId='host', messages=messages, fileInfo={'報價單.xlsx': dict(by='報價專員', byId='maker')}, **fields)
-        self.store.data['groups'] = [group]; return group
-
-    def test_who_handed_in_files_is_never_asked(self):
-        group = self.group(['host', 'maker', 'other'], checkMode='none')
-        self.assertEqual(server.group_verifier(self.store, group, group['messages'][2])[0], 'other')
-
-    def test_the_groups_checker_comes_first(self):
-        group = self.group(['host', 'maker', 'other', 'qa'], checkMode='pick', checkerId='qa')
-        pick = server.group_verifier(self.store, group, group['messages'][2])
-        self.assertEqual(pick[0], 'qa')
-        legacy = self.group(['host', 'maker', 'other', 'qa'])  # from before 驗收方式: the checker by its name
-        self.assertEqual(server.group_verifier(self.store, legacy, legacy['messages'][2])[0], 'qa')
-
-    def test_nobody_left_is_said(self):
-        group = self.group(['host', 'maker'], checkMode='auto')
-        self.assertIsNone(server.group_verifier(self.store, group, group['messages'][2]))
-        why = server.verifier_missing(self.store, group, group['messages'][2])
-        self.assertIn('報價專員', why); self.assertIn('沒有其他成員可以查核', why)
-
-    def test_a_maker_of_a_file_the_reply_names_is_not_asked_in_a_later_ask(self):
-        group = self.group(['host', 'maker', 'other'], checkMode='none')
-        group['messages'] += [dict(id='u2', role='user', content='再確認一次'), dict(id='m3', role='assistant', botId='host', content='報價單.xlsx 沒問題', status='completed')]
-        self.assertEqual(server.group_verifier(self.store, group, group['messages'][4])[0], 'other')
 
 
 import task_engine_test as base
@@ -681,7 +642,7 @@ class TaskUnreadable(base.TaskEngineTest):
         self.rules([{'match': PLAN, 'calls': [create(1, '甲')], 'reply': '分好了'},
                     {'match': '=== 要驗收的工作', 'calls': [{'name': 'zook_task_verdict', 'arguments': {'result': 'unreadable', 'reasons': '報價單.xlsx 打不開'}}]},
                     {'match': '=== 工作 1', 'calls': [done('列好了。')]}, {'match': WAKE, 'reply': SUMMARY}])
-        self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '做事', 'mode': 'auto'})
+        self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '做事'})
         end, task = time.time() + 30, {}
         while time.time() < end:
             group = self.req('GET', '/api/groups/' + self.group['id'])[1]['group']; run = group.get('taskRun') or {}

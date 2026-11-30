@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """Four small things the user decided (decisions 2026-11-26 第二批):
-#297 (#20) every form window with changes asks 「要放棄修改嗎？」 before Esc, a click outside, × or 取消 closes it; without
-     changes it just closes; Enter in a field of a longer form does not save and close it.
+#297 (#20) (its question was taken out again in #370: 取消, × and Esc close at once); Enter in a field of a longer form does not save and close it.
 #298 (#11, #21) the memory page is a plain list: memory is kept by the Bots, changed by telling a Bot 「記住…／忘掉…」, and a
      Bot can really forget (only in the user's own turn); 刪除 stays as it was.
 #299 (#166③) a schedule made again for the same Bot or group, time and content is called 「…（2）」.
@@ -35,22 +34,15 @@ runtime = load('zook_small_297_runtime', 'runtime.py')
 
 
 class UnsavedChanges(unittest.TestCase):
-    def test_every_way_of_closing_asks_first(self):
+    # #370 replaced #297's question: 取消, × and Esc close at once (ask_dark_370_test.py has the rest)
+    def test_every_way_of_closing_closes_at_once(self):
         unsaved = source('21b-unsaved.js')
         self.assertIn('function requestCloseModal(', unsaved)
-        self.assertIn("title: '要放棄修改嗎？'", unsaved); self.assertIn("ok: '放棄修改'", unsaved); self.assertIn("keep: '繼續編輯'", unsaved)
+        self.assertNotIn('要放棄修改嗎', unsaved); self.assertNotIn('ask(', unsaved)
         actions = source('40-actions.js')
         self.assertIn('requestCloseModal()', case(actions, 'close-modal'))  # × and 取消
-        self.assertIn('requestCloseModal()', case(actions, 'overlay'))  # a click outside
         forms = source('50-forms.js')
         self.assertRegex(forms, r"e\.key === 'Escape' && state\.modal\) \{\s*requestCloseModal\(\)")  # Esc
-        self.assertEqual(source('20-models.js').count('modalEditsReset()'), 2)  # each window starts with nothing changed; a redraw of the same form keeps it
-
-    def test_only_real_changes_count(self):
-        unsaved = source('21b-unsaved.js')
-        self.assertIn('e.isTrusted', unsaved)  # what the page fills in by itself (a draft, the model list) is not a change
-        self.assertIn('modalFields() !== modalEdit.snap', unsaved)  # typed and then put back: nothing to lose
-        self.assertIn('memberSearch', unsaved)  # a search box is not part of what is saved
 
     def test_the_question_can_name_its_buttons(self):
         ask = source('21-ask.js')
@@ -78,7 +70,7 @@ class MemoryPage(unittest.TestCase):
 
 class Forget(unittest.TestCase):
     def setUp(self):
-        server.watch_auto_status = lambda store, bot: None
+        server.refresh_auto_status = lambda store, wait=False: None
         patcher = mock.patch.dict(os.environ, {'ZOOK_NO_INTRO': '1'}); patcher.start(); self.addCleanup(patcher.stop)
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.store = server.Store(Path(self.temp.name) / 'data')

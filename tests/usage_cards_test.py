@@ -2,7 +2,7 @@
 """#316 (with #301): on the usage page every account of every CLI has a card of its own, and every card has the same blocks in
 the same order: the head (CLI, account, sign-in method, 預設), one status badge (可用／快用完／已用完／無法使用), the limit bars
 (the same bars in the same order for every account of a CLI, 不提供 where an account has no figure), the reset times, a 下一步
-line only when one is needed, 綁定 Bot, and at the foot 自動選用 and 詳細. API keys and CLIs without figures use the same card.
+line only when one is needed, 綁定 Bot, and at the foot 詳細 (no 自動選用 switch, #359). API keys and CLIs without figures use the same card.
 The cards of one CLI come together under a title row with ＋ 帳號 and a drag handle (#317: no sentence or help text on top;
 the CLIs are put in order by dragging or with the arrow keys on the handle).
 The saved order (usageCardOrder / usageCardSort) keeps working and stays a list of the same keys (#242)."""
@@ -89,7 +89,7 @@ class Cards(unittest.TestCase):
             name_row = re.search(r'<div class="uc-name-row">(.*?)</div>', card).group(1)
             self.assertIn('class="uc-name"', name_row); self.assertIn('class="status-badge', name_row)
             self.assertLess(card.index('class="status-badge'), card.index('</header>')); self.assertNotIn('uc-status', card)
-            self.assertEqual(card.count('role="switch"'), 1, key)  # 自動選用 on every card, also where it cannot be turned on
+            self.assertEqual(card.count('role="switch"'), 0, key)  # no 自動選用 switch (#359)
             self.assertEqual(card.count('data-action="account-detail"'), 1, key)
             self.assertNotIn('data-action="profile-add"', card)  # ＋ 帳號 is on the CLI's title row
             nxt = card.find('class="uc-next')
@@ -119,7 +119,7 @@ class Cards(unittest.TestCase):
 
     def test_api_keys_and_cursor_use_the_same_card(self):
         key = self.cards['codex::k']
-        self.assertIn('依用量計費', key); self.assertNotIn('quota-row', key); self.assertIn('API 計費，不會自動選用', key)
+        self.assertIn('依用量計費', key); self.assertNotIn('quota-row', key)
         cur = self.cards['cursor']
         self.assertIn('這個 CLI 不提供額度資料', cur); self.assertNotIn('quota-row', cur)
         self.assertIn('依用量計費', self.cards['gemini::g1'])

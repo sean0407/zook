@@ -159,7 +159,7 @@ class TroubleInTheInterface(unittest.TestCase):
     def test_backup_menus_are_marked(self):
         self.assertIn("base + (troubleMark(modelTrouble(value, '')) || levelMark(accountLevel(value, '')))", self.code)  # Bot form
         self.assertIn("name: p.name + troubleMark(modelTrouble(p.id, ''))", self.code)  # 設定
-        self.assertIn('剩不到 20% 的帳號排最後，API 計費或還沒確認是訂閱的不會換上', self.code); self.assertIn('都選「不使用」就不換別家', self.code)  # #33, 2026-11-27
+        self.assertIn('剩不到 20% 的排最後，API 計費或還沒確認是訂閱的不會換上，也不會換同一家的其他帳號', self.code); self.assertIn('都選「不使用」就不換', self.code)  # #358 (2026-11-27)
 
     def test_antigravity_is_never_called_used_up_as_a_whole(self):
         self.assertEqual(self.code.count("provider !== 'antigravity'"), 2)

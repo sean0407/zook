@@ -154,7 +154,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
         use=(provider, model) answers this one message with another model without changing the Bot."""
         store = self.store
         chat_id = chat_id or ensure_chats(bot) and bot['chatId']
-        asked_effort = effort; effort = pick_effort(effort, bot_effort(bot))
+        effort = pick_effort(effort, bot_effort(bot))
         if not isinstance(plan, bool): raise ValueError('先規劃設定無效。')
         if not isinstance(long, bool): raise ValueError('長任務設定無效。')
         messages = chat_messages(bot, chat_id)
@@ -163,10 +163,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
         if attachments and isinstance(content, str) and not content.strip(): content = '（請看附件）'
         if not isinstance(content, str) or not content.strip() or len(content) > 30000: raise ValueError('訊息內容無效。')
         if any(j['botId'] == bot['id'] and j['status'] == 'running' for j in store.data['jobs']): raise Busy('此機器人已有執行中的工作。')
-        auto_chain, auto_mark = pick_auto(store, content, [a.get('name') for a in attachments or []], plan, bot=bot) if not use and bot.get('provider') == AUTO else (None, {})
-        provider, model = use or (auto_chain[0][:2] if auto_chain else bot_model(store, bot))
-        if auto_chain and not plan and auto_quick_effort(store, bot, content, [a.get('name') for a in attachments or []], asked_effort):
-            effort = 'fast'; auto_mark = dict(auto_mark, autoWhy=auto_mark.get('autoWhy', '') + QUICK_NOTE)
+        provider, model = use or bot_model(store, bot)  # the Bot's own model: Zook never picks one for a message (#359)
         if not P.spec(store.data, provider) or not isinstance(model, str) or len(model) > 100: raise ValueError('模型設定無效。')
         if plan and (provider_kind(provider) not in PLAN_KINDS or not ability_on(store, provider, 'plan')): raise ValueError('這個模型不支援先規劃。')
         knowledge = knowledge_for(store, bot, content)  # the passages that match this message (knowsearch.py)
@@ -187,7 +184,6 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
         redo_who = None
         if use and not place: msg['note'], redo_who = redo_note(store, bot, replaces, provider, model)  # 原本：X／這次：Y (redonote.py, #143)
         if use and replaces and not place: redo_versions(store, bot, replaces, content, msg, provider, model)  # 換模型重答: the answers before stay (#305)
-        msg.update(auto_mark)
         if effort != 'standard': msg['effort'] = effort
         if plan: msg['plan'] = True
         if author: asked['author'] = author
@@ -205,8 +201,6 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
         job['effort'] = effort
         if use and replaces: job['userNamed'] = True  # 換模型重答 with a model the user picked: never held to the checks of Zook's own picks (#132)
         if use and place and (use[0], ((resume_of.get('ran') or ['', '', ''])[2:3] or [''])[0] or '') != (bot.get('provider') or store.data['settings'].get('provider', 'codex'), bot.get('account') or ''): job['resumedBackup'] = True  # it was answering with a backup Zook picked: checked as one again (#132)
-        if use and bot.get('provider') == AUTO: job.update(autoChain=[[provider, model, (resume_of.get('ran') or ['', '', ''])[2] if place else '']], autoNamed=True)  # 換模型重答 stays on the model the user named, on its own sign-in
-        if auto_chain: job['autoChain'] = auto_chain; refresh_auto(self)
         if plan: job['plan'] = True
         if long: job['long'] = True; msg['long'] = True
         if chat.get('compactDue') and compact_on(store) and not use and not replaces: job['compact'] = True
@@ -226,7 +220,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
         with self.store.lock:
             owner = self.store.find('groups', job['groupId']) if job.get('groupId') else self.store.find('bots', job['botId'])
             message = find_message(owner, job['messageId']) if owner else None
-            if message: message['skipped'] = skipped_connectors(session)[:10]; self.store.save()
+            if message: message.update(skipped=skipped_connectors(session)[:10], skippedConnectors=skipped_details(session)[:10]); self.store.save()
 
     def native_session(self, job, provider, model, account, folder):
         """The CLI conversation this reply can continue, or '' to start one from what Zook saved."""
@@ -378,13 +372,11 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             job = store.find('jobs', job_id)
             if not job or job['status'] != 'running': return
             if bot is None: bot = copy.deepcopy(store.find('bots', job['botId']))
-            raw = [list(x) for x in job['autoChain']] if job.get('autoChain') else [list(x) for x in provider_chain(store, bot, provider, model)] + auto_backups(store, bot, provider, job)
-            auto, named = bot.get('provider') == AUTO, bool(job.get('userNamed') or job.get('autoNamed') and job.get('redoOf'))  # only the user's own 換模型重答 names a model
-            fixed = bool(bot.get('autoAssigned') or bot.get('syncedModel')) and not named  # matched here, or set on another Mac: never on API billing (routing.py)
-            # (CLI, model, account, check). The account is the one 自動選擇 picked ('' its CLI's own sign-in); a 自動選擇 Bot never uses an
-            # account of its own, any other Bot keeps its own (None). A pick is checked again right before it runs: the user may have
-            # switched it off, removed the account, or it may have turned out to be billed since it was made.
-            chain = [(x[0], x[1], x[2] if len(x) > 2 else '' if auto else None, len(x) > 2 and not named) for x in raw]
+            named = bool(job.get('userNamed'))  # only the user's own 換模型重答 names a model
+            fixed = bool(bot.get('autoAssigned') or bot.get('syncedModel') or bot.get('provider') == AUTO) and not named  # matched by 自動配, or set on another Mac: never on API billing (routing.py)
+            # (CLI, model, account, unused). account None: the Bot's own account when it is one of that CLI, else the CLI's own sign-in.
+            # Only the Bot's model, then the backup list the user set: never another account of the same CLI (#358), never a pick (#359).
+            chain = [(x[0], x[1], x[2] if len(x) > 2 else None, False) for x in job['autoChain']] if job.get('autoChain') else [(x[0], x[1], None, False) for x in provider_chain(store, bot, provider, model)]  # autoChain: a group check stays on the model chosen for it
             if job.get('plan'): chain = [x for x in chain if provider_kind(x[0]) in PLAN_KINDS] or chain[:1]  # a backup must be held to read-only too
             chain = held_backups(bot, provider, chain)
             if job.get('reattach'): chain, fixed = [(provider, model, (job.get('ran') or ['', '', ''])[2], False)], False; job['stallTakenUp'] = True  # the CLI already running (background.py); a stall is not redone (stall.py)
@@ -403,19 +395,19 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             if budget_blocks(store, chain[0][0]) == 'stop' and not job.get('reattach'):
                 job.update(status='failed', error='這個月的用量預算已用完。可到「各模型使用量」調整上限。', finishedAt=NOW())
                 store.finish_message(job, '', 'failed'); store.save(); return
-            billing_keys = auto_billing_keys(store, bot, [x for x in chain if fixed or not job.get('reattach') and (x != first or auto and not named or job.get('resumedBackup'))]); stale = auto_billing_stale(store, billing_keys)  # #33 #132: nothing Zook picks runs on API billing
+            billing_keys = auto_billing_keys(store, bot, [x for x in chain if fixed or not job.get('reattach') and (x != first or job.get('resumedBackup'))]); stale = auto_billing_stale(store, billing_keys)  # #132: no backup and no 自動配 model runs on API billing
         if stale: auto_recheck(store, [k for k in billing_keys if auto_billing_stale(store, [k]) and not auto_unwatched(k)])  # watched sign-ins, checked now
         why, compacted, reattach = skipped.get(first), bool(job.get('reattach')), bool(job.get('reattach'))
         for index, (p, m, a, check) in enumerate(chain):
             final = index == len(chain) - 1
-            run_bot = bot if a is None else dict(bot, account=a); backup = not auto and not fixed and not reattach and (p, a) != (first[0], first[2]); guard = fixed or backup or not reattach and (auto and not (named and (p, a) == (first[0], first[2])) or bool(job.get('resumedBackup'))); guard and auto_recheck_live(store, bot, p, a)  # the account picked; asked of the CLI now when Zook cannot watch it
+            run_bot = bot if a is None else dict(bot, account=a); backup = not fixed and not reattach and (p, a) != (first[0], first[2]); guard = fixed or backup or not reattach and bool(job.get('resumedBackup')); guard and auto_recheck_live(store, bot, p, a)  # asked of the CLI now when Zook cannot watch it
             with store.lock:
-                problem = run_problem(store, bot, p, a, check or a is not None) if guard else ''  # #132: everything Zook picked, and every backup, checked lately to be a subscription (quotasource.py)
+                problem = run_problem(store, bot, p, a) if guard else ''  # #132: a 自動配 model and every backup, checked lately to be a subscription (quotasource.py)
                 if problem:
                     if (p, a) == (first[0], first[2]): why = problem
                     if not final: backup and (store.find('jobs', job_id) or {}).setdefault('attempts', []).append(dict(provider=p, reason=problem)); continue  # said in the reply (#132)
                     job = store.find('jobs', job_id) or {}
-                    job.update(status='failed', error=backup_skip_error(store, bot, first, why, p, a, problem) if backup else '自動選擇選的 %s 現在不能用（%s）。請到「各模型使用量」確認。' % (auto_choice_name(p, a or ''), problem), finishedAt=NOW())
+                    job.update(status='failed', error=backup_skip_error(store, bot, first, why, p, a, problem) if (p, a) != (first[0], first[2]) else '自動配的 %s 現在不能用（%s）。Zook 只用訂閱額度，請到「各模型使用量」確認，或在編輯 Bot 換模型。' % (auto_choice_name(p, (find_account(bot.get('account'), p) or {}).get('id', '')), problem), finishedAt=NOW())
                     store.finish_message(job, '', 'failed'); store.save(); return
                 (store.find('jobs', job_id) or {})['ran'] = [p, m, run_bot.get('account') or '']  # what really runs, for the task limits
             if job.get('compact') and not compacted: compacted = True; prompt = self.compact_chat(job_id, prompt, (p, m), run_bot, inventory)  # two long replies in a row: start this one from a summary
@@ -439,11 +431,11 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 job = store.find('jobs', job_id)
                 if not job: return
                 if job['status'] == 'completed' and (p, a) != (first[0], first[2]):
-                    note = '這次改用 %s（%s %s）' % (auto_choice_name(p, a or ''), auto_choice_name(first[0], first[2] if first[2] is not None else (find_account(bot.get('account'), first[0]) or {}).get('id', '')), why or '無法回覆')  # #33: which account of the same CLI
+                    note = '這次改用 %s（%s %s）' % (auto_choice_name(p, a or ''), auto_choice_name(first[0], first[2] if first[2] is not None else (find_account(bot.get('account'), first[0]) or {}).get('id', '')), why or '無法回覆')
                     job['fallback'] = dict(provider=p, original=provider, reason=why or '無法回覆')
                     owner = store.find('groups', job['groupId']) if job.get('groupId') else store.find('bots', job['botId'])
                     message = find_message(owner, job['messageId'])
-                    if message: message['note'] = note; message.pop('auto', None); message.pop('autoWhy', None)  # the note now says which model answered
+                    if message: message['note'] = note  # the note says which model answered
                     store.save()
                 if job['status'] != 'running': return
                 # This attempt failed and another model is available.
@@ -735,7 +727,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 job = store.find('jobs', job_id)
                 if parsed['usage'] and kind == 'codex' and not model: parsed['usage']['model'] = codex_default_model(env) or parsed['usage'].get('model')  # so the reply can be priced
                 if parsed['usage']: parsed['usage'] = live_usage(kept, parsed['usage'])
-                if parsed['usage']: job['usage'] = dict(parsed['usage'], provider=provider, account=account['id'] if account else ''); budget_add(self, provider, parsed['usage']); compact_note_usage(store, job, kind, parsed['usage']); (job.get('autoNamed') or model) or auto_pin_model(store, job['botId'], provider, parsed['usage'])
+                if parsed['usage']: job['usage'] = dict(parsed['usage'], provider=provider, account=account['id'] if account else ''); budget_add(self, provider, parsed['usage']); compact_note_usage(store, job, kind, parsed['usage']); model or auto_pin_model(store, job['botId'], provider, parsed['usage'])
                 if parsed['usage'] and (job.get('redoWho') or job.get('redoOf')): redo_model_seen(store, job, provider, parsed['usage'])
                 if job['status'] == 'running':
                     content, options = split_choices(content) if choices_for(store, job) else (content, None)
@@ -813,7 +805,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 chosen, notes = tool_bot_fields(store, args)  # the account by name and the thinking level too; what cannot be set is said
                 update(new, dict({k: args[k] for k in ('name', 'jobTitle', 'persona', 'instructions', 'color') if args.get(k)}, **chosen), 'bot')
                 hold_in(new)  # made by a Bot, not by the user: never the whole Mac
-                auto_on_create(store, new); ensure_chats(new); store.data['bots'].append(new); store.save(); watch_auto_status(store, new)  # 自動選擇: its model is fixed now
+                auto_on_create(store, new); new.update({} if new.get('autoAssigned') else dict(syncedModel=True)); ensure_chats(new); store.data['bots'].append(new); store.save()  # 自動配, once; a model another Bot named is held to a subscription as one set elsewhere (#132)
                 held_tell(store, [new['name']], '管理員 Bot「%s」建立了新 Bot' % bot['name'])
             self.want_intro(new['id'])  # its greeting, from the persona just written
             done = dict(provider=new.get('provider') or AUTO, model=new.get('model') or '', account=(find_account(new.get('account')) or {}).get('name') or '預設帳號', effort=new.get('effort') or '預設')

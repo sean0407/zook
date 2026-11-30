@@ -86,10 +86,9 @@ class GroupPagingTest(unittest.TestCase):
         self.assertEqual(self.page('from=g0500')['messages'][0]['id'], 'g0480')
         self.assertEqual(self.req('GET', '/api/state?full=1')[1]['groups'][0]['messages'][0]['id'], 'g0000')
 
-    def test_member_counts_and_replies_since_the_last_question(self):
+    def test_member_counts(self):
         g = self.mine()
         self.assertEqual(g['memberCounts'], {self.a['id']: 400, self.b['id']: 399})  # a check is not counted as speaking
-        self.assertEqual(g['afterAsk'], dict(replies=1, card=False))  # the check after it is not a reply either
 
     def test_a_members_own_window_reaches_every_time_it_spoke(self):
         part = self.page('member=' + self.a['id'])
@@ -102,17 +101,9 @@ class GroupPagingTest(unittest.TestCase):
         self.assertEqual(turns[0]['asked']['content'], '問題 0')
         self.assertNotIn('g1199', [t['id'] for t in self.page('member=%s&all=1' % self.b['id'])['turns']])  # checks are shown with what they check
 
-    def test_checking_a_reply_from_long_ago(self):
-        path = '/api/groups/%s/messages/g0004/verify' % self.group['id']
-        status, out = self.req('POST', path, {})
-        if out.get('needsConfirm'): status, out = self.req('POST', path, {'confirm': True})
-        self.assertEqual(status, 202, out)
-        self.idle()
-        check = next(m for m in self.page('all=1')['messages'] if m.get('checkOf') == 'g0004')
-        self.assertEqual((check['verdict'], check['botId']), ('同意', self.b['id']))
-
     def test_split_work_after_the_older_part_is_summarised(self):
-        self.assertEqual(self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '請分工規劃新產品', 'mode': 'split'})[0], 202)
+        self.req('PATCH', '/api/groups/' + self.group['id'], {'mode': 'split'})
+        self.assertEqual(self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '請分工規劃新產品'})[0], 202)
         g = self.idle()
         self.assertEqual(g['summary']['text'], 'SUMMARY-OF-OLD：前面講了很多')
         everything = self.page('all=1')['messages']

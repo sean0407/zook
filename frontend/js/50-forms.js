@@ -18,22 +18,12 @@
     } catch (error) { toast(error.message); }
     state.integrations = await api('integrations'); render(true);
   }
-  async function saveAutoModel(input) {
-    const item = (state.quota?.providers || []).find(p => p.id === input.dataset.autoModel);
-    if (!item) return;
-    const was = item.autoOn;
-    item.autoOn = input.checked;
-    try { state.data.settings = await post('settings', {autoModels: state.quota.providers.filter(p => p.autoOn || (p.autoBilled && (state.data.settings.autoModels || []).includes(p.id))).map(p => p.id)}, 'PATCH'); toast(input.checked ? '自動選擇可以用這個模型' : '自動選擇不會用這個模型'); }
-    catch (error) { item.autoOn = was; input.checked = was; toast(error.message); }
-  }
   document.addEventListener('change', e => {
     if (['providerChoice', 'fallbackChoice'].includes(e.target.name) && e.target.closest('#bot-form')) syncFeatureRows(e.target.closest('#bot-form'));
     if (e.target.name === 'target' && e.target.closest('#schedule-form')) scheduleTargetWarn(e.target.closest('#schedule-form'));
     if (e.target.dataset.showScripts) { state.showScripts = {...state.showScripts, [e.target.dataset.showScripts]: e.target.checked}; render(true); }  // 產出: a Bot's build scripts (#176)
-    if (e.target.dataset.autoModel) saveAutoModel(e.target);
     if (e.target.dataset.botDefault) saveBotDefault(e.target);
     if (e.target.name === 'connectorAccount') switchConnectorAccount(e.target);
-    if (e.target.name === 'groupMode' && activeGroup()) { state.groupMode[activeGroup().id] = e.target.value; updateGroupEstimate(); }
     if (e.target.name === 'botIds' && e.target.closest('#group-form')) syncGroupHost(e.target.closest('#group-form'));
     if (['botIds', 'hostId', 'checkMode'].includes(e.target.name) && e.target.closest('#group-form')) syncChecker(e.target.closest('#group-form'));  // #296
     if (['botIds', 'hostId', 'mode', 'checkMode', 'checkerId'].includes(e.target.name) && e.target.closest('#group-form')) groupFormNote(e.target.closest('#group-form'));
@@ -44,7 +34,6 @@
     if (e.target.name === 'accountType' && e.target.closest('#profile-form')) e.target.closest('form').querySelector('[data-key-field]').hidden = e.target.value !== 'key';
   });
   document.addEventListener('input', e => {
-    if (e.target.id === 'chat-input' && activeGroup()) scheduleGroupEstimate();
     if ('memberSearch' in (e.target.dataset || {})) filterGroupMembers(e.target);
     if (e.target.closest('#bot-form')) saveBotDraft(e.target.closest('form'));
     if (e.target.name === 'modelCustom') {
@@ -294,11 +283,11 @@
         if (g && g.status === 'running' && attachments.length) { toast('討論進行中只能傳文字；附件請等這輪結束或先停止'); return; }
         // Shown at once; the reply, the refresh and anything slow on the Mac come after. Each message has its own id.
         const botId = state.selected, b = activeBot();
-        const sending = g ? sendingAdd(g.id, 'groups/' + encodeURIComponent(g.id) + '/messages', {content, attachments, effort: pickedEffort(), mode: currentGroupMode(g)}, g.id)
+        const sending = g ? sendingAdd(g.id, 'groups/' + encodeURIComponent(g.id) + '/messages', {content, attachments, effort: pickedEffort()}, g.id)
           : sendingAdd(botId + '/' + (b?.chatId || ''), 'chat', {botId, content, attachments, effort: pickedEffort(), plan: !!state.plan[botId], long: !!state.long[botId]});
         if (!g) chooseChat(botId);  // sending here makes this conversation this window's own
         pendingList().length = 0; keepPending(); input.value = ''; updateInputMirror();
-        if (g) { delete state.groupMode[g.id]; state.groupEstimate = null; } else { state.plan[botId] = false; state.long[botId] = false; }
+        if (!g) { state.plan[botId] = false; state.long[botId] = false; }
         render(true); $('#chat-input')?.focus();
         await sendingSend(sending);
       } else if (form.id === 'bot-form') {
@@ -415,8 +404,8 @@
         toast('已送出授權碼');
         state.accounts = await api('accounts'); render(true); pollAccounts();
       } else if (form.id === 'group-form') {
-        const d = new FormData(form), id = form.dataset.id, keepAuto = groupKeepsAuto(form);  // #223②: not quietly saved as 自由
-        const result = await post(id ? 'groups/' + encodeURIComponent(id) : 'groups', {name: d.get('name').trim(), botIds: d.getAll('botIds'), hostId: d.get('hostId') || '', ...(keepAuto ? {} : {mode: d.get('mode') || 'free'}), turnLimit: Number(d.get('turnLimit')) || 4, checkMode: d.get('checkMode') || 'auto', checkerId: d.get('checkMode') === 'pick' ? d.get('checkerId') || '' : '', instructions: String(d.get('instructions') || ''), ...(id ? {} : {clientId: onceId(form)})}, id ? 'PATCH' : 'POST');
+        const d = new FormData(form), id = form.dataset.id;
+        const result = await post(id ? 'groups/' + encodeURIComponent(id) : 'groups', {name: d.get('name').trim(), botIds: d.getAll('botIds'), hostId: d.get('hostId') || '', mode: d.get('mode') || 'free', turnLimit: Number(d.get('turnLimit')) || 4, checkMode: d.get('checkMode') || 'auto', checkerId: d.get('checkMode') === 'pick' ? d.get('checkerId') || '' : '', instructions: String(d.get('instructions') || ''), ...(id ? {} : {clientId: onceId(form)})}, id ? 'PATCH' : 'POST');
         closeModal();
         state.groupId = result.id;
         state.page = 'chat';
@@ -494,7 +483,7 @@
     }
     if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'n') {
       e.preventDefault();
-      if (state.data.bots.length < 2) toast('至少需要 2 個 Bot 才能建立群組'); else leaveModalForm().then(go => { if (go) groupModal(); });  // a form with changes asks first (#297)
+      if (state.data.bots.length < 2) toast('至少需要 2 個 Bot 才能建立群組'); else leaveModalForm().then(go => { if (go) groupModal(); });  // not while a form is being saved
       return
     }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {

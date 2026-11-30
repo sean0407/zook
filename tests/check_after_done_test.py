@@ -336,10 +336,6 @@ class CheckAfterDone(unittest.TestCase):
         g = self.group(); self.say(g, '@Alpha 請專員做報價單')
         self.assertEqual(self.order(), [('Alpha', 'split_follow'), ('專員', 'split_work'), ('查核員', 'split_check'), ('Alpha', 'split_merge')])
 
-    def test_in_turns_the_checker_speaks_last_and_only_reads(self):
-        self.say(self.group(mode='turns', names=('查核員', 'Alpha', '專員'), host=''))
-        self.assertEqual([n for n, _ in self.order()], ['Alpha', '專員', '查核員']); self.assertIn('read-only', self.runs()[2]['args'])
-
     def test_in_compare_the_checker_only_reads(self):
         self.say(self.group(mode='compare'))
         self.assertTrue(all('read-only' in r['args'] for r in self.runs() if r['name'] == '查核員'))
@@ -360,10 +356,6 @@ class CheckAfterDone(unittest.TestCase):
         self.say(self.group())
         self.assertEqual(self.order(), [('Alpha', 'split_plan'), ('專員', 'split_work'), ('查核員', 'split_check'), ('Alpha', 'split_merge'),
                                         ('專員', 'split_redo'), ('查核員', 'split_check'), ('Alpha', 'split_remerge')])
-
-    def test_estimate_counts_the_second_check(self):
-        e = self.req('POST', '/api/groups/%s/estimate' % self.group()['id'], {'content': '', 'mode': 'split'})[1]
-        self.assertEqual((e['replies'], e.get('most')), (4, 9))  # #312: also 補存 and its second check (專員, 查核員)
 
     def test_free_discussion_with_a_host_checks_after_the_work(self):
         self.say(self.group(mode='free'))
