@@ -91,6 +91,19 @@ class SimpleCreateServerTest(unittest.TestCase):
         self.assertTrue(self.cli_log.read_text().count('先幫我想標語'))  # sent once it was ready, on the model it was matched with
         self.assertEqual(bot['provider'], 'codex')
 
+    def test_a_group_skips_a_member_still_being_prepared(self):
+        self.start(PREP_SLOW='1')
+        other = self.req('POST', '/api/bots', {'name': '工程師', 'provider': 'codex', 'persona': '直接'})[1]
+        new = self.req('POST', '/api/bots', {'name': '行銷小編', 'prepare': True})[1]
+        group = self.req('POST', '/api/groups', {'name': '小組', 'botIds': [other['id'], new['id']]})[1]
+        self.assertEqual(self.req('POST', '/api/groups/%s/messages' % group['id'], {'content': '大家好', 'mode': 'free'})[0], 202)
+        for _ in range(100):
+            g = next(x for x in self.req('GET', '/api/state')[1]['groups'] if x['id'] == group['id'])
+            if g['status'] != 'running': break
+            time.sleep(.1)
+        self.assertIn('行銷小編 還在準備，這輪先跳過。', [m['content'] for m in g['messages'] if m['role'] == 'system'])
+        self.assertFalse([j for j in self.req('GET', '/api/state')[1]['jobs'] if j.get('botId') == new['id']])  # nothing ran for it
+
 
 def source(name): return (JS / name).read_text(encoding='utf-8')
 

@@ -458,6 +458,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             with store.lock:
                 job = store.find('jobs', job_id)
                 if not job or job['status'] != 'running': return
+                if (store.find('bots', job.get('botId')) or {}).get('preparing'): raise RuntimeError('這個 Bot 還在準備，準備好再試一次。')  # #374: any path, never the default model in its place
                 job['ranOn'] = provider  # this attempt's CLI, for 任務引擎's checks (a backup that takes over writes its own)
                 if bot is None: bot = copy.deepcopy(store.find('bots', job['botId']))
                 added = list(job.get('addedText') or [])
