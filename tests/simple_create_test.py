@@ -17,13 +17,14 @@ if '"persona"' in prompt:
     open(os.environ['PREP_LOG'], 'a').write(json.dumps(sys.argv[1:]) + '\\n' + prompt + '\\n=====\\n')
     said = '壞掉了' if os.environ.get('PREP_FAIL') else json.dumps({'persona': '熱情、懂香氛的行銷小編。', 'instructions': '寫社群貼文和活動文案，先給三個方向。'}, ensure_ascii=False)
     print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': said}}, ensure_ascii=False)); sys.exit(0)
+open(os.environ['PREP_LOG'] + '.chat', 'a').write(prompt + '\\n=====\\n')
 print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': '一般回覆'}}, ensure_ascii=False))
 '''
 
 
 class SimpleCreateServerTest(unittest.TestCase):
     def start(self, **env):
-        self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup); self.root = Path(self.temp.name); self.log = self.root / 'prep.log'
+        self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup); self.root = Path(self.temp.name); self.log = self.root / 'prep.log'; self.cli_log = self.root / 'prep.log.chat'
         (self.root / 'assets').mkdir(); (self.root / 'assets/index.html').write_text('x'); (self.root / 'bin').mkdir(); (self.root / 'data').mkdir()
         (self.root / 'data/swarmr.json').write_text(json.dumps({'bots': [], 'jobs': [], 'memories': [{'id': 'm1', 'botId': '', 'content': '我在經營香氛品牌', 'createdAt': '2026-11-30T00:00:00'}]}, ensure_ascii=False))
         cli = self.root / 'bin/codex'; cli.write_text(CLI); cli.chmod(0o755)
@@ -74,6 +75,21 @@ class SimpleCreateServerTest(unittest.TestCase):
         bot, _ = self.ready(bot['id'])
         self.assertEqual((bot['persona'], bot['instructions']), ('我自己寫的', '寫社群貼文和活動文案，先給三個方向。'))
         self.assertEqual((bot['provider'], bot.get('autoAssigned')), ('codex', True))  # still matched on the subscription
+
+    def test_a_message_sent_while_preparing_waits_for_the_matched_model(self):
+        self.start(PREP_SLOW='1')
+        bot = self.req('POST', '/api/bots', {'name': '行銷小編', 'prepare': True})[1]
+        status, waiting = self.req('POST', '/api/chat', {'botId': bot['id'], 'content': '先幫我想標語'})
+        self.assertEqual((status, waiting.get('queued')), (202, True))  # nothing goes to a CLI before it is prepared
+        self.assertNotIn('先幫我想標語', self.cli_log.read_text() if self.cli_log.exists() else '')
+        bot, state = self.ready(bot['id'])
+        for _ in range(100):
+            jobs = [j for j in self.req('GET', '/api/state')[1]['jobs'] if j.get('botId') == bot['id']]
+            if jobs and jobs[-1]['status'] == 'completed': break
+            time.sleep(.1)
+        self.assertEqual(jobs[-1]['status'], 'completed')
+        self.assertTrue(self.cli_log.read_text().count('先幫我想標語'))  # sent once it was ready, on the model it was matched with
+        self.assertEqual(bot['provider'], 'codex')
 
 
 def source(name): return (JS / name).read_text(encoding='utf-8')
