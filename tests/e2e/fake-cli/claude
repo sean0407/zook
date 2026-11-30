@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Fake Claude CLI for the end-to-end tests: signed in to a subscription, and answers at once without any AI."""
-import json, sys
+import json, os, sys, time
+
+mode_file = os.path.expanduser('~/fake-claude')  # #372: a test writes 'quota' here to make the reply hit its limit
+mode = open(mode_file).read().strip() if os.path.exists(mode_file) else ''
 
 args = sys.argv[1:]
 if '--version' in args or '--help' in args:
@@ -8,6 +11,10 @@ if '--version' in args or '--help' in args:
 if args[:2] == ['auth', 'status']:
     print(json.dumps({'loggedIn': True, 'authMethod': 'claude.ai', 'subscriptionType': 'pro'})); sys.exit(0)
 prompt = sys.stdin.read()
+if mode == 'quota':
+    reset = int(time.time()) + 2 * 3600
+    print(json.dumps({'type': 'rate_limit_event', 'rate_limit_info': {'status': 'rejected', 'rateLimitType': 'five_hour', 'utilization': 1.0, 'resetsAt': reset}}))
+    print(json.dumps({'type': 'result', 'subtype': 'success', 'is_error': True, 'result': "You've hit your limit"})); sys.exit(1)
 if '"greeting"' in prompt and '"questions"' in prompt:
     print(json.dumps({'type': 'result', 'result': json.dumps({'greeting': '嗨，有事儘管說。', 'questions': ['你能做什麼？', '幫我整理資料', '今天要做什麼？']}, ensure_ascii=False)})); sys.exit(0)
 print(json.dumps({'type': 'result', 'result': '假回覆：收到（Claude）'}, ensure_ascii=False))

@@ -10,9 +10,10 @@ const REPO = path.resolve(__dirname, '../..');
 const FAKE_CLI = path.join(__dirname, 'fake-cli');
 const PYTHON = process.env.ZOOK_E2E_PYTHON || '/usr/bin/python3';
 
-async function startZook() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'zook-e2e-'));
-  const home = path.join(root, 'home'); fs.mkdirSync(home);
+// fakeModes: {codex: 'auth', …} written before Zook starts (see fake-cli/). root: start again on the data a stopped Zook left (keep).
+async function startZook(fakeModes = {}, root = fs.mkdtempSync(path.join(os.tmpdir(), 'zook-e2e-'))) {
+  const home = path.join(root, 'home'); fs.mkdirSync(home, { recursive: true });
+  for (const [cli, mode] of Object.entries(fakeModes)) fakeMode({ root }, cli, mode);
   const env = {
     PATH: FAKE_CLI + ':/usr/bin:/bin:/usr/sbin:/sbin',
     HOME: home, TMPDIR: os.tmpdir(), LANG: 'en_US.UTF-8',
@@ -25,13 +26,14 @@ async function startZook() {
     { cwd: REPO, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let stderr = '';
   proc.stderr.on('data', d => { stderr = (stderr + d).slice(-4000); });
-  const stop = async () => {
+  const stop = async (keep = false) => {
     if (proc.exitCode === null && proc.signalCode === null) {
       const done = new Promise(r => proc.once('exit', r));
       process.kill(proc.pid, 'SIGTERM');
       await Promise.race([done, new Promise(r => setTimeout(r, 5000))]);
       if (proc.exitCode === null && proc.signalCode === null) process.kill(proc.pid, 'SIGKILL');
     }
+    if (keep) return;
     // only the temporary folder this test made; a CLI the backend started may still be finishing a write
     try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch (e) { console.warn('could not remove ' + root + ': ' + e.message); }
   };
@@ -47,10 +49,25 @@ async function startZook() {
   } catch (e) { await stop(); throw e; }  // did not start: nothing left behind
 }
 
+// A fake CLI fails from its next run on as mode says ('' answers again): fake-cli/codex and fake-cli/claude (#372).
+function fakeMode(zook, cli, mode) {
+  const file = path.join(zook.root, 'home', 'fake-' + cli);
+  if (mode) fs.writeFileSync(file, mode); else fs.rmSync(file, { force: true });
+}
+
 const test = base.test.extend({
-  zook: async ({}, use) => {
-    const zook = await startZook();
-    try { await use(zook); } finally { await zook.stop(); }
+  fakeModes: [{}, { option: true }],
+  zook: async ({ fakeModes }, use) => {
+    const zook = await startZook(fakeModes);
+    // Stop Zook, change its saved data with edit(data), and start it again on the same folder (the page has to open the new url).
+    const restart = async edit => {
+      await handle.stop(true);
+      const file = path.join(zook.root, 'data', 'swarmr.json');
+      const data = JSON.parse(fs.readFileSync(file, 'utf8')); edit(data); fs.writeFileSync(file, JSON.stringify(data));
+      Object.assign(handle, await startZook({}, zook.root));
+    };
+    const handle = Object.assign({}, zook, { restart });
+    try { await use(handle); } finally { await handle.stop(); }
   },
   pageErrors: async ({}, use) => { await use([]); },  // errors on the page from the first load on (J01)
   page: async ({ page, zook, pageErrors }, use) => {
@@ -88,4 +105,4 @@ async function openPage(page, item) {
   await page.getByRole('button', { name: item }).click();
 }
 
-module.exports = { test, expect: base.expect, sidebar, botButton, sidebarNames, send, createBot, openPage };
+module.exports = { test, fakeMode, expect: base.expect, sidebar, botButton, sidebarNames, send, createBot, openPage };
