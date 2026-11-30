@@ -905,6 +905,7 @@ def main():
     def stop_server(signum, frame):
         threading.Thread(target=app.shutdown, daemon=True).start()
     signal.signal(signal.SIGTERM, stop_server)
+    auto_migrate(app.store)  # before anything can reply: Bots left on 自動選擇 get a fixed model, old switches and unfingerprinted checks dropped (routing.py)
     threading.Thread(target=app.sync_remote, daemon=True).start()
     threading.Thread(target=app.schedule_loop, daemon=True).start()
     trim_jobs(app.store); recover_deleted_bots(app.store); sweep_uploads(app.store, force=True); sweep_previews(app.store, force=True)
@@ -912,9 +913,7 @@ def main():
     try: app.script_api = ScriptApi(app)  # for scripts on this Mac; every Bot starts with it switched off
     except OSError: app.script_api = None
     later = threading.Timer(float(os.environ.get('ZOOK_RESUME_DELAY') or 1), app.resume_then_drain); later.daemon = True; later.start()  # what the last stop cut short (resume.py), then the messages that were waiting
-    app.auto_refreshed = time.time()
     live_learn(app); local_migrate(app.store)  # this Mac's own settings for Bots from before (gate.py)
-    threading.Thread(target=auto_migrate, args=(app.store,), daemon=True).start()  # Bots left on 自動選擇 get a fixed model; old switches dropped (routing.py)
     knowledge_start(app.store)  # files whose reading was cut short (knowledge.py)
     try: app.serve_forever()
     except KeyboardInterrupt: pass

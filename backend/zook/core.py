@@ -569,7 +569,7 @@ def local_choice(before, after, body, local=True):
             else: after.pop(key, None)
         if (body.get('provider') or '') != (before.get('provider') or '') and 'provider' in body: limit_locally(after)
         return
-    if any(k in body and (body[k] or '') != (before.get(k) or '') for k in ('provider', 'account')): after.pop('syncedModel', None)  # picked here
+    if any(k in body and (body[k] or '') != (before.get(k) or '') for k in ('provider', 'account', 'model')): after.pop('syncedModel', None)  # picked here
     if 'provider' in body and (body['provider'] or '') != (before.get('provider') or ''):
         set_gate_full(after); after.pop('localLimit', None)
     elif any(k in body and (body[k] or '') != (before.get(k) or '') for k in ('access', 'accessFolder', 'permissionMode')):

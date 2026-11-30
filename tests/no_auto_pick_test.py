@@ -96,6 +96,15 @@ class NoAutoPickTest(unittest.TestCase):
     def test_a_bot_made_by_a_bot_on_a_named_model_is_held_to_a_subscription(self):
         self.assertIn("new.update({} if new.get('autoAssigned') else dict(syncedModel=True))", (ROOT / 'backend/zook/app.py').read_text(encoding='utf-8'))
 
+    def test_choosing_only_the_model_here_ends_the_check_for_a_model_set_elsewhere(self):  # review r3
+        before = dict(id='b', provider='codex', account='k1', model='gpt-5', syncedModel=True); after = dict(before, model='gpt-6')
+        self.m.local_choice(before, after, dict(model='gpt-6'))
+        self.assertNotIn('syncedModel', after)
+
+    def test_old_bots_are_fixed_before_anything_can_reply(self):
+        code = (ROOT / 'backend/zook/handler.py').read_text(encoding='utf-8')
+        self.assertLess(code.index('    auto_migrate(app.store)'), code.index('threading.Thread(target=app.schedule_loop'))
+
     def test_a_group_summary_on_a_matched_model_is_held_to_a_subscription(self):
         self.assertIn("billing_still_ok(store, helper['id'], bot, provider, None, bool(bot.get('autoAssigned') or bot.get('syncedModel') or bot.get('provider') == AUTO)) and self._run_attempt(",
                       (ROOT / 'backend/zook/groups.py').read_text(encoding='utf-8'))
