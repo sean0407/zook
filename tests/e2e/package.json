@@ -1,0 +1,11 @@
+{
+  "name": "zook-e2e",
+  "private": true,
+  "description": "Zook 關鍵使用者旅程（loop/journeys.md J01–J17）的瀏覽器端對端測試",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1"
+  }
+}
