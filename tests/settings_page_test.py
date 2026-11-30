@@ -115,12 +115,8 @@ class Words(unittest.TestCase):
             self.assertFalse(word in JS, word)
 
     def test_new_words_are_there(self):
-        for word in ('預設用哪家 AI', '備用 AI ', '分工給小幫手', '照過去表現派工', 'Bot 提問時顯示按鈕', '接著問時回得更快', '自己輸入型號…', '群組自動分工（任務引擎）'):
+        for word in ('預設用哪家 AI', '備用 AI ', '分工給小幫手', 'Bot 提問時顯示按鈕', '接著問時回得更快', '自己輸入型號…'):
             self.assertTrue(word in JS, word)
-
-    def test_a_cli_that_cannot_take_tasks_is_explained(self):
-        self.assertTrue("filter(p => p.installed && !p.tools && p.id !== 'auto')" in JS, "filter(p => p.installed && !p.tools && p.id !== 'auto')")  # Gemini: said, not silently left out (#75③)
-
 
 class Saving(unittest.TestCase):
     def test_saved_and_unsaved_are_shown(self):

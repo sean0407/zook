@@ -16,21 +16,17 @@ def page_bot(bot):
 
 
 def group_counts(group):
-    """What the window shows about a whole discussion without loading it: how many times each member has spoken, and the replies
-    since the user last wrote (to offer 整理結論). Lock held."""
+    """What the window shows about a whole discussion without loading it: how many times each member has spoken. Lock held."""
     messages = group.get('messages') or []; counts = {}
     for m in messages:
         if m.get('role') == 'assistant' and m.get('content') and not m.get('checkOf') and m.get('status') == 'completed': counts[m.get('botId')] = counts.get(m.get('botId'), 0) + 1
-    ask = next((i for i in range(len(messages) - 1, -1, -1) if messages[i].get('role') == 'user'), -1)
-    since = [m for m in messages[ask + 1:] if m.get('role') == 'assistant' and m.get('content') and not m.get('checkOf')]
-    return counts, dict(replies=len(since), card=any(m.get('card') for m in since))
+    return counts
 
 
 def page_group(group):
     """A group as the window gets it: the newest part of its discussion. Lock held."""
     messages = group.get('messages') or []
-    counts, after = group_counts(group)
-    return dict(group, messages=messages[-PAGE:], olderCount=max(0, len(messages) - PAGE), memberCounts=counts, afterAsk=after)
+    return dict(group, messages=messages[-PAGE:], olderCount=max(0, len(messages) - PAGE), memberCounts=group_counts(group))
 
 
 OUTLINE_MARKS = re.compile(r'```[a-zA-Z0-9_-]*|[*_`#>|]+|^\s*[-+]\s+|\[([^\]]*)\]\([^)]*\)', re.M)

@@ -30,7 +30,7 @@
   function troubleText(t, provider, fallbacks, next) {
     if (!t) return '';
     const why = t.kind === 'out' ? '這個帳號的額度已用完' + (t.reset ? '（' + t.reset + '）' : '') : t.kind === 'login' ? providerShort(provider) + ' 尚未登入' : String(t.why || '').replace(/[。．.]+$/, '');
-    if (next === undefined) return why + '。傳訊息時會照備用順序改用其他訂閱帳號，都不能用時會失敗；回覆裡會註明。';
+    if (next === undefined) return why + '。傳訊息時會照備用順序改用別家（只用訂閱帳號），都不能用時會失敗；回覆裡會註明。';
     return why + (next ? `。傳訊息時會先試 ${next}（只用訂閱帳號），回覆裡會註明。` : '，現在傳訊息會失敗。可以在「備用模型」選一家，不能用時自動改用。');
   }
   const troubleBadge = b => { const t = botTrouble(b); return t ? ` <span class="trouble-badge" title="${esc(troubleText(t, botProvider(b), b.fallbacks, b.nextBackup ?? ''))}">${esc(t.tag)}</span>` : ''; };

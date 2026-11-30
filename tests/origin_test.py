@@ -77,14 +77,12 @@ class OriginTest(unittest.TestCase):
             self.assertIn('由排程啟動', job['content']); self.assertIn('isError', job['content'])
             self.assertEqual([(s['id'], s['content']) for s in self.schedules()], [(mine['id'], '排程裡偷偷再建一個')], name)
         # Listing is still allowed, so a scheduled turn can report on what exists.
-        self.call('zook_list_schedules', {}); self.req('POST', '/api/schedules/%s/run' % mine['id'], {})
-        time.sleep(1.5)
-        last = self.req('GET', '/api/jobs/' + self.schedules()[0]['runs'][-1]['jobId'])[1]
+        self.call('zook_list_schedules', {}); last = self.run_schedule_once(mine['id'])
         self.assertIn('排程裡偷偷再建一個', last['content'])
 
     def test_discussion_started_by_a_schedule_is_not_a_user_turn(self):
         other = self.req('POST', '/api/bots', {'name': '乙', 'provider': 'claude'})[1]
-        group = self.req('POST', '/api/groups', {'name': 'G', 'botIds': [self.bot['id'], other['id']], 'mode': 'turns', 'turnLimit': 4})[1]
+        group = self.req('POST', '/api/groups', {'name': 'G', 'botIds': [self.bot['id'], other['id']], 'mode': 'compare', 'turnLimit': 4})[1]
         sched = self.req('POST', '/api/schedules', {'groupId': group['id'], 'content': '討論一下', 'time': '00:00', 'repeat': 'daily', 'on': False})[1]
         self.req('POST', '/api/schedules/%s/run' % sched['id'], {})
         end = time.time() + 25

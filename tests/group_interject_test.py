@@ -82,23 +82,23 @@ class GroupInterject(unittest.TestCase):
         self.assertEqual([(r['name'], r['saw']) for r in self.runs()], [('Alpha', False), ('Alpha', True), ('Beta', True)])  # the new round goes to everyone
 
     def test_a_structured_round_reads_it_at_the_next_step(self):
-        # #94／#126, decided by the user: 即時插入. 輪流 goes on in its order, and every step after it reads the message.
-        g = self.group(('Alpha', 'Beta', 'Gamma')); self.slow.write_text('1')
-        self.assertEqual(self.req('POST', '/api/groups/%s/messages' % g['id'], {'content': '輪流說', 'mode': 'turns'})[0], 202)
+        # #94／#126, decided by the user: 即時插入. 辯論 goes on in its order, and every step after it reads the message.
+        g = self.group(('Beta', 'Alpha', 'Gamma')); self.req('PATCH', '/api/groups/' + g['id'], {'mode': 'debate', 'hostId': ''})  # Beta closes; self.slow.write_text('1')
+        self.assertEqual(self.req('POST', '/api/groups/%s/messages' % g['id'], {'content': '辯論一下'})[0], 202)
         self.wait(lambda: not self.slow.exists(), 'Alpha did not start')
         status, body = self.req('POST', '/api/groups/%s/messages' % g['id'], {'content': '預算改成五萬'})
         self.assertEqual(status, 202, body); self.assertEqual((body['interjected'], body['queued'], body['waiting']), (True, False, False))
         self.assertEqual(body['to'], '下一位回覆的成員')
         found = self.settle(g)
-        self.assertEqual([(r['name'], r['saw']) for r in self.runs()], [('Alpha', False), ('Beta', True), ('Gamma', True)])  # read at once; no extra round
+        self.assertEqual([(r['name'], r['saw']) for r in self.runs()], [('Alpha', False), ('Gamma', True), ('Alpha', True), ('Gamma', True), ('Beta', True)])  # read at once; no extra round
         said = next(m for m in found['messages'] if '五萬' in m['content'])
-        self.assertTrue(said.get('interjected')); self.assertNotIn('queued', said); self.assertEqual(said.get('heardBy'), 'Beta')
+        self.assertTrue(said.get('interjected')); self.assertNotIn('queued', said); self.assertEqual(said.get('heardBy'), 'Gamma')
 
     def test_a_split_round_reads_it_before_the_host_merges(self):
         # #126: the host's next turn has it, so the summary is not built on the old numbers.
         status, g = self.req('POST', '/api/groups', {'botIds': [self.bots[n]['id'] for n in ('Alpha', 'Beta', 'Gamma')], 'hostId': self.bots['Gamma']['id'], 'checkMode': 'none'})
         self.assertEqual(status, 201, g); self.slow.write_text('1')
-        self.req('POST', '/api/groups/%s/messages' % g['id'], {'content': '分工做', 'mode': 'split'})
+        self.req('PATCH', '/api/groups/' + g['id'], {'mode': 'split'}); self.req('POST', '/api/groups/%s/messages' % g['id'], {'content': '分工做'})
         self.wait(lambda: not self.slow.exists(), 'Alpha did not start')
         body = self.req('POST', '/api/groups/%s/messages' % g['id'], {'content': '桌菜預算五萬'})[1]
         self.assertTrue(body['interjected'])

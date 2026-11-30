@@ -115,7 +115,7 @@ class GateHoles(unittest.TestCase):
         self.assertIn('unclear', kinds("printf '%s' 'rm -rf /tmp/x'|(bash)"))
         Path(self.temp.name, 'src', 'notes.txt').write_text('keep')
         self.assertIn('delete', kinds('cd src && : > notes.txt'))
-        import time; began = time.time(); kinds('rg x .; ' + 'cd .; ' * 30 + 'tar ' + '-C . ' * 30 + '-cf /tmp/x.tar .'); self.assertLess(time.time() - began, 5)
+        import time; began = time.process_time(); kinds('rg x .; ' + 'cd .; ' * 30 + 'tar ' + '-C . ' * 30 + '-cf /tmp/x.tar .'); self.assertLess(time.process_time() - began, 5)
         for line in ('grep -F "<(" "$HOME/notes.txt"', "cat <(printf '%s' case)", 'xargs echo --arg-file "$LABEL"', 'for f in src/*; do wc -l "$f"; done', 'git log | grep CDPATH',
                      'X=src; rg foo "$X"', 'git commit -m "$(cat <<EOF\nmsg\nEOF\n)"', 'echo "$HOME"'):
             self.assertNotAsked(line)

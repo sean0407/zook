@@ -1,9 +1,7 @@
 # 任務引擎, checking and deciding: every finished task is checked by a member of another vendor, a task that does not finish is
 # tried again with what went wrong (three times at most, then it waits for the user), the host can ask the user to decide
-# something (only the tasks that depend on it wait), and new tasks wait for the user's 「照這個做」 unless 設定 says low-risk work
-# may start by itself. Loaded by backend/server.py into one shared namespace; TaskChecks is mixed into App.
+# something (only the tasks that depend on it wait), and new tasks wait for the user's 「照這個做」. Loaded by backend/server.py into one shared namespace; TaskChecks is mixed into App.
 TASK_FAILS = 3          # tries in a row before a task stops and waits for the user
-TASK_EXECUTION = ('ask', 'lowrisk')
 TASK_CHANGES = ('none', 'files', 'external')
 TASK_SEND_BACK = 1      # times the host may send one finished task back by itself; then it is the user's call (not decided by the user yet: the careful choice)
 
@@ -11,11 +9,6 @@ TASK_SEND_BACK = 1      # times the host may send one finished task back by itse
 def task_limit(run, kind):
     """The run's limit on attempts or host wakes, with the room the user gave each time they pressed 「重試」."""
     return (TASK_ATTEMPTS + run.get('bonusAttempts', 0)) if kind == 'attempts' else (TASK_WAKES + run.get('bonusWakes', 0))
-
-
-def task_execution(store):
-    value = (store.data.get('settings') or {}).get('taskExecution')
-    return value if value in TASK_EXECUTION else 'ask'
 
 
 def task_wait_limit(run):
@@ -95,15 +88,8 @@ def task_pick_verifier(store, group, run, task, working):
     for bot in members:
         if bot['id'] == task['assignee'] or task_member_ok(store, bot): continue
         provider = bot.get('provider') or (store.data.get('settings') or {}).get('provider') or ''
-        if provider == AUTO:
-            try: options = pick_auto(store, '請查核這項工作', plan=True, bot=bot)[0]
-            except ValueError: continue
-            fit = next((x for x in options if provider_kind(x[0]) != kind and provider_kind(x[0]) in PLAN_KINDS), None)  # with the account 自動選擇 picked, if any
-            if not fit: continue
-            pick = (bot['id'], list(fit))
-        elif provider_kind(provider) == kind or task_quota_why(store, bot): continue
-        else: pick = (bot['id'], list(bot_model(store, bot)))  # pinned: a backup model could be the worker's own vendor
-        if task_quota_why(store, bot) and provider != AUTO: continue
+        if provider_kind(provider) == kind or task_quota_why(store, bot): continue
+        pick = (bot['id'], list(bot_model(store, bot)))  # pinned: a backup model could be the worker's own vendor
         if bot['id'] in working: busy = True; continue
         return pick
     return 'wait' if busy else 'none'
@@ -239,7 +225,6 @@ def task_route(handler, store, group, parts):
     app = handler.server
     run = group.get('taskRun')
     if handler.command != 'POST' or not isinstance(run, dict): return handler.error(404, '找不到資源。')
-    if not task_on(store): return handler.error(409, '任務引擎已關閉，請先在設定開啟。')  # and a run that waits for you stops (taskrun.py)
     if parts[3] == 'tasks' and len(parts) == 5 and parts[4] == 'confirm':
         if run['status'] != 'running' or not run.get('awaitingConfirm'): return handler.error(409, '現在沒有等你確認的分工。')
         shown = handler.body().get('tasks')

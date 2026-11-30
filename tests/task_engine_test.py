@@ -113,7 +113,8 @@ class TaskEngineTest(unittest.TestCase):
     autoaccept = True   # press 「接受結果」 for finished work nobody of another vendor could check (most groups here use only Claude)
 
     def send(self, text='請大家分工完成三件事', mode='auto'):
-        status, body = self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': text, 'mode': mode})
+        if mode: self.assertEqual(self.req('PATCH', '/api/groups/' + self.group['id'], {'mode': mode})[0], 200)
+        status, body = self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': text})
         self.assertEqual(status, 202, body)
         return self.wait_group()
 
@@ -135,17 +136,7 @@ class TaskEngineTest(unittest.TestCase):
         shown = [t['id'] for t in run.get('tasks') or [] if t.get('confirmed') is False and t['status'] in ('pending', 'ready', 'waiting')]
         return self.req('POST', '/api/groups/%s/tasks/confirm' % self.group['id'], {'tasks': shown})[0]
 
-    def engine(self, on=True): self.assertEqual(self.req('PATCH', '/api/settings', {'taskEngine': on})[0], 200)
-
-    def test_off_is_as_before(self):
-        self.assertEqual(self.req('PATCH', '/api/settings', {'taskEngine': 'yes'})[0], 400)
-        self.assertEqual(self.req('PATCH', '/api/groups/' + self.group['id'], {'mode': 'auto'})[0], 400)
-        self.rules([{'match': '', 'reply': 'PASS', 'calls': [done()]}])
-        group = self.send(mode='auto')  # a message that still asks for it runs as 自由
-        self.assertNotIn('taskRun', group)
-        self.assertTrue(self.runs())
-        for run in self.runs(): self.assertFalse([n for n in run['tools'] if n.startswith('zook_task')], run['tools'])
-        self.assertNotIn('任務板', json.dumps(group['messages'], ensure_ascii=False))
+    def engine(self): self.assertEqual(self.req('PATCH', '/api/groups/' + self.group['id'], {'mode': 'auto'})[0], 200)  # #379: 自動 needs no switch in 設定
 
     def test_three_tasks_at_once_and_the_host_is_woken_once(self):
         self.engine()
@@ -261,7 +252,7 @@ class TaskEngineTest(unittest.TestCase):
     def test_stopping_stops_the_work(self):
         self.engine()
         self.rules([{'match': PLAN, 'calls': [create(1, '甲')], 'reply': '分好了'}, {'match': '=== 工作', 'calls': [], 'sleep': 30}])
-        self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '做事', 'mode': 'auto'})
+        self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '做事'})
         end = time.time() + 20
         while time.time() < end and not any(r['match'] == PLAN for r in self.runs()): time.sleep(0.1)
         time.sleep(1.5)
@@ -284,14 +275,6 @@ class TaskEngineTest(unittest.TestCase):
         worker = next(r for r in self.runs() if r['match'] == '=== 工作')
         self.assertTrue(worker['answers'][0]['error']); self.assertIn('不能寫入所有 Bot 共用的記憶', worker['answers'][0]['text'])
         self.assertFalse(worker['answers'][1]['error'])
-
-    def test_estimate_for_auto(self):
-        estimate = lambda mode: self.req('POST', '/api/groups/%s/estimate' % self.group['id'], {'content': 'x', 'mode': mode})[1]
-        self.assertEqual(estimate('auto'), estimate('free'))  # off: as 自由
-        self.engine()
-        e = self.req('POST', '/api/groups/%s/estimate' % self.group['id'], {'content': 'x', 'mode': 'auto'})[1]
-        self.assertEqual((e['replies'], e['upTo']), (5, True))
-
 
 class TaskRecoverTest(unittest.TestCase):
     def test_restart_leaves_running_work_unknown(self):

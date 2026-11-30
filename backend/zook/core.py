@@ -222,6 +222,8 @@ class StoreBase:
         self.stopped_at = str(self.data.get('savedAt') or '')  # when the last run last saved: a restored backup keeps its own old time
         for group in self.data['groups']:
             group.pop('compacting', None); task_recover(group, self); group_settle_running(self, group)  # #291
+            if 'mode' in group: group['mode'] = group_mode(group)  # #379: a group saved as 輪流 now discusses 自由
+            if any(isinstance(s, dict) and s.get('role') in GROUP_GONE_ROLES for s in (group.get('paused') or {}).get('steps') or []): group.pop('paused')  # its 繼續 would run a turn that no longer exists
             if group.get('status') == 'running':
                 group.update(status='idle', activeJobId=None, activeJobIds=[], runId=None)
         for job in self.data.get('jobs', []):
@@ -234,7 +236,7 @@ class StoreBase:
                 job.update(status='failed', error='服務重新啟動，工作已中斷。'); interrupted_at(job, self.stopped_at)  # resume.py carries it on
                 self.finish_message(job, '', 'failed')
         if recovered: self.data['settings']['recovered'] = recovered; sync_halt(self)
-        self.note_damaged()
+        self.note_damaged(); recent_start(self)  # recent.py (#368)
         if self.__dict__.pop('_split_due', False): self.chats_split(self.__dict__.pop('_split_first', False))  # older data: every conversation becomes a file, then the main file changes form
         else: self.save(everything=True)
 
@@ -243,6 +245,7 @@ class StoreBase:
     def save(self, everything=False):
         """Conversations that changed go to their own files first, then the main file. everything=True looks at all of them."""
         Store.rev += 1
+        recent_bump(self)  # recent.py (#368): a new message puts its Bot or group on top
         self.save_chats(everything)
         self.save_main()
 
@@ -569,7 +572,7 @@ def local_choice(before, after, body, local=True):
             else: after.pop(key, None)
         if (body.get('provider') or '') != (before.get('provider') or '') and 'provider' in body: limit_locally(after)
         return
-    if any(k in body and (body[k] or '') != (before.get(k) or '') for k in ('provider', 'account')): after.pop('syncedModel', None)  # picked here
+    if any(k in body and (body[k] or '') != (before.get(k) or '') for k in ('provider', 'account', 'model')): after.pop('syncedModel', None)  # picked here
     if 'provider' in body and (body['provider'] or '') != (before.get('provider') or ''):
         set_gate_full(after); after.pop('localLimit', None)
     elif any(k in body and (body[k] or '') != (before.get(k) or '') for k in ('access', 'accessFolder', 'permissionMode')):
@@ -590,7 +593,7 @@ def held_backups(bot, provider, chain):
 
 
 def set_access_after_match(bot, grant, before=None):
-    """自動選擇 just set this Bot's model. Only the user, on this Mac, right now (grant) gives the whole Mac. Otherwise a Bot that had it
+    """自動配 just set this Bot's model. Only the user, on this Mac, right now (grant) gives the whole Mac. Otherwise a Bot that had it
     keeps it only while its model is still Claude or Cursor, and is held to its workspace and 謹慎 when it moves elsewhere; a Bot that
     lands on Claude or Cursor without it is held in too."""
     had = bot.pop('gateFull', None)
@@ -603,7 +606,7 @@ def set_access_after_match(bot, grant, before=None):
 def hold_in(bot):
     """A Bot the user did not set up on this Mac (made by another Bot, arrived from another Mac, or from a copy this Mac never had):
     its workspace and 謹慎, never the whole Mac, 管理員 or local scripts, whatever its model or the defaults in 設定. Recorded on the
-    Bot, so 自動選擇 and re-matching keep it (set_access_after_match, auto_on_edit) until the user changes it here (local_choice)."""
+    Bot, so 自動配 keeps it (set_access_after_match) until the user changes it here (local_choice)."""
     bot.pop('gateFull', None); hold_scope(bot); bot.update(isAdmin=False, scripts=False)
 
 
@@ -760,13 +763,13 @@ def permission_mode(store, bot, kind=None):
 def bot_model(store, bot):
     """Provider and model for a Bot. The default model only applies when the Bot also uses the default provider."""
     settings = store.data['settings']
-    provider = bot.get('provider') or settings.get('provider', 'codex')
+    provider = (bot.get('provider') if bot.get('provider') != 'auto' else '') or settings.get('provider', 'codex')  # a Bot left on 自動選擇 by an older Mac: never a pick (#359)
     model = bot.get('model') or (settings.get('model', '') if provider == settings.get('provider', 'codex') else '')
     return provider, model
 
 
 def bot_model_text(store, bot):
-    return '自動選擇' if bot.get('provider') == 'auto' else ' '.join(x for x in bot_model(store, bot) if x)
+    return ' '.join(x for x in bot_model(store, bot) if x)
 
 
 # ---- Remote access (other devices reach this Mac through a relay; see ZOOK-REMOTE-DESIGN.md)
@@ -879,7 +882,7 @@ def mobile_create_bot(store, body):
     if str(body.get('provider') or '').startswith(P.CUSTOM_PREFIX): raise ValueError('手機上不能選自訂 CLI，請在 Mac 上設定。')
     update(bot, {k: body[k] for k in ('instructions', 'provider') if k in body}, 'bot')
     hold_in(bot)  # made on the phone: its workspace and 謹慎 until the user widens it on the Mac
-    ensure_chats(bot); store.data['bots'].append(bot); store.save(); held_tell(store, [bot['name']], '在手機上建立的 Bot')
+    auto_on_create(store, bot); ensure_chats(bot); store.data['bots'].append(bot); store.save(); held_tell(store, [bot['name']], '在手機上建立的 Bot')
     return bot
 
 

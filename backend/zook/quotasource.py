@@ -1,7 +1,7 @@
 # One source for what is left of an account's limits (#323). The usage page cards, the sidebar and Bot detail rings, the Bot form's
 # 已用完／快用完 line and the models a reply tries all read it here, so they never say different things. A figure Zook cannot trust
 # is 無法確定 ('unknown'), never a number: one without a reset time read long ago, or one that says used up while the account went on
-# answering. Also the backups of a Bot whose model the user picked (#33) and the report of 偵測使用量 (#321 #207).
+# answering. Also a reply's backups (the user's own list, #358) and the report of 偵測使用量 (#321 #207).
 # Loaded by backend/server.py into one shared namespace.
 QUOTA_NO_RESET_FRESH = 5 * 3600  # a figure without a reset time (Grok) counts this long after it was read, as _window_open has it
 QUOTA_DOUBT_AFTER_REPLY = 3600  # such a figure saying used up while the account answered within this long is not trusted
@@ -82,25 +82,13 @@ def quota_left(store, provider, account_id=''):
     return 0 if view['level'] == 'out' else 50 if view['left'] is None or view['level'] == 'unknown' else view['left']
 
 
-def same_cli_backups(store, bot, provider, model):
-    """Lock held. #33 (decisions #7): a Bot whose model the user picked tries the same CLI's other accounts, model kept, before
-    another CLI: those 自動選擇 may use (signed in, a subscription, 自動選用 on), most left first. Nearly used-up ones go last later
-    (backups_with_room). Also with no backups at all: 不自動換 only means no other CLI (使用者 2026-11-27). 自動選擇 has auto_backups."""
-    if bot.get('autoAssigned') or bot.get('provider') == AUTO: return []
-    own = (find_account(bot.get('account'), provider) or {}).get('id', '')
-    try: same = [c for c in auto_choices(store, 'quick', (provider,)) if c[1] != own]
-    except ValueError: return []
-    return [(p, model, a) for p, a in sorted(same, key=lambda c: -quota_left(store, *c))]
-
-
 def provider_chain(store, bot, provider, model):
-    """Models to try for one reply: the Bot's own model, the same CLI's other accounts (same_cli_backups), then its backup order: its
-    own list as set, or the default order from 設定 with the CLI that has most left first (#33)."""
+    """Models to try for one reply: the Bot's own model, then its backup list as the user set it (its own, or the one in 設定), other
+    CLIs only, in that order. Never another account of the same CLI (#358), never a model Zook picks (#359)."""
     settings = store.data['settings']
     mine = isinstance(bot.get('fallbacks'), list)
     order = [p for p in (bot['fallbacks'] if mine else settings.get('fallbacks') or []) if isinstance(p, str)]  # an odd value left in old data is skipped, as before
-    if not mine: order.sort(key=lambda p: -quota_left(store, p))
-    chain = [(provider, model)] + same_cli_backups(store, bot, provider, model)
+    chain = [(provider, model)]
     for p in order:
         if p != provider and p not in [x[0] for x in chain] and P.spec(store.data, p):
             chain.append((p, settings.get('model', '') if p == settings.get('provider', 'codex') else ''))
@@ -147,13 +135,12 @@ def quota_low(store, provider, account_id, under):
     return any(r['left'] < under for r in rows)
 
 
-def run_problem(store, bot, provider, account, pick):
-    """Lock held. #132: why one try of a reply must not run now, or ''. Every model Zook picked (自動選擇, its backups, a Bot matched
-    automatically) and every backup of a Bot runs only on a sign-in checked lately (time and sign-in files, auto_billing_problem) to be
-    a subscription; API billing or one not confirmed is skipped. Only the model the user chose for a Bot is not held to this.
-    pick: an account Zook chose, so its 自動選用 switch counts too. account None: that CLI's own sign-in, unless the Bot's account is one of it."""
-    chosen = auto_choice_problem(store, provider, account or '') if pick else ''
-    return chosen or auto_billing_problem(store, provider, account if account is not None else (find_account(bot.get('account'), provider) or {}).get('id', ''))
+def run_problem(store, bot, provider, account):
+    """Lock held. #132: why one try of a reply must not run now, or ''. The model of a Bot matched by 自動配 and every backup runs
+    only on a sign-in checked lately (time and sign-in files, auto_billing_problem) to be a subscription; API billing or one not
+    confirmed is skipped. Only the model the user chose for a Bot is not held to this. account None: that CLI's own sign-in, unless
+    the Bot's account is one of it."""
+    return auto_billing_problem(store, provider, account if account is not None else (find_account(bot.get('account'), provider) or {}).get('id', ''))
 
 
 def backup_skip_error(store, bot, first, why, provider, account, problem):
@@ -170,15 +157,13 @@ def next_backup(store, bot):
     provider = bot.get('provider') or store.data['settings'].get('provider', 'codex')
     if provider == AUTO: return ''
     first = (provider, bot.get('model') or '', None, False)
-    raw = [list(x) for x in provider_chain(store, bot, provider, first[1])][1:] + auto_backups(store, bot, provider)
-    chain = [x for x in held_backups(bot, provider, [first] + [(x[0], x[1], x[2] if len(x) > 2 else None, len(x) > 2) for x in raw]) if x != first]
+    chain = [x for x in held_backups(bot, provider, [first] + [(x[0], x[1], None, False) for x in provider_chain(store, bot, provider, first[1])[1:]]) if x != first]
     status, kept = store.data.get('autoStatus') or {}, [first] + chain
     for p, m, a, check in [first] + chain:  # as _run_job: one that cannot be used is dropped, but the last one left is still tried
         own = None if a is not None else find_account(bot.get('account'), p)
         if (not find_cli(p) or quota_exhausted(store, p + '@' + (a or own['id']) if a or own else p) or budget_blocks(store, p)) and len(kept) > 1: kept.remove((p, m, a, check))
     rest = backups_with_room(store, bot, kept[1:] if kept[0] == first else kept)
     for p, m, a, check in rest:  # the first that passes the check right before it runs (run_problem); a check that is only old counts, as it is asked again then
-        if check and auto_choice_problem(store, p, a or ''): continue
         known = status.get(auto_billing_keys(store, bot, [(p, m, a, check)])[0]) or {}
         if known.get('signedIn') is True and known.get('billed') is False:
             return auto_choice_name(p, a if a is not None else (find_account(bot.get('account'), p) or {}).get('id', ''))

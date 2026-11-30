@@ -89,7 +89,7 @@ class Knowledge(unittest.TestCase):
     def test_draft_kept_over_a_reload(self):
         text = source('36c-knowledge.js')
         self.assertIn('swarmr-know-draft', text)
-        self.assertIn('swarmr-know-draft', source('21b-unsaved.js'))  # 放棄修改 drops it
+        self.assertIn('swarmr-know-draft', source('21b-unsaved.js'))  # 取消 drops it
 
 
 class AskKeepsTheReason(unittest.TestCase):

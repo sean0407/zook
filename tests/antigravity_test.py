@@ -150,35 +150,6 @@ class Units(unittest.TestCase):
             rules, _, _ = server.agy_read_paths(store, 'b1', dict(id='j6', attachmentIds=[mine['id']], groupFiles=True, groupId='g1'))
             files = self.rules_files(rules); self.assertEqual(len(files), server.AGY_READ_MAX); self.assertIn('1-z.pdf', files)
 
-    def test_a_check_copies_only_what_the_author_could_read(self):
-        base = Path(tempfile.mkdtemp(dir='/private/tmp'))
-        try:
-            with tempfile.TemporaryDirectory() as d:
-                store, upload = self.grants_store(d)
-                (base / '企劃.pdf').write_bytes(b'%PDF-1'); (base / '.h').mkdir(); (base / '.h/a.pdf').write_bytes(b'%PDF')
-                own = store.dir / 'workspaces/host/out'; own.mkdir(parents=True); (own / '草案.pdf').write_bytes(b'%PDF-2')
-                server.group_files_dir(store, 'g1').mkdir(parents=True); (server.group_files_dir(store, 'g1') / 'shared.pdf').write_bytes(b'%PDF')
-                said = '已存到 %s/企劃.pdf、%s/草案.pdf，另見 %s/.h/a.pdf、%s/shared.pdf' % (base, own, base, base)
-                message = dict(id='m1', botId='host', content=said); group = store.data['groups'][0]; group['messages'].append(message)
-                store.data['jobs'].append(dict(id='hj', messageId='m1', groupId='g1', botId='host', nativeAccess=['workspace', str(own.parent), 'auto', True]))
-                def check(access):
-                    store.data['jobs'][-1]['nativeAccess'] = access; job = dict(id='cj')
-                    with store.lock: plan = server.named_check_plan(store, group, message)
-                    return job, server.named_check_copy(store, 'g1', 'checker', job, plan)
-                job, note = check(['workspace', str(own.parent), 'auto', True])
-                self.assertEqual([Path(x).name.split('-', 1)[1] for x in job['attachments']], ['草案.pdf'])  # its own workspace only
-                self.assertIn('企劃.pdf（路徑在範圍外）', note); self.assertNotIn('shared.pdf', note)
-                job, note = check(['full', '/', 'auto', True])
-                self.assertEqual(sorted(Path(x).name.split('-', 1)[1] for x in job['attachments']), ['企劃.pdf', '草案.pdf'])
-                self.assertIn('a.pdf（隱藏檔', note)  # the same checks as a path the user attaches
-                uploads = len(os.listdir(str(store.dir / 'uploads')))
-                check(['full', '/', 'auto', True]); self.assertEqual(len(os.listdir(str(store.dir / 'uploads'))), uploads)  # not uploaded again
-                (base / '企劃.pdf').write_bytes(b'%PDF-changed'); check(['full', '/', 'auto', True])
-                self.assertEqual(len(os.listdir(str(store.dir / 'uploads'))), uploads + 1)
-                job, note = check(['full', '/', 'auto', False])  # 謹慎: only its workspace
-                self.assertIn('企劃.pdf（路徑在範圍外）', note)
-        finally: subprocess.run(['/bin/rm', '-rf', str(base)])
-
     def test_a_member_the_host_gives_nothing_is_not_woken(self):
         bots = [dict(id='a', name='客服小幫手'), dict(id='b', name='總務小幫手'), dict(id='c', name='人資')]
         plan = '本次目標與產出：尾牙企劃\n- **客服小幫手**：本次沒有客服工作項目\n2. 總務小幫手：確認沒有遺漏的場地需求\n人資（Codex）：無'
@@ -254,7 +225,6 @@ class Units(unittest.TestCase):
             self.assertNotIn(chat.ident, app.live_ids)
         finally:
             for c in everyone: c.close(wait=3)
-
 
     def test_a_stopped_agy_ends_before_the_next_one_starts(self):
         with tempfile.TemporaryDirectory() as d:

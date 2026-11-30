@@ -202,11 +202,11 @@ def knowledge_lines(passages):
     return '（以下是知識庫的段落，每段標明出處；和問題有關才參考，用到時說明依據哪一份。）\n' + '\n\n'.join('【出處：%s】\n%s' % (knowledge_label(p), p['text']) for p in passages)
 
 
-def knowledge_group_ask(group, target=None, fix='', hidden=()):
-    """The question a group member's knowledge is looked up for: what it was asked to fix and the reply it checks first (so they always
-    count within the terms kept), then the last few messages it may see, newest first (a hidden one never steers what it reads)."""
+def knowledge_group_ask(group, fix='', hidden=()):
+    """The question a group member's knowledge is looked up for: what it was asked to fix first (so it always counts within the terms
+    kept), then the last few messages it may see, newest first (a hidden one never steers what it reads)."""
     said = [m['content'][:1000] for m in group.get('messages') or [] if m.get('content') and m.get('role') != 'system' and not m.get('waiting') and m.get('id') not in hidden][-3:]
-    return '\n'.join([str(fix or '')[:1000], ((target or {}).get('content') or '')[:1000]] + said[::-1])
+    return '\n'.join([str(fix or '')[:1000]] + said[::-1])
 
 
 def knowledge_search_route(handler, store):

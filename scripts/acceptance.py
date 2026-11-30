@@ -110,7 +110,7 @@ def check_schedules(z, folder):
 
 def check_group(z):
     a = z.req('POST', 'bots', dict(name='驗收-甲', provider='codex')); b = z.req('POST', 'bots', dict(name='驗收-乙', provider='claude'))
-    group = z.req('POST', 'groups', dict(name='驗收群組', botIds=[a['id'], b['id']], mode='turns', turnLimit=4))
+    group = z.req('POST', 'groups', dict(name='驗收群組', botIds=[a['id'], b['id']], mode='compare', turnLimit=4))
     z.req('POST', 'groups/%s/messages' % group['id'], dict(content='各用一句話說明你最擅長什麼，不要使用任何工具。'))
     end = time.time() + 300; data = {}
     while time.time() < end:

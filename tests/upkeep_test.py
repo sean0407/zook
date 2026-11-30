@@ -223,7 +223,7 @@ class UpkeepTest(unittest.TestCase):
         self.assertEqual(self.req('GET', '/api/jobs/' + slim[0]['id'])[0], 200)
         usage = self.req('GET', '/api/usage/bots')[1]['bots'][0]
         self.assertEqual((usage['replies'], usage['input']), (13, 13 * 600000))
-        self.assertEqual([m['content'] for m in state['bots'][-1]['messages']][:2], ['第 0 題', 'ok from codex'])  # the conversation itself is untouched
+        self.assertEqual([m['content'] for m in next(b for b in state['bots'] if b['id'] == self.bot['id'])['messages']][:2], ['第 0 題', 'ok from codex'])  # the conversation itself is untouched
         # A month later the trimmed ones leave the list; their figures are kept in the totals.
         self.stop()
         path = self.root / 'data/swarmr.json'; data = json.loads(path.read_text())
@@ -272,20 +272,20 @@ class UpkeepTest(unittest.TestCase):
         self.assertEqual((status, again), (202, {'jobId': first['jobId'], 'duplicate': True}))
         wait(first['jobId'])
         self.assertEqual(self.req('POST', '/api/chat', body)[1]['jobId'], first['jobId'])  # also after the reply has come in
-        messages = self.req('GET', '/api/state')[1]['bots'][-1]['messages']
+        messages = next(b for b in self.req('GET', '/api/state')[1]['bots'] if b['id'] == self.bot['id'])['messages']
         self.assertEqual([m['content'] for m in messages], ['只問一次', 'ok from codex'])
         # Another text with the same id is another message; so is the same text without an id, or with an unusable one.
         for extra in ({'content': '這是另一句', 'clientId': 'msg-0001-abcdef'}, {'content': '只問一次'}, {'content': '只問一次', 'clientId': 'x'}, {'content': '只問一次', 'clientId': 5}):
             status, out = self.req('POST', '/api/chat', dict({'botId': self.bot['id']}, **extra))
             self.assertEqual(status, 202, out); self.assertNotIn('duplicate', out); self.assertNotEqual(out['jobId'], first['jobId']); wait(out['jobId'])
-        self.assertEqual(len(self.req('GET', '/api/state')[1]['bots'][-1]['messages']), 10)
+        self.assertEqual(len(next(b for b in self.req('GET', '/api/state')[1]['bots'] if b['id'] == self.bot['id'])['messages']), 10)
         # A send that was refused is not remembered: the same message can be tried again.
-        (self.root / 'bin/codex').write_text(CLI.replace("print(json.dumps({'type': 'item.completed'", "import time; time.sleep(1.2)\nprint(json.dumps({'type': 'item.completed'"))
+        (self.root / 'bin/codex').write_text(CLI.replace("print(json.dumps({'type': 'item.completed'", "import time\nwhile not os.path.exists(os.path.join(here, 'go')): time.sleep(0.05)\nprint(json.dumps({'type': 'item.completed'"))
         slow = self.req('POST', '/api/chat', {'botId': self.bot['id'], 'content': '慢的'})[1]['jobId']
         self.req('PATCH', '/api/settings', {'queueWhenBusy': False})
         retry = {'botId': self.bot['id'], 'content': 'Bot 在忙時送的', 'clientId': 'msg-0002-abcdef'}
         self.assertEqual(self.req('POST', '/api/chat', retry)[0], 409)
-        wait(slow)
+        (self.root / 'bin/go').touch(); wait(slow)
         status, out = self.req('POST', '/api/chat', retry)
         self.assertEqual(status, 202); self.assertNotIn('duplicate', out)
 

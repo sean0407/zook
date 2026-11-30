@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""自動選擇 treats every account as its own choice: a second Codex account answers when the default one is low."""
+"""#358 (使用者 2026-11-27，合規): an account that runs out is never replaced by another account of the same CLI; only the backup list
+the user set (other CLIs) is used. The usage page has no 自動選用 switch any more (#359)."""
 import http.client, json, os, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 
@@ -31,8 +32,7 @@ class AutoAccountTest(unittest.TestCase):
         for name in ('codex', 'claude'):
             cli = self.root / 'bin' / name; cli.write_text(CLI); cli.chmod(0o755)
         self.start()
-        self.req('PATCH', '/api/settings', {'autoModels': ['codex', 'claude']})
-        self.bot = self.req('POST', '/api/bots', {'name': 'Auto', 'provider': 'auto'})[1]
+        self.bot = self.req('POST', '/api/bots', {'name': 'Fixed', 'provider': 'codex'})[1]
 
     def tearDown(self):
         self.stop(); self.temp.cleanup()
@@ -52,14 +52,15 @@ class AutoAccountTest(unittest.TestCase):
         path = self.root / 'data/swarmr.json'; data = json.loads(path.read_text()); change(data); path.write_text(json.dumps(data))
         self.start()
 
-    def with_accounts(self, codex_used=0, key=False, switches=None):
+    def with_accounts(self, codex_used=0, key=False, switches=None, extra_used=5):
         def change(data):
             data['accounts'] = [dict(id=EXTRA, provider='codex', name='Waifdance', type='login')] + ([dict(id=KEY, provider='codex', name='API', type='key')] if key else [])
             window = lambda used: {'windows': [{'label': '5 小時', 'usedPercent': used, 'resetsAt': time.time() + 3600}], 'updatedAt': '2026-11-21T00:00:00+00:00'}
-            data['quota'] = {'codex': window(codex_used), 'codex@' + EXTRA: window(5)}
+            data['quota'] = {'codex': window(codex_used), 'codex@' + EXTRA: window(extra_used)}
             data.pop('autoStatus', None)
             if switches is not None: data['settings']['autoAccounts'] = switches
         self.restart(change)
+        self.req('GET', '/api/quota')  # the usage page reads every sign-in
         for _ in range(150):
             if 'codex@' + EXTRA in (self.req('GET', '/api/state')[1].get('autoStatus') or {}): return
             time.sleep(.1)
@@ -81,94 +82,39 @@ class AutoAccountTest(unittest.TestCase):
             time.sleep(.1)
         self.fail('reply did not finish')
 
-    def test_default_account_goes_first_and_the_extra_one_is_next(self):
-        self.with_accounts()
+    def set_bot(self, **fields):
+        def change(data): next(b for b in data['bots'] if b['id'] == self.bot['id']).update(fields)
+        self.restart(change)
+        self.req('GET', '/api/quota')  # the usage page reads every sign-in
+        for _ in range(150):
+            if 'codex@' + EXTRA in (self.req('GET', '/api/state')[1].get('autoStatus') or {}): return
+            time.sleep(.1)
+
+    def test_a_used_up_default_account_never_moves_to_the_other_account(self):
+        self.with_accounts(codex_used=100, switches={EXTRA: True})  # an old 自動選用 switch left on: ignored
         reply, job = self.send('幫我修這段 python 的 bug')
-        self.assertEqual(reply['auto'], 'Codex code')
-        self.assertEqual(self.log.read_text().split(), ['codex', '-'])
-        self.assertEqual(job['autoChain'][:2], [['codex', '', ''], ['codex', '', EXTRA]])
-        self.assertEqual(job['usage']['account'] if job.get('usage') else '', '')
+        self.assertEqual(self.log.read_text().split(), ['codex', '-'])  # its own account only; it says it is used up
+        self.assertNotIn('autoChain', job); self.assertNotIn('auto', reply)
 
-    def test_low_default_account_moves_to_the_other_account(self):
-        self.with_accounts(codex_used=95)
+    def test_a_used_up_extra_account_never_moves_to_the_default_one(self):
+        self.with_accounts(extra_used=100)
+        self.set_bot(account=EXTRA)
+        self.send('幫我修這段 python 的 bug')
+        self.assertEqual(self.log.read_text().split(), ['codex', EXTRA])
+
+    def test_the_backup_list_takes_another_cli_not_another_account(self):
+        self.with_accounts(codex_used=100)
+        self.set_bot(fallbacks=['claude'])
         reply, job = self.send('幫我修這段 python 的 bug')
-        self.assertEqual(reply['auto'], 'Codex（Waifdance） code')
-        self.assertIn('Codex 額度不足', reply['autoWhy'])
-        self.assertEqual(self.log.read_text().split(), ['codex', EXTRA])  # the CLI ran in that account's own folder
+        self.assertEqual(self.log.read_text().split(), ['claude', '-']); self.assertIn('這次改用 Claude', reply.get('note', ''))
 
-    def test_switched_off_account_is_not_used(self):
-        self.with_accounts(codex_used=95, switches={EXTRA: False})
-        reply, _ = self.send('幫我修這段 python 的 bug')
-        self.assertEqual(reply['auto'], 'Claude code')
-
-    def test_an_account_switched_to_a_key_during_the_reply_is_not_used(self):
-        # #132: the default Codex fails, and meanwhile the next pick (Waifdance) was signed in with an API key: it must not answer.
-        self.with_accounts()
-        (self.root / 'switch').write_text(str(self.root / 'data/accounts' / EXTRA))
-        reply, job = self.send('幫我修這段 python 的 bug')
-        self.assertNotIn(EXTRA, self.log.read_text().split())
-        self.assertNotEqual((job.get('ran') or ['', '', ''])[2], EXTRA)
-
-    def test_api_key_account_is_never_picked(self):
-        self.with_accounts(codex_used=95, key=True, switches={EXTRA: False, KEY: True})
-        reply, _ = self.send('幫我修這段 python 的 bug')
-        self.assertEqual(reply['auto'], 'Claude code')
-        self.assertEqual(self.req('PATCH', '/api/settings', {'autoAccounts': {KEY: True}})[0], 400)  # cannot be switched on either
-
-    def test_usage_page_shows_a_switch_per_account(self):
+    def test_usage_page_has_no_switch(self):
         self.with_accounts()
         codex = next(p for p in self.req('GET', '/api/quota')[1]['providers'] if p['id'] == 'codex')
         extra = next(a for a in codex['profiles'] if a['id'] == EXTRA)
-        self.assertTrue(extra['autoOn']); self.assertFalse(extra['autoBilled'])
-        self.assertEqual(self.req('PATCH', '/api/settings', {'autoAccounts': {EXTRA: False}})[0], 200)
-        codex = next(p for p in self.req('GET', '/api/quota')[1]['providers'] if p['id'] == 'codex')
-        self.assertFalse(next(a for a in codex['profiles'] if a['id'] == EXTRA)['autoOn'])
-
-    def test_a_bots_leftover_key_account_never_stands_in_for_the_pick(self):
-        self.with_accounts(key=True)
-        def change(data):
-            next(b for b in data['bots'] if b['id'] == self.bot['id'])['account'] = KEY  # kept from before the Bot switched to 自動選擇
-        self.restart(change)
-        for _ in range(150):
-            if 'codex@' + EXTRA in (self.req('GET', '/api/state')[1].get('autoStatus') or {}): break
-            time.sleep(.1)
-        reply, job = self.send('幫我修這段 python 的 bug')
-        self.assertEqual(reply['auto'], 'Codex code'); self.assertEqual(self.log.read_text().split(), ['codex', '-'])  # the CLI's own sign-in
-        self.assertEqual(job['ran'], ['codex', '', ''])
-
-    def test_billed_login_account_cannot_be_switched_on(self):
-        self.with_accounts()
-        def change(data): data['autoStatus']['codex@' + EXTRA] = dict(signedIn=True, billed=True)
-        self.restart(change)
-        self.assertEqual(self.req('PATCH', '/api/settings', {'autoAccounts': {EXTRA: True}})[0], 400)
-
-    def test_settings_reject_unknown_accounts_and_values(self):
-        self.with_accounts()
-        self.assertEqual(self.req('PATCH', '/api/settings', {'autoAccounts': {'c' * 32: True}})[0], 400)
-        self.assertEqual(self.req('PATCH', '/api/settings', {'autoAccounts': {EXTRA: 'yes'}})[0], 400)
-        self.assertEqual(self.req('PATCH', '/api/settings', {'autoAccounts': [EXTRA]})[0], 400)
+        self.assertNotIn('autoOn', codex); self.assertNotIn('autoOn', extra); self.assertFalse(extra['autoBilled'])
+        self.assertEqual(self.req('PATCH', '/api/settings', {'autoAccounts': {EXTRA: False, 'c' * 32: 'yes'}})[0], 200)  # old values: ignored, never an error
 
 
 if __name__ == '__main__': unittest.main()
 
-
-class AutoChoiceCheckTest(unittest.TestCase):
-    """A pick made earlier is checked again when its reply starts."""
-    def setUp(self):
-        import importlib.util
-        spec = importlib.util.spec_from_file_location('zook_server_for_auto_choice', SERVER)
-        self.m = importlib.util.module_from_spec(spec); sys.path.insert(0, str(SERVER.parent)); spec.loader.exec_module(self.m)
-        self.temp = tempfile.TemporaryDirectory(); self.store = self.m.Store(Path(self.temp.name) / 'data')
-        self.store.data['accounts'] = [dict(id=EXTRA, provider='codex', name='Waifdance', type='login'), dict(id=KEY, provider='codex', name='API', type='key'), dict(id='c' * 32, provider='claude', name='Other', type='login')]
-        self.store.data['settings']['autoModels'] = ['codex', 'claude']
-        self.store.data['autoStatus'] = {'codex': dict(signedIn=True, billed=False), 'claude': dict(signedIn=True, billed=True), 'codex@' + EXTRA: dict(signedIn=True, billed=False)}
-
-    def tearDown(self): self.temp.cleanup()
-
-    def test_problems(self):
-        check = lambda p, a: self.m.auto_choice_problem(self.store, p, a)
-        self.assertEqual(check('codex', ''), ''); self.assertEqual(check('codex', EXTRA), '')
-        self.assertIn('API', check('claude', ''))  # its own sign-in became billed
-        self.assertTrue(check('codex', KEY)); self.assertTrue(check('codex', 'c' * 32)); self.assertTrue(check('codex', 'd' * 32))  # key, other CLI, removed
-        self.store.data['settings']['autoAccounts'] = {EXTRA: False}; self.store.data['settings']['autoModels'] = ['claude']
-        self.assertTrue(check('codex', EXTRA)); self.assertTrue(check('codex', ''))  # switched off after the pick

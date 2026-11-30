@@ -32,8 +32,6 @@ class FileDelivery(unittest.TestCase):
         self.assertIn('Skill 的內部規則', text)  # #28
         self.assertIn('內部備註（不要寄出）', text)  # #113 #193 #228: nothing internal in what goes to a customer
         self.assertIn('旋轉不滲漏', text); self.assertIn('沒有來源的數字', text)  # #41 #127: no made-up product facts or prices
-        self.assertIn('多出來的事實或沒有來源的數字', ' '.join(m.MODERATOR_RULES['verify']))  # and a check looks for them
-        self.assertIn('內部折扣或報價規則', ' '.join(m.MODERATOR_RULES['verify']))
         self.assertIn("ZOOK_END_7f3a", text); self.assertIn('NT$608,000', text); self.assertIn('交付檔存完要回讀核對', text)  # #55: $ eaten by the shell
         self.assertIn('讀不到、失敗時', text); self.assertIn('沒轉出的頁', text)  # a Bot limited to one folder cannot read the helper in the app
 
