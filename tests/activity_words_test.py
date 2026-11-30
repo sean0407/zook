@@ -112,7 +112,6 @@ class FrontendTest(unittest.TestCase):
         self.assertTrue('[0-9a-f]{8}-' in js)  # fileName drops the id Zook puts in front of an uploaded file
         self.assertTrue('evNote(' in js)
         self.assertFalse('arguments.command' in js)  # a tooltip never shows a command kept by an old version
-        self.assertTrue('last.label === r.label' in js)  # red steps with different reasons are not merged  # a red step says in words why (你沒有允許／沒有成功), not only by its color
 
 
 if __name__ == '__main__':

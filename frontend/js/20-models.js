@@ -16,7 +16,7 @@
     if (u.error) return `<section class="usage-block"><h2>Bot Token 用量</h2><div class="blank error-text">${esc(u.error)}</div></section>`;
     const rows = [...(u.bots || [])].sort((a, b) => (a.deleted ? 1 : 0) - (b.deleted ? 1 : 0)), max = Math.max(1, ...rows.flatMap(r => Object.values(r.daily)));  // deleted Bots last, each group keeps its usage order
     const days = (u.days || []).map(d => d.slice(5).replace('-', '/'));
-    return `<section class="usage-block"><h2>Bot Token 用量</h2>${rows.length ? `<p class="muted small scroll-hint">表格比視窗寬時，可以左右捲動。</p><div class="bot-usage-scroll"><div class="bot-usage"><div class="bot-usage-row head"><span>Bot</span><span>回覆</span><span>輸入</span><span>輸出</span><span title="依 API 價格估算；訂閱帳號不會被收這筆錢">API 等值費用</span><span>近 7 天（${esc(days[0] || '')}–${esc(days.at(-1) || '')}）</span></div>${rows.map(r => `<div class="bot-usage-row ${r.deleted ? 'deleted' : ''}" ${r.deleted ? 'title="已刪除的 Bot"' : ''}><span class="bot-cell">${avatar(r)}<span><strong>${esc(r.name)}${r.deleted ? '<span class="muted">（已刪除）</span>' : ''}${jobTitle(r)}${r.restorable ? `<button class="link restore-bot" data-up="restore-bot" data-id="${esc(r.botId)}">喚回</button>` : ''}</strong><small title="${esc(Object.keys(r.models).join('、'))}">${Object.entries(r.models).sort((a, b) => b[1] - a[1]).map(([m]) => esc(m)).join('、')}</small></span></span><span>${fmtN(r.replies)}${r.groupReplies ? `<small>群組 ${fmtN(r.groupReplies)}</small>` : ''}</span><span>${fmtTok(r.input)}${r.cachedInput ? `<small>快取 ${fmtTok(r.cachedInput)}</small>` : ''}</span><span>${fmtTok(r.output)}</span><span>${r.costUsd == null ? '—<small>CLI 沒有回報金額</small>' : '約 ' + usd(r.costUsd) + '<small>訂閱帳號不另收</small>'}</span><span class="spark">${Object.values(r.daily).map((v, i) => `<i style="height:${Math.max(v ? 8 : 2, Math.round(v / max * 100))}%" title="${esc(days[i])}：${fmtN(v)} tokens"></i>`).join('')}</span></div>`).join('')}</div></div>` : '<div class="blank">還沒有用量紀錄。Bot 回覆後就會出現在這裡。</div>'}</section>`;
+    return `<section class="usage-block"><h2>Bot Token 用量</h2>${rows.length ? `<p class="muted small scroll-hint">表格比視窗寬時，可以左右捲動。</p><div class="bot-usage-scroll"><div class="bot-usage"><div class="bot-usage-row head"><span>Bot</span><span>回覆</span><span>輸入</span><span>輸出</span><span title="依 API 價格估算；訂閱帳號不會被收這筆錢">API 等值費用</span><span>近 7 天（${esc(days[0] || '')}–${esc(days.at(-1) || '')}）</span></div>${rows.map(r => `<div class="bot-usage-row ${r.deleted ? 'deleted' : ''}" ${r.deleted ? 'title="已刪除的 Bot"' : ''}><span class="bot-cell">${avatar(r)}<span><strong>${esc(r.name)}${r.deleted ? '<span class="muted">（已刪除）</span>' : ''}${r.restorable ? `<button class="link restore-bot" data-up="restore-bot" data-id="${esc(r.botId)}">喚回</button>` : ''}</strong><small title="${esc(Object.keys(r.models).join('、'))}">${Object.entries(r.models).sort((a, b) => b[1] - a[1]).map(([m]) => esc(m)).join('、')}</small></span></span><span>${fmtN(r.replies)}${r.groupReplies ? `<small>群組 ${fmtN(r.groupReplies)}</small>` : ''}</span><span>${fmtTok(r.input)}${r.cachedInput ? `<small>快取 ${fmtTok(r.cachedInput)}</small>` : ''}</span><span>${fmtTok(r.output)}</span><span>${r.costUsd == null ? '—<small>CLI 沒有回報金額</small>' : '約 ' + usd(r.costUsd) + '<small>訂閱帳號不另收</small>'}</span><span class="spark">${Object.values(r.daily).map((v, i) => `<i style="height:${Math.max(v ? 8 : 2, Math.round(v / max * 100))}%" title="${esc(days[i])}：${fmtN(v)} tokens"></i>`).join('')}</span></div>`).join('')}</div></div>` : '<div class="blank">還沒有用量紀錄。Bot 回覆後就會出現在這裡。</div>'}</section>`;
   }
 
   // Permission modes: which tool actions need the user's approval.
@@ -26,25 +26,10 @@
     {id: 'bypass', name: '全部允許', hint: '只有高風險動作會問', rows: ['讀取：直接執行', 'Zook 內變更：直接執行', '程式與外部服務：直接執行']},
   ];
   const ALWAYS_ASK = '刪除、帳號與權限、寄信或發布';
-  const EFFORT_LABEL = {fast: '快速回答', medium: '中等思考', deep: '深入思考'};
-  // Replies from when 自動選擇 picked a model per message (before #359) keep their small mark; those saved by 0.9.0 carry it as a sentence.
-  const AUTO_KINDS = {simple: '簡單題', code: '寫程式', image: '看圖', analysis: '長篇分析'};
-  const AUTO_OLD = {'簡短問答': 'simple', '寫程式': 'code', '看圖': 'image', '長篇分析': 'analysis'};
-  const autoInfo = m => {
-    if (m.auto) return {mark: m.auto, why: m.autoWhy || ''};
-    const old = /^自動選用 (.+?)：(簡短問答|寫程式|看圖|長篇分析)(（.+）)?$/.exec(m.note || '');
-    return old ? {mark: `${old[1]} ${AUTO_OLD[old[2]]}`, why: m.note} : null;
-  };
-  const withAutoMark = (html, m) => {
-    const info = autoInfo(m);
-    if (!info) return html;
-    const kind = AUTO_KINDS[info.mark.split(' ').pop()], name = kind ? info.mark.slice(0, info.mark.lastIndexOf(' ')) : info.mark;
-    const mark = `<span class="auto-mark" title="${esc(info.why)}">（自動選了 ${esc(name)}${kind ? '・' + kind : ''}）</span>`;
-    return html.endsWith('</p>') ? `${html.slice(0, -4)} ${mark}</p>` : `${html}<p class="auto-mark-line">${mark}</p>`;
-  };
-  const skippedNote = m => (m.skipped || []).length ? '這次沒用到的連接器：' + m.skipped.join('、') : '';
-  const skippedGo = m => { const c = (m.skipped || []).length && (m.skippedConnectors || []).find(x => x.id); return c ? ` <button type="button" class="link" data-action="connector-go" data-id="${esc(c.id)}" data-name="${esc(c.name)}">去連接器</button>` : ''; };  // #369
-  const noteLine = m => { const parts = [m.status === 'cancelled' ? '已停止回覆' : '', EFFORT_LABEL[m.effort], autoInfo(m) && !m.auto ? '' : m.note, skippedNote(m)].filter(Boolean); return (parts.length ? `<small class="msg-note">${esc(parts.join(' · '))}${skippedGo(m)}</small>` : '') + (m.unseenLayout ? '<small class="msg-note msg-warn">Zook 檢查：這則回覆說逐頁看過版面，但這次沒有把任何一頁轉成圖片，版面其實還沒看過。可以請它轉成圖片再檢查一次。</small>' : ''); };  // #264: the words kept from a stopped reply say it stopped; #355: a look at the pages it never took (app.py)
+  // #380: under a reply only that it was stopped and that a backup model answered (and Zook's word on a reply to carry on, or a
+  // message sent meanwhile it did not read). Which model answered, the thinking level, connectors left out and Zook's checks are not shown.
+  const KEPT_NOTE = /^(這次改用 |回覆途中補充的訊息)/;
+  const noteLine = m => { const parts = [m.status === 'cancelled' ? '已停止回覆' : '', ...String(m.note || '').split('；').filter(x => x && (m.resumable || KEPT_NOTE.test(x)))]; return parts.filter(Boolean).length ? `<small class="msg-note">${esc(parts.filter(Boolean).join(' · '))}</small>` : ''; };
   // 思考強度 beside the message box: remembered per Bot or group while Zook is open; starts at the Bot's default.
   // #246 table helpers: the thinking levels, 存取範圍 and what each CLI can do come from its row in the CLI table (backend/zook/clitable.py).
   const cliTable = () => state.data?.cliTable || {efforts: [], access: [], clis: {}};
@@ -201,13 +186,6 @@
   const nativeReason = a => { const risky = [...new Set(((a.arguments || {}).actions || []).map(x => x && x.kind).filter(k => k !== 'unclear' && NATIVE_REASON[k]))]; return risky.length ? `高風險動作（${risky.map(k => NATIVE_REASON[k]).join('、')}），一律需要核准` : '這個指令的寫法（例如用變數當程式、內嵌程式碼）讓 Zook 確認不了它不會刪檔或對外送出，所以先問你；看詳細內容確認是你要的再允許'; };
   const CATEGORY_REASON = {danger: '高風險動作（刪除、安全性或對外發送），一律需要核准', code: '會執行程式碼', external_write: '會修改外部服務', external_read: '會查詢外部服務', internal: '會變更 Zook 內的資料'};
 
-  function personaPanel(b) {
-    const draft = state.personaDrafts?.[b.id];
-    const value = draft ?? (b.persona || '');
-    const dirty = draft !== undefined && draft !== (b.persona || '');
-    return `<form class="persona-panel" id="persona-form" data-id="${esc(b.id)}"><label class="detail-title" for="persona-input">人格檔案</label><textarea id="persona-input" name="persona" maxlength="20000" placeholder="還沒有人格設定。寫下個性和語氣，每次回覆都會帶入。">${esc(value)}</textarea><div class="persona-actions"><small class="muted">${value.length.toLocaleString()} / 20,000 字</small>${dirty ? '<button type="button" class="link" data-action="persona-reset">還原</button>' : ''}<button class="primary small-btn" ${dirty ? '' : 'disabled'}>儲存人格</button></div></form>`;
-  }
-
   // Directory: Skills / connectors / plugins in one place, laid out like an app directory.
   const SOURCE_NAMES = {zook: 'Zook Skills', agents: '你的 Skills', claude: 'Claude Skills', codex: 'Codex Skills', shared: '共用 Skills 庫', builtin: 'Zook 內建',
     'claude-code': 'Claude Code 插件'};
@@ -342,12 +320,6 @@
     modal('選擇使用「' + (id === 'builtin:workspace' ? 'Bot 工作區' : item.name) + '」的 Bot', `<form id="mcp-bots-form" data-id="${esc(id)}"><div class="modal-body"><p class="muted">選擇哪些 Bot 可以使用。</p><div class="member-pick">${state.data.bots.map(b => `<label class="ability-option"><input type="checkbox" name="bots" value="${esc(b.id)}" ${(b.enabledMcp || []).includes(id) ? 'checked' : ''}><span>${avatar(b)}<strong>${esc(b.name)}</strong><small>${esc((b.persona || b.instructions || '').slice(0, 40))}</small></span></label>`).join('')}</div></div><div class="modal-foot"><button type="button" class="secondary" data-action="close-modal">取消</button><button class="primary">儲存</button></div></form>`);
   }
 
-  // The memory page is otherwise only in the 我的工作區 menu; a Bot's details say what it remembers and lead there.
-  function memoryNote(b) {
-    const mems = state.data.memories || [], own = mems.filter(m => m.botId === b.id).length, shared = mems.filter(m => !m.botId).length;
-    return `<div class="detail-title">記憶 <button class="link" data-action="page" data-id="memory">查看全部</button></div><div class="detail-empty">${own || shared ? `這個 Bot 記住 ${own} 則，另外知道所有 Bot 共用的 ${shared} 則。` : '還沒有記憶。對 Bot 說「記住…」它就會記下。'}</div>`;
-  }
-
   // #96⑧/#215③: which CLI and account a Bot uses, the model it really runs on (a Bot on 預設 says the one its last reply used)
   // and its thinking level, in one line: 「Codex（Waifdance）· gpt-6-luna · 思考強度：深入」.
   function botModelLine(b, withEffort = true) {
@@ -359,8 +331,9 @@
     const effort = '思考強度：' + (efforts().find(x => x.id === (b.effort || st.effort))?.name || '標準');
     return [providerShort(p) + (account ? '（' + account + '）' : ''), model, withEffort ? effort : ''].filter(Boolean).join(' · ');
   }
+  // #380: the panel is only 產出, the files this Bot made (Grok's file area); 人格 is changed in 編輯 Bot.
   function detail(b) {
-    return `${detailBackdrop()}<aside class="detail" aria-label="詳情"><button class="detail-close icon-btn" data-action="toggle-detail" aria-label="關閉詳情">×</button><div class="detail-profile">${avatar(b,'big')}<h2>${esc(b.name)}</h2><p>${esc(botModelLine(b))}${troubleBadge(b)}</p><p>${esc(permText(b))}</p>${b.autoAssigned && b.autoReason ? `<p class="muted small">自動配好：${esc(b.autoReason)}</p>` : ''}<button class="secondary detail-edit" data-action="edit-bot">編輯設定</button></div><div class="tabs"><button data-action="detail" data-id="persona" class="${state.detail==='persona'?'active':''}">人格</button><button data-action="detail" data-id="activity" class="${state.detail==='activity'?'active':''}">動態</button><button data-action="detail" data-id="database" class="${state.detail==='database'?'active':''}">知識庫</button><button data-action="detail" data-id="outputs" class="${state.detail==='outputs'?'active':''}">產出</button></div>${state.detail==='persona'?personaPanel(b):state.detail==='outputs'?outputsPanel(b):state.detail==='database'?`${knowledgeDetail(b)}${memoryNote(b)}`:`<div class="detail-title">最近動態</div>${toolTimeline(b.id)}${(b.messages||[]).length?`<div class="detail-empty">最近對話 ${esc(formatDate(b.messages.at(-1).createdAt))}</div>`:'<div class="detail-empty">這裡會顯示最近的對話動態。</div>'}`}${usageDock()}</aside>`
+    return `${detailBackdrop()}<aside class="detail" aria-label="詳情"><button class="detail-close icon-btn" data-action="toggle-detail" aria-label="關閉詳情">×</button><div class="detail-profile">${avatar(b,'big')}<h2>${esc(b.name)}</h2><p>${esc(botModelLine(b))}${troubleBadge(b)}</p><p>${esc(permText(b))}</p>${b.autoAssigned && b.autoReason ? `<p class="muted small">自動配好：${esc(b.autoReason)}</p>` : ''}<button class="secondary detail-edit" data-action="edit-bot">編輯設定</button></div>${outputsPanel(b)}</aside>`
   }
 
   function formatDate(d) {
@@ -432,7 +405,6 @@
     let previous = {};
     try { previous = JSON.parse(sessionStorage.getItem('swarmr-new-bot-draft') || '{}'); } catch (_) {}
     const values = {...previous, ...Object.fromEntries(new FormData(form))};
-    values.pinned = form.elements.pinned.checked;
     if (form.querySelector('.ability-list')) { values.enabledSkills = new FormData(form).getAll('enabledSkills'); values.enabledMcp = new FormData(form).getAll('enabledMcp'); }
     try { sessionStorage.setItem('swarmr-new-bot-draft', JSON.stringify(values)); } catch (_) {}
   }
@@ -448,7 +420,6 @@
         const dd = form.elements[key].closest?.('.dd'), chosen = dd?.querySelector(`.dd-opt[data-value="${CSS.escape(draft[key])}"]`);
         if (chosen) { dd.querySelector('.dd-label').textContent = chosen.dataset.label; dd.querySelectorAll('.dd-opt').forEach(o => { o.classList.toggle('selected', o === chosen); o.setAttribute('aria-selected', o === chosen); }); }
       }
-      form.elements.pinned.checked = !!draft.pinned;
       form.querySelector('.bot-preview .avatar').className = `avatar shape-${shapeIndex(draft.shape)} hero`;
       form.querySelectorAll('.avatar').forEach(x => x.style.setProperty('--c', draft.color));
       form.querySelectorAll('.shape-btn').forEach(x => x.classList.toggle('selected', x.dataset.id === draft.shape));
@@ -532,7 +503,6 @@
     let input = previousInput?.value || '';
     let cursor = document.activeElement === previousInput ? [previousInput.selectionStart, previousInput.selectionEnd] : null;
     let openApprovals = [...document.querySelectorAll('[data-approval-details][open]')].map(x => x.dataset.approvalDetails);
-    const railFocus = document.activeElement?.dataset?.rail;  // a reply streaming in must not take the keyboard off the rail
     const controlFocus = focusedControl();  // a switch or menu just changed keeps the keyboard when the page is redrawn (#188⑤)
     const keepSide = sideScrollKeep();  // 34f-sidescroll.js: the sidebar list stays where it was (#367)
     app.innerHTML = `<div class="layout">${state.page === 'chat' ? '' : '<button type="button" class="skip-link" data-skip>跳到頁面內容</button>'}${sidebar()}${state.page==='chat'?(activeGroup()?groupChat():chat()):page()}</div>`;
@@ -542,7 +512,6 @@
       if (cursor !== null) { $('#chat-input').focus(); $('#chat-input').setSelectionRange(cursor[0], cursor[1]); }
     }
     updateMentionMenu();
-    refreshSlash();
     saveLastOpen();
     if (localOpen && $('.usage-local')) $('.usage-local').open = true;
     if (pageY && $('.page')) $('.page').scrollTop = pageY;
@@ -551,8 +520,7 @@
     if ($('#conversation')) {
       const c = $('#conversation');
       if (!keepFocus()) c.scrollTo({top: c.querySelector(':scope > .empty-chat') ? 0 : y != null && !nearBottom ? y : c.scrollHeight, behavior: 'instant'});  // an empty chat starts at 從這裡開始
-      updateChatNav();  // the rail's current question and the 直接到底 button follow where the page now is
-      if (railFocus) [...document.querySelectorAll('[data-rail]')].find(x => x.dataset.rail === railFocus)?.focus();
+      updateChatNav();  // the 直接到底 button follows where the page now is
     }
     if ($('#settings-form')) {
       const f = $('#settings-form');
@@ -635,11 +603,18 @@
     const heldOn = b.id && b.localLimit && b.provider !== 'auto' && gatedCli(b.provider) && !b.gateFull ? b.provider || st.provider || 'codex' : '';
     const heldRow = heldOn ? `<div data-held-access hidden>${settingRow('存取範圍', '可以動到哪些檔案', dropdown('heldAccess', 'workspace', HELD_ACCESS))}<p class="muted small held-note">${HELD_ACCESS_NOTE}</p></div>` : '';
     const autoNote = b.autoAssigned && b.autoReason ? `<small class="muted field-hint" data-auto-reason>自動配好：${esc(b.autoReason)}，之後固定用它。改成別的模型就照你選的。</small>` : '';
-    modal(editing ? '編輯 Bot' : '新增 Bot', `<form id="bot-form" novalidate><div class="modal-body">${editing ? '' : teamLink()}<div class="bot-preview"><button type="button" class="avatar-edit" data-action="avatar-pick" aria-label="選擇形狀和顏色" title="選擇形狀和顏色">${avatar({color:c,shape},'hero')}</button><span class="bot-names"><input name="name" required data-need="請填寫 Bot 名稱。" maxlength="80" placeholder="為 Bot 命名" value="${esc(b.name||'')}"><input name="jobTitle" maxlength="12" placeholder="職稱（選填，例如：行銷企劃）" aria-label="職稱" value="${esc(b.jobTitle||'')}"></span></div><div class="avatar-panel" hidden><div class="shapes">${Array.from({length:13},(_,i)=>`<button type="button" class="shape-btn ${shape===i?'selected':''}" data-action="shape" data-id="${i}" aria-label="形狀 ${i+1}">${avatar({color:c,shape:i})}</button>`).join('')}</div><div class="swatches">${colors.map(x=>`<button type="button" class="swatch ${c===x?'selected':''}" style="background:${x}" data-action="color" data-id="${x}" aria-label="顏色 ${x}"></button>`).join('')}</div></div><input type="hidden" name="shape" value="${shape}"><input type="hidden" name="color" value="${c}"><div class="form-grid model-area"><label class="field">模型與帳號<select name="providerChoice">${choiceOptions(editing ? b.provider || '' : 'auto', b.account || '', editing)}</select><input type="hidden" name="provider" value="${esc(editing ? b.provider || '' : 'auto')}"><input type="hidden" name="account" value="${esc(b.account || '')}"><small class="field-hint quota-warn" data-quota-warn hidden></small><small class="muted field-hint" data-auto-hint hidden>建立時依人格和工作指示配好一家、一個帳號，之後固定用它，不會每則訊息換；還沒能確認哪個訂閱帳號可用時，先用設定的預設模型。</small>${autoNote}<small class="muted field-hint">另一個帳號要先在「各模型使用量」新增。<button type="button" class="link" data-action="accounts-from-form">新增帳號</button></small></label>${modelPicker(b.model||'', false, false)}</div><div class="setting-list in-form"><div data-effort-row>${settingRow('思考強度', '', dropdown('effort', ownEffort, withDefault(efforts(), defaultEffort, ownEffort)))}<p class="muted small effort-hint" data-effort-hint hidden></p></div><div data-effort-fixed hidden>${settingRow('思考強度', '<span data-effort-note></span>', '')}</div></div><label class="field persona-field">人格檔案${editing ? '' : '（必填）'}<textarea name="persona" ${editing ? '' : 'required'} data-need="請填寫人格檔案：寫下個性和語氣，一兩句就好。" maxlength="20000" rows="5" placeholder="個性、語氣、擅長的事。例如：冷靜直接的資深工程師，先給結論，不確定就說不確定。">${esc(b.persona||'')}</textarea></label><label class="field">工作指示（選填）<textarea name="instructions" placeholder="負責的工作和做法。例如：審查程式碼，只列出會出錯的問題。">${esc(b.instructions||'')}</textarea></label><div class="setting-list in-form">${settingRow('分類', '', dropdown('section', b.section || sectionNames()[0] || '我的 Bots', [...new Set([...sectionNames(), b.section || '我的 Bots'])].map(x => ({id: x, name: x}))))}${settingRow('釘選在左側最上方', '', toggle('name="pinned"', b.pinned, '釘選在左側最上方'))}</div><details class="advanced"><summary>進階設定</summary><p class="muted small">預設跟著「設定」。只有這個 Bot 要不一樣時才改。Skills 和連接器由所有 Bot 共用，在「Skills 與連接器」頁設定。</p><div class="setting-list in-form"><div data-access-fixed hidden>${settingRow('存取範圍', '整台 Mac（這一家固定）；刪除檔案、對外送出、金鑰密碼、安裝軟體或改系統設定前會先問你', '')}</div><div data-access-row>${settingRow('存取範圍', '可以動到哪些檔案', dropdown('access', ownAccess, withDefault(accessChoices(), defaultAccess, ownAccess)))}</div>${heldRow}<div class="setting-row" data-access-folder ${ownAccess === 'folder' ? '' : 'hidden'}><div class="setting-copy"><strong>指定的資料夾</strong><span data-access-path>${esc(b.accessFolder || '尚未選擇')}</span></div><div class="setting-control"><input type="hidden" name="accessFolder" value="${esc(b.accessFolder || '')}"><button type="button" class="secondary" data-action="choose-folder">選擇資料夾…</button></div></div><div data-fixed-model>${settingRow('備用模型', '模型不能用時改用', dropdown('fallbackChoice', fallbackValue, withDefault([{id: '__none', name: '不自動換'}, ...providerList()], (st.fallbacks || []).length > 1 ? null : (st.fallbacks || [])[0] || '__none', fallbackValue, fallbackDefault)))}</div><div data-feature-row="multi">${settingRow('分工給小幫手', '大工作讓 Bot 再找幾個小幫手同時做，用量較多', dropdown('featureMulti', featureChoice('multi'), featureOptions('multi')))}</div><div data-feature-row="image">${settingRow('圖片生成', '用 AI 生成圖片', dropdown('featureImage', featureChoice('image'), featureOptions('image')))}</div><div data-feature-row="browser">${settingRow('內建瀏覽器', '開網頁閱讀、截圖、在搜尋框輸入（每次先問你）；不能登入。要先開啟「上網搜尋」', dropdown('featureBrowser', featureChoice('browser'), featureOptions('browser')))}</div></div></details></div><div class="modal-foot">${editing?'<button type="button" class="link" data-action="delete-bot" style="margin-right:auto;color:#b55">刪除 Bot</button>':''}<button type="button" class="secondary" data-action="close-modal">取消</button><button class="primary">${editing?'儲存':'建立 Bot'}</button></div></form>`);
+    // #374: a new Bot is a name and a look only, like Grok; its persona, work and model are made after 建立 (prepare.py).
+    const look = `<div class="bot-preview"><button type="button" class="avatar-edit" data-action="avatar-pick" aria-label="選擇形狀和顏色" title="選擇形狀和顏色">${avatar({color:c,shape},'hero')}</button><span class="bot-names"><input name="name" required data-need="請填寫 Bot 名稱。" maxlength="80" placeholder="為 Bot 命名" value="${esc(b.name||'')}"></span></div><div class="avatar-panel" hidden><div class="shapes">${Array.from({length:13},(_,i)=>`<button type="button" class="shape-btn ${shape===i?'selected':''}" data-action="shape" data-id="${i}" aria-label="形狀 ${i+1}">${avatar({color:c,shape:i})}</button>`).join('')}</div><div class="swatches">${colors.map(x=>`<button type="button" class="swatch ${c===x?'selected':''}" style="background:${x}" data-action="color" data-id="${x}" aria-label="顏色 ${x}"></button>`).join('')}</div></div><input type="hidden" name="shape" value="${shape}"><input type="hidden" name="color" value="${c}">`;
+    if (!editing) {
+      modal('新增 Bot', `<form id="bot-form" novalidate><div class="modal-body">${look}</div><div class="modal-foot"><button type="button" class="secondary" data-action="close-modal">取消</button><button class="primary">建立 Bot</button></div></form>`);
+      const form = $('#bot-form'); form.dataset.id = ''; form.elements.name.placeholder = '為 Bot 命名（必填）';
+      restoreBotDraft(form); form.elements.name.focus();
+      return;
+    }
+    modal('編輯 Bot', `<form id="bot-form" novalidate><div class="modal-body">${look}<div class="form-grid model-area"><label class="field">模型與帳號<select name="providerChoice">${choiceOptions(editing ? b.provider || '' : 'auto', b.account || '', editing)}</select><input type="hidden" name="provider" value="${esc(editing ? b.provider || '' : 'auto')}"><input type="hidden" name="account" value="${esc(b.account || '')}"><small class="field-hint quota-warn" data-quota-warn hidden></small><small class="muted field-hint" data-auto-hint hidden>建立時依人格和工作指示配好一家、一個帳號，之後固定用它，不會每則訊息換；還沒能確認哪個訂閱帳號可用時，先用設定的預設模型。</small>${autoNote}<small class="muted field-hint">另一個帳號要先在「各模型使用量」新增。<button type="button" class="link" data-action="accounts-from-form">新增帳號</button></small></label>${modelPicker(b.model||'', false, false)}</div><div class="setting-list in-form"><div data-effort-row>${settingRow('思考強度', '', dropdown('effort', ownEffort, withDefault(efforts(), defaultEffort, ownEffort)))}<p class="muted small effort-hint" data-effort-hint hidden></p></div><div data-effort-fixed hidden>${settingRow('思考強度', '<span data-effort-note></span>', '')}</div></div><details class="advanced persona-area"><summary>人格與工作指示</summary><label class="field persona-field">人格檔案（選填）<textarea name="persona" maxlength="20000" rows="5" placeholder="個性、語氣、擅長的事。例如：冷靜直接的資深工程師，先給結論，不確定就說不確定。">${esc(b.persona||'')}</textarea></label><label class="field">工作指示（選填）<textarea name="instructions" placeholder="負責的工作和做法。例如：審查程式碼，只列出會出錯的問題。">${esc(b.instructions||'')}</textarea></label></details><details class="advanced"><summary>進階設定</summary><p class="muted small">預設跟著「設定」。只有這個 Bot 要不一樣時才改。Skills 和連接器由所有 Bot 共用，在「Skills 與連接器」頁設定。</p><div class="setting-list in-form"><div data-access-fixed hidden>${settingRow('存取範圍', '整台 Mac（這一家固定）；刪除檔案、對外送出、金鑰密碼、安裝軟體或改系統設定前會先問你', '')}</div><div data-access-row>${settingRow('存取範圍', '可以動到哪些檔案', dropdown('access', ownAccess, withDefault(accessChoices(), defaultAccess, ownAccess)))}</div>${heldRow}<div class="setting-row" data-access-folder ${ownAccess === 'folder' ? '' : 'hidden'}><div class="setting-copy"><strong>指定的資料夾</strong><span data-access-path>${esc(b.accessFolder || '尚未選擇')}</span></div><div class="setting-control"><input type="hidden" name="accessFolder" value="${esc(b.accessFolder || '')}"><button type="button" class="secondary" data-action="choose-folder">選擇資料夾…</button></div></div>${Array.isArray(b.fallbacks) ? `<div data-fixed-model>${settingRow('備用模型', '模型不能用時改用', dropdown('fallbackChoice', fallbackValue, withDefault([{id: '__none', name: '不自動換'}, ...providerList()], (st.fallbacks || []).length > 1 ? null : (st.fallbacks || [])[0] || '__none', fallbackValue, fallbackDefault)))}</div>` : ''}<div data-feature-row="multi">${settingRow('分工給小幫手', '大工作讓 Bot 再找幾個小幫手同時做，用量較多', dropdown('featureMulti', featureChoice('multi'), featureOptions('multi')))}</div>${featureChoice('image') ? `<div data-feature-row="image">${settingRow('圖片生成', '用 AI 生成圖片', dropdown('featureImage', featureChoice('image'), featureOptions('image')))}</div>` : ''}${featureChoice('browser') ? `<div data-feature-row="browser">${settingRow('內建瀏覽器', '開網頁閱讀、截圖、在搜尋框輸入（每次先問你）；不能登入。要先開啟「上網搜尋」', dropdown('featureBrowser', featureChoice('browser'), featureOptions('browser')))}</div>` : ''}</div></details></div><div class="modal-foot"><button type="button" class="link" data-action="delete-bot" style="margin-right:auto;color:#b55">刪除 Bot</button><button type="button" class="secondary" data-action="close-modal">取消</button><button class="primary">儲存</button></div></form>`);
     const form = $('#bot-form');
     form.dataset.id = b.id || ''; form.dataset.heldOn = heldOn;
-    if (b.id) form.botBase = botBase(b);  // #162: sent with 儲存, so a change made elsewhere meanwhile is not overwritten
-    if (!b.id) restoreBotDraft(form);
+    if (b.id && !b.preparing) form.botBase = botBase(b);  // #162 (while #374 prepares it, what is written there is not a change made elsewhere): sent with 儲存, so a change made elsewhere meanwhile is not overwritten
     loadModels(form);
     syncFeatureRows(form);  // Claude and Cursor have nothing to choose about access
     polishBotForm(form, b);  // limits, a name already in use, what 帳號 and 備用模型 do

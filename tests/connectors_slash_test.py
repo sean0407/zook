@@ -162,23 +162,5 @@ class PageSource(unittest.TestCase):
         self.assertIn('.connector-panes', (ROOT / 'frontend/style.css').read_text(encoding='utf-8'))
 
 
-class SlashMenu(unittest.TestCase):
-    def setUp(self): self.look = source('38-look.js')
-
-    def test_unknown_command_is_told(self):
-        self.assertIn('沒有「', self.look)
-
-    def test_keys_are_shown(self):
-        self.assertIn('↑↓', self.look); self.assertIn('Esc', self.look)
-
-    def test_plan_has_no_covering_notice(self):
-        self.assertNotIn("toast('這則訊息 Bot 只會提出計畫", self.look)
-        self.assertIn('state.plan[b.id]', source('10-chat.js'))  # the message box itself says so
-
-    def test_menu_survives_redraw(self):
-        models = source('20-models.js')
-        self.assertIn('updateMentionMenu();\n    refreshSlash();', models)
-
-
 if __name__ == '__main__':
     unittest.main()

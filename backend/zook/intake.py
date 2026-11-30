@@ -80,6 +80,10 @@ def chat_take_locked(app, body, device, inventory, once):
         if why:
             if not queue_on(store): return 409, {'error': why + '，請等它回覆完再傳。'}
             notice = why + '，已改成排在後面。'
+    if bot.get('preparing'):  # #374: waits until its persona and model are ready (prepare.py sends it then)
+        waiting = {'queued': True, 'queueId': queue_add(store, bot, body)['id']}
+        send_remember(app, once, waiting)
+        return 202, waiting
     if queue_on(store) and (bot.get('queue') or notice):  # others are already waiting: this one goes behind them, even in the moment between two replies
         waiting = {'queued': True, 'queueId': queue_add(store, bot, body)['id']}
         if notice: waiting['notice'] = notice

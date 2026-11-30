@@ -122,15 +122,6 @@ class Front(unittest.TestCase):
         self.assertEqual(got, [['standard'], ['standard', 'fast', 'medium', 'deep'], ['full'], True, False, False, True, 4, 3, ['standard']])
 
     @unittest.skipUnless(shutil.which('node'), 'needs node')
-    def test_team_card_levels_from_the_table(self):  # review: 31-team.js still named the removed list and failed to draw
-        state = {'data': {'settings': {'provider': 'codex'}, 'cliTable': {'efforts': [{'id': 'standard', 'name': '標準'}, {'id': 'deep', 'name': '深入'}], 'access': [],
-                 'clis': {'claude': {'efforts': ['standard', 'deep'], 'access': ['full'], 'gated': True, 'readOnly': True}}}}, 'team': {'choices': [{'id': 'claude', 'name': 'Claude', 'effort': True}]}}
-        helpers = snippet('20-models.js', r'// #246 table helpers.*?// end #246 table helpers\n')
-        team = snippet('31-team.js', r'  function teamModelOptions.*?\n  function teamCard')[:-len('  function teamCard')]
-        html = run_js('const esc = s => String(s); const dropdown = (n, v, o) => n + ":" + o.map(x => x.name).join(","); const state = %s;\n%s\n%s\nconsole.log(JSON.stringify(teamModelRow({provider: "claude", effort: ""})))' % (json.dumps(state), helpers, team))
-        self.assertIn('effort:預設,標準,深入', html)
-
-    @unittest.skipUnless(shutil.which('node'), 'needs node')
     def test_long_menu_has_groups_and_search(self):
         fn = snippet('20-models.js', r'  function dropdown\(.*?\n  \}\n')
         opts = [{'id': '', 'name': '預設'}] + [{'id': 'c%d' % i, 'name': 'Claude %d' % i, 'group': 'Claude'} for i in range(10)] + [{'id': 'g%d' % i, 'name': 'GPT %d' % i, 'group': 'GPT'} for i in range(10)]

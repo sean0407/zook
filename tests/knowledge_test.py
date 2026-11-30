@@ -236,7 +236,7 @@ class KnowledgePage(unittest.TestCase):
 
     def test_one_name(self):
         self.assertNotIn('>資料庫<', self.js); self.assertNotIn('共用知識', self.js); self.assertNotIn('新增筆記', self.js)
-        self.assertRegex(self.js, r'data-id="database"[^>]*>知識庫<')
+        self.assertNotIn('data-id="database"', self.js)  # #380: no 知識庫 tab in a Bot's details any more
 
     def test_card_and_delete(self):
         self.assertIn('Bot 可使用', self.js); self.assertIn('處理中', self.js); self.assertIn('失敗：', self.js)

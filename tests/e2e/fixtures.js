@@ -90,12 +90,13 @@ async function send(page, text) {
   await page.getByRole('button', { name: '傳送訊息' }).click();
 }
 
-async function createBot(page, { name, persona, instructions }) {
+// #374: the 新增 Bot window has a name and a look only; the rest is prepared after 建立.
+async function createBot(page, { name, shape = 3 }) {
   await sidebar(page).getByRole('button', { name: '新增 Bot' }).click();
   const dialog = page.getByRole('dialog', { name: '新增 Bot' });
   await dialog.getByRole('textbox', { name: '為 Bot 命名（必填）' }).fill(name);
-  await dialog.getByRole('textbox', { name: /人格檔案/ }).fill(persona);
-  if (instructions) await dialog.getByRole('textbox', { name: /工作指示/ }).fill(instructions);
+  await dialog.getByRole('button', { name: '選擇形狀和顏色' }).click();
+  await dialog.getByRole('button', { name: '形狀 ' + shape, exact: true }).click();
   await dialog.getByRole('button', { name: '建立 Bot' }).click();
   await base.expect(dialog).toBeHidden();
 }
