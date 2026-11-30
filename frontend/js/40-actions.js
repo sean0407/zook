@@ -542,6 +542,8 @@
           break;
         }
         case 'connector-retest': await retestConnector(id); render(true); break;
+        case 'connector-go': await openConnector(id, el.dataset.name); break;
+        case 'connector-off-retry': await connectorOffRetry(id, el.dataset.name); break;
         case 'connector-logout':
           if (!(await ask({title: '登出目前使用的這個帳號？', lines: ['它的授權會從鑰匙圈刪除，要再登入才能用。'], ok: '登出'}))) break;
           await post('connectors/' + encodeURIComponent(id.split(':')[1]) + '/logout');
