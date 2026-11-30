@@ -88,7 +88,7 @@
           await installUpdate();
           break;
         case 'accounts-from-form':
-          if (!(await leaveModalForm())) break;  // the Bot form with changes asks first (#297)
+          if (!(await leaveModalForm())) break;  // not while it is being saved
           closeModal(); state.accounts = null; await loadPage('usage');
           break;
         case 'profile-add':
@@ -183,12 +183,7 @@
         }
         case 'group-continue': { const g = activeGroup(); await post('groups/' + encodeURIComponent(g.id) + '/continue'); await refresh(); pollGroup(g.id); break; }
         case 'group-discard': { const g = activeGroup(); await post('groups/' + encodeURIComponent(g.id) + '/continue', {discard: true}); await refresh(); break; }
-        case 'group-summarize': { const g = activeGroup(); await post('groups/' + encodeURIComponent(g.id) + '/summarize'); await refresh(); pollGroup(g.id); break; }
-        case 'group-verify': await verifyGroupMessage(activeGroup(), id); break;
-        case 'group-verify-anyway': await verifyGroupMessage(activeGroup(), id, true); break;
-        case 'group-verify-dismiss': delete (state.verifyNotes || {})[id]; render(true); break;
         case 'card-copy': { const m = groupMsgs(activeGroup()).find(x => x.id === id); await navigator.clipboard.writeText(cardText(m.card)); toast('已複製結論'); break; }
-        case 'card-save': { const g = activeGroup(), m = groupMsgs(g).find(x => x.id === id); await post('knowledge', {title: g.name + ' 討論結論', content: cardText(m.card)}); toast('已存到知識庫'); break; }
         case 'group-tab': state.groupTab = id; if (activeGroup()) { delete state.groupFiles[activeGroup().id]; if (state.groupFileNote) delete state.groupFileNote[activeGroup().id]; } render(true); break;
         case 'group-file-pick': $('#group-file-input').click(); break;
         case 'group-file-delete': { const g = activeGroup(); if (!(await ask({title: `刪除「${id}」？`, lines: ['這個檔案會從群組檔案刪除，無法復原。'], run: () => api('groups/' + encodeURIComponent(g.id) + '/files/' + encodeURIComponent(id), {method: 'DELETE'})}))) break; await loadGroupFiles(g); toast('已刪除檔案'); break; }
@@ -364,7 +359,7 @@
           state.query = ''; await openConversation('bot', el.dataset.bot, id);
           break;
         case 'chats':
-          if (!(await leaveModalForm())) break;  // 返回 from 對話名稱 with changes asks first (#297)
+          if (!(await leaveModalForm())) break;  // not while it is being saved
           chatsModal(activeBot());
           break;
         case 'new-chat': {
@@ -416,15 +411,7 @@
           knowReupload(id);  // 36c-knowledge.js
           break;
         case 'delete-bot': {
-          const botId = $('#bot-form').dataset.id, name = state.data.bots.find(b => b.id === botId)?.name || '這個 Bot';
-          const inGroups = (state.data.groups || []).filter(g => (g.botIds || []).includes(botId));
-          const tooFew = inGroups.filter(g => g.botIds.filter(id => state.data.bots.some(b => b.id === id)).length <= 2).map(g => g.name);
-          const schedules = (state.data.schedules || []).filter(s => s.botId === botId).length;
-          if (await ask({title: `刪除「${name}」？`, lines: [
-            '它和它的對話會先收起來，之後可以到「各模型使用量」的 Bot Token 用量按「喚回」找回（回覆過的 Bot 才會列在那裡）。',
-            inGroups.length ? `它在這些群組裡：${inGroups.map(g => g.name).join('、')}，刪除後會少一位成員，喚回後也不會自動加回。` + (tooFew.length ? `${tooFew.join('、')} 會只剩 1 位，要再加成員才能討論。` : '') : '',
-            schedules ? `它的 ${schedules} 個排程會一起刪除，喚回後不會回來。` : ''],
-            run: () => api('bots/' + encodeURIComponent(botId), {method: 'DELETE'})})) {
+          if (await askDeleteBots([$('#bot-form').dataset.id])) {  // the same question as the sidebar's right-click 刪除 (34f-multiselect.js)
             closeModal();
             await refresh();
             toast('已刪除 Bot')
@@ -437,10 +424,10 @@
           break;
         }
         case 'close-modal':
-          requestCloseModal();  // asks first when the form has changes (21b-unsaved.js)
+          requestCloseModal();  // closes at once, dropping what was typed (#370)
           break;
-        case 'overlay':
-          if (e.target === el) requestCloseModal();
+        case 'overlay':  // outside a form window it does nothing (#370): a stray click must not lose what was typed
+          if (e.target === el && !modalRoot.querySelector('form')) closeModal();
           break;
         case 'avatar-pick': { const panel = $('#bot-form .avatar-panel'); panel.hidden = !panel.hidden; break; }
         case 'default-folder': { const picked = (await post('choose-folder')).path; if (picked) { state.data.settings = await post('settings', {access: 'folder', accessFolder: picked}, 'PATCH'); render(true); toast('已更新「存取範圍」'); } break; }
@@ -555,6 +542,8 @@
           break;
         }
         case 'connector-retest': await retestConnector(id); render(true); break;
+        case 'connector-go': await openConnector(id, el.dataset.name); break;
+        case 'connector-off-retry': await connectorOffRetry(id, el.dataset.name); break;
         case 'connector-logout':
           if (!(await ask({title: '登出目前使用的這個帳號？', lines: ['它的授權會從鑰匙圈刪除，要再登入才能用。'], ok: '登出'}))) break;
           await post('connectors/' + encodeURIComponent(id.split(':')[1]) + '/logout');

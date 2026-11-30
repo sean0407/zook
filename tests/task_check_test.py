@@ -69,7 +69,7 @@ class TaskCheckTest(base.TaskEngineTest):
         gate = {'name': 'zook_task_gate', 'arguments': {'question': '要用哪個方案？', 'options': ['A 方案', 'B 方案'], 'tasks': ['2']}}
         self.rules([{'match': PLAN, 'calls': [create(1, '甲'), create(2, '乙'), gate], 'reply': '分好了'},
                     {'match': '=== 工作', 'calls': [done()]}, {'match': WAKE, 'reply': SUMMARY}])
-        self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '做事', 'mode': 'auto'})
+        self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '做事'})
         end, run = time.time() + 20, {}
         while time.time() < end:
             group = self.req('GET', '/api/groups/' + self.group['id'])[1]['group']; run = group.get('taskRun') or {}
@@ -87,10 +87,10 @@ class TaskCheckTest(base.TaskEngineTest):
         self.assertEqual([t['status'] for t in run['tasks']], ['done', 'done'])
         self.assertIn('要用哪個方案？ → B 方案', self.runs_of('=== 工作 2')[0]['prompt'])
 
-    def test_a_plan_waits_for_the_user_unless_it_changes_nothing(self):
+    def test_a_plan_waits_for_the_user(self):
         self.engine(); self.autoconfirm = False
         self.rules([{'match': PLAN, 'calls': [create(1, '甲')], 'reply': '分好了'}, {'match': '=== 工作', 'calls': [done()]}, {'match': WAKE, 'reply': SUMMARY}])
-        self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '做事', 'mode': 'auto'})
+        self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '做事'})
         end = time.time() + 15
         while time.time() < end and not (self.req('GET', '/api/groups/' + self.group['id'])[1]['group'].get('taskRun') or {}).get('awaitingConfirm'): time.sleep(0.1)
         time.sleep(1.5)
@@ -98,20 +98,11 @@ class TaskCheckTest(base.TaskEngineTest):
         self.assertEqual(self.req('POST', '/api/groups/%s/tasks/confirm' % self.group['id'], {'tasks': ['someone-else']})[0], 409)  # only what the card showed
         self.assertEqual(self.confirm(), 200)
         self.assertEqual(self.wait_group()['taskRun']['tasks'][0]['status'], 'done')
-        # 低風險直接做: work that changes nothing starts by itself, in a reply that may only read
-        self.assertEqual(self.req('PATCH', '/api/settings', {'taskExecution': 'later'})[0], 400)
-        self.assertEqual(self.req('PATCH', '/api/settings', {'taskExecution': 'lowrisk'})[0], 200)
-        quiet = create(2, '乙'); quiet['arguments']['changes'] = 'none'
-        self.rules([{'match': PLAN, 'calls': [quiet], 'reply': '分好了'}, {'match': '=== 工作', 'calls': [done()]}, {'match': WAKE, 'reply': SUMMARY}])
-        run = self.send()['taskRun']
-        self.assertEqual(run['tasks'][0]['status'], 'done')
-        job = self.req('GET', '/api/jobs/' + run['tasks'][0]['attempts'][0]['jobId'])[1]
-        self.assertTrue(job.get('plan'))
 
     def test_after_a_restart_unknown_work_is_retried_only_when_asked(self):
         self.engine()
         self.rules([{'match': PLAN, 'calls': [create(1, '甲')], 'reply': '分好了'}, {'match': '=== 工作', 'sleep': 30}])
-        self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '做事', 'mode': 'auto'})
+        self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '做事'})
         end = time.time() + 20
         while time.time() < end and not self.runs_of('=== 工作') and not any(t['status'] == 'running' for t in (self.req('GET', '/api/groups/' + self.group['id'])[1]['group'].get('taskRun') or {}).get('tasks') or []):
             group = self.req('GET', '/api/groups/' + self.group['id'])[1]['group']
@@ -159,7 +150,7 @@ class TaskCheckTest(base.TaskEngineTest):
     def test_a_check_cut_short_by_a_restart_is_only_checked_again(self):
         self.mixed(); self.engine()
         self.rules([{'match': PLAN, 'calls': [create(1, '甲')], 'reply': '分好了'}, {'match': CHECK, 'sleep': 30}, {'match': '=== 工作 1', 'calls': [done()]}])
-        self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '做事', 'mode': 'auto'})
+        self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '做事'})
         end = time.time() + 25
         while time.time() < end:
             group = self.req('GET', '/api/groups/' + self.group['id'])[1]['group']; run = group.get('taskRun') or {}
@@ -183,28 +174,10 @@ class TaskCheckTest(base.TaskEngineTest):
         self.assertNotIn('taskRun', group); self.assertEqual(self.runs(), [])
         self.assertTrue(any('改成「分工」再送一次' in (m.get('content') or '') for m in group['messages']))
 
-    def test_low_risk_work_waits_until_the_host_has_attached_its_decision(self):
-        self.engine(); self.assertEqual(self.req('PATCH', '/api/settings', {'taskExecution': 'lowrisk'})[0], 200)
-        quiet = create(1, '甲'); quiet['arguments']['changes'] = 'none'
-        gate = {'name': 'zook_task_gate', 'arguments': {'question': '要哪個？', 'options': ['甲案', '乙案'], 'tasks': ['1']}}
-        self.rules([{'match': PLAN, 'calls': [quiet, gate], 'reply': '分好了', 'sleep': 1}, {'match': '=== 工作', 'calls': [done()]}, {'match': WAKE, 'reply': SUMMARY}])
-        self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '做事', 'mode': 'auto'})
-        end, run = time.time() + 15, {}
-        while time.time() < end:
-            run = self.req('GET', '/api/groups/' + self.group['id'])[1]['group'].get('taskRun') or {}
-            if any(g['status'] == 'pending' for g in run.get('gates') or []) and not run.get('tasks', [{}])[0].get('staged'): break
-            time.sleep(0.1)
-        plan = next(r for r in self.runs() if r['match'] == PLAN)
-        self.assertEqual([a['error'] for a in plan['answers']], [False, False])  # the decision could still be attached
-        self.assertEqual(run['tasks'][0]['status'], 'waiting'); self.assertEqual(self.runs_of('=== 工作'), [])
-        self.assertEqual(self.req('POST', '/api/groups/%s/gates/%s' % (self.group['id'], run['gates'][0]['id']), {'answer': '丙案'})[0], 400)  # only what the card offered
-        self.assertEqual(self.req('POST', '/api/groups/%s/gates/%s' % (self.group['id'], run['gates'][0]['id']), {'answer': '乙案'})[0], 200)
-        self.assertEqual(self.wait_group()['taskRun']['tasks'][0]['status'], 'done')
-
     def test_a_result_nobody_else_can_check_waits_for_the_user(self):
         self.engine(); self.autoaccept = False
         self.rules([{'match': PLAN, 'calls': [create(1, '甲'), after(2, '乙', ['1'])], 'reply': '分好了'}, {'match': '=== 工作', 'calls': [done()]}, {'match': WAKE, 'reply': SUMMARY}])
-        self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '做事', 'mode': 'auto'})
+        self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '做事'})
         end, run = time.time() + 20, {}
         while time.time() < end:
             group = self.req('GET', '/api/groups/' + self.group['id'])[1]['group']; run = group.get('taskRun') or {}
@@ -257,7 +230,7 @@ class TaskChainTest(base.TaskEngineTest):
         self.assertEqual([t['status'] for t in self.wait_group()['taskRun']['tasks']], ['done', 'done', 'done'])
 
     def test_a_read_only_task_cannot_write_even_after_an_approval(self):
-        self.engine(); self.assertEqual(self.req('PATCH', '/api/settings', {'taskExecution': 'lowrisk', 'permissionMode': 'manual'})[0], 200)
+        self.engine(); self.assertEqual(self.req('PATCH', '/api/settings', {'permissionMode': 'manual'})[0], 200)
         quiet = create(1, '甲'); quiet['arguments']['changes'] = 'none'
         write = {'name': 'zook_remember', 'arguments': {'content': '偷偷記一件事'}}
         self.rules([{'match': PLAN, 'calls': [quiet], 'reply': '分好了'}, {'match': '=== 工作', 'calls': [write, done()]}, {'match': WAKE, 'reply': SUMMARY}])
@@ -375,11 +348,3 @@ class TaskRulesTest(unittest.TestCase):
             def find(self, kind, x): return None
         prompt = m.task_host_prompt(Store(), dict(id='g', name='團隊', messages=[], botIds=[]), run, dict(id='h', name='主持'), 'wake')
         self.assertIn('保守提醒', prompt); self.assertIn('不要把它當成成員真的寄出或改了什麼寫進總結或驗收結論', prompt)
-
-    def test_a_copy_put_back_never_turns_the_engine_on(self):
-        old, new = dict(settings={'taskExecution': 'ask'}), dict(settings={'taskEngine': True, 'taskExecution': 'lowrisk'})
-        self.m.task_keep_local(old, new)
-        self.assertEqual(new['settings'], {'taskExecution': 'ask'})
-        good = dict(id='r', status='stopped', origin='user', hostId='h', tasks=[])
-        self.assertTrue(self.m.task_run_ok(good))
-        for bad in (dict(good, origin=''), dict(good, origin='root'), dict(good, gates='x')): self.assertFalse(self.m.task_run_ok(bad), bad)
