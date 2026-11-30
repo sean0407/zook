@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """#377: a new Bot's first message introduces itself and asks one key question with 2-4 options; made once, never again."""
-import http.client, importlib.util, json, os, subprocess, sys, tempfile, time, types, unittest
+import http.client, importlib.util, json, os, subprocess, sys, tempfile, threading, time, unittest
+from unittest import mock
 from pathlib import Path
 
 SERVER = Path(__file__).resolve().parents[1] / 'backend/server.py'
@@ -46,11 +47,28 @@ class IntroParseTest(unittest.TestCase):
         store = self.m.Store(Path(temp.name) / 'data'); self.m._active['data'] = store.data
         store.data['autoStatus'] = {'codex': dict(signedIn=True, billed=False, checkedAt=time.time())}
         bot = dict(id='b', name='x', provider='codex', model='gpt-own', preparing=True, messages=[]); store.data['bots'] = [bot]
-        app = types.SimpleNamespace(store=store)
-        self.m.Intros.make_intro(app, 'b')  # still being prepared (#374): nothing made, no error
+        app = type('App', (self.m.Intros,), {})(); app.store = store
+        app.make_intro('b')  # still being prepared (#374): nothing made, no error
         self.assertNotIn('greeted', bot)
         bot.pop('preparing')
-        self.assertEqual(self.m.Intros._intro_choice(app, bot)[0], ('codex', 'gpt-own', ''))
+        self.assertEqual(app._intro_choice(bot)[0], ('codex', 'gpt-own', ''))
+
+    def test_two_requests_at_once_run_the_model_once(self):
+        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        store = self.m.Store(Path(temp.name) / 'data'); self.m._active['data'] = store.data
+        store.data['autoStatus'] = {'codex': dict(signedIn=True, billed=False, checkedAt=time.time())}
+        store.data['bots'] = [dict(id='b', name='x', provider='codex', messages=[])]
+        runs = []
+        class App(self.m.Intros):
+            def __init__(s): s.store = store
+            def _intro_tmp(s): return Path(temp.name)
+            def _intro_run(s, *a, **k): runs.append(1); time.sleep(.5); return dict(content='嗨，我是 x。')
+        app = App()
+        with mock.patch.object(self.m, 'find_cli', return_value='/bin/true'):
+            threads = [threading.Thread(target=app.make_intro, args=('b',)) for _ in range(2)]
+            for t in threads: t.start()
+            for t in threads: t.join()
+        self.assertEqual(len(runs), 1); self.assertEqual(len(store.data['bots'][0]['messages']), 1)
 
     def test_options_are_read_from_the_end_and_taken_out_of_the_text(self):
         made = self.m.parse_intro('嗨，我是小香。\n要先看哪一款？\n\n【選項】\n- 體香膏\n- 香水')
