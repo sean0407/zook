@@ -280,12 +280,12 @@ class UpkeepTest(unittest.TestCase):
             self.assertEqual(status, 202, out); self.assertNotIn('duplicate', out); self.assertNotEqual(out['jobId'], first['jobId']); wait(out['jobId'])
         self.assertEqual(len(self.req('GET', '/api/state')[1]['bots'][-1]['messages']), 10)
         # A send that was refused is not remembered: the same message can be tried again.
-        (self.root / 'bin/codex').write_text(CLI.replace("print(json.dumps({'type': 'item.completed'", "import time; time.sleep(1.2)\nprint(json.dumps({'type': 'item.completed'"))
+        (self.root / 'bin/codex').write_text(CLI.replace("print(json.dumps({'type': 'item.completed'", "import time\nwhile not os.path.exists(os.path.join(here, 'go')): time.sleep(0.05)\nprint(json.dumps({'type': 'item.completed'"))
         slow = self.req('POST', '/api/chat', {'botId': self.bot['id'], 'content': '慢的'})[1]['jobId']
         self.req('PATCH', '/api/settings', {'queueWhenBusy': False})
         retry = {'botId': self.bot['id'], 'content': 'Bot 在忙時送的', 'clientId': 'msg-0002-abcdef'}
         self.assertEqual(self.req('POST', '/api/chat', retry)[0], 409)
-        wait(slow)
+        (self.root / 'bin/go').touch(); wait(slow)
         status, out = self.req('POST', '/api/chat', retry)
         self.assertEqual(status, 202); self.assertNotIn('duplicate', out)
 
