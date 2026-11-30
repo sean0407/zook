@@ -1,9 +1,8 @@
 # -*- coding: utf-8 -*-
-"""#370 「要放棄修改嗎？」 (and every other question from ask()) sat at the foot of the page with no buttons in the dark look.
-The dark look puts a filter on every child of <body> (html.dark body > *), and a filter makes that element the box its fixed
-children are placed in. ask() hangs its overlay on #ask-root, a plain div with no size at the end of <body>, so the overlay's
-inset:0 meant "the size of an empty div at the page's foot" instead of the window. #ask-root now covers the window itself,
-like #modal-root, so the question is in the middle on top, with 繼續編輯 and 放棄修改 showing."""
+"""#370 (user decision 2026-11-30, replaces #297's question) 取消, × and Esc close every form window (新增 Bot, 編輯 Bot, 新增帳號,
+群組…) at once and drop what was typed: no 「要放棄修改嗎？」. A click outside a form window does nothing, so a stray click cannot lose it.
+Also: in the dark look, ask()'s questions (刪除…) sat at the page's foot with their buttons cut off. The dark look filters every
+child of <body>, which makes it the box its fixed children sit in, and #ask-root was an empty div there. It now covers the window."""
 import re, unittest
 from pathlib import Path
 
@@ -12,31 +11,55 @@ CSS = (ROOT / 'frontend/style.css').read_text(encoding='utf-8')
 JS = ROOT / 'frontend/js'
 
 
+def source(name): return (JS / name).read_text(encoding='utf-8')
+
+
+def case(text, action):
+    start = text.index("case '%s':" % action)
+    nxt = text.find('\n        case ', start + 1)
+    return text[start:nxt if nxt > 0 else None]
+
+
 def rule(selector):
-    found = [m.group(1) for m in re.finditer(r'(?:^|\})\s*' + re.escape(selector) + r'\s*\{([^}]*)\}', CSS, re.M)]
-    return ' '.join(found)
+    return ' '.join(m.group(1) for m in re.finditer(r'(?:^|\})\s*' + re.escape(selector) + r'\s*\{([^}]*)\}', CSS, re.M))
+
+
+class CloseAtOnce(unittest.TestCase):
+    def test_no_discard_question_anywhere(self):
+        for f in JS.glob('*.js'):
+            self.assertNotIn('要放棄修改嗎', f.read_text(encoding='utf-8'), f.name)
+
+    def test_close_drops_and_closes(self):
+        unsaved = source('21b-unsaved.js')
+        body = unsaved[unsaved.index('function requestCloseModal('):]
+        body = body[:body.index('\n  }') + 4]
+        self.assertIn('closeModal()', body); self.assertNotIn('await', body); self.assertNotIn('ask(', body)
+        self.assertIn('dropModalDrafts()', body)  # a new Bot's or knowledge item's draft goes with the window
+        self.assertIn("removeItem('swarmr-new-bot-draft')", unsaved); self.assertIn("removeItem('swarmr-know-draft')", unsaved)
+        leave = unsaved[unsaved.index('async function leaveModalForm('):]
+        self.assertNotIn('requestCloseModal', leave[:leave.index('\n  }')])
+
+    def test_esc_x_cancel_and_outside(self):
+        actions = source('40-actions.js')
+        self.assertIn('requestCloseModal()', case(actions, 'close-modal'))  # × and 取消
+        self.assertRegex(source('50-forms.js'), r"e\.key === 'Escape' && state\.modal\) \{\s*requestCloseModal\(\)")
+        outside = case(actions, 'overlay')
+        self.assertIn("!modalRoot.querySelector('form')", outside); self.assertNotIn('requestCloseModal', outside)
+
+    def test_nothing_left_of_the_change_tracking(self):
+        for f in JS.glob('*.js'):
+            text = f.read_text(encoding='utf-8')
+            for name in ('modalEditsReset', 'modalDirty', 'modalEdit.'):
+                self.assertNotIn(name, text, f.name)
 
 
 class AskAboveEverything(unittest.TestCase):
-    def test_dark_look_filters_body_children(self):
-        # the cause: still true, so the holder must cover the window itself
-        self.assertIn('html.dark body > * { filter:', CSS)
-
     def test_ask_root_covers_the_window(self):
+        self.assertIn('html.dark body > * { filter:', CSS)  # the cause is still there
         r = rule('#ask-root')
-        self.assertRegex(r, r'position\s*:\s*fixed')
-        self.assertRegex(r, r'inset\s*:\s*0')
-        self.assertRegex(r, r'z-index\s*:\s*105')
+        self.assertRegex(r, r'position\s*:\s*fixed'); self.assertRegex(r, r'inset\s*:\s*0'); self.assertRegex(r, r'z-index\s*:\s*105')
         self.assertRegex(rule('#ask-root > *'), r'pointer-events\s*:\s*auto')
-
-    def test_ask_hangs_on_ask_root_with_both_buttons(self):
-        ask = (JS / '21-ask.js').read_text(encoding='utf-8')
-        self.assertIn("root.id = 'ask-root'", ask)
-        self.assertIn('data-ask="no"', ask); self.assertIn('data-ask="yes"', ask)
-        self.assertIn('(danger ? no : yes).focus()', ask)  # Enter keeps editing
-        unsaved = (JS / '21b-unsaved.js').read_text(encoding='utf-8')
-        self.assertIn("keep: '繼續編輯'", unsaved)
-        self.assertNotIn('danger: false', unsaved[unsaved.index('要放棄修改嗎'):][:200])
+        self.assertIn("root.id = 'ask-root'", source('21-ask.js'))
 
 
 if __name__ == '__main__':

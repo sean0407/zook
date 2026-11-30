@@ -88,7 +88,7 @@
           await installUpdate();
           break;
         case 'accounts-from-form':
-          if (!(await leaveModalForm())) break;  // the Bot form with changes asks first (#297)
+          if (!(await leaveModalForm())) break;  // not while it is being saved
           closeModal(); state.accounts = null; await loadPage('usage');
           break;
         case 'profile-add':
@@ -364,7 +364,7 @@
           state.query = ''; await openConversation('bot', el.dataset.bot, id);
           break;
         case 'chats':
-          if (!(await leaveModalForm())) break;  // 返回 from 對話名稱 with changes asks first (#297)
+          if (!(await leaveModalForm())) break;  // not while it is being saved
           chatsModal(activeBot());
           break;
         case 'new-chat': {
@@ -437,10 +437,10 @@
           break;
         }
         case 'close-modal':
-          requestCloseModal();  // asks first when the form has changes (21b-unsaved.js)
+          requestCloseModal();  // closes at once, dropping what was typed (#370)
           break;
-        case 'overlay':
-          if (e.target === el) requestCloseModal();
+        case 'overlay':  // outside a form window it does nothing (#370): a stray click must not lose what was typed
+          if (e.target === el && !modalRoot.querySelector('form')) closeModal();
           break;
         case 'avatar-pick': { const panel = $('#bot-form .avatar-panel'); panel.hidden = !panel.hidden; break; }
         case 'default-folder': { const picked = (await post('choose-folder')).path; if (picked) { state.data.settings = await post('settings', {access: 'folder', accessFolder: picked}, 'PATCH'); render(true); toast('已更新「存取範圍」'); } break; }
