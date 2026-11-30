@@ -121,6 +121,7 @@ test('J14 設定頁：每個段落打得開；改一個開關後重新整理，�
   await page.getByRole('button', { name: '設定', exact: true }).click();
   const main = page.getByRole('main');
   const nav = main.getByRole('navigation', { name: '跳到設定的段落' });
+  await expect(main.locator('.loading-block')).toHaveCount(0);  // 遠端連線 shows while it loads, then goes away on a Mac without it
   for (const name of await nav.getByRole('button').allInnerTexts()) {
     await nav.getByRole('button', { name, exact: true }).click();
     await expect(main.getByRole('heading', { name: new RegExp('^(▾ )?' + name + '$'), level: 2 })).toBeInViewport();  // 進階 folds open
