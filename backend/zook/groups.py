@@ -779,7 +779,7 @@ class GroupRuns:
             helper = dict(id=ID(), botId=bot['id'], messageId='', status='running', content='', createdAt=NOW(), toolCalls=[], approvals=[], plan=True, noResume=True, internal='summary')
             store.data['jobs'].append(helper); bot = copy.deepcopy(bot)
             group['compacting'] = True; store.save()
-        try: billing_still_ok(store, helper['id'], bot, provider, None, bool(bot.get('autoAssigned') or bot.get('syncedModel'))) and self._run_attempt(helper['id'], GROUP_SUMMARY_ASK + text, provider, model, bot, inventory_for(store), True)  # a model Zook matched: only on a subscription (#132)
+        try: billing_still_ok(store, helper['id'], bot, provider, None, bool(bot.get('autoAssigned') or bot.get('syncedModel') or bot.get('provider') == AUTO)) and self._run_attempt(helper['id'], GROUP_SUMMARY_ASK + text, provider, model, bot, inventory_for(store), True)  # a model Zook matched: only on a subscription (#132)
         except Exception: pass
         finally:
             with store.lock: store.data['jobs'][:] = [j for j in store.data['jobs'] if j['id'] != helper['id']]

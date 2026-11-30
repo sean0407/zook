@@ -18,7 +18,7 @@ class AutoRoleTest(unittest.TestCase):
     def setUp(self):
         self.m = load(); self.temp = tempfile.TemporaryDirectory()
         self.store = self.m.Store(Path(self.temp.name) / 'data')
-        self.store.data['autoStatus'] = {p: dict(signedIn=True, billed=False, checkedAt=__import__('time').time()) for p in ('codex', 'claude', 'grok')}
+        self.store.data['autoStatus'] = {p: dict(signedIn=True, billed=False, checkedAt=__import__('time').time(), signIn=self.m.auth_fingerprint(p)) for p in ('codex', 'claude', 'grok')}
         self.patches = [mock.patch.object(self.m, 'find_cli', return_value='/bin/true'), mock.patch.object(self.m, 'ability_on', return_value=True)]
         for p in self.patches: p.start()
 

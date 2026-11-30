@@ -118,7 +118,7 @@ class LocalRulesTest(unittest.TestCase):
         store.data['settings'].update(provider='codex', model='')
         with mock.patch.object(m, 'find_cli', return_value='/bin/true'), mock.patch.object(m, 'ability_on', return_value=True), \
              mock.patch.object(m, 'codex_default_model', return_value=''), mock.patch.object(m, 'log_activity'):
-            store.data['autoStatus'] = {'codex': dict(signedIn=True, billed=False, checkedAt=time.time())}
+            store.data['autoStatus'] = {'codex': dict(signedIn=True, billed=False, checkedAt=time.time(), signIn=m.auth_fingerprint('codex'))}
             store.data['jobs'].append(dict(id='j', status='completed', usage=dict(provider='codex', account='', model='gpt-5.5')))  # another Bot's reply
             a = dict(id='a', name='寫程式的', provider='auto', instructions='你是工程師'); m.auto_on_create(store, a)
             self.assertEqual((a['provider'], a['model'], a['autoModelPending']), ('codex', '', True))  # never another Bot's model
@@ -187,7 +187,7 @@ class RoundThreeTest(unittest.TestCase):
         self.store = self.m.Store(self.root / 'data'); self.store.data['bots'].clear()
         self.store.data['settings'].update(permissionMode='bypass', access='full', autoModels=['codex', 'claude'])
         now = __import__('time').time()
-        self.store.data['autoStatus'] = {p: dict(signedIn=True, billed=False, checkedAt=now) for p in ('codex', 'claude')}
+        self.store.data['autoStatus'] = {p: dict(signedIn=True, billed=False, checkedAt=now, signIn=self.m.auth_fingerprint(p)) for p in ('codex', 'claude')}
         self.patches = [mock.patch.object(self.m, 'find_cli', return_value='/bin/true'), mock.patch.object(self.m, 'ability_on', return_value=True),
                         mock.patch.object(self.m, 'codex_default_model', return_value=''), mock.patch.object(self.m, 'log_activity')]
         for p in self.patches: p.start()

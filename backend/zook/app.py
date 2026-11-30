@@ -805,7 +805,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 chosen, notes = tool_bot_fields(store, args)  # the account by name and the thinking level too; what cannot be set is said
                 update(new, dict({k: args[k] for k in ('name', 'jobTitle', 'persona', 'instructions', 'color') if args.get(k)}, **chosen), 'bot')
                 hold_in(new)  # made by a Bot, not by the user: never the whole Mac
-                auto_on_create(store, new); ensure_chats(new); store.data['bots'].append(new); store.save()  # 自動配: its model is fixed now, once
+                auto_on_create(store, new); new.update({} if new.get('autoAssigned') else dict(syncedModel=True)); ensure_chats(new); store.data['bots'].append(new); store.save()  # 自動配, once; a model another Bot named is held to a subscription as one set elsewhere (#132)
                 held_tell(store, [new['name']], '管理員 Bot「%s」建立了新 Bot' % bot['name'])
             self.want_intro(new['id'])  # its greeting, from the persona just written
             done = dict(provider=new.get('provider') or AUTO, model=new.get('model') or '', account=(find_account(new.get('account')) or {}).get('name') or '預設帳號', effort=new.get('effort') or '預設')

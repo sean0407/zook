@@ -155,7 +155,7 @@ def match_choices(store, task):
 def match_fresh(state, key):
     """Checked within AUTO_FRESH, and its sign-in files unchanged since (a sign-in switched outside Zook is checked again first)."""
     if not isinstance(state.get('checkedAt'), (int, float)) or time.time() - state['checkedAt'] > AUTO_FRESH: return False
-    return 'signIn' not in state or state['signIn'] == auth_fingerprint(key)
+    return 'signIn' in state and state['signIn'] == auth_fingerprint(key)  # a state with no fingerprint (an old copy) is checked again
 
 
 def match_stale(store):
@@ -390,6 +390,8 @@ def auto_migrate(store, tell=True):
         settings, changed, held = store.data['settings'], False, held_marks(store)
         for key in ('autoModels', 'autoAccounts', 'autoFixed', 'autoByWork'):
             if key in settings: settings.pop(key); changed = True
+        for state in (store.data.get('autoStatus') or {}).values():  # a check with no sign-in fingerprint (an old copy) is not trusted: asked again
+            if isinstance(state, dict) and 'signIn' not in state and state.pop('checkedAt', None) is not None: changed = True
         for bot in store.data['bots'] + [b for b in store.data.get('deletedBots') or [] if isinstance(b, dict)]:
             if any(k in bot for k in AUTO_OLD_MARKS):
                 for k in AUTO_OLD_MARKS: bot.pop(k, None)

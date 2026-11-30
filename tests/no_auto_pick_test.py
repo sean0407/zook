@@ -27,7 +27,7 @@ class NoAutoPickTest(unittest.TestCase):
         self.m = load(); self.temp = tempfile.TemporaryDirectory(); self.store = self.m.Store(Path(self.temp.name) / 'data')
         self.store.data['settings'].update(addedProviders=['codex', 'claude', 'grok'], provider='codex')
         self.store.data['accounts'] = [dict(id='w1', provider='codex', name='Waifdance', type='login')]
-        self.store.data['autoStatus'] = {k: dict(SUB, checkedAt=time.time()) for k in ('codex', 'claude', 'grok', 'codex@w1')}
+        self.store.data['autoStatus'] = {k: dict(SUB, checkedAt=time.time(), signIn=self.m.auth_fingerprint(k)) for k in ('codex', 'claude', 'grok', 'codex@w1')}
         self.cli = mock.patch.object(self.m, 'find_cli', return_value='/bin/true'); self.cli.start()  # no AI CLI needs to be installed
 
     def tearDown(self): self.cli.stop(); self.temp.cleanup()
@@ -87,8 +87,17 @@ class NoAutoPickTest(unittest.TestCase):
         with self.store.lock: reason = self.m.auto_on_create(self.store, bot)
         self.assertEqual(bot['provider'], 'grok'); self.assertIn('預設', reason)
 
+    def test_a_check_without_a_fingerprint_is_not_matched(self):  # review r2: an old copy
+        for k, state in self.store.data['autoStatus'].items(): state.pop('signIn')
+        with self.store.lock: self.assertTrue(self.m.match_stale(self.store)); self.assertEqual(self.m.match_choices(self.store, 'code'), [])
+        with mock.patch.object(self.m, 'refresh_auto_status'): self.m.auto_migrate(self.store)
+        self.assertTrue(all('checkedAt' not in s for s in self.store.data['autoStatus'].values()))  # asked again before any use
+
+    def test_a_bot_made_by_a_bot_on_a_named_model_is_held_to_a_subscription(self):
+        self.assertIn("new.update({} if new.get('autoAssigned') else dict(syncedModel=True))", (ROOT / 'backend/zook/app.py').read_text(encoding='utf-8'))
+
     def test_a_group_summary_on_a_matched_model_is_held_to_a_subscription(self):
-        self.assertIn("billing_still_ok(store, helper['id'], bot, provider, None, bool(bot.get('autoAssigned') or bot.get('syncedModel'))) and self._run_attempt(",
+        self.assertIn("billing_still_ok(store, helper['id'], bot, provider, None, bool(bot.get('autoAssigned') or bot.get('syncedModel') or bot.get('provider') == AUTO)) and self._run_attempt(",
                       (ROOT / 'backend/zook/groups.py').read_text(encoding='utf-8'))
 
     def test_a_bot_made_before_sign_ins_are_known_gets_the_default_model_not_auto(self):

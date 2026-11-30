@@ -20,7 +20,7 @@ class AutoWorkTest(unittest.TestCase):
         self.m = load(); self.temp = tempfile.TemporaryDirectory()
         self.store = self.m.Store(Path(self.temp.name) / 'data'); self.store.data['bots'].clear()
         self.store.data['settings'].update(autoModels=['codex', 'claude'], autoFixed=True, permissionMode='bypass', access='full')
-        self.store.data['autoStatus'] = {p: dict(signedIn=True, billed=False, checkedAt=time.time()) for p in ('codex', 'claude')}
+        self.store.data['autoStatus'] = {p: dict(signedIn=True, billed=False, checkedAt=time.time(), signIn=self.m.auth_fingerprint(p)) for p in ('codex', 'claude')}
         self.store.data['quota'] = {'claude': dict(updatedAt=self.m.NOW(), windows=[dict(label='5 小時', usedPercent=97, resetsAt=time.time() + 3600)])}
         self.log = mock.MagicMock()
         self.patches = [mock.patch.object(self.m, 'find_cli', return_value='/bin/true'), mock.patch.object(self.m, 'ability_on', return_value=True),
@@ -84,7 +84,7 @@ class AutoWorkTest(unittest.TestCase):
     def add_accounts(self):
         store, now = self.store, time.time()
         store.data['accounts'] = [dict(id='w1', provider='claude', name='Work', type='login'), dict(id='w2', provider='claude', name='Home', type='login')]
-        for a in ('w1', 'w2'): store.data['autoStatus']['claude@' + a] = dict(signedIn=True, billed=False, checkedAt=now)
+        for a in ('w1', 'w2'): store.data['autoStatus']['claude@' + a] = dict(signedIn=True, billed=False, checkedAt=now, signIn=self.m.auth_fingerprint('claude@' + a))
         store.data['quota'].update({'claude@w1': dict(updatedAt=self.m.NOW(), windows=[dict(label='5 小時', usedPercent=80, resetsAt=now + 3600)]),
                                     'claude@w2': dict(updatedAt=self.m.NOW(), windows=[dict(label='5 小時', usedPercent=20, resetsAt=now + 3600)])})
 

@@ -151,7 +151,6 @@ class Handler(BaseHTTPRequestHandler):
                     store.data['accounts'] = [a for a in store.data['accounts'] if a['id'] != account['id']]
                     users = [b for b in store.data['bots'] if b.get('account') == account['id']]
                     for b in users: b['account'] = ''  # back to the CLI's own sign-in, said below; one 自動配 matched is still held to a subscription (#132)
-                    if users: log_activity(store, 'bot', '移除帳號「%s」後，這些 Bot 改用 %s 的預設登入：%s。可以在編輯 Bot 改。' % (account.get('name', ''), auto_choice_name(provider), '、'.join(b['name'] for b in users)), by='Zook')
                     (store.data.get('accountInfo') or {}).pop(login_key, None); (store.data.get('quota') or {}).pop(login_key, None); store.save()
                 secret_delete(account['id'])
                 problem = agy_account_remove(self.server, account['id']) if provider == 'antigravity' else shutil.rmtree(str(_active['dir'] / 'accounts' / account['id']), ignore_errors=True)
@@ -161,6 +160,7 @@ class Handler(BaseHTTPRequestHandler):
                         for b in users: b['account'] = account['id']
                         store.save()
                     return self.error(500, problem)
+                if users: log_activity(store, 'bot', '移除帳號「%s」後，這些 Bot 改用 %s 的預設登入：%s。可以在編輯 Bot 改。' % (account.get('name', ''), auto_choice_name(provider), '、'.join(b['name'] for b in users)), by='Zook')
                 return self.respond(200, {'ok': True})
             if action == 'add':
                 with self.server.store.lock:
