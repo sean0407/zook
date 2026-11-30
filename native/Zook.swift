@@ -128,7 +128,8 @@ final class ZookApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             return
         }
         guard message.name == "zookWindow", let body = message.body as? [String: Any] else { return }
-        if body["quit"] as? Bool == true { NSApp.terminate(nil); return }  // an update is ready to be swapped in
+        if body["quit"] as? Bool == true { NSApp.terminate(nil); return }
+        if body["relogin"] as? Bool == true { if message.frameInfo.isMainFrame { signIn() }; return }  // an update is ready to be swapped in
         if let zoom = body["zoom"] as? Double {  // 設定 → 外觀：text size for the whole window, and light or dark for its frame
             webView.pageZoom = CGFloat(min(1.6, max(0.6, zoom)))
             if let dark = body["dark"] as? Bool { window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua) }
@@ -151,7 +152,7 @@ final class ZookApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
     @objc private func showAbout() {
         let alert = NSAlert()
         alert.messageText = "Zook"
-        alert.informativeText = "0.25.39\n你的本機 AI 工作空間\nBot 對話・知識庫・用量與工具管理"
+        alert.informativeText = "0.25.40\n你的本機 AI 工作空間\nBot 對話・知識庫・用量與工具管理"
         alert.runModal()
     }
 
@@ -210,6 +211,12 @@ final class ZookApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         origin = url
         self.token = token
         startNotices()
+        signIn()
+    }
+
+    // The page's sign-in: set at launch, and again when the page says 連線已過期 and 重新整理 is pressed (#388).
+    private func signIn() {
+        guard let url = origin, !token.isEmpty else { return }
         let cookie = HTTPCookie(properties: [.domain: "127.0.0.1", .path: "/", .name: "swarmr_session", .value: token, HTTPCookiePropertyKey("HttpOnly"): "TRUE", HTTPCookiePropertyKey("SameSite"): "Strict"])!
         webView.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) { [weak self] in
             self?.webView.load(URLRequest(url: url))

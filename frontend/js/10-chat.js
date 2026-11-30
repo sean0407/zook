@@ -154,7 +154,14 @@
   // #384: a dropped connection (machine busy) on a read is tried once more after a moment; a write is never sent twice.
   const OFFLINE = '連不上 Zook，請稍後再試';
   const offlineText = msg => esc(msg) + (msg === OFFLINE ? ` <button type="button" class="secondary" data-action="page" data-id="${esc(state.page)}">重試</button>` : '');
+  // #388: Zook's own sign-in is gone (refused with 禁止存取). Say so once, with 重新整理, and stop asking: every later call waits forever.
+  let expired = false;
+  function sessionExpired() {
+    if (!expired) { expired = true; modalRoot.innerHTML = ''; app.innerHTML = '<div class="empty-chat" role="alert" style="min-height: 90vh"><h1>連線已過期</h1><button type="button" class="primary" data-action="relogin">重新整理</button></div>'; }
+    return new Promise(() => {});
+  }
   async function api(path, options = {}) {
+    if (expired) return sessionExpired();
     const go = () => fetch('/api/' + path, {
       credentials: 'same-origin',
       ...options,
@@ -175,6 +182,7 @@
     } catch {
       body = {}
     }
+    if (res.status === 403 && body.signedOut === true) return sessionExpired();
     if (!res.ok) throw Object.assign(Error(body.error || `請求失敗 (${res.status})`), {status: res.status});
     return body;
   }

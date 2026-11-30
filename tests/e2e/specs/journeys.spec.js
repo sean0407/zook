@@ -167,3 +167,15 @@ test.describe('J17 深色與 800 寬', () => {
     await fits(page, page.getByRole('button', { name: '傳送訊息' }));
   });
 });
+
+test('#388 Zook 連線過期：顯示「連線已過期」和重新整理，停止輪詢；重新整理後恢復', async ({ page, zook }) => {
+  await page.context().clearCookies();
+  await expect(page.getByText('連線已過期')).toBeVisible({ timeout: 10_000 });  // the next poll is refused
+  const calls = [];
+  page.on('request', r => { if (r.url().includes('/api/')) calls.push(r.url()); });
+  await page.waitForTimeout(4000);
+  expect(calls).toEqual([]);  // polling stopped
+  await page.context().addCookies([{ name: 'swarmr_session', value: zook.token, domain: '127.0.0.1', path: '/' }]);
+  await page.getByRole('button', { name: '重新整理' }).click();
+  await expect(page.getByRole('textbox', { name: '輸入訊息' })).toBeVisible();
+});

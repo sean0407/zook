@@ -5,6 +5,9 @@
       id = el.dataset.id;
     try {
       switch (action) {
+        case 'relogin':  // the Mac App signs the page in again; a browser just reloads
+          if (window.webkit?.messageHandlers?.zookWindow) window.webkit.messageHandlers.zookWindow.postMessage({relogin: true}); else location.reload();
+          break;
         case 'pick-mention':
           pickMention(Number(id));
           break;
@@ -260,6 +263,10 @@
           break;
         case 'page':
           await loadPage(id);
+          break;
+        case 'usage-card':  // #388: the usage page scrolled to this model's and account's card, marked for a moment
+          state.usageFocus = state.usageFresh = id; setTimeout(() => { state.usageFresh = ''; document.querySelector('.usage-card.fresh')?.classList.remove('fresh'); }, 3000);
+          await loadPage('usage');
           break;
         case 'toggle-detail':
           state.detailOpen = !state.detailOpen;

@@ -22,13 +22,16 @@ async function answersAgain(page, zook, cli) {
   await expect(page.locator('.wait-line')).toHaveCount(0);
 }
 
-test('E01 模型沒登入：卡片寫沒登入，「去登入」到各模型使用量的那一家，之後還能再傳', async ({ page, zook }) => {
+test('E01 模型沒登入：卡片寫沒登入，「去登入」捲到該模型的卡片並標出，之後還能再傳', async ({ page, zook }) => {
   await failOnce(page, zook, 'codex', 'auth');
   await expect(card(page).locator('.pill')).toHaveText('沒登入');
   await expect(card(page)).toContainText('Codex 尚未登入');
   await card(page).getByRole('button', { name: '去登入' }).click();
   await expect(page.getByRole('heading', { name: '各模型使用量' })).toBeVisible();
-  await page.getByRole('main').getByRole('button', { name: '詳細' }).first().click();  // Codex's card comes first
+  const target = page.locator('.usage-card[data-row-key="codex"]');  // #388: scrolled to and marked for a moment
+  await expect(target).toHaveClass(/fresh/);
+  await expect(target).toBeInViewport();
+  await target.getByRole('button', { name: '詳細' }).click();
   await expect(page.locator('[data-action="account-login"][data-id="codex"]').first()).toBeVisible();  // that model's own sign-in
   await page.keyboard.press('Escape');
   await expect(page.locator('.modal-overlay')).toHaveCount(0);

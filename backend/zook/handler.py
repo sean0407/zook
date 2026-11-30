@@ -283,7 +283,7 @@ class Handler(BaseHTTPRequestHandler):
             try: oauth_finish(self.server, (query.get('state') or [''])[0], (query.get('code') or [''])[0])
             except (ValueError, RuntimeError) as exc: return self.respond(400, oauth_page(str(exc)), 'text/html; charset=utf-8')
             return self.respond(200, oauth_page('登入完成，可以關閉這個分頁，回到 Zook。'), 'text/html; charset=utf-8')
-        if not self.authorized(): return self.error(403, '禁止存取。')
+        if not self.authorized(): return self.respond(403, {'error': '禁止存取。', 'signedOut': True})  # the page says 連線已過期 (#388)
         if self.command in ('POST', 'PATCH', 'DELETE'):
             if not path.startswith(('/api/chat', '/api/groups/', '/api/jobs/', '/api/approvals/', '/api/mobile/')) or '/files' in path: forget_discovered()  # a change made in Zook shows at once; sending a message does not rescan
             origin = self.headers.get('Origin')
