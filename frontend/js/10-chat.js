@@ -214,7 +214,8 @@
   }
 
   function botRow(b) {
-    return `<button class="side-row ${state.page==='chat'&&!state.groupId&&b.id===state.selected?'active':''}" data-action="select-bot" data-id="${esc(b.id)}" ${state.query ? '' : `draggable="true" data-drag-bot="${esc(b.id)}"`}>${avatar(b)}<span class="side-copy"><span class="side-name">${esc(b.name)}${jobTitle(b)}${pendingForBot(b.id).length ? ' <span class="approval-badge">待核准</span>' : ''}${troubleBadge(b)}</span><span class="side-preview">${esc(messagePreview(b))}</span></span></button>`
+    const picked = state.multi?.ids.includes(b.id);  // #366: one of several Bots picked at once (34f-multiselect.js)
+    return `<button class="side-row ${state.page==='chat'&&!state.groupId&&b.id===state.selected?'active':''} ${picked?'picked':''}" data-action="select-bot" data-id="${esc(b.id)}" ${picked?'aria-selected="true"':''} ${state.query ? '' : `draggable="true" data-drag-bot="${esc(b.id)}"`}>${avatar(b)}<span class="side-copy"><span class="side-name">${esc(b.name)}${jobTitle(b)}${pendingForBot(b.id).length ? ' <span class="approval-badge">待核准</span>' : ''}${troubleBadge(b)}</span><span class="side-preview">${esc(messagePreview(b))}</span></span></button>`
   }
 
   function sectionNames() {
