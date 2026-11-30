@@ -152,8 +152,11 @@
   };
   const app = $('#app'),
     modalRoot = $('#modal-root');
+  // #384: a dropped connection (machine busy) on a read is tried once more after a moment; a write is never sent twice.
+  const OFFLINE = '連不上 Zook，請稍後再試';
+  const offlineText = msg => esc(msg) + (msg === OFFLINE ? ` <button type="button" class="secondary" data-action="page" data-id="${esc(state.page)}">重試</button>` : '');
   async function api(path, options = {}) {
-    const res = await fetch('/api/' + path, {
+    const go = () => fetch('/api/' + path, {
       credentials: 'same-origin',
       ...options,
       headers: {
@@ -161,6 +164,12 @@
         ...(options.headers || {})
       }
     });
+    const read = (options.method || 'GET').toUpperCase() === 'GET';
+    let res;
+    for (let tries = read ? 2 : 1; ; ) {
+      try { res = await go(); break; }
+      catch (e) { if (e?.name === 'AbortError') throw e; if (!--tries) throw Error(OFFLINE); await new Promise(r => setTimeout(r, 500)); }
+    }
     let body;
     try {
       body = await res.json()
