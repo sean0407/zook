@@ -67,7 +67,7 @@
       persona.focus();
       return;
     }
-    if ($('#bot-form') && !(await leaveModalForm())) return;  // the Bot form with changes asks first (#297)
+    if ($('#bot-form') && !(await leaveModalForm())) return;  // not while it is being saved
     if ($('#bot-form')) closeModal();
     await loadPage('settings');
     const slot = document.querySelector('[data-fallback-slot]');
