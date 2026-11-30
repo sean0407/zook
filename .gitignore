@@ -9,3 +9,5 @@ node_modules/
 xcuserdata/
 .env*
 tests/.times.json
+tests/e2e/test-results/
+tests/e2e/playwright-report/

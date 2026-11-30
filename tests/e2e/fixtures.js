@@ -1,0 +1,88 @@
+// Each test gets its own Zook backend: a fresh data folder, a free port, and the fake CLIs in fake-cli/ (no real AI CLI is used).
+const base = require('@playwright/test');
+const { spawn } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const readline = require('readline');
+
+const REPO = path.resolve(__dirname, '../..');
+const FAKE_CLI = path.join(__dirname, 'fake-cli');
+const PYTHON = process.env.ZOOK_E2E_PYTHON || '/usr/bin/python3';
+
+async function startZook() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'zook-e2e-'));
+  const home = path.join(root, 'home'); fs.mkdirSync(home);
+  const env = {
+    PATH: FAKE_CLI + ':/usr/bin:/bin:/usr/sbin:/sbin',
+    HOME: home, TMPDIR: os.tmpdir(), LANG: 'en_US.UTF-8',
+    ZOOK_CLI_DIRS: FAKE_CLI,            // only the fake CLIs are found
+    ZOOK_SECRETS_DIR: path.join(root, 'secrets'),
+    ZOOK_SKIP_UPDATE_CHECK: '1', ZOOK_SHELL_ENV: '0', ZOOK_GMAIL_SKIP_CHECK: '1',
+  };
+  if (process.env.FAKE_CLI_LOG) env.FAKE_CLI_LOG = process.env.FAKE_CLI_LOG;  // keep the prompts the fake CLIs got
+  const proc = spawn(PYTHON, [path.join(REPO, 'backend/server.py'), '--port', '0', '--data-dir', path.join(root, 'data'), '--assets', path.join(REPO, 'frontend')],
+    { cwd: REPO, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stderr = '';
+  proc.stderr.on('data', d => { stderr = (stderr + d).slice(-4000); });
+  const first = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Zook did not start in 20 s\n' + stderr)), 20_000);
+    readline.createInterface({ input: proc.stdout }).once('line', line => { clearTimeout(timer); resolve(line); });
+    proc.once('exit', code => { clearTimeout(timer); reject(new Error('Zook exited with ' + code + '\n' + stderr)); });
+  });
+  proc.stdout.resume();
+  const { port, token } = JSON.parse(first);
+  return {
+    url: `http://127.0.0.1:${port}/`, token, root,
+    async stop() {
+      if (proc.exitCode === null) {
+        const done = new Promise(r => proc.once('exit', r));
+        process.kill(proc.pid, 'SIGTERM');
+        await Promise.race([done, new Promise(r => setTimeout(r, 5000))]);
+        if (proc.exitCode === null) process.kill(proc.pid, 'SIGKILL');
+      }
+      // only the temporary folder this test made; a CLI the backend started may still be finishing a write
+      try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch (e) { console.warn('could not remove ' + root + ': ' + e.message); }
+    },
+  };
+}
+
+const test = base.test.extend({
+  zook: async ({}, use) => {
+    const zook = await startZook();
+    try { await use(zook); } finally { await zook.stop(); }
+  },
+  page: async ({ page, zook }, use) => {
+    await page.context().addCookies([{ name: 'swarmr_session', value: zook.token, domain: '127.0.0.1', path: '/' }]);
+    await page.goto(zook.url);
+    await base.expect(page.getByRole('textbox', { name: '輸入訊息' })).toBeVisible();
+    await use(page);
+  },
+});
+
+// Shared steps
+const sidebar = page => page.getByTestId('sidebar');
+const botButton = (page, name) => sidebar(page).getByRole('button', { name: new RegExp('^' + name + ' ') });
+const sidebarNames = async page => (await sidebar(page).getByRole('button').allInnerTexts()).map(t => t.trim().split('\n')[0]).filter(Boolean);
+
+async function send(page, text) {
+  await page.getByRole('textbox', { name: '輸入訊息' }).fill(text);
+  await page.getByRole('button', { name: '傳送訊息' }).click();
+}
+
+async function createBot(page, { name, persona, instructions }) {
+  await sidebar(page).getByRole('button', { name: '新增 Bot' }).click();
+  const dialog = page.getByRole('dialog', { name: '新增 Bot' });
+  await dialog.getByRole('textbox', { name: '為 Bot 命名（必填）' }).fill(name);
+  await dialog.getByRole('textbox', { name: /人格檔案/ }).fill(persona);
+  if (instructions) await dialog.getByRole('textbox', { name: /工作指示/ }).fill(instructions);
+  await dialog.getByRole('button', { name: '建立 Bot' }).click();
+  await base.expect(dialog).toBeHidden();
+}
+
+async function openPage(page, item) {
+  await page.getByRole('button', { name: '開啟功能選單' }).click();
+  await page.getByRole('button', { name: item }).click();
+}
+
+module.exports = { test, expect: base.expect, sidebar, botButton, sidebarNames, send, createBot, openPage };
