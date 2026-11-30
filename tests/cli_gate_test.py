@@ -104,6 +104,9 @@ class Reading(unittest.TestCase):
         self.deny('antigravity', agy_event('remove_file', {'TargetFile': '/tmp/x/a.txt'}))  # a name that says it deletes
         self.deny('antigravity', agy_event('move', {'Source': '/tmp/x/a.txt', 'Destination': os.path.expanduser('~/.Trash/a.txt')}))
         self.deny('antigravity', agy_event('move', {'What': '/tmp/x/a.txt'}))  # ends it cannot tell: refused
+        self.deny('antigravity', agy_event('remove_file', {'What': '/tmp/x/a.txt'}))
+        self.assertEqual(run('antigravity', agy_event('run_command', {'CommandLine': ['rm', 'a']}))[0], 2)  # a command it cannot read: refused
+        self.assertEqual(run('codex', claude_event('exec_command', {'cmd': ['rm', '-rf', '/tmp/x']}))[1]['hookSpecificOutput']['permissionDecision'], 'deny')
         self.deny('antigravity', agy_event('write_to_file', {'TargetFile': os.path.expanduser('~/work/.agents/hooks.json'), 'CodeContent': '{}'}))
 
     def test_anything_unexpected_refuses(self):

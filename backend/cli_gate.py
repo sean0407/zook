@@ -29,7 +29,7 @@ def _agy_args(args):
     data, paths = {}, []
     for key, value in args.items():
         low = key.lower()
-        if low in ('commandline', 'command', 'input') and isinstance(value, str): data['command'] = value
+        if low in ('commandline', 'command', 'input'): data['command'] = value
         elif low in ('content', 'codecontent', 'contents'): data['content'] = value
         elif low == 'cwd' and isinstance(value, str): data['_cwd'] = value
         elif re.search(r'(path|file|directory|dir)s?$', low) or re.fullmatch(r'(source|destination|src|dst|dest|from|to|target)', low):
@@ -53,7 +53,7 @@ def read_event(kind, event):
         if not isinstance(data, dict): raise ValueError('no input')  # unexpected: refused
         data, ident = dict(data), event.get('tool_use_id') or event.get('toolUseId')
         if event.get('toolInputTruncated') is True: raise ValueError('truncated')  # a command cut short cannot be read
-        if not isinstance(data.get('command'), str) and isinstance(data.get('cmd'), str): data['command'] = data['cmd']  # Codex's exec_command
+        if 'command' not in data and 'cmd' in data: data['command'] = data['cmd']  # Codex's exec_command
         if isinstance(data.get('command'), list):  # an argv: ["bash", "-lc", "…"] is the line itself
             argv = [str(a) for a in data['command']]
             data['command'] = argv[2] if len(argv) == 3 and argv[1] in ('-c', '-lc') else shlex.join(argv)
@@ -69,6 +69,7 @@ def read_event(kind, event):
             last = m[1] if m[0] == 'Update' else ''
         data = {'paths': [m[1] or m[2] for m in found], 'deleted': [m[1] for m in found if m[0] == 'Delete'], 'moves': moves}
     tool = NAMES.get(low, tool)
+    if tool == 'bash' and not (isinstance(data.get('command'), str) and data['command'].strip()): raise ValueError('command')  # a command it cannot read: refused
     cwd = str(data.pop('_cwd', '') or event.get('cwd') or '')
     return tool, data, cwd, str(ident or '')[:100]
 
@@ -84,7 +85,8 @@ def decide(tool, data, cwd):
     src, dst = data.pop('_src', None), data.pop('_dst', None)
     deleted, moves = data.pop('deleted', None) or [], data.pop('moves', None) or []
     low = tool.lower()
-    if low != 'delete' and re.search(r'delet|remov|trash|unlink', low) and data.get('paths'): return _shell('rm', data['paths'], cwd)
+    if low != 'delete' and re.search(r'delet|remov|trash|unlink', low):
+        return _shell('rm', data['paths'], cwd) if data.get('paths') else (False, '看不出這次要刪除哪些檔案，所以擋下了。')
     if re.search(r'move|renam', low) and not data.get('paths'): return False, '看不出這次搬移的來源和目的地，所以擋下了。'
     if re.search(r'move|renam', low):
         return _shell('mv', [src, dst], cwd) if src and dst else _shell('rm', data['paths'], cwd)
