@@ -56,13 +56,6 @@
   function polishBotForm(form, b = {}) {
     const name = form.elements.name, persona = form.elements.persona, instructions = form.elements.instructions;
     name.dataset.needName = '名稱'; name.placeholder = '為 Bot 命名（必填）';
-    // 人格檔案 is needed when editing too, as when making one; only a Bot that never had one may stay without (#156).
-    if (b.id && String(b.persona || '').trim()) { persona.required = true; persona.dataset.need = persona.dataset.need || '請填寫人格檔案。'; }
-    const label = persona.closest('label');
-    if (label?.firstChild?.nodeType === 3) {
-      label.firstChild.textContent = '人格檔案';
-      if (persona.required) { const mark = document.createElement('span'); mark.className = 'need-mark'; mark.textContent = '必填'; label.firstChild.after(mark); }
-    }
     instructions.maxLength = TEXT_LIMITS.instructions;
     const names = form.querySelector('.bot-names');
     names.append(smallNote('field-hint char-count', 'data-count-for'), smallNote('field-hint name-taken', 'data-name-taken'));
@@ -74,7 +67,6 @@
     const accounts = form.querySelector('[data-action="accounts-from-form"]')?.parentElement;
     if (accounts?.firstChild?.nodeType === 3) accounts.firstChild.textContent = '這個 Bot 用哪一家、哪個帳號回覆。同一家的其他帳號要先到「各模型使用量」按「＋ 帳號」加入。';
     setRowText(form.querySelector('[data-fixed-model] .setting-row'), '額度用完或出錯時，這一則改用這裡選的別家 AI；剩不到 20% 的排最後，API 計費的不會換上，回覆裡會註明。不會換同一家的其他帳號；選「不自動換」就不換');
-    setRowText(form.querySelector('input[name="section"]')?.closest('.setting-row'), '放在左側哪一組，只影響排列');
     setRowText(form.querySelector('input[name="effort"]')?.closest('.setting-row'), '回答前想多久；想越久越仔細，也越慢、用量越多');
     form.dataset.firstChoice = form.elements.providerChoice?.value ?? '';
   }
@@ -108,7 +100,7 @@
     if (note) note.textContent = note.textContent.replace(/^換了一家[^。]*。/, '');
   });
   // #162 (G46): what 編輯 Bot edits, as the Bot was when the window opened; the Mac refuses the save if it changed since (fields.py).
-  const BOT_FORM_KEYS = ['name', 'jobTitle', 'persona', 'instructions', 'provider', 'model', 'account', 'effort', 'section', 'pinned', 'fallbacks', 'features', 'access', 'accessFolder', 'shape', 'color'];
+  const BOT_FORM_KEYS = ['name', 'persona', 'instructions', 'provider', 'model', 'account', 'effort', 'fallbacks', 'features', 'access', 'accessFolder', 'shape', 'color'];
   const botBase = b => Object.fromEntries(BOT_FORM_KEYS.map(k => [k, b[k] === undefined ? null : JSON.parse(JSON.stringify(b[k]))]));
   // One of the form's own menus (思考強度…) set from code, as picking it would: the hidden value, the label and the tick.
   function setDropdown(form, name, value) {

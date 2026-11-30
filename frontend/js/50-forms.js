@@ -284,41 +284,49 @@
       } else if (form.id === 'bot-form') {
         let d = new FormData(form),
           id = form.dataset.id;
+        if (!id) {  // #374: a name and a look only; its persona, work and model are made in the background (prepare.py)
+          const data = {name: d.get('name').trim(), shape: d.get('shape'), color: d.get('color'), prepare: true, clientId: onceId(form)};
+          if (sameNameAgain(form, data.name)) return;  // #309①: a second press makes it anyway
+          const result = await post('bots', data, 'POST');
+          try { sessionStorage.removeItem('swarmr-new-bot-draft'); } catch (_) {}
+          closeModal();
+          await refresh();
+          state.selected = result.id || result.bot?.id || state.data.bots.at(-1)?.id;
+          state.page = 'chat';
+          render();
+          toast('已建立「' + (result.name || data.name) + '」', 3000);
+          return;
+        }
+        // #381: 備用模型, 圖片生成 and 內建瀏覽器 are one setting for all Bots; a Bot that had its own keeps it unless its row is changed here
+        const features = {...(form.botBase?.features || {})};
+        for (const [key, field] of [['multi', 'featureMulti'], ['image', 'featureImage'], ['browser', 'featureBrowser']]) if (d.has(field)) { if (d.get(field)) features[key] = d.get(field) === 'on'; else delete features[key]; }
         let data = {
           name: d.get('name').trim(),
-          jobTitle: (d.get('jobTitle') || '').trim(),
           shape: d.get('shape'),
           color: d.get('color'),
           instructions: d.get('instructions'),
           persona: d.get('persona') || '',
           provider: d.has('providerChoice') ? String(d.get('providerChoice')).split('::')[0] : d.get('provider'),  // what the menu shows
           model: d.get('model'),
-          section: d.get('section'),
-          pinned: d.has('pinned'),
-          fallbacks: d.get('fallbackChoice') === '__none' ? [] : !d.get('fallbackChoice') || d.get('fallbackChoice') === '__default' ? null : [d.get('fallbackChoice')], effort: d.get('effort') || '', features: Object.fromEntries([['multi', d.get('featureMulti')], ['image', d.get('featureImage')], ['browser', d.get('featureBrowser')]].filter(x => x[1]).map(x => [x[0], x[1] === 'on'])),
+          effort: d.get('effort') || '', features,
           account: d.has('providerChoice') ? String(d.get('providerChoice')).split('::')[1] || '' : d.get('account') || ''
         };
+        const firstFallback = !Array.isArray(form.botBase?.fallbacks) ? '' : form.botBase.fallbacks.length ? form.botBase.fallbacks[0] : '__none';
+        if (!form.botBase) for (const key of ['persona', 'instructions']) if (!data[key]) delete data[key];  // #374: opened while being prepared: what it writes stays
+        if (!form.botBase && d.get('providerChoice') === form.dataset.firstChoice) { delete data.provider; delete data.model; delete data.account; }  // and its model is matched when preparing ends
+        if (d.has('fallbackChoice') && d.get('fallbackChoice') !== firstFallback) data.fallbacks = d.get('fallbackChoice') === '__none' ? [] : !d.get('fallbackChoice') || d.get('fallbackChoice') === '__default' ? null : [d.get('fallbackChoice')];
         // G45 (#256 #332①): Claude and Cursor hide 存取範圍. What that menu still holds is not sent and stops nothing.
         const accessShown = !form.querySelector('[data-access-row]')?.hidden;
         if (accessShown) Object.assign(data, {access: d.get('access') || '', accessFolder: d.get('access') === 'folder' ? d.get('accessFolder') || '' : ''});
         if (d.get('heldAccess') === 'full' && !form.querySelector('[data-held-access]').hidden) Object.assign(data, {access: 'full', accessFolder: ''});  // #284: back behind the gate
-        if (!id) data.clientId = onceId(form);
         if (accessShown && data.access === 'folder' && !data.accessFolder) { needFolder(form); return; }
-        if (id && form.botBase) data.base = form.botBase;  // G46 (#162)
-        if (!id && sameNameAgain(form, data.name)) return;  // #309①: a second press makes it anyway
+        if (form.botBase) data.base = form.botBase;  // G46 (#162)
         let result;
-        try { result = await post(id ? 'bots/' + encodeURIComponent(id) : 'bots', data, id ? 'PATCH' : 'POST'); }
-        catch (error) { if (error.status === 409 && id) { formNote(form, error.message, 'conflict'); return; } throw error; }  // stays open; nothing is overwritten
-        if (!id) { try { sessionStorage.removeItem('swarmr-new-bot-draft'); } catch (_) {} }
+        try { result = await post('bots/' + encodeURIComponent(id), data, 'PATCH'); }
+        catch (error) { if (error.status === 409) { formNote(form, error.message, 'conflict'); return; } throw error; }  // stays open; nothing is overwritten
         closeModal();
         await refresh();
-        if (!id) {
-          state.selected = result.id || result.bot?.id || state.data.bots.at(-1)?.id;
-          state.page = 'chat';
-          render()
-        }
-        const made = '已建立「' + (result.name || result.bot?.name || data.name) + '」';  // #253: says which Bot, and stays long enough to be read
-        toast(id ? (result.autoNotice ? '已儲存 Bot。' + result.autoNotice : '已儲存 Bot') : createdWords(result.autoReason ? made + '，自動配好：' + result.autoReason : made, state.selected, data.fallbacks, !!result.autoReason), id ? 3000 : 6000)
+        toast(result.autoNotice ? '已儲存 Bot。' + result.autoNotice : '已儲存 Bot', 3000);
       } else if (form.id === 'mcp-bots-form') {
         const id = form.dataset.id, chosen = new Set(new FormData(form).getAll('bots'));
         for (const b of state.data.bots) {
