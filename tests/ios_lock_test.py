@@ -45,6 +45,7 @@ class AppUsesThePolicy(unittest.TestCase):
         body = body[:body.index('\n    }\n') + 6]
         self.assertIn('evaluatePolicy(.deviceOwnerAuthentication', body)
         self.assertIn('LockPolicy.afterToggle(', body)
+        self.assertIn('LockPolicy.afterSave(', body)
 
     def test_only_the_switch_writes_the_setting(self):
         ios = ROOT / 'ios'

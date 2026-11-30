@@ -29,5 +29,11 @@ expect(LockPolicy.afterToggle(current: false, requested: true, verified: false),
 expect(LockPolicy.afterToggle(current: true, requested: true, verified: false), "on stays on")
 expect(!LockPolicy.afterToggle(current: false, requested: false, verified: false), "off stays off")
 
+// After saving: a failed write never ends up off unless both the request and the saved value say off.
+expect(LockPolicy.afterSave(wanted: true, reloaded: false), "turned on but the off item stayed: still on")
+expect(LockPolicy.afterSave(wanted: false, reloaded: true), "turned off but the write failed: still on")
+expect(!LockPolicy.afterSave(wanted: false, reloaded: false), "turned off and saved: off")
+expect(LockPolicy.afterSave(wanted: true, reloaded: true), "on and saved: on")
+
 if failures > 0 { print("lock policy: \(failures) failed"); exit(1) }
 print("lock policy: ok")

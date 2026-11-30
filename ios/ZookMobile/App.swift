@@ -51,10 +51,13 @@ enum LockSetting {
         return LockPolicy.required(stored: out as? Data)
     }
 
-    /// Saves the value; the caller reads it back with `load()`, so a failed write never shows a lock that is not there.
+    /// Saves the value; the caller reads it back with `load()` and keeps the lock on if either says on (LockPolicy.afterSave).
     static func save(_ required: Bool) {
-        SecItemDelete(query as CFDictionary)
-        guard !required else { return }
+        let deleted = SecItemDelete(query as CFDictionary)
+        guard !required else {   // if the off item could not be removed, overwrite it so it no longer reads as off
+            if deleted != errSecSuccess && deleted != errSecItemNotFound { SecItemUpdate(query as CFDictionary, [kSecValueData as String: Data("on".utf8)] as CFDictionary) }
+            return
+        }
         var q = query; q[kSecValueData as String] = LockPolicy.offMarker; q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         SecItemAdd(q as CFDictionary, nil)
     }
@@ -188,8 +191,9 @@ final class AppModel: ObservableObject {
     func setRequireFaceID(_ on: Bool) {
         guard !verifying, on != requireFaceID else { objectWillChange.send(); return }
         func store(verified: Bool) {
-            LockSetting.save(LockPolicy.afterToggle(current: requireFaceID, requested: on, verified: verified))
-            requireFaceID = LockSetting.load()
+            let wanted = LockPolicy.afterToggle(current: requireFaceID, requested: on, verified: verified)
+            LockSetting.save(wanted)
+            requireFaceID = LockPolicy.afterSave(wanted: wanted, reloaded: LockSetting.load())
         }
         if on { store(verified: false); return }
         let context = LAContext()

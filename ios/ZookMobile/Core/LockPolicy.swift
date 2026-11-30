@@ -26,4 +26,8 @@ enum LockPolicy {
         if !current { return false }
         return !verified
     }
+
+    /// The setting the App uses after saving: on if the user wanted it on or the saved value still reads on, so a failed
+    /// Keychain write can neither turn the lock off nor leave it off after the user turned it on.
+    static func afterSave(wanted: Bool, reloaded: Bool) -> Bool { wanted || reloaded }
 }
