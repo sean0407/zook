@@ -18,6 +18,6 @@ if mode == 'quota':
 if '替下面這個新 Bot 寫人格和工作指示' in prompt:  # a new Bot being prepared (#374): a moment, so 正在準備… can be seen
     time.sleep(2)
     print(json.dumps({'type': 'result', 'result': json.dumps({'persona': '冷靜直接，先給結論。', 'instructions': '依名稱做它該做的工作。'}, ensure_ascii=False)}, ensure_ascii=False)); sys.exit(0)
-if '"greeting"' in prompt and '"questions"' in prompt:
-    print(json.dumps({'type': 'result', 'result': json.dumps({'greeting': '嗨，有事儘管說。', 'questions': ['你能做什麼？', '幫我整理資料', '今天要做什麼？']}, ensure_ascii=False)})); sys.exit(0)
+if '第一次見到使用者' in prompt:  # a Bot's greeting (#377)
+    print(json.dumps({'type': 'result', 'result': '嗨，有事儘管說。\n【選項】\n- 你能做什麼？\n- 幫我整理資料'}, ensure_ascii=False)); sys.exit(0)
 print(json.dumps({'type': 'result', 'result': '假回覆：收到（Claude）'}, ensure_ascii=False))
