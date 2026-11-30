@@ -533,7 +533,9 @@
     let openApprovals = [...document.querySelectorAll('[data-approval-details][open]')].map(x => x.dataset.approvalDetails);
     const railFocus = document.activeElement?.dataset?.rail;  // a reply streaming in must not take the keyboard off the rail
     const controlFocus = focusedControl();  // a switch or menu just changed keeps the keyboard when the page is redrawn (#188⑤)
+    const keepSide = sideScrollKeep();  // 34f-sidescroll.js: the sidebar list stays where it was (#367)
     app.innerHTML = `<div class="layout">${state.page === 'chat' ? '' : '<button type="button" class="skip-link" data-skip>跳到頁面內容</button>'}${sidebar()}${state.page==='chat'?(activeGroup()?groupChat():chat()):page()}</div>`;
+    keepSide();
     if ($('#chat-input')) {
       $('#chat-input').value = input;
       if (cursor !== null) { $('#chat-input').focus(); $('#chat-input').setSelectionRange(cursor[0], cursor[1]); }
