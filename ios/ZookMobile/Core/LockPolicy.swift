@@ -1,0 +1,29 @@
+import Foundation
+
+/// The rules for 「打開時要 Face ID」. Pure, so ios/LockCheck can check them on the Mac (tests/ios_lock_test.py).
+/// The setting lives only on this iPhone: nothing the Mac or the pairing link sends can change it.
+enum LockPolicy {
+    /// What the phone keeps when the user turned the lock off. Anything else (nothing saved yet, a first install,
+    /// an upgrade from a version without the switch, unreadable data) counts as on.
+    static let offMarker = Data("off".utf8)
+
+    /// Whether Face ID is required, from what the phone saved.
+    static func required(stored: Data?) -> Bool { stored != offMarker }
+
+    /// Whether the App opens locked.
+    static func lockOnLaunch(required: Bool) -> Bool { required }
+
+    /// Whether coming back to the foreground locks it again: only when required and away longer than `limit` seconds.
+    static func lockOnReturn(required: Bool, away: TimeInterval?, limit: TimeInterval = 60) -> Bool {
+        guard required, let away = away else { return false }
+        return away > limit
+    }
+
+    /// The setting after the user flips the switch to `requested`. Turning it on needs nothing; turning it off needs
+    /// Face ID or the passcode to have just passed (`verified`), otherwise it stays on.
+    static func afterToggle(current: Bool, requested: Bool, verified: Bool) -> Bool {
+        if requested { return true }
+        if !current { return false }
+        return !verified
+    }
+}

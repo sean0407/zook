@@ -290,7 +290,8 @@ struct SettingsView: View {
                 Section {
                     Picker(selection: $appearance) { Text("系統").tag("system"); Text("淺色").tag("light"); Text("深色").tag("dark") } label: { Label("外觀", systemImage: "circle.lefthalf.filled") }.pickerStyle(.menu)
                     Toggle(isOn: $haptics) { Label("觸感反饋", systemImage: "hand.tap") }
-                }
+                    Toggle(isOn: Binding(get: { model.requireFaceID }, set: { model.setRequireFaceID($0) })) { Label("打開時要 Face ID", systemImage: "faceid") }
+                } footer: { Text("開啟時，打開 Zook 或離開超過 1 分鐘再回來，要用 Face ID 或密碼解鎖。關閉前要先驗證一次。這個設定只存在這支 iPhone。") }
                 Section {
                     Button(role: .destructive) { confirmUnpair = true } label: { Label("解除這支 iPhone 的配對", systemImage: "iphone.slash").foregroundStyle(.red) }
                 } footer: {
