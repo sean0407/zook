@@ -485,6 +485,8 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             scratch = scratch_env(store, bot['id'], env) if native and selected and scope != 'folder' else None  # its own scratch files, cleaned by zook_clean_scratch
             if scratch: self.__dict__.setdefault('scratch_of', {}).setdefault(job_id, (bot, scratch))  # swept when the whole reply ends, retries included
             features = active_features(bot, kind, native, planning, scope)
+            cli_gate = kind in CLI_GATE_KINDS and native and selected and scope == 'full'  # #390: asked at the safety boundaries, as Claude and Cursor
+            gate_before = claude_gate_env(store, env, ['Bash'], scope, root, workspace) if cli_gate else None  # only its mark: nothing is narrowed
             with store.lock: job.update(features=features, nativeAccess=[scope, str(root), permission_mode(store, bot, kind), bool(native)], runKind=kind)
             resume = self.native_session(job, provider, model, account, cli_cwd)
             if resume and kind == 'cursor' and not cursor_has_session(store.dir, resume): resume = None  # it would start an empty one under that id
@@ -526,7 +528,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 if choices_for(store, job): prompt += ASK_NOTE
                 if 'zook_browser_open' in [t.get('name') for t in tools]: prompt += BROWSER_PROMPT
                 if kind == 'grok': prompt += '\nZook 工具在這裡的完整名稱是 zook__ 加上工具名，例如 zook__zook_create_schedule。'
-                if native: prompt += '\n工具說明：' + gate_access_note(access_note(scope, root, kind in ('codex', 'antigravity') or (kind == 'cursor' and scope == 'full'), kind == 'grok'), kind) + 'Skill、連接器、記憶與團隊相關動作使用 zook 工具，zook 工具會依使用者設定的主動性決定是否先請使用者核准；需要時直接呼叫，被拒絕再說明即可。' + (scope_save_note(scope, root, held_save_folder(store, job, bot['id'], scope, root, workspace), job, kind) if kind != 'claude' or claude_hooks_allowed(env=env) else '')  # where to save instead (#86 #88); Claude only with its tools
+                if native: prompt += '\n工具說明：' + gate_access_note(access_note(scope, root, kind in ('codex', 'antigravity') or (kind == 'cursor' and scope == 'full'), kind == 'grok'), kind, cli_gate) + 'Skill、連接器、記憶與團隊相關動作使用 zook 工具，zook 工具會依使用者設定的主動性決定是否先請使用者核准；需要時直接呼叫，被拒絕再說明即可。' + (scope_save_note(scope, root, held_save_folder(store, job, bot['id'], scope, root, workspace), job, kind) if kind != 'claude' or claude_hooks_allowed(env=env) else '')  # where to save instead (#86 #88); Claude only with its tools
                 else: prompt += '\n工具說明：檔案讀寫與其他動作請使用 zook 工具。zook 工具會依使用者設定的主動性決定是否先請使用者核准，與本機 CLI 沙箱是否唯讀無關；需要時直接呼叫，被拒絕再說明即可。'
                 if native: prompt += scratch_note(scratch)
             if not selected and scope != 'workspace': prompt += '\n工具說明：' + access_note(scope, root, True)
@@ -564,6 +566,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                     else:
                         access_args = ['--permission-mode', 'dontAsk', '--no-subagents', '--trust', '--sandbox', 'strict'] + (['--deny', 'Bash', '--allow', 'Read', '--allow', 'Write', '--allow', 'Edit'] if native else ['--deny', 'Bash', '--deny', 'Edit', '--deny', 'Write'])
                     if 'multi' in features: access_args = [a for a in access_args if a != '--no-subagents'] + ['--allow', 'Agent', '--allow', 'Task']
+                    if cli_gate: grok_gate_file(grok_dir, wait)
                     args = [binary, '--prompt-file', str(prompt_file), '--output-format', 'streaming-json'] + access_args + [
                             '--allow', 'MCPTool(zook_*)', '--cwd', str(cli_cwd)] + (['--model', model] if model else []) + effort_args('grok', effort)
                     # zook_* (not zook__*) also lets a short tool name through, so Grok is told to use zook__… instead of being refused.
@@ -576,7 +579,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                     if provider == 'gemini': guard_gemini_folder(cli_cwd, workspace)
                     args, stdin_prompt = P.command_args(P.spec(store.data, provider), str(prompt_file), prompt, model, full=scope == 'full', binary=binary)
             elif kind == 'antigravity':
-                live_drop_bot(self, bot['id'], job); prepare_antigravity_folder(workspace, scope, root, wait)  # one agy per Bot: they share its workspace
+                live_drop_bot(self, bot['id'], job); prepare_antigravity_folder(workspace, scope, root, wait, cli_gate)  # one agy per Bot: they share its workspace
                 if scope != 'workspace': prompt += '\n你目前在 Bot 的工作資料夾，要處理的檔案在 %s。' % root
                 if not (native and scope == 'full'): prompt += '\n不要讀取工作資料夾以外的檔案，也不要使用你內建的記憶或知識資料夾；這類動作會被擋下。要記住事情就直接回覆，或使用 zook 工具。'
                 reads, note, blocked = ((), '', ()) if native else agy_read_paths(store, bot['id'], job)  # only a turn that cannot change anything; copies of this turn alone
@@ -592,6 +595,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 args = [binary, 'exec'] + [a for x in images for a in ('-i', x)] + ['--json'] + ((['--dangerously-bypass-approvals-and-sandbox'] if scope == 'full' else codex_permission_args(binary)) if native and selected else ['--sandbox', 'read-only']) + ['--skip-git-repo-check', '--ephemeral', '--ignore-user-config', '--color', 'never',
                         '-c', 'project_doc_max_bytes=0', '-c', 'developer_instructions=' + json.dumps(CODEX_DEVELOPER_NOTE, ensure_ascii=False)]
                 if job.get('groupFiles') and native and scope == 'folder': args += ['--add-dir', str(workspace / 'attachments')]  # the group's shared files
+                if cli_gate: args += codex_gate_args(wait)
                 if selected:
                     for feature in (() if native else ('shell_tool', 'unified_exec')) + ('apps', 'plugins', 'browser_use', 'computer_use', 'skill_search', 'memories') + (() if 'multi' in features else ('multi_agent',)) + (() if 'image' in features else ('image_generation',)):
                         args += ['--disable', feature]
@@ -678,6 +682,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             if resume and proc.returncode != 0 and session_lost((stderr or b'').decode('utf-8', 'replace')):
                 with store.lock: job['resumeGone'] = True
             if kind == 'claude' and 'ZOOK_GATE_MARK' in env: claude_gate_after(store, env, getattr(kept, 'gate', None) or gate_before, any(w.get('_ref') for w in parsed.get('web') or []))
+            if cli_gate: cli_gate_after(store, kind, getattr(kept, 'gate', None) or gate_before, cli_used_tools(kind, output.decode('utf-8', errors='replace')) or any(str(w.get('name') or '').startswith('native_') for w in parsed.get('web') or []))
             if native and cli_used_tools(kind, output.decode('utf-8', errors='replace')):
                 with store.lock: job['mayHaveActed'] = True  # these CLIs do not always report what their tools did when they fail
             parsed['web'] = (parsed.get('web') or []) + feature_events(kind, output.decode('utf-8', errors='replace'), features, cli_cwd, started_at)

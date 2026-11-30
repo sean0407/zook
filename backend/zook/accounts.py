@@ -631,8 +631,9 @@ def quiet_reason(kind, limit):
     return '已經 %d 分鐘沒有任何進展。' % minutes
 
 
-def prepare_antigravity_folder(workspace, scope, folder, wait):
-    """Zook's tools reach agy through the workspace's .agents/mcp_config.json. The worker token stays in the environment, never in this file."""
+def prepare_antigravity_folder(workspace, scope, folder, wait, gate=False):
+    """Zook's tools reach agy through the workspace's .agents/mcp_config.json. The worker token stays in the environment, never in this file.
+    gate: the whole Mac, asked at the safety boundaries by the .agents/hooks.json hook (#390; agy stops a tool whose hook fails)."""
     found = [name for name in AGY_ROOTS if scope == 'folder' and os.path.lexists(str(pathlib.Path(folder) / name))]
     if found: raise RuntimeError('這個資料夾裡有 %s 設定，為了安全，Antigravity Bot 不會在這裡執行。請移除該設定，或改用其他資料夾。' % found[0])
     for name in AGY_ROOTS:  # hooks or tools a Bot left here must not carry over to the next run
@@ -643,6 +644,7 @@ def prepare_antigravity_folder(workspace, scope, folder, wait):
     agents.mkdir(mode=0o700)
     python = GROK_PYTHON if os.path.exists(GROK_PYTHON) else sys.executable
     (agents / 'mcp_config.json').write_text(json.dumps({'mcpServers': {'zook': {'command': python, 'args': [str(pathlib.Path(__file__).with_name('tool_server.py'))], 'timeoutSeconds': wait}}}), encoding='utf-8')
+    if gate: (agents / 'hooks.json').write_text(json.dumps({'zook-gate': {'PreToolUse': [{'matcher': '*', 'hooks': [cli_gate_hook('antigravity', wait)]}]}}), encoding='utf-8')
 
 
 def antigravity_error(error, stderr=''):

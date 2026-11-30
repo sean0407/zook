@@ -142,14 +142,19 @@ def claude_gate_env(store, env, tools, scope, root, workspace, files=(), group_b
     return gate
 
 
-def claude_gate_after(store, env, gate, used_tools):
-    """After a Claude reply. gate is [mark file, this CLI's word, how much of the file was read before]: only new lines with this CLI's
-    own word prove its hook ran in this reply. A built-in tool that ran without them means it did not: the whole Mac is taken back."""
+def gate_ran(gate):
+    """gate is [mark file, this CLI's word, how much of the file was read before]: only new lines with this CLI's own word prove its
+    hook checked a tool since (the start of a CLI alone proves nothing)."""
     try:
         with open(gate[0], 'rb') as f: f.seek(gate[2]); new = f.read(1 << 20)
     except OSError: new = b''
     gate[2] += len(new)
-    ran = (gate[1] + ':tool').encode() in new.split(b'\n')  # a tool was checked; the start of Claude alone proves nothing
+    return (gate[1] + ':tool').encode() in new.split(b'\n')
+
+
+def claude_gate_after(store, env, gate, used_tools):
+    """After a Claude reply: a built-in tool that ran without its hook leaving the mark means the hook did not run: the whole Mac is taken back."""
+    ran = gate_ran(gate)
     with store.lock:
         seen = store.data.setdefault('claudeGate', {}); key = claude_gate_key(env)
         if ran: seen[key] = True
@@ -164,9 +169,40 @@ def claude_gate_after(store, env, gate, used_tools):
     return ran
 
 
-def gate_access_note(note, kind):
-    """For Claude and Cursor, which ask through the gate: the boundaries instead of 「ask before deleting」, so the card is the one question."""
-    if kind not in GATED_KINDS: return note
+# #390: Codex, Grok and Antigravity with the whole Mac ask at the same boundaries, through their own PreToolUse hook (backend/cli_gate.py).
+# Their access is not narrowed: the hook only asks. Gemini is not among them (its hook could not be set up and checked here; see the PR).
+CLI_GATE_KINDS = ('codex', 'grok', 'antigravity')
+
+
+def cli_gate_hook(kind, wait):
+    """The hook handler for one of CLI_GATE_KINDS: it waits a minute longer than the check itself, and anything but an answer refuses."""
+    script = str(pathlib.Path(__file__).with_name('cli_gate.py'))  # __file__ is backend/server.py in this namespace
+    return {'type': 'command', 'command': '%s %s %s || exit 2' % (shlex.quote(gate_python()), shlex.quote(script), kind), 'timeout': int(wait) + 60}
+
+
+def codex_gate_args(wait):
+    """Codex runs hooks given on its command line only when told not to wait for the user to review them (they are Zook's own)."""
+    hook = cli_gate_hook('codex', wait)
+    return ['--dangerously-bypass-hook-trust', '-c', 'hooks.PreToolUse=[{hooks=[{type="command",command=%s,timeout=%d}]}]' % (json.dumps(hook['command']), hook['timeout'])]
+
+
+def grok_gate_file(grok_dir, wait):
+    """Grok reads hooks from the trusted workspace's .grok/hooks (a folder of Zook's, removed after the reply); failClosed: a crash refuses."""
+    folder = pathlib.Path(grok_dir) / 'hooks'; folder.mkdir(mode=0o700, exist_ok=True)
+    (folder / 'zook-gate.json').write_text(json.dumps({'hooks': {'PreToolUse': [{'hooks': [dict(cli_gate_hook('grok', wait), failClosed=True)]}]}}), encoding='utf-8')
+
+
+def cli_gate_after(store, kind, gate, used_tools):
+    """After a reply of one of CLI_GATE_KINDS: a built-in tool that ran without the hook's mark was not checked. Said in the activity record."""
+    if gate_ran(gate) or not used_tools: return
+    name = {'codex': 'Codex', 'grok': 'Grok', 'antigravity': 'Antigravity'}.get(kind, kind)
+    with store.lock:
+        log_activity(store, 'tool', '%s 用了內建工具，但這一次 Zook 的安全檢查沒有執行（可能被管理政策或 CLI 的設定關掉），刪除、對外送出這類動作沒有先問。' % name, by='Zook')
+
+
+def gate_access_note(note, kind, gated=False):
+    """For a CLI that asks through the gate: the boundaries instead of 「ask before deleting」, so the card is the one question."""
+    if kind not in GATED_KINDS and not gated: return note
     return note.replace('刪除或覆寫既有檔案前，先向使用者確認。', '') + GATE_NOTE.strip() + ' '
 
 
