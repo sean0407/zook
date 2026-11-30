@@ -44,14 +44,14 @@ def task_rate_text(store, vendor, kind):
 def task_pick_by_record(store, group, run, bot, kind, label='主持人指定', changes='files'):
     """(the member to give the task to, why). The host's pick stands unless its vendor's record on this kind of work is poor
     (under half passed, at least three checks) and another member's vendor does clearly better (30 points or more)."""
-    vendor = provider_kind(bot_model(store, bot)[0] or '') if task_lane(store, bot)[0] != AUTO else None
+    vendor = provider_kind(bot_model(store, bot)[0] or '')
     if not vendor: return bot, label
     passed, checked = task_rate(store, vendor, kind)
     basis = label + ('；' + task_rate_text(store, vendor, kind) if checked else '')
     if checked < TASK_RATE_MIN or passed / checked >= 0.5: return bot, basis
     best = None
     for other in [store.find('bots', x) for x in group['botIds']]:
-        if not other or other['id'] in (run['hostId'], bot['id']) or task_lane(store, other)[0] == AUTO or task_can_deliver(store, other, changes): continue
+        if not other or other['id'] in (run['hostId'], bot['id']) or task_can_deliver(store, other, changes): continue
         theirs = provider_kind(bot_model(store, other)[0] or '')
         p2, c2 = task_rate(store, theirs, kind)
         if c2 >= TASK_RATE_MIN and p2 / c2 >= passed / checked + 0.3 and (best is None or p2 / c2 > best[1]): best = (other, p2 / c2, theirs)
@@ -91,7 +91,6 @@ def task_handoff_end(task, run, job, published=True):
 
 def task_can_deliver(store, bot, changes):
     """Why a member cannot do a task that changes this much, or ''."""
-    if task_lane(store, bot)[0] == AUTO: return '它用「自動選擇」，還不知道會用哪家模型'
     why = task_member_ok(store, bot) or task_quota_why(store, bot)
     if why: return why
     if changes != 'none' and permission_mode(store, bot) not in ('auto', 'bypass'): return '它的權限是「謹慎」，交不出檔案'

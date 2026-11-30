@@ -28,7 +28,7 @@ class HeldNoticeTest(unittest.TestCase):
         self.app = self.start(self.store)
         self.store.data['settings'].update(permissionMode='bypass', access='full')
         for p in (mock.patch.object(m, 'find_cli', return_value='/bin/true'), mock.patch.object(m, 'ability_on', return_value=True),
-                  mock.patch.object(m, 'codex_default_model', return_value=''), mock.patch.object(m, 'watch_auto_status', lambda store, bot: None)):
+                  mock.patch.object(m, 'codex_default_model', return_value=''), mock.patch.object(m, 'refresh_auto_status', lambda store, wait=False: None)):
             p.start(); self.addCleanup(p.stop)
 
     def start(self, store):
@@ -126,27 +126,14 @@ class HeldNoticeTest(unittest.TestCase):
         with mock.patch.object(m, 'sync_read_others', return_value=others): m.sync_pass(self.app)
         self.assertEqual([len(x) for x in self.told()], [1, 1])  # not again
 
-    def test_rematch_that_holds_in_is_notified(self):
+    def test_an_old_auto_bot_fixed_and_held_in_is_notified(self):  # #359: left on 自動選擇, fixed at start on the model it last used
         store = self.store
         with store.lock:
-            store.data['settings'].update(autoModels=['claude'], autoFixed=True)
-            store.data['autoStatus'] = {'claude': dict(signedIn=True, billed=False, checkedAt=time.time())}
-            store.data['bots'].append(dict(id='w', name='等配模', provider='auto', autoPending=True, persona='細心的分析師', access='full', permissionMode='bypass'))
-            m.auto_retry(store)
-        self.assertTrue(store.find('bots', 'w')['localLimit'])
+            store.data['bots'].append(dict(id='w', name='等配模', provider='auto', persona='細心的分析師', access='full', permissionMode='bypass'))
+            store.data['jobs'].append(dict(id='j', botId='w', status='completed', finishedAt=m.NOW(), ran=['claude', '', '']))
+        m.auto_migrate(store)
+        self.assertEqual(store.find('bots', 'w')['provider'], 'claude'); self.assertTrue(store.find('bots', 'w')['localLimit'])
         self.check_one(['等配模'], '自動選擇')
-
-    def test_old_quota_rematch_is_notified_without_a_second_line(self):
-        store = self.store
-        with store.lock:
-            store.data['settings'].update(autoModels=['codex', 'claude'], autoFixed=True)
-            store.data['autoStatus'] = {p: dict(signedIn=True, billed=False, checkedAt=time.time()) for p in ('codex', 'claude')}
-            store.data['bots'].append(dict(id='a', name='分析師', provider='codex', account='', persona='細心的分析師', autoAssigned=True, autoRematch=True,
-                                           autoOldReason='分析和寫報告多，配 Codex（Claude 額度不足）', autoReason='分析和寫報告多，配 Codex（Claude 額度不足）', access='full'))
-            m.auto_retry(store)
-        self.assertTrue(store.find('bots', 'a')['localLimit'])
-        lines, notes = self.told()
-        self.assertEqual((len(lines), len(notes)), (1, 1)); self.assertIn('「分析師」', notes[0]['body'])
 
     def test_bot_made_by_a_bot_or_the_phone_is_told(self):
         store = self.store

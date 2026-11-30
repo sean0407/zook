@@ -22,7 +22,7 @@ runtime = load('zook_team_runtime', 'runtime.py')
 
 class TeamToolsTest(unittest.TestCase):
     def setUp(self):
-        server.watch_auto_status = lambda store, bot: None  # no background sign-in check while this test's folder is removed
+        server.refresh_auto_status = lambda store, wait=False: None  # no background sign-in check while this test's folder is removed
         patcher = mock.patch.dict(os.environ, {'ZOOK_NO_INTRO': '1'}); patcher.start(); self.addCleanup(patcher.stop)  # no background greeting writing into the folder as it is removed
         self.temp = tempfile.TemporaryDirectory()
         self.store = server.Store(Path(self.temp.name) / 'data')

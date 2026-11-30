@@ -139,6 +139,7 @@ def backup_restore(app, name, stop=False):
     restore_keep_access(here, fresh.data)  # and after the upgrades the loaded file got
     store.data = fresh.data; _active['data'] = store.data
     store.chat_forget()  # the files on disk are the copy's now
+    auto_migrate(store, tell=False)  # a copy from before #359 may have Bots on 自動選擇: fixed now, told below with the rest
     store.save(everything=True)
     held_names = held_told(store, held, '還原備份後，這些 Bot 不是這台 Mac 現在允許的樣子')
     files = backup_is_files(path)
@@ -192,7 +193,7 @@ REMOVED_PROVIDERS = {'opencode': 'OpenCode', 'copilot': 'GitHub Copilot', 'kimi'
 
 
 def drop_removed_providers(store):
-    """Runs on every load, after a sync and when a deleted Bot comes back. A Bot set to a removed CLI switches to 自動選擇, and the settings
+    """Runs on every load, after a sync and when a deleted Bot comes back. A Bot set to a removed CLI switches to the default in 設定, and the settings
     forget it; the activity record says what changed. Does nothing once no data names them. API keys already in the Keychain are left as they are."""
     data, gone = store.data, set(REMOVED_PROVIDERS)
     settings = data.get('settings') if isinstance(data.get('settings'), dict) else {}
@@ -204,19 +205,17 @@ def drop_removed_providers(store):
     for bot in list(data.get('bots') or []) + list(data.get('deletedBots') or []):
         if not isinstance(bot, dict): continue
         if named(bot.get('provider')) or (default and not bot.get('provider') and bot.get('model')):  # its own CLI, or 使用預設 with that CLI's model
-            bot.update(provider=AUTO, model='', account=''); changed = True
+            bot.update(provider='', model='', account=''); changed = True  # the default in 設定: never 自動選擇 (#359)
             if any(b is bot for b in data.get('bots') or []): moved.append(str(bot.get('name') or '未命名'))
         elif bot.get('account') in dropped: bot['account'] = ''; changed = True
         if isinstance(bot.get('fallbacks'), list) and any(named(x) for x in bot['fallbacks']): bot['fallbacks'] = [x for x in bot['fallbacks'] if not named(x)]; changed = True
     if default: settings.pop('provider'); settings.pop('model', None)
-    for key in ('fallbacks', 'autoModels', 'addedProviders', 'hiddenProviders'):
+    for key in ('fallbacks', 'addedProviders', 'hiddenProviders'):
         value = settings.get(key)
         if isinstance(value, list) and any(named(x) for x in value):
             settings[key] = [x for x in value if not named(x)]; changed = True
-            if key == 'autoModels' and not settings[key]: settings.pop(key)  # only removed CLIs were chosen: back to the usual choice, not to none at all
-    if isinstance(settings.get('autoAccounts'), dict) and dropped & set(settings['autoAccounts']): settings['autoAccounts'] = {k: v for k, v in settings['autoAccounts'].items() if k not in dropped}
     names = '、'.join(REMOVED_PROVIDERS.values())
-    if moved: log_activity(store, 'bot', 'Zook 已不再支援 %s。這些 Bot 原本使用它們，已改成「自動選擇」：%s' % (names, '、'.join(moved)), by='Zook')
+    if moved: log_activity(store, 'bot', 'Zook 已不再支援 %s。這些 Bot 原本使用它們，已改用設定的預設模型：%s' % (names, '、'.join(moved)), by='Zook')
     elif changed or default: log_activity(store, 'setting', 'Zook 已不再支援 %s，相關的帳號與設定已移除%s。' % (names, '，預設提供者改回 Codex' if default else ''), by='Zook')
     if default and moved: log_activity(store, 'setting', 'Zook 已不再支援 %s。預設提供者原本是其中之一，已改回 Codex。' % names, by='Zook')
     return moved
@@ -224,7 +223,7 @@ def drop_removed_providers(store):
 
 SETTING_NAMES = {'permissionMode': '主動性', 'webSearch': '上網搜尋', 'browserAutomation': '排程與觸發可用內建瀏覽器', 'provider': '預設提供者', 'model': '預設模型', 'fallbacks': '備用模型', 'access': '存取範圍', 'accessFolder': '存取範圍',
                  'features': '功能開關', 'effort': '思考強度', 'remote': '手機連線', 'remoteExpiryDays': '手機自動失效期限', 'autoUpdateCheck': '自動檢查更新', 'usageDetectEvery': '自動偵測使用量', 'scheduleNotify': '通知', 'phoneNotify': '手機通知', 'sharedMcp': '共用連接器', 'disabledSkills': 'Skills 開關',
-                 'disabledPlugins': '插件開關', 'backup': '備份設定', 'autoModels': '自動選擇的模型', 'autoAccounts': '自動選擇的帳號', 'rules': '固定規則', 'budgets': '用量預算', 'budgetOver': '用量預算', 'sync': '多台 Mac 同步', 'voiceLang': '語音輸入語言', 'streamReplies': '回覆逐字顯示', 'queueWhenBusy': 'Bot 忙碌時排隊', 'usageCardSort': '剩餘額度排序', 'usageCardOrder': '剩餘額度排序', 'keepCli': '保持 CLI 開啟', 'backgroundRuns': '結束時繼續在背景跑', 'autoCompact': '對話過長時自動整理'}
+                 'disabledPlugins': '插件開關', 'backup': '備份設定', 'rules': '固定規則', 'budgets': '用量預算', 'budgetOver': '用量預算', 'sync': '多台 Mac 同步', 'voiceLang': '語音輸入語言', 'streamReplies': '回覆逐字顯示', 'queueWhenBusy': 'Bot 忙碌時排隊', 'usageCardSort': '剩餘額度排序', 'usageCardOrder': '剩餘額度排序', 'keepCli': '保持 CLI 開啟', 'backgroundRuns': '結束時繼續在背景跑', 'autoCompact': '對話過長時自動整理'}
 BOT_FIELD_NAMES = {'name': '名稱', 'persona': '人格檔案', 'instructions': '工作指示', 'provider': '模型', 'model': '模型', 'account': '帳號', 'permissionMode': '主動性', 'access': '存取範圍', 'accessFolder': '存取範圍',
                    'fallbacks': '備用模型', 'features': '功能開關', 'effort': '思考強度', 'isAdmin': '管理員身分', 'enabledMcp': '連接器', 'scripts': '允許本機腳本'}
 
@@ -584,11 +583,12 @@ def restore_bot(store, bot_id):
     if not kept or store.find('bots', bot_id): raise ValueError('找不到可以喚回的 Bot。')
     bot = copy.deepcopy(kept); bot.pop('deletedAt', None); bot.pop('queue', None)  # what was waiting then is not sent now
     if bot.pop('recovered', None): hold_in(bot)  # found in an old copy, not deleted here
-    if bot.get('provider') in REMOVED_PROVIDERS: bot.update(provider=AUTO, model='', account='')  # set to a CLI Zook no longer has
+    if bot.get('provider') in REMOVED_PROVIDERS: bot.update(provider='', model='', account='')  # set to a CLI Zook no longer has: the default in 設定
     if bot.get('isAdmin') and any(b.get('isAdmin') for b in store.data['bots']): bot['isAdmin'] = False  # there is one 管理員
     bot.setdefault('isAdmin', False); bot['pinned'] = False; bot['scripts'] = False  # local scripts are switched on again on purpose, if at all
     for key, value in (('enabledSkills', []), ('enabledMcp', []), ('allowCommands', True), ('persona', ''), ('webSearch', False), ('messages', [])): bot.setdefault(key, value)
-    if bot.get('provider') and bot['provider'] != AUTO and not P.spec(store.data, bot['provider']): bot.update(provider='', model='')
+    if bot.get('provider') == AUTO: auto_fix_old(store, bot)  # deleted while it was on 自動選擇: a fixed model (#359)
+    elif bot.get('provider') and not P.spec(store.data, bot['provider']): bot.update(provider='', model='')
     if bot.get('account') and not find_account(bot['account']): bot['account'] = ''
     ensure_chats(bot)
     section = bot.get('section') or '我的 Bots'

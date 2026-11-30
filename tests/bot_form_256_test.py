@@ -63,7 +63,7 @@ class EditConflictOverHttp(unittest.TestCase):
         threading.Thread(target=self.app.serve_forever, daemon=True).start()
         self.addCleanup(self.app.server_close); self.addCleanup(self.app.shutdown)
         for p in (mock.patch.object(m, 'find_cli', return_value='/bin/true'), mock.patch.object(m, 'log_activity'),
-                  mock.patch.object(m, 'watch_auto_status', lambda store, bot: None)):
+                  mock.patch.object(m, 'refresh_auto_status', lambda store, wait=False: None)):
             p.start(); self.addCleanup(p.stop)
         with self.store.lock:
             self.store.data['bots'].append(dict(id='b', name='小幫手', jobTitle='舊職稱', persona='p', provider='codex', messages=[], chats=[]))

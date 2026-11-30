@@ -88,15 +88,8 @@ def task_pick_verifier(store, group, run, task, working):
     for bot in members:
         if bot['id'] == task['assignee'] or task_member_ok(store, bot): continue
         provider = bot.get('provider') or (store.data.get('settings') or {}).get('provider') or ''
-        if provider == AUTO:
-            try: options = pick_auto(store, '請查核這項工作', plan=True, bot=bot)[0]
-            except ValueError: continue
-            fit = next((x for x in options if provider_kind(x[0]) != kind and provider_kind(x[0]) in PLAN_KINDS), None)  # with the account 自動選擇 picked, if any
-            if not fit: continue
-            pick = (bot['id'], list(fit))
-        elif provider_kind(provider) == kind or task_quota_why(store, bot): continue
-        else: pick = (bot['id'], list(bot_model(store, bot)))  # pinned: a backup model could be the worker's own vendor
-        if task_quota_why(store, bot) and provider != AUTO: continue
+        if provider_kind(provider) == kind or task_quota_why(store, bot): continue
+        pick = (bot['id'], list(bot_model(store, bot)))  # pinned: a backup model could be the worker's own vendor
         if bot['id'] in working: busy = True; continue
         return pick
     return 'wait' if busy else 'none'

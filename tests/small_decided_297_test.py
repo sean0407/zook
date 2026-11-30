@@ -70,7 +70,7 @@ class MemoryPage(unittest.TestCase):
 
 class Forget(unittest.TestCase):
     def setUp(self):
-        server.watch_auto_status = lambda store, bot: None
+        server.refresh_auto_status = lambda store, wait=False: None
         patcher = mock.patch.dict(os.environ, {'ZOOK_NO_INTRO': '1'}); patcher.start(); self.addCleanup(patcher.stop)
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.store = server.Store(Path(self.temp.name) / 'data')
