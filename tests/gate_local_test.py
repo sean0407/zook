@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """The gate's local rules (2026-11-22 review): what this Mac allows a Bot, backups, sync, the approval card, the CLIs' hook files,
 and 自動選擇 matching that never runs on API billing."""
-import importlib.util, json, os, sys, tempfile, unittest
+import importlib.util, json, os, sys, tempfile, time, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -86,7 +86,7 @@ class LocalRulesTest(unittest.TestCase):
         now = __import__('time').time()
         store.data['autoStatus'] = {'codex': dict(signedIn=True, billed=False, checkedAt=now), 'claude': dict(signedIn=True, billed=True, checkedAt=now)}
         self.assertEqual(m.auto_billing_problem(store, 'codex', ''), '')
-        self.assertEqual(m.auto_billing_problem(store, 'claude', ''), 'API 計費不會被自動選用')
+        self.assertEqual(m.auto_billing_problem(store, 'claude', ''), 'API 計費的帳號不會自動換上')
         self.assertEqual(m.auto_billing_problem(store, 'codex', 'gone'), '帳號已移除')
         store.data['autoStatus']['codex'] = dict(signedIn=None, billed=False, checkedAt=now - 3600)  # the last check could not finish: an old result
         self.assertEqual(m.auto_billing_problem(store, 'codex', ''), '最近沒能確認是訂閱帳號')
@@ -113,33 +113,18 @@ class LocalRulesTest(unittest.TestCase):
         self.assertTrue(m.sync_put(store, 'bots:b3', m.sync_clean('bots:b3', dict(name='c', provider='codex', model='x'))))
         self.assertNotIn('syncedModel', store.find('bots', 'b3'))  # chosen by hand on the other Mac: its own account as usual
 
-    def test_each_waiting_bot_is_matched_when_it_can_be_and_keeps_its_model(self):
+    def test_a_bot_is_matched_once_and_keeps_its_model(self):
         m, store = self.m, self.store
-        store.data['settings'].update(autoModels=['codex', 'claude'], provider='codex', model='')
-        store.data['bots'] += [dict(id='a', name='寫程式的', provider='auto', instructions='你是工程師'), dict(id='b', name='分析的', provider='auto', persona='細心的分析師')]
+        store.data['settings'].update(provider='codex', model='')
         with mock.patch.object(m, 'find_cli', return_value='/bin/true'), mock.patch.object(m, 'ability_on', return_value=True), \
              mock.patch.object(m, 'codex_default_model', return_value=''), mock.patch.object(m, 'log_activity'):
-            store.data['autoStatus'] = {}
-            for b in store.data['bots']: b['autoPending'] = True
-            m.auto_retry(store)
-            self.assertEqual([b['provider'] for b in store.data['bots']], ['auto', 'auto'])  # nothing can be picked yet: both wait
-            self.assertTrue(all(b['autoPending'] for b in store.data['bots']))
-            store.data['autoStatus'] = {'codex': dict(signedIn=True, billed=False)}
+            store.data['autoStatus'] = {'codex': dict(signedIn=True, billed=False, checkedAt=time.time())}
             store.data['jobs'].append(dict(id='j', status='completed', usage=dict(provider='codex', account='', model='gpt-5.5')))  # another Bot's reply
-            m.auto_retry(store)
-            a, b = store.data['bots']
-            self.assertEqual((a['provider'], a['model'], a.get('autoPending'), a['autoModelPending']), ('codex', '', None, True))  # never another Bot's model
-            self.assertEqual((b['provider'], b['model']), ('codex', ''))
+            a = dict(id='a', name='寫程式的', provider='auto', instructions='你是工程師'); m.auto_on_create(store, a)
+            self.assertEqual((a['provider'], a['model'], a['autoModelPending']), ('codex', '', True))  # never another Bot's model
             with mock.patch.object(m, 'codex_default_model', return_value='gpt-5.6'):
                 d = dict(id='d', name='寫程式', provider='auto', instructions='你是工程師'); m.auto_on_create(store, d)
             self.assertEqual((d['provider'], d['model']), ('codex', 'gpt-5.6'))  # the CLI's own default model
-            store.data['jobs'].clear(); store.data['autoStatus']['claude'] = dict(signedIn=True, billed=False)
-            c = dict(id='c', name='新的', provider='auto', persona='細心的分析師'); m.auto_on_create(store, c, grant=True)  # made by the user here
-            self.assertEqual((c['provider'], c['model'], c['autoModelPending'], c['gateFull']), ('claude', '', True, True))
-            store.data['bots'].append(c)
-            m.auto_pin_model(store, 'c', 'claude', dict(model='claude-opus-5-5'))
-            self.assertEqual((c['model'], c.get('autoModelPending')), ('claude-opus-5-5', None))
-
 
     def test_edits_backups_and_sync_never_widen_it(self):
         m, store = self.m, self.store
@@ -215,10 +200,10 @@ class RoundThreeTest(unittest.TestCase):
         m, store = self.m, self.store
         had = dict(id='a', name='a', provider='claude', account='', gateFull=True, autoAssigned=True, instructions='幫忙寫報告', permissionMode='bypass', access='full')
         after = dict(had, instructions='你是工程師，負責寫程式'); m.auto_on_edit(store, had, after, dict(instructions=after['instructions']))
-        self.assertEqual((after['provider'], after.get('gateFull'), after['localLimit']), ('codex', None, True))  # moved off the gate: held in
-        self.assertEqual((m.permission_mode(store, after, 'codex'), m.bot_scope(after, 'codex')), ('manual', ('workspace', '')))
+        self.assertEqual((after['provider'], after.get('gateFull')), ('claude', True))  # its work changed: never matched again (#359)
         waiting = dict(id='b', name='b', provider='auto', persona='細心的分析師', autoPending=True); store.data['bots'].append(waiting)
-        m.auto_retry(store)  # in the background, after a restore or at start
+        store.data['jobs'].append(dict(id='j', botId='b', status='completed', finishedAt=m.NOW(), ran=['claude', '', '']))
+        m.auto_migrate(store)  # left on 自動選擇 by an older version: fixed at start
         self.assertEqual((waiting['provider'], waiting.get('gateFull'), waiting['localLimit']), ('claude', None, True))
         made = dict(id='c', name='c', provider='auto', persona='細心的分析師'); m.auto_on_create(store, made, grant=True)  # the user, here, now
         self.assertEqual((made['provider'], made['gateFull']), ('claude', True))
@@ -274,7 +259,7 @@ class RoundThreeTest(unittest.TestCase):
         self.assertEqual(m.auto_billing_problem(store, 'codex', ''), '')  # its sign-in file is watched: the usual ten minutes
         with mock.patch.object(m, 'auto_status', return_value=dict(signedIn=True, billed=True)):  # switched to Console billing
             m.auto_recheck(store, ['claude'])
-        self.assertEqual(m.auto_billing_problem(store, 'claude', ''), 'API 計費不會被自動選用')
+        self.assertEqual(m.auto_billing_problem(store, 'claude', ''), 'API 計費的帳號不會自動換上')
         with mock.patch.object(m, 'auto_status', return_value=dict(signedIn=None, billed=False)):  # the CLI could not say
             m.auto_recheck(store, ['claude'])
         self.assertTrue(m.auto_billing_problem(store, 'claude', ''))

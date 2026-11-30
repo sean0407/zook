@@ -590,7 +590,7 @@ def held_backups(bot, provider, chain):
 
 
 def set_access_after_match(bot, grant, before=None):
-    """自動選擇 just set this Bot's model. Only the user, on this Mac, right now (grant) gives the whole Mac. Otherwise a Bot that had it
+    """自動配 just set this Bot's model. Only the user, on this Mac, right now (grant) gives the whole Mac. Otherwise a Bot that had it
     keeps it only while its model is still Claude or Cursor, and is held to its workspace and 謹慎 when it moves elsewhere; a Bot that
     lands on Claude or Cursor without it is held in too."""
     had = bot.pop('gateFull', None)
@@ -603,7 +603,7 @@ def set_access_after_match(bot, grant, before=None):
 def hold_in(bot):
     """A Bot the user did not set up on this Mac (made by another Bot, arrived from another Mac, or from a copy this Mac never had):
     its workspace and 謹慎, never the whole Mac, 管理員 or local scripts, whatever its model or the defaults in 設定. Recorded on the
-    Bot, so 自動選擇 and re-matching keep it (set_access_after_match, auto_on_edit) until the user changes it here (local_choice)."""
+    Bot, so 自動配 keeps it (set_access_after_match) until the user changes it here (local_choice)."""
     bot.pop('gateFull', None); hold_scope(bot); bot.update(isAdmin=False, scripts=False)
 
 
@@ -760,13 +760,13 @@ def permission_mode(store, bot, kind=None):
 def bot_model(store, bot):
     """Provider and model for a Bot. The default model only applies when the Bot also uses the default provider."""
     settings = store.data['settings']
-    provider = bot.get('provider') or settings.get('provider', 'codex')
+    provider = (bot.get('provider') if bot.get('provider') != 'auto' else '') or settings.get('provider', 'codex')  # a Bot left on 自動選擇 by an older Mac: never a pick (#359)
     model = bot.get('model') or (settings.get('model', '') if provider == settings.get('provider', 'codex') else '')
     return provider, model
 
 
 def bot_model_text(store, bot):
-    return '自動選擇' if bot.get('provider') == 'auto' else ' '.join(x for x in bot_model(store, bot) if x)
+    return ' '.join(x for x in bot_model(store, bot) if x)
 
 
 # ---- Remote access (other devices reach this Mac through a relay; see ZOOK-REMOTE-DESIGN.md)
@@ -879,7 +879,7 @@ def mobile_create_bot(store, body):
     if str(body.get('provider') or '').startswith(P.CUSTOM_PREFIX): raise ValueError('手機上不能選自訂 CLI，請在 Mac 上設定。')
     update(bot, {k: body[k] for k in ('instructions', 'provider') if k in body}, 'bot')
     hold_in(bot)  # made on the phone: its workspace and 謹慎 until the user widens it on the Mac
-    ensure_chats(bot); store.data['bots'].append(bot); store.save(); held_tell(store, [bot['name']], '在手機上建立的 Bot')
+    auto_on_create(store, bot); ensure_chats(bot); store.data['bots'].append(bot); store.save(); held_tell(store, [bot['name']], '在手機上建立的 Bot')
     return bot
 
 

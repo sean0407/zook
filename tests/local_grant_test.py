@@ -34,7 +34,7 @@ class LocalGrantTest(unittest.TestCase):
         self.store.data['autoStatus'] = {'codex': dict(signedIn=True, billed=False, checkedAt=time.time())}
         for p in (mock.patch.object(m, 'find_cli', return_value='/bin/true'), mock.patch.object(m, 'ability_on', return_value=True),
                   mock.patch.object(m, 'codex_default_model', return_value=''), mock.patch.object(m, 'log_activity'),
-                  mock.patch.object(m, 'watch_auto_status', lambda store, bot: None)):
+                  mock.patch.object(m, 'refresh_auto_status', lambda store, wait=False: None)):
             p.start(); self.addCleanup(p.stop)
         self.admin = next(b for b in self.store.data['bots'] if b.get('isAdmin'))
 
@@ -76,7 +76,7 @@ class LocalGrantTest(unittest.TestCase):
         self.assertEqual(self.held(old), ('manual', ('workspace', '')))
         gone = data['deletedBots'][0]
         self.assertEqual((gone['isAdmin'], gone['localLimit'], gone['permissionMode']), (False, True, 'manual'))
-        with self.app.store.lock: m.auto_retry(self.app.store)  # matched in the background after the restore
+        # a Bot on 自動選擇 in the copy gets a fixed model as it is put back (#359), held in all the same
         wait = find('wait')
         self.assertEqual((wait['provider'], wait['localLimit']), ('codex', True))
         self.assertEqual(self.held(wait), ('manual', ('workspace', '')))

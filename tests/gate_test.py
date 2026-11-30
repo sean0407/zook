@@ -371,7 +371,7 @@ class GateTest(unittest.TestCase):
 
 
 class AutoAssignTest(unittest.TestCase):
-    """D: a Bot on 自動選擇 gets its model when it is made, from its persona and work instructions."""
+    """D: a Bot on 自動配 gets its model when it is made, from its persona and work instructions, once (#359)."""
     CLI = '''#!/usr/bin/env python3
 import json, os, sys
 name = os.path.basename(sys.argv[0])
@@ -390,8 +390,7 @@ else: print('from ' + name)
             cli = self.root / 'bin' / name; cli.write_text(self.CLI); cli.chmod(0o755)
         self.env = dict(os.environ, PATH=str(self.root / 'bin') + os.pathsep + '/usr/bin:/bin', ZOOK_SKIP_UPDATE_CHECK='1', ZOOK_NO_INTRO='1', ZOOK_SCHEDULE_TICK='3600')
         self.start()
-        self.req('PATCH', '/api/settings', {'autoModels': ['codex', 'claude']})
-        self.first = self.req('POST', '/api/bots', {'name': '先來的', 'provider': 'auto', 'persona': '細心的分析師'})[1]  # sign-ins not known yet: stays on 自動選擇
+        self.first = self.req('POST', '/api/bots', {'name': '先來的', 'provider': 'auto', 'persona': '細心的分析師'})[1]  # the sign-ins are checked first
         for _ in range(100):
             if len(self.req('GET', '/api/state')[1].get('autoStatus') or {}) >= 2: break
             time.sleep(.1)
@@ -412,29 +411,30 @@ else: print('from ' + name)
         return resp.status, json.loads(data)
 
     def test_made_edited_and_chosen_by_hand(self):
-        self.assertEqual(self.first['provider'], 'auto')
+        self.assertEqual((self.first['provider'], self.first['autoReason']), ('claude', '分析和寫報告多，配 Claude'))
         bot = self.req('POST', '/api/bots', {'name': '阿工', 'provider': 'auto', 'persona': '認真', 'instructions': '你是工程師，負責維護網站。'})[1]
         self.assertEqual((bot['provider'], bot['account'], bot['autoAssigned'], bot['autoReason']), ('codex', '', True, '寫程式多，配 Codex'))
         status, edited = self.req('PATCH', '/api/bots/' + bot['id'], {'instructions': '幫忙回覆客戶的簡短問題。', 'provider': 'codex', 'model': '', 'account': ''})
-        self.assertEqual((edited['provider'], edited['autoAssigned']), ('claude', True))
-        self.assertIn('改配 Claude', edited['autoNotice'])
-        status, edited = self.req('PATCH', '/api/bots/' + bot['id'], {'provider': 'codex', 'model': '', 'account': ''})  # chosen by hand
-        self.assertEqual(edited['provider'], 'codex'); self.assertNotIn('autoAssigned', edited); self.assertNotIn('autoReason', edited)
-        status, edited = self.req('PATCH', '/api/bots/' + bot['id'], {'instructions': '你是工程師。'})
-        self.assertEqual(edited['provider'], 'codex'); self.assertNotIn('autoNotice', edited)  # no longer matched automatically
+        self.assertEqual((edited['provider'], edited['autoAssigned']), ('codex', True)); self.assertNotIn('autoNotice', edited)  # its work changed: it stays
+        status, edited = self.req('PATCH', '/api/bots/' + bot['id'], {'provider': 'claude', 'model': '', 'account': ''})  # chosen by hand
+        self.assertEqual(edited['provider'], 'claude'); self.assertNotIn('autoAssigned', edited); self.assertNotIn('autoReason', edited)
 
-    def test_bots_from_before_are_matched_once_and_told(self):
+    def test_bots_left_on_auto_are_fixed_at_start_and_told(self):
         self.stop()
         path = self.root / 'data/swarmr.json'; data = json.loads(path.read_text())
-        data['settings'].pop('autoFixed', None); path.write_text(json.dumps(data))
+        bot = next(b for b in data['bots'] if b['id'] == self.first['id']); bot.update(provider='auto', model='', account='')
+        for key in ('autoAssigned', 'autoReason', 'autoModelPending'): bot.pop(key, None)
+        data['jobs'].append(dict(id='old-job', botId=bot['id'], status='completed', finishedAt='2026-11-26T00:00:00+00:00', ran=['codex', '', '']))
+        data['settings'].update(autoModels=['codex'], autoAccounts={}); path.write_text(json.dumps(data))
         self.start()
         for _ in range(100):
             bot = next(b for b in self.req('GET', '/api/state')[1]['bots'] if b['id'] == self.first['id'])
             if bot['provider'] != 'auto': break
             time.sleep(.1)
-        self.assertEqual((bot['provider'], bot['autoReason']), ('claude', '分析和寫報告多，配 Claude'))
+        self.assertEqual((bot['provider'], bot['autoAssigned']), ('codex', True))
+        self.assertNotIn('autoModels', self.req('GET', '/api/state')[1]['settings'])
         log = (self.root / 'data/activity.jsonl').read_text()
-        self.assertIn('Bot「先來的」原本用自動選擇，現在固定配好：分析和寫報告多，配 Claude', log)
+        self.assertIn('Bot「先來的」原本每則訊息自動挑模型，改固定用最近一次回覆用的 Codex', log)
 
 
 if __name__ == '__main__': unittest.main()

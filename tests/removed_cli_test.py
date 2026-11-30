@@ -46,7 +46,7 @@ class RemovedCliTest(unittest.TestCase):
         self.assertIn('agent', {p['id']: p for p in accounts['providers']}['cursor']['loginNote'])  # its installer takes over the agent command
         self.assertEqual(self.req('POST', '/api/bots', {'name': 'K', 'provider': 'kimi'})[0], 400)
 
-    def test_older_data_moves_to_auto_and_says_so(self):
+    def test_older_data_moves_to_the_default_and_says_so(self):  # never 自動選擇 any more (#359)
         data = dict(knowledge=[], jobs=[], bots=[bot('b1', '寫手', 'opencode', account='a1', fallbacks=['kimi', 'claude']), bot('b2', '助理', 'copilot'), bot('b3', '工程師', 'claude', account='a2')],
                     deletedBots=[bot('b4', '舊的', 'kimi', deletedAt='')],
                     accounts=[dict(id='a1', name='OpenRouter', provider='opencode', type='key'), dict(id='a2', name='公司', provider='claude', type='login')],
@@ -55,17 +55,17 @@ class RemovedCliTest(unittest.TestCase):
         self.start(data)
         state = self.req('GET', '/api/state')[1]
         bots = {b['id']: b for b in state['bots']}
-        for bot_id in ('b1', 'b2'): self.assertEqual((bots[bot_id]['provider'], bots[bot_id]['model'], bots[bot_id].get('account')), ('auto', '', ''))
+        for bot_id in ('b1', 'b2'): self.assertEqual((bots[bot_id]['provider'], bots[bot_id]['model'], bots[bot_id].get('account')), ('', '', ''))
         self.assertEqual(bots['b1']['fallbacks'], ['claude'])
         self.assertEqual((bots['b3']['provider'], bots['b3']['model'], bots['b3']['account']), ('claude', 'm1', 'a2'))  # other CLIs are left as they were
         s = state['settings']
         self.assertNotIn('provider', s); self.assertNotIn('model', s)
-        self.assertEqual((s['fallbacks'], s['autoModels'], s['addedProviders'], s['hiddenProviders'], s['autoAccounts']), (['codex'], ['claude'], ['codex', 'claude'], [], {'a2': True}))
+        self.assertEqual((s['fallbacks'], s['addedProviders'], s['hiddenProviders']), (['codex'], ['codex', 'claude'], []))
         saved = json.loads((self.root / 'data/swarmr.json').read_text(encoding='utf-8'))
         self.assertEqual([a['id'] for a in saved['accounts']], ['a2'])
-        self.assertEqual([(b['id'], b['provider']) for b in saved['deletedBots']], [('b4', 'auto')])
+        self.assertEqual([(b['id'], b['provider']) for b in saved['deletedBots']], [('b4', '')])
         texts = [a['text'] for a in self.req('GET', '/api/activity')[1]['items']]
-        note = next(t for t in texts if '自動選擇' in t)
+        note = next(t for t in texts if '預設模型' in t)
         self.assertIn('寫手', note); self.assertIn('助理', note); self.assertNotIn('工程師', note); self.assertNotIn('舊的', note)
         self.assertIn('OpenCode', note); self.assertIn('Kimi', note)
         self.assertTrue(any('預設提供者' in t and 'Codex' in t for t in texts))
@@ -75,15 +75,14 @@ class RemovedCliTest(unittest.TestCase):
                     settings=dict(provider='opencode', model='x', autoModels=['opencode'], fallbacks=[{'odd': 1}, 'kimi']))
         self.start(data)
         state = self.req('GET', '/api/state')[1]; bots = {b['id']: b for b in state['bots']}
-        self.assertEqual((bots['b1']['provider'], bots['b1']['model']), ('auto', ''))  # it would have sent OpenCode's model to Codex
+        self.assertEqual((bots['b1']['provider'], bots['b1']['model']), ('', ''))  # it would have sent OpenCode's model to Codex
         self.assertEqual(bots['b2']['provider'], '')  # nothing of OpenCode's: it follows the new default
-        self.assertNotIn('autoModels', state['settings'])  # only OpenCode was chosen: back to the usual choice, not to none
 
     def test_another_mac_naming_a_removed_cli(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location('zook_removed_sync', SERVER); m = importlib.util.module_from_spec(spec); sys.path.insert(0, str(SERVER.parent)); spec.loader.exec_module(m)
         out = m.sync_clean('bots:' + 'a' * 16, dict(name='寫手', provider='opencode', model='opencode/big-pickle', instructions='', color='#111111', shape='circle', section='團隊'))
-        self.assertIsNotNone(out); self.assertEqual((out['provider'], out['model']), ('auto', ''))
+        self.assertIsNotNone(out); self.assertEqual((out['provider'], out['model']), ('', ''))
 
     def test_nothing_is_noted_when_no_data_names_them(self):
         self.start(dict(knowledge=[], jobs=[], bots=[bot('b1', '寫手', 'codex')], settings=dict(provider='claude', model='')))

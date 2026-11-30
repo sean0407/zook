@@ -9,7 +9,7 @@
   // Each role's model and thinking level, as the sentence named them; a model this Mac cannot use is shown with why, and waits for a choice.
   function teamModelOptions(r) {
     const t = state.team, usable = (t.choices || []).filter(c => !c.problem);
-    const opts = usable.map(c => ({id: c.id, name: c.id === 'auto' && r.autoPick ? `自動選擇（目前會配 ${r.autoPick}）` : c.name, hint: c.id === 'auto' ? '依職責與額度自動挑' : ''}));
+    const opts = usable.map(c => ({id: c.id, name: c.id === 'auto' && r.autoPick ? `自動配（目前會配 ${r.autoPick}）` : c.name, hint: c.id === 'auto' ? '建立時依職責配好一家，之後固定' : ''}));
     if (!r.provider) opts.unshift({id: '', name: '請選擇模型'});
     return opts;
   }

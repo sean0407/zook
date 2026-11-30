@@ -81,7 +81,8 @@ class TeamTest(unittest.TestCase):
         status, made = self.req('POST', '/api/team', {'team': draft['team'], 'goal': draft['goal'], 'roles': roles, 'kickoff': False})
         self.assertEqual(status, 201, made)
         now = self.state(); new = [b for b in now['bots'] if b['id'] in {x['id'] for x in made['bots']}]
-        self.assertEqual([(b['name'], b['jobTitle'], b['section'], b['provider']) for b in new], [('統籌', '專案統籌', '香氛品牌', 'auto'), ('產品研發組', '產品研發', '香氛品牌', 'auto'), ('行銷', '行銷企劃', '香氛品牌', 'auto'), ('財務', '財務管理', '香氛品牌', 'auto')])
+        self.assertEqual([(b['name'], b['jobTitle'], b['section']) for b in new], [('統籌', '專案統籌', '香氛品牌'), ('產品研發組', '產品研發', '香氛品牌'), ('行銷', '行銷企劃', '香氛品牌'), ('財務', '財務管理', '香氛品牌')])
+        self.assertTrue(all(b['provider'] not in ('', 'auto') and b['autoAssigned'] for b in new), [b['provider'] for b in new])  # 自動配: fixed when made (#359)
         self.assertEqual(len({(b['color'], b['shape']) for b in new}), 4)
         group = next(g for g in now['groups'] if g['id'] == made['group']['id'])
         self.assertEqual((group['name'], group['botIds'], group['hostId'], group['status']), ('香氛品牌', [b['id'] for b in new], new[0]['id'], 'idle'))

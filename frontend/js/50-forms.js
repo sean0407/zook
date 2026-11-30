@@ -18,19 +18,10 @@
     } catch (error) { toast(error.message); }
     state.integrations = await api('integrations'); render(true);
   }
-  async function saveAutoModel(input) {
-    const item = (state.quota?.providers || []).find(p => p.id === input.dataset.autoModel);
-    if (!item) return;
-    const was = item.autoOn;
-    item.autoOn = input.checked;
-    try { state.data.settings = await post('settings', {autoModels: state.quota.providers.filter(p => p.autoOn || (p.autoBilled && (state.data.settings.autoModels || []).includes(p.id))).map(p => p.id)}, 'PATCH'); toast(input.checked ? '自動選擇可以用這個模型' : '自動選擇不會用這個模型'); }
-    catch (error) { item.autoOn = was; input.checked = was; toast(error.message); }
-  }
   document.addEventListener('change', e => {
     if (['providerChoice', 'fallbackChoice'].includes(e.target.name) && e.target.closest('#bot-form')) syncFeatureRows(e.target.closest('#bot-form'));
     if (e.target.name === 'target' && e.target.closest('#schedule-form')) scheduleTargetWarn(e.target.closest('#schedule-form'));
     if (e.target.dataset.showScripts) { state.showScripts = {...state.showScripts, [e.target.dataset.showScripts]: e.target.checked}; render(true); }  // 產出: a Bot's build scripts (#176)
-    if (e.target.dataset.autoModel) saveAutoModel(e.target);
     if (e.target.dataset.botDefault) saveBotDefault(e.target);
     if (e.target.name === 'connectorAccount') switchConnectorAccount(e.target);
     if (e.target.name === 'groupMode' && activeGroup()) { state.groupMode[activeGroup().id] = e.target.value; updateGroupEstimate(); }

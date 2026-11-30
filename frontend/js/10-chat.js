@@ -608,8 +608,9 @@
   };
   const accountCount = provider => (((state.providers || []).find(p => p.id === (provider || state.data.settings.provider || 'codex')) || {}).accounts || []).length;
   const accountField = (provider, selected) => `帳號<select name="account">${accountOptions(provider, selected)}</select>${accountCount(provider) ? '' : '<small class="muted field-hint">這個模型目前只有預設帳號。<button type="button" class="link" data-action="accounts-from-form">新增其他帳號</button></small>'}`;
-  // 模型與帳號 in the Bot form: 使用預設, 自動選擇, then each CLI on its own sign-in followed by each of its extra accounts.
-  const choiceOptions = (provider, account) => {
+  // 模型與帳號 in the Bot form: 使用預設, 自動配 (only when making a Bot: matched once, then fixed, #359), then each CLI on its own sign-in
+  // followed by each of its extra accounts.
+  const choiceOptions = (provider, account, editing) => {
     const list = (state.providers || [{id: 'codex', name: 'Codex'}, {id: 'claude', name: 'Claude'}]);
     const picked = provider === 'auto' ? 'auto' : (provider || '') + (account ? '::' + account : '');
     // 已用完／剩不到 20% (#154③). Reading every account live can take a while; until it is back, a CLI's own sign-in goes by the
@@ -621,7 +622,7 @@
     const fallback = list.find(p => p.id === (state.data.settings.provider || 'codex')), short = String(fallback?.name || state.data.settings.provider || 'Codex').split('（')[0];
     // The default CLI on its own sign-in is the 預設 line, so it is not listed again, unless this Bot picked it itself (then （固定）).
     const mainOf = id => mainAccountName(id), dflt = mainOf(fallback?.id || state.data.settings.provider || 'codex');
-    return opt('', '預設（目前是 ' + short + (dflt ? '・' + dflt : '') + '）') + (kept ? opt('::' + account, '預設（目前是 ' + short + '）・' + kept.name) : '') + opt('auto', '自動配（依人格和工作指示）') + list.map(p => {
+    return opt('', '預設（目前是 ' + short + (dflt ? '・' + dflt : '') + '）') + (kept ? opt('::' + account, '預設（目前是 ' + short + '）・' + kept.name) : '') + (editing ? '' : opt('auto', '自動配（依人格和工作指示，建立時配一次）')) + list.map(p => {
       const name = String(p.name).split('（')[0], extra = p.accounts || [], own = p.id === fallback?.id ? (picked === p.id ? '固定' : null) : '';
       return (own === null ? '' : opt(p.id, extra.length || own ? name + '（' + [extra.length ? '預設帳號' + (mainOf(p.id) ? '・' + mainOf(p.id) : '') : '', own].filter(Boolean).join('・') + '）' : name)) + extra.map(a => opt(p.id + '::' + a.id, name + '（' + a.name + (a.type === 'key' ? '・API 金鑰' : '') + '）')).join('');
     }).join('');

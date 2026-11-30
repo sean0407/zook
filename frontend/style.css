@@ -1583,8 +1583,6 @@ button.run-row:hover { background: #f1f1f1; }
 .plan-toggle .switch { width: 30px; height: 18px; margin: 0; flex: none; }
 .plan-toggle .switch::after { width: 14px; height: 14px; }
 .plan-toggle .switch:checked::after { transform: translateX(12px); }
-.auto-pick { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 24px; margin-top: 10px; font-size: 13px; color: var(--muted, #666); cursor: pointer; }
-.auto-pick .switch { margin: 0; flex: none; }
 [data-fixed-model][hidden] { display: none; }
 .effort-pick { display: inline-flex; align-items: center; margin-right: 2px; }
 .effort-pick .dd { width: auto; }
@@ -1974,8 +1972,6 @@ html.zoomed .modal { max-height:calc((100vh - 80px) / var(--zoom, 1)); }
 .card-login { display:flex; flex-direction:column; gap:8px; }
 .quota-coupon-line { margin:0; font-size:12px; color:#8a5a00; }
 .account-foot { margin-top:auto; padding-top:10px; border-top:1px solid var(--line); display:flex; align-items:center; justify-content:space-between; gap:8px; }
-.account-foot .auto-pick { margin:0; flex:1; min-width:0; font-size:12px; }
-.account-foot .auto-pick span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .account-foot .card-actions { margin-left:auto; flex:none; }
 .small-btn { padding:4px 10px; font-size:12px; }
 .account-detail .detail-rows { display:grid; gap:8px; margin:10px 0 14px; }
@@ -2035,8 +2031,6 @@ html.zoomed .modal { max-height:calc((100vh - 80px) / var(--zoom, 1)); }
 .message.assistant .msg-files { margin-left:0; }
 
 /* 自動選用: a smaller switch in front of its words */
-.auto-pick.small-switch { justify-content:flex-start; gap:8px; }
-.auto-pick.small-switch .switch { transform:scale(.78); transform-origin:left center; margin:0 -6px 0 0; }
 /* Windows over the page stay in the middle of the window, also in the dark look (whose filter would otherwise pin them to the page's foot) */
 #modal-root { position:fixed; inset:0; z-index:100; pointer-events:none; }
 #modal-root > * { pointer-events:auto; }

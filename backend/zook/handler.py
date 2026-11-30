@@ -56,12 +56,11 @@ class Handler(BaseHTTPRequestHandler):
         with store.lock:
             known = store.data.setdefault('autoStatus', {}); known.update(merge_auto_status(known, {x['id']: auto_state(x['id'], x['status'], x['method']) for x in result if x['id'] in AUTO_MODELS}))
             known.update(merge_auto_status(known, {auto_account_key(a['_account']): auto_state(x['id'], a['status'], a['method'], a['_account']) for x in result if x['id'] in AUTO_MODELS for a in x['profiles']}))
-            allowed = auto_allowed(store)
-            for item in result:
-                if item['id'] in AUTO_MODELS: item.update(autoOn=item['id'] in allowed, autoBilled=auto_known_billed(store.data['autoStatus'].get(item['id'])))
+            for item in result:  # autoBilled: not known to be a subscription (the 偵測使用量 report skips it); there is no 自動選用 switch (#359)
+                if item['id'] in AUTO_MODELS: item.update(autoBilled=auto_known_billed(store.data['autoStatus'].get(item['id'])))
                 for a in item['profiles']:
                     account = a.pop('_account')
-                    if item['id'] in AUTO_MODELS: a.update(autoOn=auto_account_on(store, account), autoBilled=account.get('type') == 'key' or auto_known_billed(known.get(auto_account_key(account))))
+                    if item['id'] in AUTO_MODELS: a.update(autoBilled=account.get('type') == 'key' or auto_known_billed(known.get(auto_account_key(account))))
         with store.lock:
             out = quota_attach_views(store, {'providers': result, 'usageDetectEvery': usage_detect_every(store)})  # one reading for every screen (quotasource.py)
             if phone: out['providers'] = usage_card_sort(store.data['settings'], result)  # the same order as the cards on the Mac
@@ -151,7 +150,8 @@ class Handler(BaseHTTPRequestHandler):
                 with store.lock:
                     store.data['accounts'] = [a for a in store.data['accounts'] if a['id'] != account['id']]
                     users = [b for b in store.data['bots'] if b.get('account') == account['id']]
-                    for b in users: b['account'] = ''  # back to the CLI's own sign-in
+                    for b in users: b['account'] = ''  # back to the CLI's own sign-in, said below; one 自動配 matched is still held to a subscription (#132)
+                    if users: log_activity(store, 'bot', '移除帳號「%s」後，這些 Bot 改用 %s 的預設登入：%s。可以在編輯 Bot 改。' % (account.get('name', ''), auto_choice_name(provider), '、'.join(b['name'] for b in users)), by='Zook')
                     (store.data.get('accountInfo') or {}).pop(login_key, None); (store.data.get('quota') or {}).pop(login_key, None); store.save()
                 secret_delete(account['id'])
                 problem = agy_account_remove(self.server, account['id']) if provider == 'antigravity' else shutil.rmtree(str(_active['dir'] / 'accounts' / account['id']), ignore_errors=True)
@@ -248,16 +248,17 @@ class Handler(BaseHTTPRequestHandler):
         if bridge and secrets.compare_digest(token, 'Bearer ' + bridge): self.via_bridge = True; return True
         return secrets.compare_digest(token, 'Bearer '+self.server.token) or secrets.compare_digest(value, self.server.token)
     def body(self, limit=MAX_BODY):
+        if self.__dict__.get('body_for') == self.path and self.__dict__.get('body_read') is not None: return self.body_read  # read once per request
         try:
             n = int(self.headers.get('Content-Length', '0'))
             if n <= 0 or n > limit: raise ValueError()
             obj = json.loads(self.rfile.read(n))
             if not isinstance(obj, dict): raise ValueError()
-            self.last_body = obj
+            self.last_body = self.body_read = obj; self.body_for = self.path
             return obj
         except (ValueError, UnicodeError): raise ValueError('無效或過大的 JSON。')
     def dispatch(self):
-        path = urlsplit(self.path).path
+        self.body_read = None; path = urlsplit(self.path).path
         parts = [unquote(p) for p in path.strip('/').split('/')]
         if len(parts) == 3 and parts[:2] == ['api', 'worker']:
             port = self.server.server_address[1]
@@ -633,6 +634,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/team/draft' and self.command == 'POST' and not self.device:  # one model call; never under the store lock
                 try: return self.respond(200, self.server.draft_team(self.body().get('goal'), inventory_for(store)))
                 except RuntimeError as exc: return self.error(502, str(exc))
+            if path in ('/api/bots', '/api/team') and self.command == 'POST' and (path == '/api/team' or self.body().get('provider') == AUTO) and match_stale(store): refresh_auto_status(store, wait=True)  # 自動配 needs the sign-ins: checked once, never under the lock
             if path == '/api/team' and self.command == 'POST' and not self.device:
                 body = self.body()
                 with store.lock: return self.respond(201, self.server.create_team(body))
@@ -815,7 +817,7 @@ class Handler(BaseHTTPRequestHandler):
                     if (again := create_seen(self, 'bots', body)): return self.respond(200, dict(again, duplicate=True))
                     if not isinstance(name, str) or not name.strip() or len(name)>100: raise ValueError('名稱無效。')
                     bot = dict(id=ID(), name=name, color='#8275f4', shape='circle', instructions='', persona='', provider='', model='', pinned=False, section='團隊', messages=[], enabledSkills=[], enabledMcp=[], allowCommands=True)
-                    update(bot, body, 'bot'); validate_selection(bot, inventory); set_gate_full(bot); auto_on_create(store, bot, grant=True); ensure_chats(bot); store.data['bots'].append(bot); store.save(); watch_auto_status(store, bot); self.server.want_intro(bot['id']); return self.respond(201, bot)
+                    update(bot, body, 'bot'); validate_selection(bot, inventory); set_gate_full(bot); auto_on_create(store, bot, grant=True); ensure_chats(bot); store.data['bots'].append(bot); store.save(); self.server.want_intro(bot['id']); return self.respond(201, bot)
                 if path == '/api/bots/arrange' and self.command == 'POST':
                     body = self.body(); arrange_bots(store, body); store.save()
                     return self.respond(200, dict(bots=[dict(id=b['id'], section=b.get('section'), pinned=b.get('pinned')) for b in store.data['bots']], sections=store.data['settings']['sections']))
@@ -858,7 +860,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not bot: return self.error(404, '找不到機器人。')
                     body = self.body()
                     if edit_conflict(bot, body): return self.error(409, EDIT_CONFLICT)  # #162: changed elsewhere since the form opened
-                    candidate = copy.deepcopy(bot); update(candidate, body, 'bot'); validate_selection(candidate, inventory); local_choice(bot, candidate, body, local=not self.via_bridge and self.device is None); notice = auto_on_edit(store, bot, candidate, body); bot.clear(); bot.update(candidate); store.save(); watch_auto_status(store, bot)
+                    candidate = copy.deepcopy(bot); update(candidate, body, 'bot'); validate_selection(candidate, inventory); local_choice(bot, candidate, body, local=not self.via_bridge and self.device is None); notice = auto_on_edit(store, bot, candidate, body); bot.clear(); bot.update(candidate); store.save()
                     if 'permissionMode' in body: self.server.release_approvals()
                     if (bot.get('intro') or {}).get('source') != intro_source(bot): bot.pop('intro', None); store.save(); self.server.want_intro(bot['id'])  # what it is changed: a new greeting
                     return self.respond(200, dict(bot, **({'autoNotice': notice} if notice else {})))
@@ -912,7 +914,7 @@ def main():
     later = threading.Timer(float(os.environ.get('ZOOK_RESUME_DELAY') or 1), app.resume_then_drain); later.daemon = True; later.start()  # what the last stop cut short (resume.py), then the messages that were waiting
     app.auto_refreshed = time.time()
     live_learn(app); local_migrate(app.store)  # this Mac's own settings for Bots from before (gate.py)
-    threading.Thread(target=auto_migrate, args=(app.store,), daemon=True).start()  # Bots on 自動選擇 from before get their model once (routing.py)
+    threading.Thread(target=auto_migrate, args=(app.store,), daemon=True).start()  # Bots left on 自動選擇 get a fixed model; old switches dropped (routing.py)
     knowledge_start(app.store)  # files whose reading was cut short (knowledge.py)
     try: app.serve_forever()
     except KeyboardInterrupt: pass

@@ -101,7 +101,7 @@
     return `下一步：${other ? other + '；' : ''}這家沒有說何時重置，稍後按「偵測使用量」再看${other ? '' : '，或按「＋ 帳號」加入其他帳號'}。`;
   }
   // ---- #316: one card per account, and every card has the same blocks in the same order: head, status, bars, reset times,
-  // 下一步 (only when needed), 綁定 Bot, then 自動選用 and 詳細. The cards of one CLI come together under its title row.
+  // 下一步 (only when needed), 綁定 Bot, then 詳細 (no 自動選用 switch: Zook never picks an account, #359). The cards of one CLI come together under its title row.
   // The bars every account of one CLI shows, in one order: by kind of model (Antigravity), five hours before weekly.
   const slotGroup = l => l.includes(' · ') ? l.split(' · ')[0] : '', slotRank = l => l.includes('小時') ? 0 : l.includes('週') ? 1 : 2;
   function familySlots(rows) {
@@ -182,7 +182,6 @@
     return '下一步：按「詳細」看原因和怎麼處理。';
   }
   // The Bots that answer with this account: their own model and account, or the default model when they have none.
-  // A Bot on 自動選擇 that has not been matched yet is bound to no account.
   function boundBots(p, a) {
     const dflt = state.data?.settings?.provider || 'codex', acct = a ? a.id : '';
     return (state.data?.bots || []).filter(b => (b.provider || dflt) === p.id && (b.account || '') === acct);
@@ -204,9 +203,7 @@
     const head = `<header class="uc-head"><div class="uc-title"><span class="uc-family">${esc(cliShort(p))}</span>${a ? '' : '<span class="uc-default">預設</span>'}</div><div class="uc-name-row"><strong class="uc-name" title="${esc(name)}">${esc(name)}</strong>${badge}</div><small class="uc-method" title="${esc([sub, st.note].filter(Boolean).join(' · '))}">${esc(sub)}${st.note ? `<span class="uc-note"> · ${esc(st.note)}</span>` : ''}</small></header>`;
     const quota = cardQuota(p, a, q, slots), next = cardNext(p, a, lv, st);
     const bots = boundBots(p, a), bound = bots.length ? `<details class="uc-bots" data-bound="${esc(key)}" ${state.boundOpen?.[key] ? 'open' : ''}><summary>綁定 Bot：${bots.length} 個</summary><div class="uc-bot-list">${bots.map(b => `<button class="link" data-action="select-bot" data-id="${esc(b.id)}">${esc(b.name)}</button>`).join('')}</div></details>` : '<p class="uc-bots none">綁定 Bot：0 個</p>';
-    const off = q?.autoOn === undefined || q.autoBilled, autoLabel = q?.autoBilled || (a && a.type === 'key') ? 'API 計費，不會自動選用' : '自動選用';
-    const auto = `<label class="auto-pick small-switch">${toggle(`${a ? `data-auto-account="${esc(a.id)}"` : `data-auto-model="${esc(p.id)}"`} ${off ? 'disabled' : ''}`, !!q?.autoOn && !q.autoBilled, '自動選用')}<span ${lv.level === 'out' && q?.autoOn ? 'title="這個帳號已用完，重置前自動選用會先跳過它"' : ''}>${autoLabel}</span></label>`;
-    return `<article class="left-card account-card usage-card uc-${st.cls}" ${many ? 'draggable="true" title="拖動可以調整同一家帳號的順序" ' : ''}data-row-key="${esc(key)}"><div class="uc-main">${head}<div class="uc-quota">${quota.body}${zookLine(q)}</div><div class="uc-reset"><span class="uc-label">重置時間</span>${quota.reset && quota.reset.startsWith('<') ? quota.reset : `<div><span>${esc(quota.reset || '—')}</span></div>`}</div>${next ? `<p class="uc-next">${esc(next)}</p>` : ''}${bound}</div><footer class="account-foot">${auto}<div class="card-actions"><button class="secondary small-btn" data-action="account-detail" data-id="${esc(p.id)}" data-account="${esc(a ? a.id : '')}">詳細</button></div></footer></article>`;
+    return `<article class="left-card account-card usage-card uc-${st.cls}" ${many ? 'draggable="true" title="拖動可以調整同一家帳號的順序" ' : ''}data-row-key="${esc(key)}"><div class="uc-main">${head}<div class="uc-quota">${quota.body}${zookLine(q)}</div><div class="uc-reset"><span class="uc-label">重置時間</span>${quota.reset && quota.reset.startsWith('<') ? quota.reset : `<div><span>${esc(quota.reset || '—')}</span></div>`}</div>${next ? `<p class="uc-next">${esc(next)}</p>` : ''}${bound}</div><footer class="account-foot"><div class="card-actions"><button class="secondary small-btn" data-action="account-detail" data-id="${esc(p.id)}" data-account="${esc(a ? a.id : '')}">詳細</button></div></footer></article>`;
   }
   // One CLI: a title row with ＋ 帳號 across the whole grid, then a card per account. The wrapper takes no room in the grid.
   function familyGroup(f, statuses) {
@@ -395,9 +392,3 @@
     const manage = a ? `<button class="link danger" data-action="profile-delete" data-id="${esc(p.id)}" data-account="${esc(a.id)}" data-name="${esc(a.name)}">移除帳號</button>` : `${p.custom ? `<button class="secondary" data-action="provider-edit" data-id="${esc(p.id)}">編輯設定</button>` : ''}${p.status === 'logged_in' && p.canLogout ? `<button class="link danger" data-action="account-logout" data-id="${esc(p.id)}">登出</button>` : ''}${p.removable ? `<button class="link danger" data-action="provider-remove" data-id="${esc(p.id)}">從 Zook 移除</button>` : ''}`;
     modal(`${cliShort(p)}${a ? '（' + a.name + '）' : ''}`, `<div class="modal-body account-detail"><p class="muted small">登入由各家官方 CLI 完成，Zook 不讀取帳密。</p>${!a && p.issue ? `<p class="detail-issue">${esc(p.issue)}</p>` : ''}${!a && (p.changed || []).length ? `<p class="detail-issue">這個版本有變動，暫時關閉：${esc(p.changed.join('、'))}</p>` : ''}<div class="detail-rows">${rows.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}</div>${loginButtons(p, a) ? `<div class="card-actions">${loginButtons(p, a)}</div>` : ''}<h3 class="modal-sub">版本</h3><div class="detail-version">${version}</div>${install ? `<div class="card-actions">${install}</div>` : ''}<h3 class="modal-sub">能力</h3>${abilities}${cliTableRows(p.table)}${notes}${manage ? `<div class="detail-manage">${manage}</div>` : ''}</div>`);
   }
-  async function saveAutoAccount(input) {
-    const id = input.dataset.autoAccount;
-    try { state.data.settings = await post('settings', {autoAccounts: {[id]: input.checked}}, 'PATCH'); toast(input.checked ? '自動選擇可以用這個帳號' : '自動選擇不會用這個帳號'); refreshQuota(); }
-    catch (error) { input.checked = !input.checked; toast(error.message); }
-  }
-  document.addEventListener('change', e => { if (e.target.dataset?.autoAccount) saveAutoAccount(e.target); });
