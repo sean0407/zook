@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """#368: the sidebar puts the Bot (or group) with the newest message at the top of its part.
 
-A new message is one the person sent, or a reply that finished (scheduled and background ones too). Opening, switching
+A new message is one the person sent, or a reply that finished (scheduled and background ones too); a Bot's own greeting
+(#377) is not. Opening, switching
 or reading a conversation changes nothing. The order is the order of store.data['bots'] / ['groups'], which drag and drop
 (arrange_bots) also sets, so a dragged Bot stays where it was put until its next message. Pinned Bots stay on top
 (the sidebar draws them first) and among themselves follow their newest message too. Bots never change part."""
@@ -10,7 +11,7 @@ RECENT_FLAG = 'recentFirstV1'
 
 
 def _counts(m):
-    return isinstance(m, dict) and (m.get('role') == 'user' or (m.get('role') == 'assistant' and m.get('status') == 'completed'))
+    return isinstance(m, dict) and not m.get('greeting') and (m.get('role') == 'user' or (m.get('role') == 'assistant' and m.get('status') == 'completed'))
 
 
 def recent_counts(data, cache=None):

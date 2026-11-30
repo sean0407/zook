@@ -42,6 +42,14 @@ class RecentFirstTest(unittest.TestCase):
         m.open_chat(self.b, self.b['chats'][0]['id']); self.store.save()
         self.assertEqual(self.order(), before)
 
+    def test_greeting_does_not_move_until_user_writes(self):
+        self.a['messages'].append(msg('user')); self.store.save()
+        before = self.order()
+        self.c['messages'].append(dict(msg('assistant', status='completed'), greeting=True)); self.store.save()  # #377's greeting
+        self.assertEqual(self.order(), before)
+        self.c['messages'].append(msg('user')); self.store.save()
+        self.assertEqual(self.order()[0], self.c['name'])
+
     def test_deleting_a_message_does_not_move(self):
         self.b['messages'].append(msg('user')); self.store.save()
         self.a['messages'].append(msg('user')); self.store.save()
