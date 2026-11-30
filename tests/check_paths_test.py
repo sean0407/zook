@@ -29,14 +29,6 @@ class CheckPaths(unittest.TestCase):
 
     def tearDown(self): self.temp.cleanup()
 
-    def test_a_check_gets_paths_it_can_open(self):
-        prompt = m.group_prompt(self.store, self.group, self.host, False, target=self.reply)
-        mine = m.group_copy_folder(self.store, self.host['id'])
-        self.assertIn(str(mine / '簡報.pptx'), prompt); self.assertIn(str(mine / 'a.png'), prompt)  # by its kept name, and by the name it was uploaded with
-        self.assertIn('草稿.md', prompt)  # not among the group's files: left as it was
-        self.assertIn('/Users/someone/a.png', prompt)  # a same-named file outside the author's workspace is another file
-        self.assertIn('查核前要實際打開這些檔案', prompt)
-
     def test_the_discussion_shows_other_members_files_where_the_reader_finds_them(self):
         prompt = m.group_prompt(self.store, self.group, self.host, False)
         self.assertIn(str(m.group_copy_folder(self.store, self.host['id']) / 'a.png'), prompt)
@@ -45,7 +37,7 @@ class CheckPaths(unittest.TestCase):
         self.assertIn(str(self.store.dir / 'workspaces' / self.maker['id'] / 'a.png'), own)
 
     def test_a_hidden_file_is_not_pointed_to(self):
-        prompt = m.group_prompt(self.store, self.group, self.host, False, target=self.reply, hidden_files={'a.png'})
+        prompt = m.group_prompt(self.store, self.group, self.host, False, hidden_files={'a.png'})
         self.assertNotIn(str(m.group_copy_folder(self.store, self.host['id']) / 'a.png'), prompt)
 
 

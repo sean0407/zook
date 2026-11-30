@@ -221,7 +221,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
         with self.store.lock:
             owner = self.store.find('groups', job['groupId']) if job.get('groupId') else self.store.find('bots', job['botId'])
             message = find_message(owner, job['messageId']) if owner else None
-            if message: message['skipped'] = skipped_connectors(session)[:10]; self.store.save()
+            if message: message.update(skipped=skipped_connectors(session)[:10], skippedConnectors=skipped_details(session)[:10]); self.store.save()
 
     def native_session(self, job, provider, model, account, folder):
         """The CLI conversation this reply can continue, or '' to start one from what Zook saved."""

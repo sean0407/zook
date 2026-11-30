@@ -2,6 +2,7 @@
   // only start what already exists (answer again, another model, the usage page, a new chat, the Bot's settings, macOS's privacy page).
   const FAILURE_BUTTONS = {
     retry: () => 'data-action="redo-again"', 'redo-model': () => 'data-action="redo-model"', usage: () => 'data-action="page" data-id="usage"',
+    connector: a => `data-action="connector-go" data-name="${esc(a.name || '')}"`, 'connector-off': a => `data-action="connector-off-retry" data-name="${esc(a.name || '')}"`,
     'new-chat': () => 'data-action="new-chat"', 'edit-bot': () => 'data-action="edit-bot"', settings: a => `data-action="open-privacy" data-pane="${esc(a.pane || '')}"`,
   };
   function failureJob(m) { return Object.values(state.jobDetails).find(j => j.messageId === m.id); }
@@ -21,4 +22,28 @@
     return `<div class="bubble failure-card"><div class="failure-head"><span class="pill bad">${esc(f.label)}</span><span class="muted">${f.retry ? '可以直接重試' : '直接重試會一樣失敗'}</span></div>`
       + `<p class="failure-why">${esc(job.error || '回覆失敗。')}</p><p class="failure-next"><strong>下一步：</strong>${esc(f.next)}${when ? `（額度約 ${esc(when)} 恢復）` : ''}</p>`
       + (buttons ? `<div class="failure-actions">${buttons}</div>` : '') + '</div>';
+  }
+  // #369: a connector that was refused is fixed on the connectors page, not by signing the model in again. 去連接器 opens that page
+  // searched to the connector and marks its card; 關閉這個連接器再重試 switches it off for every Bot and answers again without it.
+  async function findConnector(id, name) {
+    if (!state.integrations?.mcp) state.integrations = await api('integrations');
+    const list = state.integrations.mcp || [], low = String(name || '').toLowerCase();
+    if (id) return list.find(i => i.id === id) || null;
+    // By name only when exactly one connector has it: two of the same name are never guessed between (nothing is switched off by mistake).
+    const exact = list.filter(i => name && i.name === name), loose = list.filter(i => low && String(i.name).toLowerCase() === low);
+    return exact.length === 1 ? exact[0] : !exact.length && loose.length === 1 ? loose[0] : null;
+  }
+  async function openConnector(id, name) {
+    const c = await findConnector(id, name);
+    state.dirQuery = c?.name || name || ''; state.dirFilter = 'all'; state.dirFresh = c?.id || '';
+    await loadPage('mcp');
+    if (c) document.querySelector(`[data-card="${CSS.escape(c.id)}"]`)?.scrollIntoView({behavior: 'smooth', block: 'center'});
+    else if (name && !(state.integrations?.mcp || []).some(i => String(i.name).toLowerCase() === String(name).toLowerCase())) toast(`找不到連接器「${name}」，可能已經移除或改名`);
+  }
+  async function connectorOffRetry(id, name) {
+    const b = activeBot(), c = await findConnector(id, name);
+    if (!c) { await openConnector('', name); toast(`認不出是哪一個「${name || ''}」連接器，請在連接器頁自己關閉它`); return; }
+    const on = new Set(state.data.settings.sharedMcp || []);
+    if (on.delete(c.id)) { state.data.settings = await post('settings', {sharedMcp: [...on]}, 'PATCH'); toast(`已關閉「${c.name}」，所有 Bot 都不會再用它`); }
+    if (b && await redoAllowed(b)) await redo(b, {mode: 'again'});
   }

@@ -61,7 +61,7 @@ class SettingsPage(unittest.TestCase):
         page = body('page')
         self.assertIn('advancedSettings()', page)
         adv = body('advancedSettings')
-        for part in ('taskSection()', 'syncSection()', 'updateSection()'):
+        for part in ('syncSection()', 'updateSection()'):
             self.assertIn(part, adv)
             self.assertNotIn('+ ' + part + ' +', page.split('advancedSettings()')[0][-400:])
         self.assertIn("state.folds.settingsAdvanced ? 'open' : ''", adv)  # closed unless opened

@@ -71,7 +71,7 @@
   function overviewSection() {
     const o = state.overview, pick = `<div class="overview-span">${dropdown('overviewDays', String(state.overviewDays || 30), USAGE_SPANS, 'data-overview-days')}</div>`;
     if (!o) return `<section class="usage-block"><h2>用量總覽</h2>${loadingBlock('正在整理用量…')}</section>`;
-    if (o.error) return `<section class="usage-block"><h2>用量總覽</h2><div class="blank error-text">${esc(o.error)}</div></section>`;
+    if (o.error) return `<section class="usage-block"><h2>用量總覽</h2><div class="blank error-text">${offlineText(o.error)}</div></section>`;
     const t = o.totals, cells = [['不含快取讀取的 Token', fmtTok(t.withoutCacheRead), 'Token 是模型計算文字量的單位，約一個中文字 1 到 2 個'], ['含快取讀取的 Token', fmtTok(t.withCacheRead), '加上重複讀取的對話內容'], ['快取輸入', fmtTok(t.cachedInput), '前面對話已送過、這次重複讀取的內容，價格較低'], ['未快取輸入', fmtTok(t.freshInput), '這次新送給模型的內容'], ['快取寫入', fmtTok(t.cacheWrite), '存起來給下次重複讀取的內容'], ['輸出', fmtTok(t.output), '模型寫出的回覆'], ['我送出的訊息', fmtN(t.sent), ''], ['完成的回覆', fmtN(t.replies), '']];
     const rows = o.providers.map(p => `<div class="overview-model"><span class="dot" style="background:${modelColor(p.id)}"></span><div><span class="overview-name"><strong>${esc(p.name)}</strong>${p.unpriced ? `<span class="unpriced-chip" title="這些回覆的模型不在價格表裡，沒有算進費用">${esc(p.unpricedModels.join('、'))} ${fmtN(p.unpriced)} 則未計價</span>` : ''}</span><small>${p.kind && p.share != null ? '占 ' + p.share + '% · ' : ''}${fmtTok(p.tokens)} Token</small></div><b title="${p.kind === 'reported' ? '這家 CLI 自己回報的金額' : p.kind === 'estimated' ? '依價格表計算' : ''}">${p.kind ? usd(p.cost) : '無價格'}</b></div>`).join('');
     const metric = `<div class="overview-metric">${dropdown('overviewMetric', state.overviewMetric || 'cost', OVERVIEW_METRICS, 'data-overview-metric')}</div>`;

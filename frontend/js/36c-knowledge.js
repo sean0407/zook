@@ -111,11 +111,10 @@
       const box = form.querySelector('.know-dup'); box.hidden = !other; box.textContent = other ? `已經有一則叫「${other.title}」的知識。仍可儲存，但 Bot 引用時會分不清，建議改個名字。` : '';
     };
     const draft = isNew ? knowDraft() : null;
-    if (draft) {  // brought back after a reload; giving it up asks first, like any change (21b-unsaved.js)
+    if (draft) {  // brought back after a reload; 取消 gives it up (21b-unsaved.js)
       form.elements.title.value = draft.title || ''; if (form.elements.content) form.elements.content.value = draft.content || '';
       if (draft.botId && state.data.bots.some(b => b.id === draft.botId)) setDropdown(form, 'botId', draft.botId);
       form.querySelector('.modal-body').insertAdjacentHTML('afterbegin', '<p class="muted small">已帶回重新整理前還沒儲存的內容。</p>');
-      modalEdit.snap = ''; modalEdit.touched = true;
     }
     sameName();
     const count = () => { const box = form.querySelector('.know-count'), len = form.elements.content?.value.length || 0; if (box) box.textContent = `目前 ${len.toLocaleString()} 字。內容長也沒關係，回覆時 Zook 會挑出和問題相關的段落給 Bot。`; };

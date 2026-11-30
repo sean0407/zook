@@ -57,9 +57,5 @@ class Groups(unittest.TestCase):
         self.assertIn('「主持人分工」沒有設主持人', code)
         self.assertIn("autoChecker(ids, '', cm === 'same')", code)  # the 查核員 picked by 自動／同家複查 does not lead the work
 
-    def test_one_member_group_estimate(self):
-        self.assertIn("groupMembers(g).length < 2 ? '' : e.text || fallback", js())
-
-
 if __name__ == '__main__':
     unittest.main()

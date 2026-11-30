@@ -165,7 +165,7 @@
     }
     if (q?.apiBilling || who.type === 'key') return {body: done + '<div class="quota-billed"><b>依用量計費</b><small>API 金鑰沒有 5 小時、每週額度，用多少付多少。</small></div>', reset: '不適用'};  // #199
     if (!state.quota) return {body: loadingBlock('正在偵測使用量…'), reset: ''};
-    if (state.quota.error) return {body: `<p class="error-text small">${esc(state.quota.error)}</p>`, reset: ''};
+    if (state.quota.error) return {body: `<p class="error-text small">${offlineText(state.quota.error)}</p>`, reset: ''};
     if (!a && p.issue) return {body: done + line('這個登入目前不能用，沒有額度資料。'), reset: ''};
     if (q?.noQuotaApi) return {body: line('這個 CLI 不提供額度資料。'), reset: '不提供'};
     const s = q?.quota, wins = q?.view ? q.view.windows || [] : s?.windows || [];

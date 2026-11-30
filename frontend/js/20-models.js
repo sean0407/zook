@@ -43,7 +43,8 @@
     return html.endsWith('</p>') ? `${html.slice(0, -4)} ${mark}</p>` : `${html}<p class="auto-mark-line">${mark}</p>`;
   };
   const skippedNote = m => (m.skipped || []).length ? '這次沒用到的連接器：' + m.skipped.join('、') : '';
-  const noteLine = m => { const parts = [m.status === 'cancelled' ? '已停止回覆' : '', EFFORT_LABEL[m.effort], autoInfo(m) && !m.auto ? '' : m.note, skippedNote(m)].filter(Boolean); return (parts.length ? `<small class="msg-note">${esc(parts.join(' · '))}</small>` : '') + (m.unseenLayout ? '<small class="msg-note msg-warn">Zook 檢查：這則回覆說逐頁看過版面，但這次沒有把任何一頁轉成圖片，版面其實還沒看過。可以請它轉成圖片再檢查一次。</small>' : ''); };  // #264: the words kept from a stopped reply say it stopped; #355: a look at the pages it never took (app.py)
+  const skippedGo = m => { const c = (m.skipped || []).length && (m.skippedConnectors || []).find(x => x.id); return c ? ` <button type="button" class="link" data-action="connector-go" data-id="${esc(c.id)}" data-name="${esc(c.name)}">去連接器</button>` : ''; };  // #369
+  const noteLine = m => { const parts = [m.status === 'cancelled' ? '已停止回覆' : '', EFFORT_LABEL[m.effort], autoInfo(m) && !m.auto ? '' : m.note, skippedNote(m)].filter(Boolean); return (parts.length ? `<small class="msg-note">${esc(parts.join(' · '))}${skippedGo(m)}</small>` : '') + (m.unseenLayout ? '<small class="msg-note msg-warn">Zook 檢查：這則回覆說逐頁看過版面，但這次沒有把任何一頁轉成圖片，版面其實還沒看過。可以請它轉成圖片再檢查一次。</small>' : ''); };  // #264: the words kept from a stopped reply say it stopped; #355: a look at the pages it never took (app.py)
   // 思考強度 beside the message box: remembered per Bot or group while Zook is open; starts at the Bot's default.
   // #246 table helpers: the thinking levels, 存取範圍 and what each CLI can do come from its row in the CLI table (backend/zook/clitable.py).
   const cliTable = () => state.data?.cliTable || {efforts: [], access: [], clis: {}};
@@ -501,7 +502,7 @@
         ['輸出 Token', groups.reduce((a, g) => a + (g.outputTokens || 0), 0)]
       ];
       content = accountCards() + overviewSection() + fold('budget', '用量預算', budgetSection()) + fold('bots', 'Bot 用量', botUsageSection()) + `<details class="usage-local"><summary>本機 CLI 全部紀錄（包含 Zook 以外的使用）</summary><p>${esc(u.note||'本機記錄的使用情況。')} ${u.truncated?'資料已截斷。':''}</p><div class="stats">${metrics.map(([k,v])=>`<div class="card"><span class="muted">${k}</span><div class="stat-num">${v.toLocaleString()}</div></div>`).join('')}</div>${groups.length?`<div class="usage-chart">${groups.slice(0,14).map(g=>`<div class="usage-row"><span>${esc(g.date)} · ${esc(g.provider)}</span><div class="usage-track"><div class="usage-bar" style="width:${Math.round(100*((g.inputTokens||0)+(g.outputTokens||0))/Math.max(1,...groups.map(x=>(x.inputTokens||0)+(x.outputTokens||0))))}%"></div></div><small>${((g.inputTokens||0)+(g.outputTokens||0)).toLocaleString()} tokens</small></div>`).join('')}</div><div class="cards">${groups.map(g=>`<div class="card"><h3>${esc(g.date)} · ${esc(g.provider)}</h3><p>${esc(g.model)}<br>${(g.inputTokens||0).toLocaleString()} 輸入 / ${(g.outputTokens||0).toLocaleString()} 輸出</p></div>`).join('')}</div>`:'<div class="blank">尚無使用紀錄。</div>'}` + '</details>';
-      if (!state.usage || state.usage.error) content = accountCards() + overviewSection() + fold('budget', '用量預算', budgetSection()) + fold('bots', 'Bot 用量', botUsageSection()) + `<details class="usage-local"><summary>本機 CLI 全部紀錄（包含 Zook 以外的使用）</summary>${state.usage?.error ? `<div class="blank error-text">${esc(state.usage.error)}</div>` : loadingBlock('正在讀取本機紀錄…')}</details>`;
+      if (!state.usage || state.usage.error) content = accountCards() + overviewSection() + fold('budget', '用量預算', budgetSection()) + fold('bots', 'Bot 用量', botUsageSection()) + `<details class="usage-local"><summary>本機 CLI 全部紀錄（包含 Zook 以外的使用）</summary>${state.usage?.error ? `<div class="blank error-text">${offlineText(state.usage.error)}</div>` : loadingBlock('正在讀取本機紀錄…')}</details>`;
     } else if (state.page === 'plugins-legacy') {
       const list = state.integrations?.plugins || [];
       content = `<p class="muted">來自 Claude Code 的插件。啟用後所有 Bot 共用。</p>${list.length ? `<div class="cards">${list.map(pl => {
@@ -531,7 +532,9 @@
     let openApprovals = [...document.querySelectorAll('[data-approval-details][open]')].map(x => x.dataset.approvalDetails);
     const railFocus = document.activeElement?.dataset?.rail;  // a reply streaming in must not take the keyboard off the rail
     const controlFocus = focusedControl();  // a switch or menu just changed keeps the keyboard when the page is redrawn (#188⑤)
+    const keepSide = sideScrollKeep();  // 34f-sidescroll.js: the sidebar list stays where it was (#367)
     app.innerHTML = `<div class="layout">${state.page === 'chat' ? '' : '<button type="button" class="skip-link" data-skip>跳到頁面內容</button>'}${sidebar()}${state.page==='chat'?(activeGroup()?groupChat():chat()):page()}</div>`;
+    keepSide();
     if ($('#chat-input')) {
       $('#chat-input').value = input;
       if (cursor !== null) { $('#chat-input').focus(); $('#chat-input').setSelectionRange(cursor[0], cursor[1]); }
@@ -561,7 +564,6 @@
   function modal(title, body, footer = '', wide = false) {
     state.modal = document.activeElement;
     modalRoot.innerHTML = `<div class="modal-overlay" data-action="overlay"><section class="modal ${wide?'wide':''} ${wide==='viewer'?'viewer':''}" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div class="modal-head"><h2 id="modal-title">${esc(title)}</h2><button class="icon-btn" data-action="close-modal" aria-label="關閉">×</button></div>${body}${footer}</section></div>`;
-    modalEditsReset();  // 21b-unsaved.js
     setTimeout(() => $('.modal input,.modal textarea,.modal select,.modal button')?.focus(), 0);
     modalRoot.querySelectorAll('form').forEach(f => { f.noValidate = true; });  // an empty field is said in words; the browser's bubble may not show (#209)
     if ($('#bot-form')) syncFeatureRows($('#bot-form'));
@@ -611,7 +613,7 @@
 
   function closeModal() {
     $('#bot-form')?.modelRequest?.abort();
-    modalRoot.innerHTML = ''; modalEditsReset();
+    modalRoot.innerHTML = '';
     state.modal?.focus?.();
     state.modal = null
   }
