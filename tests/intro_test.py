@@ -103,6 +103,24 @@ class IntroParseTest(unittest.TestCase):
         self.assertEqual(seen, [{'b': a}]); self.assertEqual(runs, []); spent.assert_not_called()  # never on the CLI's own sign-in, nothing counted
         self.assertNotIn('greeted', store.data['bots'][0]); self.assertEqual(app.intro_ran, {})
 
+    def test_an_api_key_the_user_chose_is_used_for_the_greeting(self):
+        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        store = self.m.Store(Path(temp.name) / 'data'); self.m._active['data'] = store.data
+        k = 'c' * 32
+        store.data['accounts'] = [dict(id=k, provider='codex', name='金鑰', type='key')]
+        store.data['autoStatus'] = {'codex': dict(signedIn=True, billed=True, checkedAt=time.time())}  # the CLI's own sign-in is billed
+        app = type('App', (self.m.Intros,), {})(); app.store = store
+        on_default, own = dict(id='x', name='x', provider='codex', account=''), dict(id='y', name='y', provider='codex', account=k)
+        self.assertTrue(app._intro_choice(on_default)[1])  # not the user's choice and billed per use: still blocked
+        self.assertEqual(self.m.intro_blocked(store, {}, 'codex', k), 'API 計費')  # one Zook would pick itself (prepare.py): still blocked
+        self.assertEqual(app._intro_choice(own), (('codex', '', k), ''))  # the Bot's own API key: the user agreed to pay per use
+        store.data['settings']['defaultAccounts'] = {'codex': k}
+        self.assertEqual(app._intro_choice(on_default), (('codex', '', k), ''))  # the 預設 the user chose
+        with mock.patch.object(self.m, 'secret_get', return_value='sk-test'):
+            env = self.m.intro_env('codex', store.data['accounts'][0])
+        self.assertEqual((env.get('CODEX_API_KEY'), env.get('OPENAI_API_KEY')), ('sk-test', 'sk-test'))  # runs on that key, never the CLI's own sign-in
+        self.assertNotIn('ANTHROPIC_API_KEY', env)
+
     def test_options_are_read_from_the_end_and_taken_out_of_the_text(self):
         made = self.m.parse_intro('嗨，我是小香。\n要先看哪一款？\n\n【選項】\n- 體香膏\n- 香水')
         self.assertEqual(made, dict(greeting='嗨，我是小香。\n要先看哪一款？', options=['體香膏', '香水']))

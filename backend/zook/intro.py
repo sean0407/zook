@@ -77,14 +77,16 @@ def intro_keys(store, bot):
         return [auto_account_key(account) if account else provider]
 
 
-def intro_blocked(store, bot, provider, account_id):
-    """Lock held. Why a greeting is not made now, or ''. Only a sign-in known to be a subscription; never past a used-up budget or limit."""
+def intro_blocked(store, bot, provider, account_id, chosen=False):
+    """Lock held. Why a greeting is not made now, or ''. Only a sign-in known to be a subscription, unless it is an API key the user
+    chose (chosen: the Bot's own account or the 預設 he set, #386: he agreed to pay per use); never past a used-up budget or limit."""
     if provider_kind(provider) not in INTRO_KINDS: return '這個 CLI 不能完全關閉工具'
     account = find_account(account_id, provider) if account_id else None
     if account_id and not account: return '帳號已移除'
-    if account and account.get('type') != 'login': return 'API 計費'
+    paid = bool(account and account.get('type') != 'login')
+    if paid and not chosen: return 'API 計費'
     key = auto_account_key(account) if account else provider
-    problem = auto_billing_problem(store, provider, account_id)  # checked recently, as before any reply of a Bot whose model is fixed
+    problem = '' if paid else auto_billing_problem(store, provider, account_id)  # checked recently, as before any reply of a Bot whose model is fixed
     if problem: return problem
     if budget_state(store, provider) == 'over': return '用量預算已用完'
     view = quota_view(store, provider, account_id if account else '')  # the shared reading (#323): 無法確定 does not stop it
@@ -102,10 +104,12 @@ def intro_args(binary, kind, model, fast=False):
 
 
 def intro_env(provider, account):
-    """The CLI's own sign-in, without any API key from Zook's environment."""
+    """The sign-in the greeting was checked on: an API key account's own key, else the CLI's own sign-in without any API key from Zook's environment."""
     env = provider_env(provider, account)
+    keep = ACCOUNT_KEYS.get(provider, ()) if account and account.get('type') == 'key' else ()
     for names in ACCOUNT_KEYS.values():
-        for name in names: env.pop(name, None)
+        for name in names:
+            if name not in keep: env.pop(name, None)
     return env
 
 
@@ -134,7 +138,7 @@ class Intros:
         (pinned_bot: its own, or the CLI's 預設, #386); a 預設 that no longer exists stays named, so the greeting stops."""
         store = self.store
         provider, model = bot_model(store, bot); account = pinned_bot(bot, provider)['account']
-        return (provider, model, account), intro_blocked(store, bot, provider, account)
+        return (provider, model, account), intro_blocked(store, bot, provider, account, chosen=True)
 
     def make_intro(self, bot_id):
         """One greeting at a time per Bot: a second request while it is being made does nothing, so the model is never paid twice."""
@@ -167,7 +171,7 @@ class Intros:
             if not bot or intro_source(bot) != source or bot.get('greeted'): return
             if has_messages(bot): bot['greeted'] = NOW(); store.save(); return  # a message arrived meanwhile: nothing spent
             account = find_account(account_id, provider) if account_id else None
-            if account_id and not account or intro_blocked(store, bot, provider, account_id) or not find_cli(provider): failed[bot_id] = (source, time.time()); return  # the account fixed above, never resolved again: removed meanwhile, it stops
+            if account_id and not account or intro_blocked(store, bot, provider, account_id, chosen=True) or not find_cli(provider): failed[bot_id] = (source, time.time()); return  # the account fixed above, never resolved again: removed meanwhile, it stops
             prompt = intro_prompt(bot, store)
         folder = pathlib.Path(tempfile.mkdtemp(prefix='intro-', dir=str(self._intro_tmp())))
         try: parsed = self._intro_run(find_cli(provider), provider_kind(provider), model, intro_env(provider, account), folder, prompt)
