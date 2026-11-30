@@ -222,6 +222,8 @@ class StoreBase:
         self.stopped_at = str(self.data.get('savedAt') or '')  # when the last run last saved: a restored backup keeps its own old time
         for group in self.data['groups']:
             group.pop('compacting', None); task_recover(group, self); group_settle_running(self, group)  # #291
+            if 'mode' in group: group['mode'] = group_mode(group)  # #379: a group saved as 輪流 now discusses 自由
+            if any(isinstance(s, dict) and s.get('role') in GROUP_GONE_ROLES for s in (group.get('paused') or {}).get('steps') or []): group.pop('paused')  # its 繼續 would run a turn that no longer exists
             if group.get('status') == 'running':
                 group.update(status='idle', activeJobId=None, activeJobIds=[], runId=None)
         for job in self.data.get('jobs', []):

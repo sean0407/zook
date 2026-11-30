@@ -121,13 +121,13 @@ class KnowledgeSearch(unittest.TestCase):
 
     def test_group_question(self):
         group = {'messages': [dict(role='user', content='舊的問題'), dict(role='system', content='系統'), dict(role='assistant', content='保固兩年'), dict(role='user', content='退貨呢？')]}
-        ask = self.ns['knowledge_group_ask'](group, dict(content='要查核的回覆'), '改價格')
-        for part in ('舊的問題', '保固兩年', '退貨呢？', '改價格', '要查核的回覆'): self.assertIn(part, ask)
+        ask = self.ns['knowledge_group_ask'](group, '改價格')
+        for part in ('舊的問題', '保固兩年', '退貨呢？', '改價格'): self.assertIn(part, ask)
         self.assertNotIn('系統', ask)
         group['messages'][0]['id'] = 'secret'  # another member's answer in a blind round (review)
-        self.assertNotIn('舊的問題', self.ns['knowledge_group_ask'](group, None, '', hidden={'secret'}))
+        self.assertNotIn('舊的問題', self.ns['knowledge_group_ask'](group, '', hidden={'secret'}))
         group['messages'].append(dict(role='user', content='雜' * 3000))  # a long message does not use up the terms (review)
-        self.assertIn('查核', self.ns['knowledge_terms'](self.ns['knowledge_group_ask'](group, dict(content='要查核的回覆'), '改價格')))
+        self.assertIn('價格', self.ns['knowledge_terms'](self.ns['knowledge_group_ask'](group, '改價格')))
 
 
 class KnowledgeSearchServer(unittest.TestCase):

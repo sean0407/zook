@@ -90,9 +90,6 @@ class GroupModes(unittest.TestCase):
         g = self.group(hostId=self.bots['Gamma']['id']); self.req('DELETE', '/api/bots/' + self.bots['Gamma']['id'])
         self.assertEqual(self.req('GET', '/api/groups/' + g['id'])[1]['group']['hostId'], '')
 
-    def test_turns_mode_speaks_in_member_order(self):
-        self.say(self.group(hostId='', mode='turns')); self.assertEqual(self.order(), [('Alpha', 'turn'), ('Beta', 'turn'), ('Gamma', 'turn')])
-
     def test_debate_has_two_rounds_and_a_verdict(self):
         found = self.say(self.group(hostId='', mode='debate'))
         self.assertEqual(self.order(), [('Beta', 'pro_open'), ('Gamma', 'con_open'), ('Beta', 'pro_rebut'), ('Gamma', 'con_rebut'), ('Alpha', 'verdict')])
@@ -115,10 +112,9 @@ class GroupModes(unittest.TestCase):
         work = next(m for m in found['messages'] if m.get('botId') == self.bots['Beta']['id'] and m['role'] == 'assistant')
         self.assertEqual(work.get('sentBack'), '申報欄改成公式')
 
-    def test_compare_mode_can_be_chosen_for_one_message(self):
-        g = self.group(hostId=''); self.say(g, mode='compare'); roles = self.order()
+    def test_compare_mode(self):
+        self.say(self.group(hostId='', mode='compare')); roles = self.order()
         self.assertEqual({x[1] for x in roles[:3]}, {'compare'}); self.assertEqual(roles[-1], ('Alpha', 'compare_diff'))
-        self.log.unlink(); self.say(g); self.assertEqual({r for _, r in self.order()}, {'free'})
 
     def test_split_host_plans_and_does_its_own_share(self):
         """#71 (decisions #5, #6): the host's plan gives it a share too, and it does that share in the same reply, able to save files."""
@@ -171,10 +167,6 @@ class GroupModes(unittest.TestCase):
         self.req('POST', '/api/groups/%s/continue' % g['id'], {}); self.settle(g)
         self.assertEqual([r for r in self.order()][4:], [('Eps', 'compare'), ('Alpha', 'compare_diff')])
 
-    def test_refused_continue_keeps_the_paused_discussion(self):
-        g = self.group(hostId='', mode='debate', turnLimit=4); self.say(g); self.req('POST', '/api/groups/%s/summarize' % g['id'], {})
-        self.assertEqual(self.req('POST', '/api/groups/%s/continue' % g['id'], {})[0], 409); found = self.settle(g); self.assertIn('paused', found)
-
     def test_verdict_moves_when_the_closer_leaves_during_a_pause(self):
         g = self.group(hostId=self.bots['Alpha']['id'], mode='debate', turnLimit=4); self.say(g)
         self.req('PATCH', '/api/groups/' + g['id'], {'botIds': [self.bots['Beta']['id'], self.bots['Gamma']['id']], 'hostId': self.bots['Beta']['id']})
@@ -189,23 +181,6 @@ class GroupModes(unittest.TestCase):
         g = self.group(hostId='')
         for field in ({'mode': 'chaos'}, {'turnLimit': 99}, {'hostId': 'nobody'}): self.assertEqual(self.req('PATCH', '/api/groups/' + g['id'], field)[0], 400, field)
 
-    def test_estimate_counts_replies_without_running_anything(self):
-        g = self.group(hostId='')
-        self.assertEqual(self.req('POST', '/api/groups/%s/estimate' % g['id'], {'content': '', 'mode': 'debate'})[1]['replies'], 5)
-        self.assertEqual(self.req('POST', '/api/groups/%s/estimate' % g['id'], {'content': '@Beta 看一下', 'mode': 'debate'})[1]['replies'], 1)
-        self.assertFalse(self.log.exists()); self.say(g, mode='turns')
-        self.assertGreater(self.req('POST', '/api/groups/%s/estimate' % g['id'], {'content': '', 'mode': 'turns'})[1]['tokens'], 0)
-
-    def test_estimate_says_how_many_more_a_send_back_takes(self):
-        """#68⑦: 分工 with two members is 3 replies, but the host's check can send work back (fix, then merge again): up to 5."""
-        g = self.group(names=('Alpha', 'Beta'), hostId='')
-        e = self.req('POST', '/api/groups/%s/estimate' % g['id'], {'content': '', 'mode': 'split'})[1]
-        self.assertEqual((e['replies'], e['most']), (3, 5))
-        e = self.req('POST', '/api/groups/%s/estimate' % self.group(hostId='')['id'], {'content': '', 'mode': 'split'})[1]
-        self.assertEqual((e['replies'], e['most']), (4, 7))
-        self.assertNotIn('most', self.req('POST', '/api/groups/%s/estimate' % g['id'], {'content': '', 'mode': 'debate'})[1])
-        Path(str(self.log) + '.sendback').write_text('x'); self.say(g, mode='split'); self.assertEqual(len(self.runs()), 5)  # what the estimate said
-
     def test_a_closing_mention_is_said_not_to_start_anyone(self):
         """#68④: a host's 「@成員 請修」 in a closing reply never starts that member; Zook says so, with how to ask."""
         Path(str(self.log) + '.mention').write_text('x')
@@ -216,65 +191,6 @@ class GroupModes(unittest.TestCase):
         self.log.unlink(); Path(str(self.log) + '.sendback').write_text('x')
         found = self.say(self.group(hostId='', mode='split'))  # sent back: Beta is started by the send-back, nothing else to say
         self.assertFalse(any('不會自動' in m['content'] for m in found['messages'] if m['role'] == 'system'))
-
-    def test_summary_on_request_is_read_only_and_makes_a_card(self):
-        g = self.group(hostId=''); self.say(g, mode='turns')
-        self.assertEqual(self.req('POST', '/api/groups/%s/summarize' % g['id'], {})[0], 202); found = self.settle(g)
-        self.assertEqual(self.order()[-1], ('Alpha', 'final')); self.assertTrue(self.runs()[-1]['readonly']); self.assertEqual(found['messages'][-1]['card']['actions'], 'Alpha：寫計畫')
-
-    def test_check_goes_to_another_vendor_and_shows_a_verdict(self):
-        g = self.group(hostId=''); found = self.say(g, mode='turns'); target = next(m for m in found['messages'] if m.get('botId') == self.bots['Alpha']['id'])
-        self.assertEqual(self.req('POST', '/api/groups/%s/messages/%s/verify' % (g['id'], target['id']), {})[0], 202); found = self.settle(g)
-        run = self.runs()[-1]; self.assertEqual((run['name'], run['role'], run['kind'], run['readonly']), ('Beta', 'verify', 'claude', True))
-        check = found['messages'][-1]; self.assertEqual((check['checkOf'], check['verdict']), (target['id'], '有疑慮'))
-
-    def test_check_within_one_vendor_asks_first(self):
-        g = self.group(('Alpha', 'Gamma'), hostId=''); found = self.say(g, mode='turns'); target = next(m for m in found['messages'] if m.get('botId') == self.bots['Alpha']['id'])
-        path = '/api/groups/%s/messages/%s/verify' % (g['id'], target['id']); status, body = self.req('POST', path, {})
-        self.assertEqual((status, body['needsConfirm']), (409, True)); self.assertIn('沒有別家的 Bot', body['error'])  # refused until confirmed: never 200 with nothing started
-        self.assertEqual(self.req('POST', path, {'confirm': True})[0], 202); self.settle(g)
-        self.assertEqual(self.runs()[-1]['name'], 'Gamma')
-
-    def test_failed_check_says_why_under_the_reply_and_can_be_tried_again(self):
-        g = self.group(('Alpha', 'Beta'), hostId=''); found = self.say(g, mode='turns'); target = next(m for m in found['messages'] if m.get('botId') == self.bots['Alpha']['id'])
-        path = '/api/groups/%s/messages/%s/verify' % (g['id'], target['id']); Path(str(self.log) + '.fail').write_text('1')
-        self.assertEqual(self.req('POST', path, {})[0], 202); self.settle(g)
-        check = self.req('GET', '/api/groups/' + g['id'])[1]['group']['messages'][-1]  # read again, as after a reload
-        self.assertEqual((check['checkOf'], check['status'], check['botId']), (target['id'], 'failed', self.bots['Beta']['id']))
-        self.assertTrue(check['error']); self.assertNotIn('boom', check['error'])  # the plain reason, not what the CLI printed
-        os.remove(str(self.log) + '.fail'); self.assertEqual(self.req('POST', path, {})[0], 202); found = self.settle(g)
-        self.assertEqual([(m['status'], m.get('verdict')) for m in found['messages'] if m.get('checkOf') == target['id']], [('failed', None), ('completed', '有疑慮')])
-
-    def test_check_nobody_can_do_is_refused_with_the_reason(self):
-        g = self.group(('Alpha', 'Beta'), hostId=''); found = self.say(g, mode='turns'); target = next(m for m in found['messages'] if m.get('botId') == self.bots['Alpha']['id'])
-        path = '/api/groups/%s/messages/%s/verify' % (g['id'], target['id']); Path(str(self.log) + '.slow').write_text('1')
-        self.assertEqual(self.req('POST', '/api/chat', {'botId': self.bots['Beta']['id'], 'content': '你好'})[0], 202)
-        status, body = self.req('POST', path, {}); self.assertEqual(status, 409, body); self.assertIn('Beta 正在其他對話中工作', body['error'])
-        self.assertFalse([r for r in self.runs() if r['role'] == 'verify'])
-        self.assertFalse([m for m in self.req('GET', '/api/groups/' + g['id'])[1]['group']['messages'] if m.get('checkOf')])
-
-    def check_alpha(self, group, ask='@Alpha 做一份報表', **fields):
-        found = self.say(group, ask, **fields); target = next(m for m in found['messages'] if m.get('botId') == self.bots['Alpha']['id'])
-        self.assertEqual(self.req('POST', '/api/groups/%s/messages/%s/verify' % (group['id'], target['id']), {})[0], 202); return self.settle(group)
-
-    def test_passed_check_gets_the_hosts_conclusion(self):
-        """#222: a check that passes is wrapped up by the host at once (one more reply), marked as such, read-only, as a card."""
-        Path(str(self.log) + '.pass').write_text('1')
-        found = self.check_alpha(self.group(hostId=self.bots['Gamma']['id']))
-        self.assertEqual(self.order()[-2:], [('Beta', 'verify'), ('Gamma', 'check_final')]); self.assertTrue(self.runs()[-1]['readonly'])
-        last = found['messages'][-1]
-        self.assertEqual((last['botId'], last.get('afterCheck'), last['card']['conclusion']), (self.bots['Gamma']['id'], True, '採用甲案'))
-        self.assertFalse(last.get('checkOf'))
-
-    def test_no_conclusion_after_a_doubt_without_a_host_or_when_one_exists(self):
-        self.check_alpha(self.group(hostId=self.bots['Gamma']['id']))  # 有疑慮: the user decides
-        self.assertEqual(self.order()[-1], ('Beta', 'verify'))
-        Path(str(self.log) + '.pass').write_text('1'); self.log.unlink()
-        found = self.check_alpha(self.group(hostId=''))  # no host: the 整理結論 button stays
-        self.assertEqual(self.order()[-1], ('Beta', 'verify')); self.assertFalse(any(m.get('afterCheck') for m in found['messages']))
-        self.log.unlink(); g = self.group(hostId=self.bots['Gamma']['id'])
-        found = self.check_alpha(g, '討論這件事', mode='turns')  # the host already closed this round with a conclusion: not a second one
-        self.assertEqual([r for _, r in self.order()].count('final'), 1); self.assertEqual(self.order()[-1], ('Beta', 'verify'))
 
     def upload(self, group, name, data=b'hello'):
         return self.req('POST', '/api/groups/%s/files' % group['id'], raw=data, headers={'X-File-Name': quote(name), 'Content-Type': 'application/octet-stream'})
@@ -293,7 +209,7 @@ class GroupModes(unittest.TestCase):
     def test_member_output_comes_back_only_when_allowed(self):
         g = self.group(('Alpha', 'Gamma'), hostId='')  # both Codex: 主動性 still applies to them (a Claude Bot always may, 2026-11-22)
         self.req('PATCH', '/api/bots/' + self.bots['Alpha']['id'], {'permissionMode': 'auto'}); self.req('PATCH', '/api/bots/' + self.bots['Gamma']['id'], {'permissionMode': 'manual'})
-        found = self.say(g, 'WRITEFILE', mode='turns')
+        found = self.say(g, 'WRITEFILE')
         self.assertEqual([f['name'] for f in self.req('GET', '/api/groups/%s/files' % g['id'])[1]['files']], ['Alpha.txt'])
         self.assertTrue(any('Alpha 存了共用檔案' in (m.get('content') or '') for m in found['messages']))
         self.assertTrue(next(r for r in self.runs() if r['name'] == 'Gamma')['readonly'])

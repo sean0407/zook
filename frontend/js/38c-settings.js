@@ -19,9 +19,9 @@
     h.tabIndex = -1; h.focus({preventScroll: true});  // the keyboard goes on from that section
   });
 
-  // 進階 (#300, decision 2026-11-26): 任務引擎、多台 Mac 同步、更新 under one fold, closed until opened; it stays as left while the page is drawn again.
+  // 進階 (#300, decision 2026-11-26): 多台 Mac 同步、更新 under one fold, closed until opened; it stays as left while the page is drawn again.
   function advancedSettings() {
-    return `<details class="settings-adv" data-fold="settingsAdvanced" ${state.folds.settingsAdvanced ? 'open' : ''}><summary><h2 class="settings-h">進階</h2><span class="muted small">群組自動分工、多台 Mac 同步、版本更新</span></summary>${taskSection()}${syncSection()}${updateSection()}</details>`;
+    return `<details class="settings-adv" data-fold="settingsAdvanced" ${state.folds.settingsAdvanced ? 'open' : ''}><summary><h2 class="settings-h">進階</h2><span class="muted small">多台 Mac 同步、版本更新</span></summary>${syncSection()}${updateSection()}</details>`;
   }
 
   // 模型: every choice here is saved the moment it changes, like the rest of the page (#300).
