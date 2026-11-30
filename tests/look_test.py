@@ -20,9 +20,10 @@ class LookTest(origin_test.OriginTest):
             self.assertEqual(self.req('PATCH', '/api/settings', {key: bad})[0], 400); self.assertEqual(self.req('PATCH', '/api/settings', {key: 3})[0], 400)
         self.assertEqual(self.req('GET', '/api/state')[1]['settings']['textSize'], 'xlarge')
 
-    def test_the_message_box_offers_the_two_commands(self):
+    def test_the_message_box_takes_the_two_commands(self):
         page = ''.join(p.read_text(encoding='utf-8') for p in sorted((ROOT / 'frontend/js').glob('*.js')))
-        for part in ("cmd: '/goal', key: 'long'", "cmd: '/plan', key: 'plan'", 'id="slash-menu"', "data-look=\"appearance\"", "data-look=\"textSize\""): self.assertIn(part, page)
+        self.assertNotIn('id="slash-menu"', page)  # #380: typed in front of a message, no list
+        for part in ("cmd: '/goal', key: 'long'", "cmd: '/plan', key: 'plan'", "data-look=\"appearance\"", "data-look=\"textSize\""): self.assertIn(part, page)
         self.assertNotIn('longControl(', page); self.assertNotIn('planControl(', page)  # the two switches are gone from the box
 
 

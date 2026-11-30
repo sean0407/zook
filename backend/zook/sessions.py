@@ -66,13 +66,6 @@ def skipped_connectors(session):
     return ['%s（%s）' % (name, session.unavailable_why.get(name, '連不上')) for name in session.unavailable]
 
 
-def skipped_details(session):
-    """#369: each connector left out of this reply, with its id, so the note under the reply can open that connector."""
-    listed = getattr(session, 'inventory', None) or {}
-    def ident(name): return (getattr(session, 'lazy', None) or {}).get(name) or next((x['id'] for x in listed.get('mcp', []) if x.get('name') == name), '')
-    return [dict(name=name, id=ident(name), why=session.unavailable_why.get(name, '連不上')) for name in session.unavailable]
-
-
 class Pipes:
     """Reads what a CLI writes as it comes, so a CLI that is busy can be told from one that is stuck. Nothing beyond the size limit is kept."""
     def __init__(self, proc, data, limit, on_output=None):

@@ -145,11 +145,11 @@ class AfterReply(unittest.TestCase):
         job = dict(id=os.urandom(8).hex(), botId=self.bot['id'], chatId='c1', messageId=msg['id'], status='completed', content=content, createdAt=iso(start), finishedAt=iso(end), toolCalls=[])
         self.store.data['jobs'].append(job); return job, msg
 
-    def test_the_note_goes_under_the_reply_and_the_next_message_tells_the_bot(self):
+    def test_the_next_message_tells_the_bot(self):
         start = time.time(); (self.work / '週報.pdf').write_bytes(boxes_pdf())
         job, msg = self.reply(start, time.time() + 1)
         self.m.xlsx_after_reply(self.store, job['id'])
-        self.assertIn('週報.pdf：', msg['note']); self.assertIn('方塊', msg['note'])
+        self.assertEqual([x['file'] for x in job['pdfIssues']], ['週報.pdf']); self.assertNotIn('note', msg)  # #380
         said = self.m.xlsx_carry(self.store, dict(id='new', botId=self.bot['id'], chatId='c1'))
         self.assertIn('PDF', said); self.assertIn('內嵌', said); self.assertNotIn('週報.pdf', said)
         later, _ = self.reply(time.time(), time.time() + 1, '修好了'); self.m.xlsx_after_reply(self.store, later['id'])

@@ -43,44 +43,6 @@ class MemoryPage(unittest.TestCase):
 
 
 @unittest.skipUnless(NODE, 'needs node to run the page code')
-class TypedPaths(unittest.TestCase):
-    def offers(self, texts):
-        code = block(JS('30-pages.js'), 'const PATH_WORD', '\n  function showPathOffers') + "\nconsole.log(JSON.stringify(JSON.parse(require('fs').readFileSync(0, 'utf8')).map(typedPaths)));"
-        return run_node(code, texts)
-
-    def test_paths_with_spaces(self):
-        got = self.offers([
-            '幫我看 /Users/sean/Documents/Claude code/報價 單.xlsx 謝謝',
-            '/Users/sean/Documents/Claude\\ code/a.pdf',
-            "請整理 '/Users/sean/My Files/b.docx'",
-            '/tmp/a.txt 和 /tmp/b.txt',
-            '/Users/sean/Documents/Claude code/x.xlsx，再看 /tmp/plain.csv',
-        ])
-        self.assertIn('/Users/sean/Documents/Claude code/報價 單.xlsx', got[0])
-        self.assertEqual(got[1], ['/Users/sean/Documents/Claude code/a.pdf'])
-        self.assertEqual(got[2], ['/Users/sean/My Files/b.docx'])
-        self.assertEqual(sorted(got[3]), ['/tmp/a.txt', '/tmp/b.txt'])  # two paths stay two, not one long one
-        self.assertEqual(sorted(got[4]), ['/Users/sean/Documents/Claude code/x.xlsx', '/tmp/plain.csv'])
-
-    def test_punctuation_and_sentences_around_it(self):
-        got = self.offers(['檔案在 /Users/a/Claude code/r.pdf。請看', '（/Users/a/My Docs/x.csv）和「/Users/a/b c/y.txt」', '/Users/a/b c/one.txt、/Users/a/b c/two.txt'])
-        self.assertEqual(got[0], ['/Users/a/Claude code/r.pdf'])
-        self.assertEqual(sorted(got[1]), ['/Users/a/My Docs/x.csv', '/Users/a/b c/y.txt'])
-        self.assertEqual(sorted(got[2]), ['/Users/a/b c/one.txt', '/Users/a/b c/two.txt'])
-
-    def test_long_near_paths_stay_fast(self):
-        code = block(JS('30-pages.js'), 'const PATH_WORD', '\n  function showPathOffers') + """
-const worst = ['/' + 'a b '.repeat(5000) + '/x', ' /a/b c'.repeat(3300), ' /a/b c.d e'.repeat(1800), '/a/' + 'w.tx '.repeat(4000) + '/b', ' /'.repeat(10000)];
-const t = Date.now(); for (let i = 0; i < 5; i++) worst.forEach(typedPaths); console.log(JSON.stringify(Date.now() - t));"""
-        self.assertLess(run_node(code, []), 2000)
-
-    def test_no_fragments_and_still_at_most_three(self):
-        got = self.offers(['/Users/sean/Claude code/a.txt', ' '.join('/tmp/f%d.txt' % i for i in range(6)), 'a' * 20000 + ' /x/y z'])
-        self.assertEqual(got[0], ['/Users/sean/Claude code/a.txt'])
-        self.assertEqual(len(got[1]), 3); self.assertEqual(got[2], [])
-
-
-@unittest.skipUnless(NODE, 'needs node to run the page code')
 class OutputScripts(unittest.TestCase):
     def split(self, lists):
         code = block(JS('36-outputs.js'), '  const BUILD_SCRIPT', '\n  function outputsPanel') + "\nconsole.log(JSON.stringify(JSON.parse(require('fs').readFileSync(0, 'utf8')).map(l => splitScripts(l).map(x => x.map(o => o.name)))));"

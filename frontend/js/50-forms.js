@@ -81,15 +81,6 @@
     if (e.target.id === 'integration-search') {
       $('#integration-cards').innerHTML = integrationCards(state.integrations, $('[data-action=int-filter].active')?.dataset.id || 'all', e.target.value)
     }
-    if (e.target.id === 'persona-input') {
-      const id = e.target.closest('form').dataset.id;
-      state.personaDrafts = {...(state.personaDrafts || {}), [id]: e.target.value};
-      const form = e.target.closest('form'), bot = state.data.bots.find(x => x.id === id);
-      const dirty = e.target.value !== (bot?.persona || '');
-      form.querySelector('.primary').disabled = !dirty;
-      form.querySelector('small').textContent = e.target.value.length.toLocaleString() + ' / 20,000 字';
-      return;
-    }
     if (e.target.id === 'chat-input') {
       updateMentionMenu(); updateInputMirror();
       e.target.style.height = 'auto';
@@ -337,11 +328,6 @@
           await post('bots/' + encodeURIComponent(b.id), {enabledMcp: next}, 'PATCH');
         }
         closeModal(); await refresh(); toast('已更新使用這個連接器的 Bot');
-      } else if (form.id === 'persona-form') {
-        const id = form.dataset.id, persona = new FormData(form).get('persona');
-        await post('bots/' + encodeURIComponent(id), {persona}, 'PATCH');
-        if (state.personaDrafts) delete state.personaDrafts[id];
-        await refresh(); toast('已儲存人格，下次回覆開始生效');
       } else if (form.id === 'custom-provider-form') {
         const d = Object.fromEntries(new FormData(form));
         if (d.providerId) d.id = d.providerId;

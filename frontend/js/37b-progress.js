@@ -25,6 +25,10 @@
     if (!d.hold && d.last && quiet >= (d.cli || d.long ? stuckAfter(d.cli, d.long) : STUCK_AFTER)) return {text: `已經 ${Math.floor(quiet / 60000)} 分鐘沒有新動作，可能卡住了，可以按 ■ 停止（已 ${spanWords(since)}）`, stuck: true};
     return {text: (Number.isFinite(since) ? '已 ' + spanWords(since) : '') + (d.words ? '・' + d.words : '') + (d.step ? '・最近：' + d.step : '')};
   }
+  // #380: the page a Bot has open in Zook's browser is part of this line (no card of its own).
+  function browsingStep(j) {
+    try { const u = new URL(j.browsing?.url || ''); return /^https?:$/.test(u.protocol) ? '正在看網頁：' + (j.browsing.title || u.host) : ''; } catch (_) { return ''; }
+  }
   function waitLine(m) {
     if (!m || m.role === 'user') return '';
     const all = Object.values(state.jobDetails).filter(x => x.messageId === m.id);
@@ -36,7 +40,7 @@
       if (j.status !== 'running' || m.status !== 'running') return '';
     }
     const p = j.progress;
-    const d = stopping ? {stop: asked || j.stoppingAt || Date.now()} : {since: new Date(j.createdAt).getTime(), last: p?.lastAt || '', words: progressWords(p), step: p?.step || '', hold: waitHeld(j) ? '1' : '', cli: p?.cli || '', long: j.long ? '1' : ''};
+    const d = stopping ? {stop: asked || j.stoppingAt || Date.now()} : {since: new Date(j.createdAt).getTime(), last: p?.lastAt || '', words: progressWords(p), step: browsingStep(j) || p?.step || '', hold: waitHeld(j) ? '1' : '', cli: p?.cli || '', long: j.long ? '1' : ''};
     const now = Date.now(), s = waitState(d, now);
     const attrs = Object.entries(d).filter(([, v]) => v !== '' && v != null).map(([k, v]) => `data-${k}="${esc(String(v))}"`).join(' ');
     return `<div class="wait-line${s.stuck ? ' stuck' : ''}" role="status" ${attrs}><span class="wait-text">${esc(s.text)}</span>${stopping ? `<button type="button" class="link" data-action="force-stop" data-id="${esc(j.id)}"${s.late ? '' : ' hidden'}>強制停止</button>` : ''}</div>`;
