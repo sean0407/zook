@@ -98,7 +98,7 @@ class CreateButtons(unittest.TestCase):
     def test_an_empty_required_field_is_said_next_to_it(self):
         models = source('20-models.js'); forms = source('50-forms.js')
         self.assertIn('<form id="bot-form" novalidate>', models)  # the browser's own small bubble does not always show
-        self.assertIn('data-need="請填寫人格檔案', models); self.assertIn('data-need="請填寫 Bot 名稱', models)
+        self.assertIn('data-need="請填寫 Bot 名稱', models)
         self.assertIn('function fieldError', forms); self.assertIn('field-error', forms)
         self.assertIn('.field-error', (ROOT / 'frontend/style.css').read_text(encoding='utf-8'))
 

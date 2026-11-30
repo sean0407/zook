@@ -817,7 +817,8 @@ class Handler(BaseHTTPRequestHandler):
                     if (again := create_seen(self, 'bots', body)): return self.respond(200, dict(again, duplicate=True))
                     if not isinstance(name, str) or not name.strip() or len(name)>100: raise ValueError('名稱無效。')
                     bot = dict(id=ID(), name=name, color='#8275f4', shape='circle', instructions='', persona='', provider='', model='', pinned=False, section='團隊', messages=[], enabledSkills=[], enabledMcp=[], allowCommands=True)
-                    update(bot, body, 'bot'); validate_selection(bot, inventory); set_gate_full(bot); auto_on_create(store, bot, grant=True); ensure_chats(bot); store.data['bots'].append(bot); store.save(); self.server.want_intro(bot['id']); return self.respond(201, bot)
+                    update(bot, body, 'bot'); validate_selection(bot, inventory); set_gate_full(bot); prep = body.get('prepare') is True and prep_mark(store, bot); prep or auto_on_create(store, bot, grant=True); ensure_chats(bot); store.data['bots'].append(bot); store.save()
+                    self.server.want_prepare(bot['id'], True) if prep else self.server.want_intro(bot['id']); return self.respond(201, bot)  # a name and a look only: the rest is made in the background (prepare.py)
                 if path == '/api/bots/arrange' and self.command == 'POST':
                     body = self.body(); arrange_bots(store, body); store.save()
                     return self.respond(200, dict(bots=[dict(id=b['id'], section=b.get('section'), pinned=b.get('pinned')) for b in store.data['bots']], sections=store.data['settings']['sections']))
@@ -905,7 +906,7 @@ def main():
     def stop_server(signum, frame):
         threading.Thread(target=app.shutdown, daemon=True).start()
     signal.signal(signal.SIGTERM, stop_server)
-    auto_migrate(app.store)  # before anything can reply: Bots left on 自動選擇 get a fixed model, old switches and unfingerprinted checks dropped (routing.py)
+    prep_leftovers(app.store); auto_migrate(app.store)  # before anything can reply: Bots left on 自動選擇 get a fixed model, old switches and unfingerprinted checks dropped (routing.py)
     threading.Thread(target=app.sync_remote, daemon=True).start()
     threading.Thread(target=app.schedule_loop, daemon=True).start()
     trim_jobs(app.store); recover_deleted_bots(app.store); sweep_uploads(app.store, force=True); sweep_previews(app.store, force=True)

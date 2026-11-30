@@ -1,0 +1,100 @@
+# -*- coding: utf-8 -*-
+"""#374 #375 #376 #381: a new Bot is made from a name and a look only. It is in 未分區 at once; its persona, work instructions and
+model are made in the background from its name and the user's memory, on a subscription sign-in. The edit form keeps the rest."""
+import http.client, json, os, re, subprocess, sys, tempfile, time, unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SERVER = ROOT / 'backend/server.py'
+JS = ROOT / 'frontend/js'
+CLI = '''#!/usr/bin/env python3
+import json, os, sys
+if 'login' in sys.argv: print('Logged in using ChatGPT'); sys.exit(0)
+if set(sys.argv) & {'--help', '--version', 'models', 'app-server'}: sys.exit(0)
+prompt = sys.stdin.read()
+if '"persona"' in prompt:
+    if os.environ.get('PREP_SLOW'): import time; time.sleep(2)
+    open(os.environ['PREP_LOG'], 'a').write(json.dumps(sys.argv[1:]) + '\\n' + prompt + '\\n=====\\n')
+    said = '壞掉了' if os.environ.get('PREP_FAIL') else json.dumps({'persona': '熱情、懂香氛的行銷小編。', 'instructions': '寫社群貼文和活動文案，先給三個方向。'}, ensure_ascii=False)
+    print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': said}}, ensure_ascii=False)); sys.exit(0)
+print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': '一般回覆'}}, ensure_ascii=False))
+'''
+
+
+class SimpleCreateServerTest(unittest.TestCase):
+    def start(self, **env):
+        self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup); self.root = Path(self.temp.name); self.log = self.root / 'prep.log'
+        (self.root / 'assets').mkdir(); (self.root / 'assets/index.html').write_text('x'); (self.root / 'bin').mkdir(); (self.root / 'data').mkdir()
+        (self.root / 'data/swarmr.json').write_text(json.dumps({'bots': [], 'jobs': [], 'memories': [{'id': 'm1', 'botId': '', 'content': '我在經營香氛品牌', 'createdAt': '2026-11-30T00:00:00'}]}, ensure_ascii=False))
+        cli = self.root / 'bin/codex'; cli.write_text(CLI); cli.chmod(0o755)
+        (self.root / 'home').mkdir()
+        env = dict(os.environ, HOME=str(self.root / 'home'), ZOOK_CLI_DIRS=str(self.root / 'bin'), PATH=str(self.root / 'bin') + os.pathsep + '/usr/bin:/bin', ZOOK_SKIP_UPDATE_CHECK='1', ZOOK_NO_INTRO='1', PREP_LOG=str(self.log), ZOOK_SECRETS_DIR=str(self.root / 'secrets'), **env)
+        self.proc = subprocess.Popen([sys.executable, str(SERVER), '--port', '0', '--data-dir', str(self.root / 'data'), '--assets', str(self.root / 'assets')],
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
+        self.addCleanup(lambda: (self.proc.terminate(), self.proc.wait(timeout=5), self.proc.stdout.close()))
+        ready = json.loads(self.proc.stdout.readline()); self.port, self.token = ready['port'], ready['token']
+
+    def req(self, method, path, body=None):
+        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=30)
+        conn.request(method, path, json.dumps(body).encode() if body is not None else None, {'Authorization': 'Bearer ' + self.token})
+        resp = conn.getresponse(); raw = resp.read(); conn.close()
+        return resp.status, json.loads(raw)
+
+    def ready(self, bot_id):
+        for _ in range(200):
+            state = self.req('GET', '/api/state')[1]; bot = next(b for b in state['bots'] if b['id'] == bot_id)
+            if not bot.get('preparing'): return bot, state
+            time.sleep(.1)
+        self.fail('still preparing')
+
+    def test_name_and_look_only_then_prepared_in_the_background(self):
+        self.start()
+        status, bot = self.req('POST', '/api/bots', {'name': '行銷小編', 'shape': '3', 'color': '#2585f6', 'prepare': True})
+        self.assertEqual(status, 201, bot)
+        self.assertEqual((bot['section'], bot['persona'], bot.get('preparing')), ('未分區', '', True))  # in 未分區 at once, still being prepared
+        bot, state = self.ready(bot['id'])
+        self.assertEqual((bot['persona'], bot['instructions']), ('熱情、懂香氛的行銷小編。', '寫社群貼文和活動文案，先給三個方向。'))
+        self.assertEqual((bot['provider'], bot.get('autoAssigned')), ('codex', True))  # matched once, on the subscription sign-in
+        self.assertEqual(state['settings']['sections'][0], '未分區')
+        log = self.log.read_text()
+        self.assertIn('行銷小編', log); self.assertIn('我在經營香氛品牌', log)  # the name and the user's memory
+        self.assertIn('"--sandbox", "read-only"', log); self.assertIn('model_reasoning_effort=\\"low\\"', log)  # no tools, a quick run
+
+    def test_a_failed_run_gives_a_short_default_persona(self):
+        self.start(PREP_FAIL='1')
+        bot = self.req('POST', '/api/bots', {'name': '小幫手', 'prepare': True})[1]
+        bot, _ = self.ready(bot['id'])
+        self.assertTrue(bot['persona']); self.assertNotEqual(bot['provider'], 'auto')  # usable, never left on 自動
+
+    def test_what_the_user_changes_while_preparing_stays(self):
+        self.start(PREP_SLOW='1')
+        bot = self.req('POST', '/api/bots', {'name': '行銷小編', 'prepare': True})[1]
+        status, _ = self.req('PATCH', '/api/bots/' + bot['id'], {'name': '行銷小編', 'persona': '我自己寫的'})  # the form leaves the model alone meanwhile
+        self.assertEqual(status, 200)
+        bot, _ = self.ready(bot['id'])
+        self.assertEqual((bot['persona'], bot['instructions']), ('我自己寫的', '寫社群貼文和活動文案，先給三個方向。'))
+        self.assertEqual((bot['provider'], bot.get('autoAssigned')), ('codex', True))  # still matched on the subscription
+
+
+def source(name): return (JS / name).read_text(encoding='utf-8')
+
+
+class SimpleCreateFormTest(unittest.TestCase):
+    def test_new_bot_window_has_only_name_and_look(self):
+        code = source('20-models.js')
+        new = re.search(r"const look = .*", code).group(0) + re.search(r"modal\('新增 Bot'.*", code).group(0)  # the name and the look, then the window
+        self.assertIn('name="name"', new); self.assertIn('data-action="avatar-pick"', new); self.assertIn('data-action="shape"', new); self.assertIn('data-action="color"', new)
+        for gone in ('providerChoice', 'persona', 'instructions', 'effort', 'section', 'pinned', 'jobTitle', 'teamLink', '進階設定'): self.assertNotIn(gone, new)
+
+    def test_edit_form_drops_the_extra_fields(self):
+        form = re.search(r"modal\('編輯 Bot'.*", source('20-models.js')).group(0).split('\n')[0]
+        for gone in ('name="jobTitle"', "dropdown('section'", 'name="pinned"', '（必填）'): self.assertNotIn(gone, form)
+        self.assertRegex(form, r'<details class="[^"]*persona-area[^"]*"><summary>人格與工作指示</summary>')  # closed until opened
+        self.assertNotIn('persona-sample', source('46-botform-more.js'))
+        self.assertNotIn('persona.required = true', source('45-botform.js'))
+
+    def test_bot_page_says_it_is_being_prepared(self):
+        self.assertIn('正在準備…', source('10-chat.js'))
+
+
+if __name__ == '__main__': unittest.main()
