@@ -103,7 +103,7 @@ class NoAutoPickTest(unittest.TestCase):
 
     def test_old_bots_are_fixed_before_anything_can_reply(self):
         code = (ROOT / 'backend/zook/handler.py').read_text(encoding='utf-8')
-        self.assertLess(code.index('    auto_migrate(app.store)'), code.index('threading.Thread(target=app.schedule_loop'))
+        self.assertLess(code.index('auto_migrate(app.store)  # before'), code.index('threading.Thread(target=app.schedule_loop'))
 
     def test_a_group_summary_on_a_matched_model_is_held_to_a_subscription(self):
         self.assertIn("billing_still_ok(store, helper['id'], bot, provider, None, bool(bot.get('autoAssigned') or bot.get('syncedModel') or bot.get('provider') == AUTO)) and self._run_attempt(",

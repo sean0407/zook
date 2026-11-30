@@ -28,7 +28,7 @@
     const row = o => `<button class="note-row output-row" data-action="output-open" data-id="${esc(o.id)}" title="${esc(o.name)}"><strong>${fileIcon(o.name)} ${esc(midName(o.name, 40))}</strong><small>${esc(fileSize(o.size))} · ${esc(formatDate(o.at))}${o.group ? ' · 來自群組「' + esc(o.group) + '」' : ''}</small></button>`;  // #194: made in a group
     const head = scripts.length ? `<div class="output-head">成品（${files.length}）</div>` : '';
     const more = scripts.length ? `<label class="output-scripts">${toggle('data-show-scripts="' + esc(b.id) + '"', showScripts, '顯示中間檔')}<span>顯示中間檔（${scripts.length}）：製作用的程式與暫存檔</span></label>${showScripts ? scripts.map(row).join('') : ''}` : '';
-    return `<div class="detail-title">產出 <button class="link" data-action="outputs-refresh">重新整理</button></div>${list.length ? head + (files.length ? files.map(row).join('') : '<div class="detail-empty">還沒有成品，只有中間檔。</div>') + more : '<div class="detail-empty">這個 Bot 建立或修改過的檔案會出現在這裡。</div>'}`;
+    return `<div class="detail-title">產出 <span><button class="link" data-action="chat-folder" title="在 Finder 打開這段對話的資料夾：沒指定存放位置時，Bot 交出的檔案都放這裡">打開資料夾</button> <button class="link" data-action="outputs-refresh">重新整理</button></span></div>${list.length ? head + (files.length ? files.map(row).join('') : '<div class="detail-empty">還沒有成品，只有中間檔。</div>') + more : '<div class="detail-empty">這個 Bot 建立或修改過的檔案會出現在這裡。</div>'}`;
   }
   // #153④⑥: what the preview window shows. A file that is gone says so and has nothing to download; one that cannot be read
   // (a picture that is not one, a 「PDF」 that is not a PDF, an empty file) says so in plain words and can still be downloaded.

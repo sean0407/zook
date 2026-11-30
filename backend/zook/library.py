@@ -420,6 +420,7 @@ def model_list(provider):
 
 
 class Busy(Exception): pass
+class NotReady(Busy): pass  # a Bot still being prepared (#374, core.bot_model)
 
 
 SCHEDULE_WEEKLY = dict(daily=range(7), weekdays=range(5), mon=[0], tue=[1], wed=[2], thu=[3], fri=[4], sat=[5], sun=[6])

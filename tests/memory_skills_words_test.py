@@ -22,10 +22,8 @@ class MemoryPage(unittest.TestCase):
         self.assertNotIn(' 記下 · ', self.models)
         self.assertIn("' 記住'", self.models)
 
-    def test_settings_and_bot_details_lead_to_it(self):
+    def test_settings_lead_to_it(self):
         self.assertIn("settingRow('記憶', 'Bot 記住的偏好，點此查看'", self.models)
-        self.assertIn('data-action="page" data-id="memory"', self.models.split('function memoryNote(b)')[1].split('function detail(b)')[0])
-        self.assertIn('${memoryNote(b)}', self.models.split('function detail(b)')[1].split('function formatDate')[0])
 
     def test_delete_asks_in_zook_and_says_it_cannot_be_undone(self):
         self.assertNotIn("confirm('確定刪除這則記憶？')", self.actions)

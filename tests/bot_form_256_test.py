@@ -50,7 +50,7 @@ class EditConflict(unittest.TestCase):
 
     def test_the_form_sends_what_it_opened_with(self):
         self.assertIn('form.botBase = botBase(b)', JS)
-        self.assertIn('if (id && form.botBase) data.base = form.botBase', bot_form_submit())
+        self.assertIn('if (form.botBase) data.base = form.botBase', bot_form_submit())
         self.assertIn('error.status === 409', bot_form_submit())
 
 
@@ -86,8 +86,8 @@ class EditConflictOverHttp(unittest.TestCase):
 
 class ModelArea(unittest.TestCase):
     def test_model_part_is_above_persona(self):
-        start = JS.index('function botModal(')
-        form = JS[start:JS.index('const form = $(\'#bot-form\')', start)]
+        start = JS.index("modal('編輯 Bot'")
+        form = JS[start:JS.index('</form>', start)]
         self.assertLess(form.index('name="providerChoice"'), form.index('name="persona"'))
         self.assertLess(form.index("settingRow('思考強度'"), form.index('name="persona"'))
 

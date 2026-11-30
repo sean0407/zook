@@ -1005,7 +1005,6 @@ button {
 .detail { position: relative; }
 .detail-close { position: absolute; top: 14px; right: 14px; }
 .detail-profile h2 { font-size: 16px; font-weight: 400; }
-.detail > .tabs { max-width: 240px; margin: 0 auto; }
 .modal { max-height: calc(100vh - 80px); display: flex; flex-direction: column; overflow: hidden; }
 .modal-head, .modal-foot { flex: none; }
 .modal > form { display: flex; flex: 1; flex-direction: column; min-height: 0; }
@@ -1078,8 +1077,6 @@ button {
 .group-howto { margin:14px 0 0; padding:0 0 0 22px; max-width:520px; text-align:left; color:#555; line-height:1.6; font-size:14px; display:grid; gap:6px; }
 .pill.live { background:#e6f0fe; color:#1f66c9; }
 .pill.muted { background:#eee; color:var(--muted); }
-.browsing-card { display:flex; align-items:center; gap:10px; margin:0 auto 10px; padding:8px 14px; border:1px solid #cfe0f5; border-radius:10px; background:#f3f8fe; max-width:800px; font-size:13px; }
-.browsing-text { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .browsing-dot { width:8px; height:8px; border-radius:50%; background:#2585f6; flex:none; animation:browsing-pulse 1.4s ease-in-out infinite; }
 @keyframes browsing-pulse { 50% { opacity:.3; } }
 .approval-card summary { cursor:pointer; }
@@ -1092,7 +1089,6 @@ button {
 .short-banner { margin:0 auto 8px; max-width:800px; padding:8px 12px; border-radius:10px; font-size:13px; border:1px solid #e5cf9a; background:rgba(229,207,154,.18); }
 .approval-after { margin:0 auto 12px; max-width:800px; padding:8px 12px; border-radius:10px; font-size:13px; color:var(--muted, #6b6b6b); background:rgba(127,127,127,.08); }
 .approval-badge { color:#946000; background:#fff1c9; border-radius:8px; padding:2px 5px; font-size:10px; }
-.tool-timeline { padding:0 18px; font-size:12px; }
 .tool-event { display:grid; gap:4px; padding:9px 0; border-bottom:1px solid #eee; overflow-wrap:anywhere; }
 .tool-event small { color:var(--muted); }
 
@@ -1288,13 +1284,6 @@ button {
 
 /* Persona */
 .persona-field textarea { min-height: 110px; }
-.persona-panel { display: grid; gap: 8px; padding: 0 16px 16px; }
-.persona-panel .detail-title { padding: 14px 0 0; }
-.persona-panel textarea { width: 100%; min-height: 260px; resize: vertical; padding: 10px 12px; border: 1px solid #e3e3e3; border-radius: 10px; font: inherit; font-size: 13px; line-height: 1.65; background: #fff; }
-.persona-panel textarea:focus { outline: none; border-color: #bbb; }
-.persona-actions { display: flex; align-items: center; gap: 10px; }
-.persona-actions small { margin-right: auto; font-size: 11.5px; }
-.persona-actions .primary:disabled { opacity: .45; cursor: default; }
 
 /* CLI version line */
 .version-line { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; color: var(--muted); }
@@ -1354,8 +1343,6 @@ button {
 .section-tools .icon-btn.mini { width: 22px; height: 22px; font-size: 12px; color: var(--muted) }
 .side-row[draggable="true"] { cursor: default }
 .dragging { opacity: .4 }
-.side-row.drop-before { box-shadow: inset 0 2px 0 #2585f6 }
-.side-row.drop-after { box-shadow: inset 0 -2px 0 #2585f6 }
 .side-section.drop-before { box-shadow: 0 -2px 0 #2585f6 }
 .side-section.drop-after { box-shadow: 0 2px 0 #2585f6 }
 .side-section.drop-into { background: rgba(37, 133, 246, .07); border-radius: 10px }
@@ -1468,8 +1455,6 @@ button {
 .dir-icon.has-img img { width: 78%; height: 78%; object-fit: contain; }
 
 /* Line under a reply when a backup model answered */
-.auto-mark { color: var(--muted); font-size: 11px; white-space: nowrap; }
-.auto-mark-line { margin: 6px 0 0; }
 .msg-note { display: block; margin-top: 8px; padding-top: 6px; border-top: 1px solid #ececec; color: #9a6a00; font-size: 11.5px; }
 
 /* Remote access */
@@ -1807,22 +1792,6 @@ body[data-voice="on"] [data-action="voice"] { color: #c0564f; background: #fdece
 /* What is left of each model's limits */
 .detail { display:flex; flex-direction:column; }
 .detail > * { flex:none; }
-.usage-dock { position:relative; margin-top:auto; padding-top:18px; display:grid; grid-template-columns:repeat(3, 1fr); gap:4px 2px; }
-.usage-dock::before { content:""; position:absolute; left:0; right:0; top:8px; border-top:1px solid var(--line); }
-.ring { display:flex; flex-direction:column; align-items:center; gap:3px; width:auto; min-width:0; padding:5px 2px 4px; border:0; border-radius:11px; background:none; color:#6b6b6b; font:inherit; font-size:10.5px; letter-spacing:.1px; cursor:pointer; }
-.ring:hover, .ring.active { background:#f3f3f3; }
-.ring svg { width:36px; height:36px; }
-.ring span { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.ring-num { font-size:8.5px; font-weight:600; fill:#555; font-variant-numeric:tabular-nums; }
-.ring-track { fill:none; stroke:#eeeeee; stroke-width:1.8; }
-.ring-track.empty { stroke-dasharray:1.2 3.2; stroke:#d0d0d0; stroke-linecap:round; }
-.ring-fill { fill:none; stroke:#22b573; stroke-width:1.8; stroke-linecap:round; }
-.ring-fill.mid { stroke:#f0a020; }
-.ring-fill.low { stroke:#e5484d; }
-.ring.low .ring-num { fill:#d23; }
-.ring.off { opacity:.4; }
-.ring-card { position:absolute; left:0; right:0; bottom:100%; grid-column:1 / -1; margin-bottom:4px; padding:14px; border:1px solid #e2e2e2; border-radius:12px; background:#fff; box-shadow:0 8px 24px rgba(0,0,0,.12); z-index:20; display:flex; flex-direction:column; gap:10px; }
-.ring-card .text-btn { align-self:flex-start; padding:0; }
 .left-track .quota-bar { background:#13bf78; }
 .left-track .quota-bar.bad { background:#e5484d; }
 .left-track .quota-bar.warn { background:#f59a0a; }
@@ -1873,9 +1842,7 @@ body[data-voice="on"] [data-action="voice"] { color: #c0564f; background: #fdece
 .overview-totals b { font-size:18px; font-weight:650; }
 
 /* Job title beside a Bot's name */
-.job-title { margin-left:6px; padding:1px 7px; border-radius:99px; background:#ececec; color:#666; font-size:11px; font-weight:500; white-space:nowrap; }
 .bot-names { display:flex; flex-direction:column; gap:6px; flex:1; min-width:0; }
-.bot-names input[name="jobTitle"] { font-size:13px; }
 
 /* A team from one sentence */
 .team-link { display:block; width:100%; margin:0 0 14px; padding:10px 12px; border:1px dashed #cfcfcf; border-radius:10px; background:#fafafa; color:inherit; font:inherit; text-align:left; cursor:pointer; }
@@ -1887,7 +1854,6 @@ body[data-voice="on"] [data-action="voice"] { color: #c0564f; background: #fdece
 .team-names { flex:1; min-width:0; display:flex; flex-direction:column; gap:4px; }
 .team-names input { width:100%; padding:5px 8px; border:1px solid var(--line); border-radius:8px; font:inherit; }
 .team-names input[name="name"] { font-weight:650; }
-.team-names input[name="jobTitle"] { font-size:12px; color:#555; }
 .team-card p { margin:0; font-size:13px; line-height:1.5; overflow-wrap:anywhere; }
 .team-card p span { display:inline-block; min-width:5.5em; color:var(--muted); font-size:12px; }
 .team-model { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
@@ -1913,10 +1879,7 @@ body[data-voice="on"] [data-action="voice"] { color: #c0564f; background: #fdece
 .mode-chip { height:24px; margin:0 6px 0 0; padding:0 9px; border:1px solid #dcdcdc; border-radius:99px; background:#f4f4f4; color:#444; font:inherit; font-size:12px; white-space:nowrap; cursor:pointer; flex:none; }
 .mode-chip:hover { background:#e9e9e9; }
 .more-options .mode-rows { margin-top:14px; }
-.slash-menu { bottom:calc(100% - 6px); left:16px; transform:none; width:min(380px, calc(100% - 32px)); }
 .composer-wrap { position:relative; }
-.slash-option .slash-cmd { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12.5px; padding:2px 7px; border-radius:6px; background:#eee; color:#333; flex:none; }
-.slash-option.off { opacity:.5; }
 
 /* Dark: the whole window is turned over in one step, and pictures and Bot faces are turned back */
 /* (On the page root itself the app window's WebKit draws nothing at all, so each top-level block is turned over instead.) */
@@ -1925,7 +1888,7 @@ html.dark body > * { filter:invert(.92) hue-rotate(180deg); }
 html.dark #app { background:#fff; min-height:100vh; }
 html.dark img, html.dark video, html.dark .avatar, html.dark .user-avatar, html.dark .pairing-qr, html.dark .attachment-thumb { filter:invert(1) hue-rotate(180deg); }
 html.dark .modal-overlay { background:#fff6; }
-html.dark .ring-card, html.dark .popup, html.dark .modal, html.dark .mention-menu { box-shadow:none; }
+html.dark .popup, html.dark .modal, html.dark .mention-menu { box-shadow:none; }
 
 /* Text size outside the app window (a browser): the page is enlarged in place, so heights are worked out from the smaller space */
 html.zoomed .layout { height:calc(100dvh / var(--zoom, 1)); }
@@ -1941,6 +1904,7 @@ html.zoomed .modal { max-height:calc((100vh - 80px) / var(--zoom, 1)); }
 .work-turn { margin-bottom:18px; }
 .work-label { margin:10px 0 6px; color:var(--muted); font-size:11.5px; letter-spacing:.3px; }
 .work-steps { padding:4px 12px; border:1px solid var(--line); border-radius:12px; }
+.work-steps > summary, .member-live-more > summary { cursor:pointer; color:var(--muted); font-size:12px; padding:6px 0; }
 .work-none { color:var(--muted); font-size:12.5px; }
 .group-estimate { text-align:left; margin:5px 6px 0 16px; }
 /* Sending while a Bot is answering: 插話 or 排隊 */
@@ -1948,9 +1912,6 @@ html.zoomed .modal { max-height:calc((100vh - 80px) / var(--zoom, 1)); }
 .interject-note .link { margin-left:8px; font-size:11px; }
 .interject-note { font-size:11px; color:var(--muted); text-align:right; margin-top:3px; }
 /* A date and weekday that do not match (datecheck.py): a plain note under the user's own message */
-.date-note { align-self:flex-end; max-width:min(560px, 85%); margin-top:6px; padding:8px 12px; border-radius:10px; background:#fff6e0; border:1px solid #f0d48a; color:#6b4d00; font-size:13px; line-height:1.5; display:flex; flex-direction:column; gap:2px; text-align:left; }
-.date-note strong { font-size:12px; }
-.date-note small { font-size:11px; color:#8a6d1f; }
 
 /* 剩餘額度: one card per account, all the same size */
 .account-grid { grid-template-columns:repeat(auto-fill, minmax(250px, 1fr)); grid-auto-rows:1fr; }
@@ -1981,22 +1942,10 @@ html.zoomed .modal { max-height:calc((100vh - 80px) / var(--zoom, 1)); }
 .overview-name { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
 .unpriced-chip { font-size:11px; padding:1px 7px; border-radius:99px; background:#f1f1f1; color:var(--muted); white-space:nowrap; }
 
-/* Long conversations: 直接到底 and the rail of questions on the right */
+/* Long conversations: 直接到底 */
 .to-bottom { position:absolute; left:50%; top:-50px; transform:translateX(-50%); width:40px; height:40px; border-radius:50%; border:1px solid #e6e6e6; background:#fff; color:#222; font-size:18px; line-height:1; box-shadow:0 4px 14px rgba(0,0,0,.12); cursor:pointer; z-index:15; display:flex; align-items:center; justify-content:center; padding:0; }
 .to-bottom:hover { background:#f6f6f6; }
 .to-bottom[hidden] { display:none; }
-.chat-rail { position:absolute; right:22px; top:50%; transform:translateY(-50%); display:flex; flex-direction:column; align-items:flex-end; gap:0; max-height:60%; z-index:12; padding:4px 0; }
-.rail-tick { display:block; width:22px; height:9px; min-height:3px; flex:1 1 9px; max-height:9px; border:0; background:none; padding:0; cursor:pointer; position:relative; }
-.rail-tick::after { content:''; position:absolute; right:0; top:50%; width:10px; height:2px; margin-top:-1px; border-radius:2px; background:#cfcfcf; transition:width .12s, background .12s; }
-.rail-tick:hover::after, .rail-tick:focus-visible::after { width:16px; background:#888; }
-.rail-tick.active::after { width:18px; height:2.5px; background:#222; }
-.rail-tick:focus-visible { outline:2px solid #4a7cf0; outline-offset:-2px; border-radius:3px; }
-.rail-card { position:fixed; z-index:60; width:300px; max-width:calc(100vw - 80px); padding:12px 14px; border:1px solid #e8e8e8; border-radius:14px; background:#fff; box-shadow:0 10px 30px rgba(0,0,0,.12); display:flex; flex-direction:column; gap:6px; pointer-events:none; }
-.rail-card[hidden] { display:none; }
-.rail-card strong { font-size:13.5px; font-weight:650; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.rail-card p { margin:0; font-size:12.5px; line-height:1.55; color:var(--muted); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
-.rail-card small { color:var(--muted); font-size:11px; }
-@media (max-width: 640px) { .chat-rail { display:none; } }
 
 /* A member's work in a group: every step in order, and what it says it thought */
 .work-list { list-style:none; margin:0; padding:0; }
@@ -2039,9 +1988,6 @@ html.zoomed .modal { max-height:calc((100vh - 80px) / var(--zoom, 1)); }
 #chat-input::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* 附上 a file named in the message box */
-.path-offers { max-width: 960px; margin: 0 auto 6px; display: flex; flex-direction: column; gap: 4px; }
-.path-offer { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #555; padding: 4px 12px; background: #f6f6f6; border-radius: 12px; }
-.path-offer span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Phone width (#98, #131): no fixed minimum width, so nothing ends up off screen and the page never scrolls sideways.
    Below the desktop minimum (700) the sidebar sits above the page instead of beside it and scrolls on its own;
@@ -2104,11 +2050,8 @@ html.zoomed .modal { max-height:calc((100vh - 80px) / var(--zoom, 1)); }
 .modal [aria-invalid="true"] { border-color: #d33; box-shadow: 0 0 0 1px #d33; }
 /* #224 #209: what is still missing, beside the buttons; required fields marked; how much a long text may hold; a name in use (#156 #115) */
 /* G49–G50 (#324 #309): what a new Bot still needs, the sample 人格, the way to 設定 → 模型 */
-.form-todo { flex: 1; min-width: 0; align-self: center; text-align: right; font-size: 12.5px; }
-.persona-sample { align-self: flex-start; margin-top: 4px; text-decoration: underline; }
 .setting-copy .link { font-size: inherit; text-decoration: underline; }
 .form-need { flex: 1; min-width: 0; margin: 0; align-self: center; text-align: right; color: #c0392b; font-size: 13px; font-weight: 500; }
-.need-mark { margin-left: 6px; padding: 0 6px; border-radius: 8px; background: #fdecea; color: #c0392b; font-size: 11px; font-weight: 600; }
 .char-count { display: block; margin-top: 4px; text-align: right; font-size: 11px; }
 .char-count.at-limit { color: #c0392b; font-weight: 500; }
 .char-count[hidden], .name-taken[hidden] { display: none; }
@@ -2139,7 +2082,6 @@ html.zoomed .modal { max-height:calc((100vh - 80px) / var(--zoom, 1)); }
 /* Usage page (#90, #119): a limit stopped by another one is grey, a used-up card says what to do, the Bot table scrolls sideways. */
 .quota-row.blocked .quota-label, .quota-row.blocked .quota-reset { color:var(--muted); }
 .left-track .quota-bar.off, .quota-bar.off { background:#c4c4c4; }
-.ring-fill.blocked { stroke:#bdbdbd; }
 .quota-state.out { flex-direction:column; align-items:flex-start; gap:4px; }
 .out-badge { display:inline-block; padding:1px 8px; border-radius:99px; background:#e5484d; color:#fff; font-size:11.5px; font-weight:600; }
 .quota-next { margin:0; font-weight:400; line-height:1.5; }
@@ -2187,8 +2129,6 @@ html.zoomed .modal { max-height:calc((100vh - 80px) / var(--zoom, 1)); }
 .connector-panes > [data-for][hidden] { display: block; visibility: hidden; }  /* both kinds take the same room: switching does not move the buttons */
 .template-card .dir-desc { display: block; -webkit-line-clamp: unset; }
 .dir-card.fresh { outline: 2px solid #2585f6; outline-offset: 4px; border-radius: 10px; }
-.slash-keys { padding: 6px 10px 2px; border-top: 1px solid #eee; margin-top: 4px; font-size: 11.5px; color: #888; }
-.slash-empty { padding: 8px 10px; font-size: 13px; color: #555; line-height: 1.5; }
 .page:has(.dir-bar) { scrollbar-gutter: stable; }
 @media (max-width: 940px) { .dir-search { order: 3; flex: 1 0 100%; width: 100%; margin-left: 0; } }
 /* #176: 產出's switch for the scripts a Bot wrote to make its files */
@@ -2335,7 +2275,6 @@ label.attach-btn { display: inline-flex; align-items: center; justify-content: c
 .modal.ask .modal-body p.ask-error { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: #fdecec; color: #b42318; }
 .know-dup:not([hidden]) { display: block; margin-top: 6px; color: #9a6a00; }
 .know-error { margin: 8px 0 0; }
-.msg-note.msg-warn { color: #b42318; }
 /* #325: a setting row never makes the form wider than the window (a grid column is at least as wide as its widest row otherwise) */
 .setting-list.in-form { grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 699px) {

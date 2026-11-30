@@ -3,7 +3,7 @@
 
     /usr/bin/python3 scripts/run_tests.py            # all of tests/*_test.py
     /usr/bin/python3 scripts/run_tests.py -j 4       # at most 4 files at once
-    /usr/bin/python3 scripts/run_tests.py outline_test intro_test
+    /usr/bin/python3 scripts/run_tests.py intro_test gate_test
 
 Each test file runs in a process of its own (its own temporary folders and its own Zook servers on free ports), so files do
 not share anything, and is loaded exactly as `unittest discover -s tests` always loaded it. The longest files start first.
