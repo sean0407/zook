@@ -16,6 +16,18 @@ json.dump(seen, open(os.path.join(here, 'seen.json'), 'w'), ensure_ascii=False)
 print(json.dumps({'type': 'text', 'data': 'ok'})); print(json.dumps({'type': 'end', 'stopReason': 'end_turn', 'usage': {'input_tokens': 10, 'output_tokens': 2}}))
 '''
 
+SLOW_FIRST = '''#!/usr/bin/env python3
+import json, os, sys, time
+if set(sys.argv) & {'models', '--version', '--help'}: print('ok'); sys.exit(0)
+here = os.path.dirname(sys.argv[0]); cwd = sys.argv[sys.argv.index('--cwd') + 1]; prompt_file = sys.argv[sys.argv.index('--prompt-file') + 1]
+if not os.path.exists(os.path.join(here, 'first')):
+    open(os.path.join(here, 'first'), 'w').close()
+    end = time.time() + 20
+    while time.time() < end and not os.path.exists(os.path.join(here, 'release')): time.sleep(0.05)
+    json.dump(dict(config=os.path.exists(os.path.join(cwd, '.grok', 'config.toml')), prompt=os.path.exists(prompt_file)), open(os.path.join(here, 'slow.json'), 'w'))
+print(json.dumps({'type': 'text', 'data': 'ok'})); print(json.dumps({'type': 'end', 'stopReason': 'end_turn', 'usage': {'input_tokens': 10, 'output_tokens': 2}}))
+'''
+
 
 def gone(path, seconds=10):
     """The clean-up runs right after the reply is marked finished: wait for it instead of checking at once (a slow CI machine)."""
@@ -82,6 +94,23 @@ class GrokFolderTest(unittest.TestCase):
         inside = self.req('POST', '/api/bots', {'name': 'W', 'provider': 'grok', 'access': 'workspace'})[1]
         self.assertEqual(self.ask(inside)['status'], 'completed')
         self.assertIn('workspaces', self.seen()['cwd']); self.assertNotEqual(self.seen()['cwd'], str(folder))
+
+    def test_one_reply_ending_leaves_the_grok_folder_of_a_reply_still_using_it(self):
+        """#385: two Bots on one folder. The first to end must not remove the .grok the other is still using."""
+        folder = self.root / 'project'; bin_ = self.root / 'bin'
+        (bin_ / 'grok').write_text(SLOW_FIRST); (bin_ / 'grok').chmod(0o755)
+        slow = self.req('POST', '/api/bots', {'name': 'S', 'provider': 'grok', 'access': 'folder', 'accessFolder': str(folder)})[1]
+        quick = self.req('POST', '/api/bots', {'name': 'Q', 'provider': 'grok', 'access': 'folder', 'accessFolder': str(folder)})[1]
+        slow_job = self.req('POST', '/api/chat', {'botId': slow['id'], 'content': 'hi'})[1]['jobId']
+        end = time.time() + 10
+        while time.time() < end and not (bin_ / 'first').exists(): time.sleep(0.05)
+        self.assertEqual(self.ask(quick)['status'], 'completed')
+        time.sleep(1)  # the quick reply's clean-up runs just after it is marked finished
+        (bin_ / 'release').write_text('go')
+        end = time.time() + 15
+        while time.time() < end and self.req('GET', '/api/jobs/' + slow_job)[1]['status'] == 'running': time.sleep(0.1)
+        self.assertEqual(json.loads((bin_ / 'slow.json').read_text()), {'config': True, 'prompt': True})
+        self.assertTrue(gone(folder / '.grok'))  # the last one to end removes it
 
 
 if __name__ == '__main__':

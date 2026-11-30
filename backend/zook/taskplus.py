@@ -44,6 +44,7 @@ def task_rate_text(store, vendor, kind):
 def task_pick_by_record(store, group, run, bot, kind, label='主持人指定', changes='files'):
     """(the member to give the task to, why). The host's pick stands unless its vendor's record on this kind of work is poor
     (under half passed, at least three checks) and another member's vendor does clearly better (30 points or more)."""
+    if bot.get('preparing'): return bot, label  # #374: its turn waits until it is ready
     vendor = provider_kind(bot_model(store, bot)[0] or '')
     if not vendor: return bot, label
     passed, checked = task_rate(store, vendor, kind)
@@ -51,7 +52,7 @@ def task_pick_by_record(store, group, run, bot, kind, label='主持人指定', c
     if checked < TASK_RATE_MIN or passed / checked >= 0.5: return bot, basis
     best = None
     for other in [store.find('bots', x) for x in group['botIds']]:
-        if not other or other['id'] in (run['hostId'], bot['id']) or task_can_deliver(store, other, changes): continue
+        if not other or other.get('preparing') or other['id'] in (run['hostId'], bot['id']) or task_can_deliver(store, other, changes): continue
         theirs = provider_kind(bot_model(store, other)[0] or '')
         p2, c2 = task_rate(store, theirs, kind)
         if c2 >= TASK_RATE_MIN and p2 / c2 >= passed / checked + 0.3 and (best is None or p2 / c2 > best[1]): best = (other, p2 / c2, theirs)

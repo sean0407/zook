@@ -200,7 +200,7 @@
     const said = got?.turns || [];
     const turns = said.map(m => {
       const job = jobs[m.id], calls = (job?.status === 'running' ? job.toolCalls : m.work?.calls || job?.toolCalls) || [], thinking = m.work?.thinking || [], q = m.asked;
-      const steps = calls.length ? `<div class="work-steps">${workSteps(calls, m.status === 'running')}</div>` : `<div class="work-none">${m.status === 'running' ? '正在進行，用到的工具會陸續出現在這裡。' : m.work || (job && !job.slim) ? '這次沒有使用 Skill、連接器或工具，也沒有查資料，直接回覆。' : '這次的過程紀錄已經整理掉了（只保留最近的回覆）。'}</div>`;
+      const steps = calls.length ? `<details class="work-steps"><summary>做了 ${calls.length} 步</summary>${workSteps(calls, m.status === 'running')}</details>` : `<div class="work-none">${m.status === 'running' ? '正在進行，用到的工具會陸續出現在這裡。' : m.work || (job && !job.slim) ? '這次沒有使用 Skill、連接器或工具，也沒有查資料，直接回覆。' : '這次的過程紀錄已經整理掉了（只保留最近的回覆）。'}</div>`;
       const thought = thinking.length ? `<details class="work-thinking"><summary>思考過程</summary>${thinking.map(t => `<p>${esc(t)}</p>`).join('')}</details>` : '';
       const end = m.status === 'running' ? '<div class="bubble">正在進行…</div>' : m.content ? `<div class="bubble md">${markdown(m.content)}</div>` : `<div class="bubble">${esc(m.status === 'cancelled' ? '已停止' : '沒有回覆')}</div>`;
       return `<div class="date">${esc(formatDate(m.createdAt))}</div>${q ? `<div class="work-ask"><span>${esc(q.author || '你')} 在群組說</span>${esc(String(q.content || '').slice(0, 300))}</div>` : ''}<div class="work-turn"><div class="work-label">過程（Skill、連接器、工具、查了什麼、做了什麼）</div>${m.status === 'running' && job?.status === 'running' ? memberLiveBox(job) : ''}${steps}${thought}<div class="work-label">想完後在群組的回應</div><div class="message assistant">${avatar(b)}${end}</div></div>`;

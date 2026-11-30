@@ -10,14 +10,14 @@ test('J01 第一次打開：看到側欄、輸入框，沒有錯誤訊息', asyn
   expect(pageErrors).toEqual([]);
 });
 
-test('J02 建 Bot：填名稱、人格、工作指示後建立，模型自動配好，側欄出現', async ({ page }) => {
-  // Zook first learns which models are signed in (a few seconds after it opens). A Bot made before that stays on 自動選擇:
-  // a known gap, reported with #371; here the journey starts once Zook knows.
-  await expect.poll(() => page.evaluate(() => fetch('/api/state').then(r => r.json()).then(s => !!s.autoStatus)), { timeout: 30_000 }).toBe(true);
-  await createBot(page, { name: '寫程式小幫手', persona: '冷靜直接的資深工程師，先給結論。', instructions: '審查程式碼，只列出會出錯的問題。' });
-  await expect(botButton(page, '寫程式小幫手')).toBeVisible();
+test('J02 建 Bot：只填名字、選頭像就建立，放在「未分區」，準備好後模型自動配好', async ({ page }) => {
+  await createBot(page, { name: '寫程式小幫手' });
+  const unsorted = sidebar(page).locator('.side-section', { has: page.getByRole('button', { name: /^未分區/ }) });
+  await expect(unsorted.getByRole('button', { name: /^寫程式小幫手 / })).toBeVisible();
+  const title = header(page).getByRole('button', { name: /^寫程式小幫手/ });
+  await expect(title).toContainText('正在準備…');  // the fake CLI takes 2 s to write its persona
+  await expect(title).not.toContainText('正在準備…', { timeout: 30_000 });
   const detail = page.getByRole('complementary', { name: '詳情' });
-  await expect(detail.getByRole('heading', { name: '寫程式小幫手' })).toBeVisible();
   await expect(detail.getByText(/^(Codex|Claude) · /)).toBeVisible({ timeout: 30_000 });  // matched to a signed-in model, not left on 自動
 });
 
@@ -153,8 +153,9 @@ test.describe('J17 深色與 800 寬', () => {
     const dialog = page.getByRole('dialog', { name: '新增 Bot' });
     await fits(page, dialog.getByRole('button', { name: '建立 Bot' }), dialog.getByRole('button', { name: '取消' }), dialog.getByRole('button', { name: '關閉' }));
     await dialog.getByRole('button', { name: '取消' }).click();
-    await createBot(page, { name: '小幫手', persona: '親切的助理。' });
+    await createBot(page, { name: '小幫手' });
     await expect(botButton(page, '小幫手')).toBeVisible();
+    await fits(page, header(page).getByRole('button', { name: /^小幫手/ }));
   });
 
   test('J05 深色、窄視窗', async ({ page }) => {
@@ -165,17 +166,6 @@ test.describe('J17 深色與 800 寬', () => {
     await expect(page.getByRole('main').getByText('給管理員的訊息')).toBeHidden();
     await fits(page, page.getByRole('button', { name: '傳送訊息' }));
   });
-});
-
-test('E01 模型沒登入：卡片寫「沒登入」，「去登入」捲到該模型的卡片並標出', async ({ page }) => {
-  await botButton(page, '工程師').click();
-  await send(page, '模擬沒登入');
-  const card = page.getByRole('main').locator('.failure-card');
-  await expect(card.getByText('沒登入', { exact: true })).toBeVisible();
-  await card.getByRole('button', { name: '去登入' }).click();
-  const target = page.locator('.usage-card[data-row-key="codex"]');
-  await expect(target).toHaveClass(/fresh/);
-  await expect(target).toBeInViewport();
 });
 
 test('#388 Zook 連線過期：顯示「連線已過期」和重新整理，停止輪詢；重新整理後恢復', async ({ page, zook }) => {

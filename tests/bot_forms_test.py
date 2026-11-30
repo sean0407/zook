@@ -66,8 +66,7 @@ class FormWords(unittest.TestCase):
     def test_name_in_use_and_required_marks(self):
         code = js()
         self.assertIn('已經有一個叫「${name}」的 Bot', code)
-        self.assertIn("persona.required = true", code)  # editing asks for it as making one does (#156)
-        self.assertIn("'為 Bot 命名（必填）'", code); self.assertIn('need-mark', code)
+        self.assertIn("'為 Bot 命名（必填）'", code)  # 人格檔案 is optional now (#375)
 
     def test_account_and_fallback_say_what_they_do(self):
         code = js()

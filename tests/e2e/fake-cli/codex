@@ -2,10 +2,15 @@
 """Fake Codex CLI for the end-to-end tests: signed in, and answers at once without any AI.
 
 - A Bot's greeting (the intro prompt asks for JSON): a fixed greeting.
+- A new Bot being prepared (#374): a fixed persona and work instructions, after 2 seconds.
 - In a group: answers as the Bot whose turn it is; the host splits the work between the other members.
 - Anything else: 「假回覆：收到」, plus the name of an attached .txt file when the prompt mentions one.
-Set FAKE_CLI_LOG to a file to keep every prompt it was given (for debugging a test)."""
-import os, re, sys
+Set FAKE_CLI_LOG to a file to keep every prompt it was given (for debugging a test).
+A test makes it fail by writing one word to $HOME/fake-codex (#372, the error journeys E01–E05):
+  auth: the reply fails as signed out; crash: it stops halfway; hang: it runs one command and then says nothing more; api: signed in with an API key."""
+import os, re, sys, time
+
+mode = open(os.path.expanduser('~/fake-codex')).read().strip() if os.path.exists(os.path.expanduser('~/fake-codex')) else ''
 
 args = sys.argv[1:]
 if '--version' in args or '--help' in args:
@@ -13,13 +18,22 @@ if '--version' in args or '--help' in args:
 if args[:1] == ['app-server']:
     sys.exit(1)  # no account details or limits to read
 if args[:2] == ['login', 'status']:
-    print('Logged in using ChatGPT'); sys.exit(0)
+    print('Logged in using an API key - sk-***' if mode == 'api' else 'Logged in using ChatGPT'); sys.exit(0)
 prompt = sys.stdin.read()
+if mode == 'auth':
+    sys.stderr.write('Error: Not logged in. Please run codex login\n'); sys.exit(1)
+if mode == 'crash':
+    print('{"type":"turn.started"}', flush=True); sys.stderr.write('Segmentation fault\n'); sys.exit(139)
+if mode == 'hang':
+    print('{"type":"item.completed","item":{"id":"1","type":"command_execution","command":"ls","status":"completed"}}', flush=True)
+    while os.path.exists(os.path.expanduser('~/fake-codex')): time.sleep(0.2)  # until the test is done with it (Zook leaves a CLI running when it stops)
+    sys.exit(1)
 if os.environ.get('FAKE_CLI_LOG'):
     with open(os.environ['FAKE_CLI_LOG'], 'a') as log: log.write('=====\n' + prompt + '\n')
 
-if '模擬沒登入' in prompt:  # E01: the model's own sign-in has run out
-    print('Error: not logged in', file=sys.stderr); sys.exit(1)
+if '替下面這個新 Bot 寫人格和工作指示' in prompt:  # a new Bot being prepared (#374): a moment, so 正在準備… can be seen
+    time.sleep(2)
+    print('{"persona": "冷靜直接，先給結論。", "instructions": "依名稱做它該做的工作。"}'); sys.exit(0)
 if '"greeting"' in prompt and '"questions"' in prompt:
     print('{"greeting": "嗨，有事儘管說。", "questions": ["你能做什麼？", "幫我整理資料", "今天要做什麼？"]}'); sys.exit(0)
 

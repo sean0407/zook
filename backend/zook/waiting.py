@@ -94,7 +94,7 @@ class Waiting:
             bot = store.find('bots', bot_id)
             if not bot or not bot.get('queue'): return
             if self.__dict__.get('closing'): return
-            if any(j['botId'] == bot_id and j['status'] == 'running' for j in store.data['jobs']): return  # still busy: the end of that reply comes back here
+            if bot.get('preparing') or any(j['botId'] == bot_id and j['status'] == 'running' for j in store.data['jobs']): return  # still busy (or being prepared): the end of that comes back here
             entry = bot['queue'].pop(0)  # taken out before it is sent, so the save that records the reply also records that it left the line
             if not any(c['id'] == entry.get('chatId') for c in ensure_chats(bot)):
                 store.save(); again = True  # its conversation is gone, and it is not put into another one

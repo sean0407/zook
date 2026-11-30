@@ -13,14 +13,6 @@ def js(): return ''.join(p.read_text(encoding='utf-8') for p in sorted((ROOT / '
 
 
 class Fallback(unittest.TestCase):
-    def test_after_making_a_bot_the_toast_says_what_backup_does(self):
-        code = js()
-        self.assertIn('createdWords(', code)
-        self.assertIn('額度用完時會換備用模型', code)
-        self.assertIn('額度用完時不會換別家', code)
-        self.assertIn('Array.isArray(own) ? own : state.data.settings.fallbacks', code)  # 預設 with an empty order in 設定 is 不換別家 too
-        self.assertIn('troubleText(t, botProvider(nb), nb.fallbacks, nb.nextBackup', code)  # a Bot made on a used-up account
-
     def test_auto_says_why_the_backup_row_is_hidden(self):
         code = js()
         self.assertIn('data-auto-fallback', code)
@@ -39,12 +31,6 @@ class NameAndPersona(unittest.TestCase):
         code = js()
         self.assertIn('sameNameAgain(form, data.name)', code)
         self.assertIn('再按一次「建立 Bot」', code)
-
-    def test_what_is_needed_shows_before_pressing(self):
-        code = js()
-        self.assertIn('data-form-todo', code)
-        self.assertIn('建立前要填：', code)
-        self.assertIn('data-action="persona-sample"', code)
 
 
 class Switches(unittest.TestCase):

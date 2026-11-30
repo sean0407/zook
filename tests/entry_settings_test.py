@@ -27,33 +27,22 @@ class Entries(unittest.TestCase):
         for go in ('data-action="page" data-id="usage"', 'data-action="new-bot"', 'data-action="new-group"', 'data-start="ask"'):
             self.assertIn(go, JS, go)
 
-    def test_start_steps_show_on_the_home_and_empty_states(self):
-        self.assertIn('startCard(true)', body('emptyIntro'))
-        self.assertIn('startCard(true)', body('chat'))  # no Bot yet
-        self.assertIn("inChat && state.data.settings.startTips === false", body('startCard'))  # hidden once 收起, always in 說明
+    def test_start_steps_are_only_in_help(self):  # #380
+        self.assertNotIn('startCard', body('emptyIntro'))
+        self.assertNotIn('startCard', body('chat'))
+        self.assertIn('startCard()', body('helpPage'))
 
     def test_only_one_start_card(self):
         # 2026-11-27 user: the old three-step 開始使用 Zook card is gone; 從這裡開始 shows on a fresh install (startTips not set yet)
         for old in ('function guideCard', 'function guideSteps', 'function finishGuide', '開始使用 Zook', 'guide-card', 'data-up="guide-'):
             self.assertNotIn(old, JS, old)
         self.assertNotIn('.guide-card', CSS)
-        self.assertIn("inChat && state.data.settings.startTips === false) return ''", body('startCard'))  # only an explicit 收起 hides it
 
     def test_help_has_an_address_and_entries_are_in_plain_sight(self):
         self.assertIn("'help'", re.search(r'PAGE_HASHES = \[[^\]]*\]', JS).group(0))
         self.assertIn("help: '說明'", JS)
         self.assertIn('helpPage()', body('page'))
         self.assertIn("['help', '?', '說明']", body('sidebar'))  # in 我的工作區 (#361: no 常用 at the top of the sidebar)
-
-    def test_start_tips_setting_is_a_plain_switch(self):
-        spec = importlib.util.spec_from_file_location('swarmr_entry_settings', SERVER)
-        module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
-        data = {'settings': {}}
-        changes = {}
-        module.upkeep_fields(data, {'startTips': False}, changes)
-        self.assertEqual(changes['startTips'], False)
-        with self.assertRaises(ValueError):
-            module.upkeep_fields(data, {'startTips': 'no'}, {})
 
 
 class SettingsPage(unittest.TestCase):

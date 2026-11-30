@@ -347,6 +347,7 @@ def auto_on_edit(store, before, after, body):
     work never matches it again (#359). Returns what to tell the user, or ''."""
     if after.get('localLimit') and not before.get('localLimit'): held_tell(store, [after.get('name')], '在手機上換了這個 Bot 的模型')  # local_choice(local=False)
     if after.get('provider') == AUTO:
+        if after.get('preparing') and 'provider' not in body: return ''  # still being prepared (prepare.py): matched when that ends
         if body.get('provider') != AUTO: auto_fix_old(store, after); return ''  # left on 自動選擇 from before, and the user did not choose it now
         return '已自動配好：' + auto_on_create(store, after, grant=True)  # the user chose 自動配 here, now
     if not before.get('autoAssigned'): return ''

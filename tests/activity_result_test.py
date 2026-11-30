@@ -68,11 +68,10 @@ class ActivityResultTest(unittest.TestCase):
         self.assertTrue("data-up=\"act-open\"" in JS)  # a line opens to its detail
         self.assertTrue('下一步' in JS, '下一步')
 
-    def test_pin_is_a_switch_with_words(self):
-        form = JS[JS.index("modal(editing ? '編輯 Bot' : '新增 Bot'"):]
+    def test_pin_is_not_in_the_bot_form(self):  # #381: pinned from the sidebar (drag to 已釘選), not in the form
+        form = JS[JS.index("modal('編輯 Bot'"):]
         form = form[:form.index('</form>')]
-        self.assertFalse('type="checkbox" name="pinned"' in form or '📌' in form)
-        self.assertTrue('釘選在左側最上方' in form and "toggle('name=\"pinned\"'" in form)
+        self.assertNotIn('name="pinned"', form)
 
 
 if __name__ == '__main__':
