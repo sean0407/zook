@@ -52,6 +52,18 @@ class IntroParseTest(unittest.TestCase):
         bot.pop('preparing')
         self.assertEqual(self.m.Intros._intro_choice(app, bot)[0], ('codex', 'gpt-own', ''))
 
+    def test_on_the_default_account_the_greeting_uses_the_chosen_default(self):
+        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        store = self.m.Store(Path(temp.name) / 'data'); self.m._active['data'] = store.data
+        a, b = 'a' * 32, 'b' * 32
+        store.data['accounts'] = [dict(id=a, provider='codex', name='個人', type='login'), dict(id=b, provider='codex', name='工作', type='login')]
+        store.data['settings']['defaultAccounts'] = {'codex': a}  # #386
+        store.data['autoStatus'] = {k: dict(signedIn=True, billed=False, checkedAt=time.time()) for k in ('codex', 'codex@' + a, 'codex@' + b)}
+        app = types.SimpleNamespace(store=store)
+        on_default, own = dict(id='x', name='x', provider='codex', account=''), dict(id='y', name='y', provider='codex', account=b)
+        self.assertEqual(self.m.Intros._intro_choice(app, on_default)[0][2], a); self.assertEqual(self.m.intro_keys(store, on_default), ['codex@' + a])
+        self.assertEqual(self.m.Intros._intro_choice(app, own)[0][2], b)  # an account of its own: that one
+
     def test_options_are_read_from_the_end_and_taken_out_of_the_text(self):
         made = self.m.parse_intro('嗨，我是小香。\n要先看哪一款？\n\n【選項】\n- 體香膏\n- 香水')
         self.assertEqual(made, dict(greeting='嗨，我是小香。\n要先看哪一款？', options=['體香膏', '香水']))

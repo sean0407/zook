@@ -73,7 +73,7 @@ def has_messages(bot):
 def intro_keys(store, bot):
     """The sign-ins this Bot's greeting could use, as autoStatus keys."""
     with store.lock:
-        provider = bot_model(store, bot)[0]; account = find_account(bot.get('account'), provider)
+        provider = bot_model(store, bot)[0]; account = bot_account(bot, provider)  # its own, or the CLI's 預設 (#386)
         return [auto_account_key(account) if account else provider]
 
 
@@ -132,7 +132,7 @@ class Intros:
     def _intro_choice(self, bot):
         """Lock held. (provider, model, account id) for this Bot's greeting, or (None, reason)."""
         store = self.store
-        provider, model = bot_model(store, bot); account = bot.get('account') if find_account(bot.get('account'), provider) else ''
+        provider, model = bot_model(store, bot); account = (bot_account(bot, provider) or {}).get('id', '')  # its own, or the CLI's 預設 (#386)
         why = intro_blocked(store, bot, provider, account or '')
         return ((provider, model, account or ''), '') if not why else (None, why)
 
