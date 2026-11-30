@@ -41,7 +41,7 @@ class GroupTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(); self.root = Path(self.temp.name)
         (self.root / 'assets').mkdir(); (self.root / 'assets/index.html').write_text('x')
         (self.root / 'bin').mkdir(); cli = self.root / 'bin/codex'; cli.write_text(FAKE); cli.chmod(0o755)
-        env = dict(os.environ, PATH=str(self.root / 'bin') + os.pathsep + os.environ['PATH'], ZOOK_NO_INTRO='1')
+        env = dict(os.environ, PATH=str(self.root / 'bin') + os.pathsep + '/usr/bin:/bin', ZOOK_NO_INTRO='1')
         self.proc = subprocess.Popen([sys.executable, str(SERVER), '--port', '0', '--data-dir', str(self.root / 'data'), '--assets', str(self.root / 'assets')],
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
         ready = json.loads(self.proc.stdout.readline()); self.port, self.token = ready['port'], ready['token']
@@ -115,7 +115,8 @@ class GroupTest(unittest.TestCase):
     def test_stop_and_busy_guards(self):
         group = self.group('Alpha', 'Beta')
         self.req('POST', '/api/groups/%s/messages' % group['id'], {'content': '@Alpha SLOW'})
-        time.sleep(0.5)
+        end = time.time() + 20  # until Alpha's turn has started
+        while time.time() < end and not any(j['botId'] == self.ids['Alpha'] and j['status'] == 'running' for j in self.req('GET', '/api/state')[1]['jobs']): time.sleep(0.05)
         status, joined = self.req('POST', '/api/groups/%s/messages' % group['id'], {'content': 'again'})
         self.assertEqual((status, joined.get('interjected')), (202, True))  # 插話: the message joins the running discussion
         self.req('PATCH', '/api/settings', {'queueWhenBusy': False})  # with the waiting line off, a busy Bot refuses as it always did

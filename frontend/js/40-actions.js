@@ -88,7 +88,7 @@
           await installUpdate();
           break;
         case 'accounts-from-form':
-          if (!(await leaveModalForm())) break;  // the Bot form with changes asks first (#297)
+          if (!(await leaveModalForm())) break;  // not while it is being saved
           closeModal(); state.accounts = null; await loadPage('usage');
           break;
         case 'profile-add':
@@ -364,7 +364,7 @@
           state.query = ''; await openConversation('bot', el.dataset.bot, id);
           break;
         case 'chats':
-          if (!(await leaveModalForm())) break;  // 返回 from 對話名稱 with changes asks first (#297)
+          if (!(await leaveModalForm())) break;  // not while it is being saved
           chatsModal(activeBot());
           break;
         case 'new-chat': {
@@ -416,15 +416,7 @@
           knowReupload(id);  // 36c-knowledge.js
           break;
         case 'delete-bot': {
-          const botId = $('#bot-form').dataset.id, name = state.data.bots.find(b => b.id === botId)?.name || '這個 Bot';
-          const inGroups = (state.data.groups || []).filter(g => (g.botIds || []).includes(botId));
-          const tooFew = inGroups.filter(g => g.botIds.filter(id => state.data.bots.some(b => b.id === id)).length <= 2).map(g => g.name);
-          const schedules = (state.data.schedules || []).filter(s => s.botId === botId).length;
-          if (await ask({title: `刪除「${name}」？`, lines: [
-            '它和它的對話會先收起來，之後可以到「各模型使用量」的 Bot Token 用量按「喚回」找回（回覆過的 Bot 才會列在那裡）。',
-            inGroups.length ? `它在這些群組裡：${inGroups.map(g => g.name).join('、')}，刪除後會少一位成員，喚回後也不會自動加回。` + (tooFew.length ? `${tooFew.join('、')} 會只剩 1 位，要再加成員才能討論。` : '') : '',
-            schedules ? `它的 ${schedules} 個排程會一起刪除，喚回後不會回來。` : ''],
-            run: () => api('bots/' + encodeURIComponent(botId), {method: 'DELETE'})})) {
+          if (await askDeleteBots([$('#bot-form').dataset.id])) {  // the same question as the sidebar's right-click 刪除 (34f-multiselect.js)
             closeModal();
             await refresh();
             toast('已刪除 Bot')
@@ -437,10 +429,10 @@
           break;
         }
         case 'close-modal':
-          requestCloseModal();  // asks first when the form has changes (21b-unsaved.js)
+          requestCloseModal();  // closes at once, dropping what was typed (#370)
           break;
-        case 'overlay':
-          if (e.target === el) requestCloseModal();
+        case 'overlay':  // outside a form window it does nothing (#370): a stray click must not lose what was typed
+          if (e.target === el && !modalRoot.querySelector('form')) closeModal();
           break;
         case 'avatar-pick': { const panel = $('#bot-form .avatar-panel'); panel.hidden = !panel.hidden; break; }
         case 'default-folder': { const picked = (await post('choose-folder')).path; if (picked) { state.data.settings = await post('settings', {access: 'folder', accessFolder: picked}, 'PATCH'); render(true); toast('已更新「存取範圍」'); } break; }
