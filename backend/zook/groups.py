@@ -445,6 +445,10 @@ class GroupRuns:
             if not group or group.get('runId') != run_id or group['status'] != 'running': return False
             bot = store.find('bots', bot_id)
             if not bot or bot_id not in group['botIds']: return None
+            if bot.get('preparing'):  # #374: its model is not matched yet; never the default in its place. Back from the next round
+                if (step or {}).get('waitBusy'): return 'busy'
+                group_skip_turn(group, bot, '%s 還在準備，這次沒有查核。' % bot['name'] if (step or {}).get('targetId') else ' 還在準備，這輪先跳過。', step)
+                store.save(); return None
             if any(j['botId'] == bot_id and j['status'] == 'running' for j in store.data['jobs']):
                 if (step or {}).get('waitBusy'): return 'busy'  # a task waits for its member instead of skipping it
                 group_skip_turn(group, bot, '%s 正在其他對話中工作，這次沒有查核，請等它完成後再試一次。' % bot['name'] if (step or {}).get('targetId') else ' 正在其他對話中工作，這次略過。', step)
@@ -773,7 +777,7 @@ class GroupRuns:
                 lines.append(line); size += len(line)
             text = (('（先前的摘要）\n' + old['text'] + '\n') if old.get('text') else '') + '\n'.join(reversed(lines))
             bot = store.find('bots', group_closer(store, group) or '')
-            if not bot: return
+            if not bot or bot.get('preparing'): return  # #374: not on the default model in its place
             provider, model = bot_model(store, bot)
             if not held_backups(bot, provider, [(provider, model)]): return  # a Bot held in never runs a custom CLI, not even for a summary
             helper = dict(id=ID(), botId=bot['id'], messageId='', status='running', content='', createdAt=NOW(), toolCalls=[], approvals=[], plan=True, noResume=True, internal='summary')

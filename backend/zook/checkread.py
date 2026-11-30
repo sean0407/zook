@@ -417,10 +417,10 @@ def group_verifier(store, group, message):
     """Who checks a reply: (member, provider, model, same vendor as the author, account). None when nobody can."""
     job = next((j for j in reversed(store.data['jobs']) if j.get('messageId') == message['id']), {})
     author = store.find('bots', message.get('botId')) or {}
-    origin = (job.get('fallback') or {}).get('provider') or (job.get('usage') or {}).get('provider') or ((job.get('autoChain') or [[None]])[0][0]) or (bot_model(store, author)[0] if author else '')
+    origin = (job.get('fallback') or {}).get('provider') or (job.get('usage') or {}).get('provider') or ((job.get('autoChain') or [[None]])[0][0]) or (bot_model(store, author)[0] if author and not author.get('preparing') else '')
     makers, checking, options = group_makers(store, group, message), set(group_checkers(store, group)), []
     for bot in [b for b in (store.find('bots', x) for x in group['botIds']) if b and b['id'] != message.get('botId') and b['id'] not in makers]:
-        if any(j['botId'] == bot['id'] and j['status'] == 'running' for j in store.data['jobs']): continue
+        if bot.get('preparing') or any(j['botId'] == bot['id'] and j['status'] == 'running' for j in store.data['jobs']): continue  # #374: no model yet
         models = [list(bot_model(store, bot))]  # the member's own model (#359)
         options += [(bot['id'], x[0], x[1], provider_kind(x[0]) == provider_kind(origin), x[2] if len(x) > 2 else None) for x in models if provider_kind(x[0]) in PLAN_KINDS and find_cli(x[0])]
     rank = lambda x: (x[0] not in checking, x[3], not named_checker(store.find('bots', x[0])))  # the group's checker, then another vendor, then a 查核員

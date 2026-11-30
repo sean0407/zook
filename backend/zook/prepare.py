@@ -103,3 +103,4 @@ class Preparing:
                 auto_on_create(store, bot, grant=grant)  # once, from what it is now; never left on 自動
                 store.save()
             self.want_intro(bot_id)
+            self.queue_drain(bot_id)  # what was sent while it was being prepared, in order, on the model it now has
