@@ -144,10 +144,6 @@
             closeModal(); await reloadAccounts(); toast('已登出');
           }
           break;
-        case 'persona-reset':
-          if (state.personaDrafts) delete state.personaDrafts[activeBot()?.id];
-          render(true);
-          break;
         case 'dir-tab':
           if (el.dataset.clear !== undefined) state.dirQuery = '';
           await loadPage(id); render();  // reads the list again: a plugin installed meanwhile shows up
@@ -184,7 +180,6 @@
         case 'group-continue': { const g = activeGroup(); await post('groups/' + encodeURIComponent(g.id) + '/continue'); await refresh(); pollGroup(g.id); break; }
         case 'group-discard': { const g = activeGroup(); await post('groups/' + encodeURIComponent(g.id) + '/continue', {discard: true}); await refresh(); break; }
         case 'card-copy': { const m = groupMsgs(activeGroup()).find(x => x.id === id); await navigator.clipboard.writeText(cardText(m.card)); toast('已複製結論'); break; }
-        case 'group-tab': state.groupTab = id; if (activeGroup()) { delete state.groupFiles[activeGroup().id]; if (state.groupFileNote) delete state.groupFileNote[activeGroup().id]; } render(true); break;
         case 'group-file-pick': $('#group-file-input').click(); break;
         case 'group-file-delete': { const g = activeGroup(); if (!(await ask({title: `刪除「${id}」？`, lines: ['這個檔案會從群組檔案刪除，無法復原。'], run: () => api('groups/' + encodeURIComponent(g.id) + '/files/' + encodeURIComponent(id), {method: 'DELETE'})}))) break; await loadGroupFiles(g); toast('已刪除檔案'); break; }
         case 'stop-group':
@@ -265,16 +260,12 @@
           break;
         case 'toggle-detail':
           state.detailOpen = !state.detailOpen;
+          if (state.detailOpen && activeBot()) delete state.outputs[activeBot().id];  // 產出 read again when the panel opens
           render(true);
           break;
         case 'outputs-refresh': await loadOutputs(activeBot().id); break;
         case 'output-open': await openOutput(el.dataset.bot || activeBot().id, id); break;
         case 'output-reveal': await post('bots/' + encodeURIComponent(el.dataset.bot) + '/outputs/' + encodeURIComponent(id) + '/reveal'); break;
-        case 'detail':
-          if (id === 'outputs' && activeBot()) delete state.outputs[activeBot().id];
-          state.detail = id;
-          render(true);
-          break;
         case 'new-schedule':
           scheduleModal();
           break;
@@ -447,7 +438,8 @@
           toggleVoice();
           break;
         case 'composer-menu':
-          modal('更多選項', '<div class="modal-body more-options"><button class="secondary" data-action="pick-files">📎 附加檔案或圖片</button><p class="muted">也可以拖進對話或貼上截圖。最多 10 個，單檔 20 MB。' + ATTACH_HINT + '</p><button class="secondary" data-action="new-note">＋ 新增知識</button><p class="muted">新增知識，為 Bot 提供相關背景。</p>' + `<div class="setting-list mode-rows">${effortRow()}${longPlanRows()}</div>` + '</div>');
+          // #380: attach and 思考強度; 長任務 and 先規劃 under 進階 (a Bot only).
+          modal('更多選項', '<div class="modal-body more-options"><button class="secondary" data-action="pick-files">📎 附加檔案或圖片</button><p class="muted">也可以拖進對話或貼上截圖。最多 10 個，單檔 20 MB。' + ATTACH_HINT + '</p>' + `<div class="setting-list mode-rows">${effortRow()}</div>${longPlanRows() ? `<details class="advanced"><summary>進階</summary><div class="setting-list mode-rows">${longPlanRows()}</div></details>` : ''}` + '</div>');
           break;
         case 'chat-folder': { const b = activeBot(); if (b) await post('bots/' + encodeURIComponent(b.id) + '/chats/' + encodeURIComponent(b.chatId) + '/folder'); break; }
         case 'dismiss-approval': state.seenApprovals[id] = true; render(true); break;
@@ -575,7 +567,7 @@
           break;
         case 'share': {  // the open conversation as Markdown (chatexport.py)
           const g = activeGroup(), b = g ? null : activeBot();
-          const out = await api(g ? 'groups/' + encodeURIComponent(g.id) + '/export' : `bots/${encodeURIComponent(b.id)}/export?chat=${encodeURIComponent(b.chatId)}`);
+          const out = await api(g ? 'groups/' + encodeURIComponent(g.id) + '/export' : `bots/${encodeURIComponent(b.id)}/export?chat=${encodeURIComponent(id || b.chatId)}`);  // a Bot's: the one picked in 所有對話
           if (out.empty) { toast('這段對話還沒有內容'); break; }
           download(out.markdown, out.name, 'text/markdown;charset=utf-8');
           toast(`已送出下載：${out.name}`);

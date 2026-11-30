@@ -4,7 +4,7 @@
   function keepPending() {
     const kept = {};
     for (const [key, list] of Object.entries(state.pendingBy || {})) {
-      const done = (list || []).filter(f => f.id && !f.uploading).map(f => ({key: f.key, id: f.id, name: f.name, size: f.size, kind: f.kind || '', fromPath: f.fromPath || ''}));
+      const done = (list || []).filter(f => f.id && !f.uploading).map(f => ({key: f.key, id: f.id, name: f.name, size: f.size, kind: f.kind || ''}));
       if (done.length) kept[key] = done;
     }
     try { Object.keys(kept).length ? sessionStorage.setItem(PENDING_STORE, JSON.stringify(kept)) : sessionStorage.removeItem(PENDING_STORE); } catch (_) {}
@@ -15,7 +15,7 @@
     const out = {};
     for (const [key, list] of Object.entries(saved)) {
       if (!Array.isArray(list)) continue;
-      out[key] = list.filter(f => f && /^[0-9a-f]{32}$/.test(String(f.id))).slice(0, 10).map(f => ({key: String(f.key || Math.random().toString(36).slice(2)), id: f.id, name: String(f.name || '檔案'), size: Number(f.size) || 0, kind: f.kind === 'image' ? 'image' : 'file', fromPath: String(f.fromPath || ''), uploading: false, url: f.kind === 'image' ? '/api/uploads/' + f.id : ''}));
+      out[key] = list.filter(f => f && /^[0-9a-f]{32}$/.test(String(f.id))).slice(0, 10).map(f => ({key: String(f.key || Math.random().toString(36).slice(2)), id: f.id, name: String(f.name || '檔案'), size: Number(f.size) || 0, kind: f.kind === 'image' ? 'image' : 'file', uploading: false, url: f.kind === 'image' ? '/api/uploads/' + f.id : ''}));
     }
     return out;
   }
@@ -60,7 +60,7 @@
     const list = pendingList(), failed = [], renamed = [], odd = []; let ok = 0;
     for (const f of files) {
       if (list.length >= 10) { failed.push({name: f.name, reason: '每則訊息最多 10 個檔案'}); continue; }
-      if (f.name && f.name !== 'image.png' && list.some(x => x.name === f.name && x.size === f.size && !x.fromPath)) { failed.push({name: f.name, reason: '已經附上同一個檔案'}); continue; }
+      if (f.name && f.name !== 'image.png' && list.some(x => x.name === f.name && x.size === f.size)) { failed.push({name: f.name, reason: '已經附上同一個檔案'}); continue; }
       if (f.size > 20 * 1024 * 1024) { failed.push({name: f.name, reason: '超過 20 MB'}); continue; }
       if (!f.size) { failed.push({name: f.name, reason: '檔案是空的'}); continue; }
       const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
@@ -81,45 +81,6 @@
     keepPending();
     if (failed.length || renamed.length || odd.length) toast([failed.length ? fileSummary(ok, failed, '附上') : '', renamed.length ? renamed.join('、') + '（檔名裡有不能用的字元或太長）' : '', unreadableNote(odd)].filter(Boolean).join('；'));  // one summary at the end (#150), not one note per file that the next one covers
   }
-  // A file path typed or pasted into the message box: offer to attach that file. Nothing is read until the user clicks 附上.
-  state.pathSkip = state.pathSkip || new Set();
-  // #176: a folder or file name with spaces (Finder's 「Claude code」, or Terminal's 「Claude\ code」) is found too. Its words are
-  // joined by single spaces, and a word that looks like a file name ends the path, so 「/tmp/a.txt 和 b/c.txt」 stays apart.
-  const PATH_WORD = '[^\\s/`\'"<>()（）\\[\\]「」『』，、。：；！？*|]+';
-  const SPACED_PATH = new RegExp('(?:^|[\\s`\'"<>()（）\\[\\]「」『』，、。：；！？*|])(\\/(?:(?:(?![^\\s/]*\\.[A-Za-z0-9]{1,8} )' + PATH_WORD + ' )*' + PATH_WORD + '\\/)+(?:' + PATH_WORD + ' )*?[^\\s/`\'"<>()（）\\[\\]「」『』，、。：；！？*|]*\\.[A-Za-z0-9]{1,8})(?=$|[\\s`\'"<>()（）\\[\\]「」『』，、。：；！？*|])', 'g');
-  const typedPaths = text => {
-    text = String(text || '').slice(0, 20000);
-    const plain = text.split(/[\s`'"<>()（）\[\]「」『』，、。：；！？*|]+/).map(w => w.replace(/[。，.,:：;]+$/, ''));
-    const spaced = [...text.replace(/\\ /g, ' ').matchAll(SPACED_PATH)].map(m => m[1]).filter(p => p.includes(' '));
-    return [...new Set([...spaced, ...plain].filter(w => /^\/(?!\/)/.test(w) && w.length < 300 && /\/[^/]+\.[A-Za-z0-9]{1,8}$/.test(w)))].slice(0, 3);
-  };
-  function showPathOffers() {
-    const input = $('#chat-input'), form = $('#chat-form');
-    let bar = $('#path-offers');
-    const taken = new Set(pendingList().map(f => f.fromPath));
-    const paths = input ? typedPaths(input.value).filter(p => !state.pathSkip.has(p) && !taken.has(p)) : [];
-    if (!paths.length || !form) { bar?.remove(); return; }
-    if (!bar) { bar = document.createElement('div'); bar.id = 'path-offers'; bar.className = 'path-offers'; form.before(bar); }
-    bar.innerHTML = paths.map(p => `<div class="path-offer"><span title="${esc(p)}">要附上 <strong>${esc(p.split('/').pop())}</strong> 嗎？<small>（${esc(p.split('/').slice(0, -1).join('/').replace(/^\/Users\/[^/]+/, '~') || '/')}）</small></span><button type="button" class="link" data-action="attach-path" data-id="${esc(p)}">附上</button><button type="button" class="icon-btn mini" data-action="skip-path" data-id="${esc(p)}" aria-label="不要附上">×</button></div>`).join('');
-  }
-  let pathTimer = 0;
-  document.addEventListener('input', e => { if (e.target.id === 'chat-input') { clearTimeout(pathTimer); pathTimer = setTimeout(showPathOffers, 300); } });
-  document.addEventListener('click', async e => {
-    const btn = e.target.closest?.('[data-action="attach-path"], [data-action="skip-path"]');
-    if (!btn) return;
-    const path = btn.dataset.id;
-    if (btn.dataset.action === 'skip-path') { state.pathSkip.add(path); showPathOffers(); return; }
-    const list = pendingList();  // this conversation's draft, even if another one is opened while the file is copied
-    if (list.length >= 10) { toast('每則訊息最多 10 個檔案'); return; }
-    const item = {key: Math.random().toString(36).slice(2), name: path.split('/').pop(), size: 0, uploading: true, fromPath: path, url: ''};
-    list.push(item); render(true); showPathOffers();
-    try {
-      const meta = await post('uploads/path', {path});
-      Object.assign(item, {id: meta.id, name: meta.name, size: meta.size, kind: meta.kind, uploading: false, url: meta.kind === 'image' ? '/api/uploads/' + meta.id : ''});
-      if (!list.includes(item)) api('uploads/' + encodeURIComponent(meta.id), {method: 'DELETE'}).catch(() => {});  // × pressed while it was copied
-    } catch (err) { if (list.includes(item)) list.splice(list.indexOf(item), 1); toast(err.message || '附上失敗'); }  // removed already if the user pressed ×
-    keepPending(); render(true); showPathOffers();
-  });
   document.addEventListener('paste', e => {
     const files = [...(e.clipboardData?.files || [])];
     if (!files.length || e.target.id !== 'chat-input') return;
@@ -169,10 +130,10 @@
     const q = query.trim().toLowerCase();
     const chats = [...(b.chats || [])].sort((x, y) => String(y.updatedAt || '').localeCompare(String(x.updatedAt || '')))
       .filter(c => !q || chatName(b, c).toLowerCase().includes(q) || (state.chatSearch?.q === q && state.chatSearch.chats.includes(c.id)));
-    const rows = chats.map(c => `<div class="chat-row ${c.id === b.chatId ? 'current' : ''}"><button type="button" class="chat-open" data-action="open-chat" data-id="${esc(c.id)}"><strong>${esc(chatName(b, c))}</strong><small>${esc(formatDate(c.updatedAt))} · ${c.count ?? chatMessages(b, c).filter(m => m.role === 'user').length} 則</small></button><button type="button" class="link" data-action="rename-chat" data-id="${esc(c.id)}">改名</button><button type="button" class="link danger-link" data-action="delete-chat" data-id="${esc(c.id)}">刪除</button></div>`).join('');
+    const rows = chats.map(c => `<div class="chat-row ${c.id === b.chatId ? 'current' : ''}"><button type="button" class="chat-open" data-action="open-chat" data-id="${esc(c.id)}"><strong>${esc(chatName(b, c))}</strong><small>${esc(formatDate(c.updatedAt))} · ${c.count ?? chatMessages(b, c).filter(m => m.role === 'user').length} 則</small></button><button type="button" class="link" data-action="share" data-id="${esc(c.id)}" title="把這段對話存成 Markdown 檔（附件只列檔名）">匯出</button><button type="button" class="link" data-action="rename-chat" data-id="${esc(c.id)}">改名</button><button type="button" class="link danger-link" data-action="delete-chat" data-id="${esc(c.id)}">刪除</button></div>`).join('');
     const groups = q ? [] : (state.data.groups || []).filter(g => (g.botIds || []).includes(b.id));
     const groupRows = groups.map(g => `<div class="chat-row"><button type="button" class="chat-open" data-member-work="${esc(b.id)}" data-group="${esc(g.id)}" data-close-modal="1"><strong>群組：${esc(g.name)}</strong><small>${(g.memberCounts || {})[b.id] ? `發言 ${g.memberCounts[b.id]} 次 · ` : ''}每次用了什麼、查了什麼、怎麼想的</small></button></div>`).join('');
-    modal(`${b.name} 的對話`, `<div class="modal-body"><input id="chat-search" class="chat-search" placeholder="搜尋這個 Bot 的對話" value="${esc(query)}" aria-label="搜尋對話"><div class="chat-list">${rows || '<p class="muted">沒有符合的對話。</p>'}</div>${groupRows ? `<h3 class="modal-sub">在群組裡的工作</h3><div class="chat-list">${groupRows}</div>` : ''}</div>`, '<div class="modal-foot"><button type="button" class="secondary" data-action="close-modal">關閉</button><button type="button" class="primary" data-action="new-chat">＋ 新對話</button></div>');
+    modal(`${b.name} 的對話`, `<div class="modal-body"><input id="chat-search" class="chat-search" placeholder="搜尋這個 Bot 的對話" value="${esc(query)}" aria-label="搜尋對話"><div class="chat-list">${rows || '<p class="muted">沒有符合的對話。</p>'}</div>${groupRows ? `<details class="advanced"><summary>進階：在群組裡的工作</summary><div class="chat-list">${groupRows}</div></details>` : ''}</div>`, '<div class="modal-foot"><button type="button" class="secondary" data-action="close-modal">關閉</button><button type="button" class="primary" data-action="new-chat">＋ 新對話</button></div>');
   }
   // Messages across every Bot's conversations that match the sidebar search.
   function messageHits() {
@@ -478,11 +439,6 @@
       const r = section.getBoundingClientRect();
       return {el: section, cls: e.clientY < r.top + r.height / 2 ? 'drop-before' : 'drop-after', section: section.dataset.dropSection};
     }
-    const row = e.target.closest('[data-drag-bot]');
-    if (row && row.dataset.dragBot !== dragging.id) {
-      const r = row.getBoundingClientRect();
-      return {el: row, cls: e.clientY < r.top + r.height / 2 ? 'drop-before' : 'drop-after', section: section.dataset.dropSection, botId: row.dataset.dragBot};
-    }
     return {el: section, cls: 'drop-into', section: section.dataset.dropSection};
   }
   document.addEventListener('dragover', e => {
@@ -503,17 +459,12 @@
       return saveArrangement(state.data.bots, names);
     }
     const moving = state.data.bots.find(b => b.id === what.id);
-    if (!moving) return;
+    if (!moving || t.section === (moving.pinned ? '__pinned' : moving.section || '我的 Bots')) return;  // already in that group
     const moved = t.section === '__pinned' ? {...moving, pinned: true} : {...moving, pinned: false, section: t.section};
     const rest = state.data.bots.filter(b => b.id !== what.id);
-    let at;
-    if (t.botId) { at = rest.findIndex(b => b.id === t.botId) + (t.cls === 'drop-after' ? 1 : 0); }
-    else {
-      // Dropped on the group itself: put it after the group's last Bot.
-      const inGroup = b => t.section === '__pinned' ? b.pinned : !b.pinned && (b.section || '我的 Bots') === t.section;
-      const last = rest.map(inGroup).lastIndexOf(true);
-      at = last >= 0 ? last + 1 : rest.length;
-    }
+    // #380: no order by hand inside a group (new messages put the newest first, #368): it goes after the group's last Bot.
+    const inGroup = b => t.section === '__pinned' ? b.pinned : !b.pinned && (b.section || '我的 Bots') === t.section;
+    const last = rest.map(inGroup).lastIndexOf(true), at = last >= 0 ? last + 1 : rest.length;
     rest.splice(at, 0, moved);
     await saveArrangement(rest, sectionNames());
   });

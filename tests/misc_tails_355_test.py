@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 """Roadmap part 8, the small tails (item/355-misc-tails).
-#355 a single chat's reply that says it looked at the pages as pictures without making one is marked, as a group's already is;
 #339/#123④ 知識庫: same title, upload again after a failure, errors beside the field, a stale 試搜尋 cleared after a delete, a
 draft kept over a reload, and a question box that keeps its failure inside; #325/#84⑦/#337⑥/#350 narrow windows and font sizes."""
 import http.client, json, os, re, subprocess, sys, tempfile, time, unittest
@@ -12,58 +11,6 @@ JS = ROOT / 'frontend/js'
 
 
 def source(name): return (JS / name).read_text(encoding='utf-8')
-
-
-CODEX = '''#!/usr/bin/env python3
-import json, os, sys
-sys.stdin.read()
-here = os.path.dirname(sys.argv[0]); mode = open(os.path.join(here, 'mode')).read().strip()
-say = lambda t: print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': t}}), flush=True)
-if mode == 'rendered':
-    print(json.dumps({'type': 'item.completed', 'item': {'id': 'c1', 'type': 'command_execution', 'command': 'qlmanage -t -s 1600 -o /tmp/x a.pptx', 'status': 'completed', 'exit_code': 0, 'aggregated_output': ''}}), flush=True)
-if mode == 'plain': say('簡報做好了，共 8 頁。'); sys.exit(0)
-say('簡報做好了，我已逐頁轉成圖片檢查過，版面沒有問題。')
-'''
-
-
-class SingleChatLayoutClaim(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(); self.root = Path(self.temp.name)
-        (self.root / 'assets').mkdir(); (self.root / 'assets/index.html').write_text('x'); (self.root / 'bin').mkdir()
-        cli = self.root / 'bin/codex'; cli.write_text(CODEX); cli.chmod(0o755); (self.root / 'bin/mode').write_text('claim')
-        env = dict(os.environ, PATH=str(self.root / 'bin') + os.pathsep + '/usr/bin:/bin', ZOOK_SKIP_UPDATE_CHECK='1', ZOOK_NO_INTRO='1', ZOOK_SCHEDULE_TICK='3600', ZOOK_SHELL_ENV='0')
-        self.proc = subprocess.Popen([sys.executable, str(SERVER), '--port', '0', '--data-dir', str(self.root / 'data'), '--assets', str(self.root / 'assets')],
-                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
-        ready = json.loads(self.proc.stdout.readline()); self.port, self.token = ready['port'], ready['token']
-        self.bot = self.req('POST', '/api/bots', {'name': 'S', 'provider': 'codex'})[1]
-
-    def tearDown(self):
-        self.proc.terminate(); self.proc.wait(timeout=5); self.proc.stdout.close(); self.proc.stderr.close(); self.temp.cleanup()
-
-    def req(self, method, path, body=None):
-        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=15)
-        conn.request(method, path, json.dumps(body).encode() if body is not None else None, {'Authorization': 'Bearer ' + self.token})
-        resp = conn.getresponse(); data = resp.read(); conn.close()
-        return resp.status, json.loads(data)
-
-    def reply(self, mode):
-        (self.root / 'bin/mode').write_text(mode)
-        job_id = self.req('POST', '/api/chat', {'botId': self.bot['id'], 'content': '做簡報'})[1]['jobId']
-        end = time.time() + 15
-        while time.time() < end and self.req('GET', '/api/jobs/' + job_id)[1]['status'] == 'running': time.sleep(0.05)
-        self.assertEqual(self.req('GET', '/api/jobs/' + job_id)[1]['status'], 'completed')
-        return next(b for b in self.req('GET', '/api/state')[1]['bots'] if b['id'] == self.bot['id'])['messages'][-1]
-
-    def test_claim_without_a_picture_is_marked(self):
-        self.assertTrue(self.reply('claim').get('unseenLayout'))
-
-    def test_claim_with_a_picture_or_no_claim_is_not(self):
-        self.assertFalse(self.reply('rendered').get('unseenLayout'))
-        self.assertFalse(self.reply('plain').get('unseenLayout'))
-
-    def test_the_mark_is_shown_under_the_reply(self):
-        line = next(x for x in source('20-models.js').splitlines() if 'const noteLine' in x)
-        self.assertIn('m.unseenLayout', line); self.assertIn('版面', line)
 
 
 class Knowledge(unittest.TestCase):

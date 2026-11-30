@@ -377,13 +377,6 @@ def xlsx_after_reply(store, job_id):
                 if found: job['xlsxIssues'] = [dict(file=name if _XFILE.match(name) else '', scan=[[k, n, [list(p) for p in places]] for k, n, places in scan]) for name, scan in found]
                 if decks: job['pptxIssues'] = [dict(file=name if _XFILE.match(name) else '', scan=[list(x) for x in scan]) for name, scan in decks]
                 if pdfs: job['pdfIssues'] = [dict(file=name if _XFILE.match(name) else '', scan=[list(x) for x in scan]) for name, scan in pdfs]
-                if found or decks or pdfs:
-                    owner = store.find('groups', job['groupId']) if job.get('groupId') else store.find('bots', job['botId'])
-                    message = find_message(owner, job.get('messageId')) if owner else None
-                    shown = ['%s：%s' % (name[:80].replace('\n', ' '), '；'.join(xlsx_render([list(x) for x in scan]))) for name, scan in found]
-                    shown += ['%s：%s' % (name[:80].replace('\n', ' '), '；'.join(pptx_render([list(x) for x in scan]))) for name, scan in decks]
-                    shown += ['%s：%s' % (name[:80].replace('\n', ' '), '；'.join(pdf_render([list(x) for x in scan]))) for name, scan in pdfs]
-                    if message: message['note'] = '；'.join(x for x in (message.get('note'), *shown) if x)
                 store.save()
 
 
