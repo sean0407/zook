@@ -512,16 +512,6 @@ class Handler(BaseHTTPRequestHandler):
                     store.save()
                 on, test = connector_first_test(store, 'zook:' + record['id'], was_on)
                 return self.respond(201, dict(id='zook:' + record['id'], name=record['name'], on=on, test=test))
-            if path == '/api/pack' and self.command == 'GET':
-                try: raw, skill_count, connector_count = pack_export(store)
-                except ValueError as exc: return self.error(400, str(exc))
-                return self.respond(200, dict(name='Zook-設定包-%s.zookpack' % datetime.date.today().strftime('%Y%m%d'), data=base64.b64encode(raw).decode(), skills=skill_count, connectors=connector_count))
-            if path == '/api/pack' and self.command == 'POST':
-                try:
-                    raw = base64.b64decode(self.body(PACK_BYTES * 2).get('data') or '', validate=True)
-                    if not raw or len(raw) > PACK_BYTES: raise ValueError('設定包超過 150 MB，無法匯入。')
-                    return self.respond(200, pack_import(store, raw))
-                except ValueError as exc: return self.error(400, str(exc) if '設定包' in str(exc) else '這不是 Zook 的設定包，或檔案已損壞。')
             if path == '/api/connector-catalog' and self.command == 'GET' and not self.device: return self.respond(200, catalog_view(store))
             if len(parts) == 3 and parts[:2] == ['api', 'connector-catalog'] and self.command == 'POST' and not self.device:
                 try: record, url = catalog_add(self.server, parts[2], self.body().get('key'))

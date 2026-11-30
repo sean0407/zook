@@ -285,7 +285,7 @@ def describe_request(method, parts, body, hint, result):
         if n == 3 and parts[2] == 'template': return 'connector', '從範本加入 Skill「%s」' % (result.get('name') or '')
         if n == 3 and method == 'DELETE': return 'connector', '移除 Skill' + named
         return None
-    if area in ('pack', 'connector-copy') and method == 'POST': return 'connector', '加入 Skill 或連接器'
+    if area == 'connector-copy' and method == 'POST': return 'connector', '加入 Skill 或連接器'
     if area == 'remote':
         if parts[2:] == ['pairing'] and method == 'POST': return 'device', '開始配對新裝置'
         if n == 4 and parts[2] == 'devices' and method == 'DELETE': return 'device', '移除已配對的裝置'

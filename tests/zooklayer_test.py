@@ -1,13 +1,10 @@
-import base64
 import http.client
-import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
-import zipfile
 from pathlib import Path
 
 SERVER = Path(__file__).resolve().parents[1] / 'backend/server.py'
@@ -28,7 +25,7 @@ def skill(folder, name, body='Do the thing.'):
 
 
 class ZookLayerTest(unittest.TestCase):
-    """Skills and connectors that live in other tools can be brought into Zook, and moved to another Mac as one file."""
+    """Skills and connectors that live in other tools can be brought into Zook."""
     def start(self, name):
         root = self.root / name; (root / 'home').mkdir(parents=True, exist_ok=True)
         env = dict(os.environ, HOME=str(root / 'home'), ZOOK_SKIP_UPDATE_CHECK='1', ZOOK_NO_INTRO='1', ZOOK_SECRETS_DIR=str(root))
@@ -109,47 +106,9 @@ class ZookLayerTest(unittest.TestCase):
         self.assertNotIn('token-value-1', everything); self.assertNotIn('secret-value-2', everything)
         self.assertEqual(self.req(self.one, 'POST', '/api/mcp/' + copy['id'] + '/test', {})[1]['tools'][0]['name'], 'keys_1_2_copied')
 
-        # Move everything to another Mac: Skills arrive, connectors arrive without their keys and wait for them.
-        status, pack = self.req(self.one, 'GET', '/api/pack')
-        self.assertEqual((status, pack['skills'], pack['connectors']), (200, 2, 1))
-        raw = base64.b64decode(pack['data'])
-        self.assertNotIn(b'token-value-1', raw); self.assertNotIn(b'secret-value-2', raw)
-        with zipfile.ZipFile(io.BytesIO(raw)) as z: self.assertNotIn(b'token-value-1', b''.join(z.read(n) for n in z.namelist()))
-        two = self.start('two')
-        status, result = self.req(two, 'POST', '/api/pack', {'data': pack['data']})
-        self.assertEqual((status, sorted(result['skills']), result['connectors'], result['needKeys'], result['skipped']), (200, ['other-skill', 'weekly-report'], ['fake'], ['fake'], []))
-        moved = self.skills(two)
-        self.assertEqual(sorted(s['name'] for s in moved), ['other-skill', 'weekly-report'])
-        self.assertIn(next(s['id'] for s in moved if s['name'] == 'other-skill'), self.req(two, 'GET', '/api/state')[1]['settings']['disabledSkills'])
-        arrived = next(m for m in self.connectors(two) if m['source'] == 'zook')
-        self.assertTrue(arrived['needsKey']); self.assertEqual(self.req(two, 'GET', '/api/state')[1]['settings'].get('sharedMcp') or [], [])
-        ident = arrived['id'].split(':')[1]
-        self.assertEqual(self.req(two, 'PATCH', '/api/connectors/' + ident, {'secret': 'token-value-9', 'moreSecrets': {'OTHER_SECRET': 'secret-value-9', 'NOT_MINE': 'zzzzzzzzzz'}})[0], 200)
-        self.assertFalse(next(m for m in self.connectors(two) if m['id'] == arrived['id'])['needsKey'])
-        self.assertEqual(self.req(two, 'POST', '/api/mcp/' + arrived['id'] + '/test', {})[1]['tools'][0]['name'], 'keys_9_9_copied')
-        self.assertEqual(self.req(two, 'POST', '/api/pack', {'data': pack['data']})[1]['skills'], [])  # importing twice adds nothing
-
         # Removing Zook's copy brings the original back.
         self.assertEqual(self.req(self.one, 'DELETE', '/api/skills/' + report['id'].split(':')[1])[0], 200)
         self.assertFalse(next(s for s in self.skills() if s['name'] == 'weekly-report' and s['source'] == 'claude').get('imported'))
-
-    def test_pack_rejects_unsafe_files(self):
-        def pack(files, manifest=None):
-            buffer = io.BytesIO()
-            with zipfile.ZipFile(buffer, 'w') as z:
-                z.writestr('zook.json', json.dumps(manifest or {'format': 'zook-pack', 'version': 1, 'skills': [{'name': 'evil', 'folder': 'evil'}], 'connectors': []}))
-                for name, content in files.items(): z.writestr(name, content)
-            return {'data': base64.b64encode(buffer.getvalue()).decode()}
-        self.assertEqual(self.req(self.one, 'POST', '/api/pack', {'data': base64.b64encode(b'not a zip').decode()})[0], 400)
-        self.assertEqual(self.req(self.one, 'POST', '/api/pack', pack({}, {'format': 'other'}))[0], 400)
-        self.assertEqual(self.req(self.one, 'POST', '/api/pack', pack({}, {'format': 'zook-pack', 'version': 2, 'skills': [], 'connectors': []}))[0], 400)
-        for files in ({'skills/evil/SKILL.md': 'x', 'skills/evil/../../escape.txt': 'x'}, {'skills/evil/readme.txt': 'no skill file'}):
-            status, result = self.req(self.one, 'POST', '/api/pack', pack(files))
-            self.assertEqual((status, result['skills'], result['skipped']), (200, [], ['evil']), files)
-        self.assertFalse((self.root / 'one/data/escape.txt').exists()); self.assertFalse((self.root / 'one/escape.txt').exists())
-        self.assertEqual([p.name for p in (self.root / 'one/data/skills').iterdir()], [])
-        bad = {'format': 'zook-pack', 'version': 1, 'skills': [], 'connectors': [{'name': 'x', 'transport': 'http', 'url': 'https://example.com/mcp', 'headers': {'Authorization': 'Bearer abc'}}]}
-        self.assertEqual(self.req(self.one, 'POST', '/api/pack', pack({}, bad))[1], {'skills': [], 'connectors': [], 'skipped': ['x'], 'needKeys': []})
 
 
 if __name__ == '__main__':

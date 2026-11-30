@@ -1,6 +1,6 @@
   // 連接器目錄: official remote connectors that can be added with one click.
   const CATALOG_AUTH = {login: ['連結', '按下後在瀏覽器登入'], open: ['加入', '不需要登入'], key: ['貼上金鑰', '需要金鑰'], manual: ['', '尚不支援一鍵連結']};
-  // The catalog sits at the top of the connectors page (#303). An entry leaves it once it is added, because it then shows under 已連接.
+  // The catalog comes after 已連接 on the connectors page (#363, was on top in #303). An entry leaves it once it is added, because it then shows under 已連接.
   function loadCatalog() {
     if (state.catalogLoading) return;
     state.catalogLoading = true;

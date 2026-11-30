@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""起步指引、說明與常用入口 (#308 #66① #272)，設定頁的「進階」與改了就存 (#300)."""
+"""起步指引與說明 (#308 #66① #272)，設定頁的「進階」與改了就存 (#300)."""
 import importlib.util
 import re
 import unittest
@@ -43,13 +43,7 @@ class Entries(unittest.TestCase):
         self.assertIn("'help'", re.search(r'PAGE_HASHES = \[[^\]]*\]', JS).group(0))
         self.assertIn("help: '說明'", JS)
         self.assertIn('helpPage()', body('page'))
-        side = body('sidebar')
-        self.assertIn('${sideNav()}', side)
-        self.assertIn('SIDE_NAV.map', body('sideNav'))
-        nav = re.search(r'const SIDE_NAV = \[.*?\];', JS).group(0)
-        for page in ('usage', 'schedules', 'knowledge', 'skills', 'help'):
-            self.assertIn("['" + page + "'", nav, page)
-        self.assertIn("['help', '?', '說明']", side)  # also in 我的工作區
+        self.assertIn("['help', '?', '說明']", body('sidebar'))  # in 我的工作區 (#361: no 常用 at the top of the sidebar)
 
     def test_start_tips_setting_is_a_plain_switch(self):
         spec = importlib.util.spec_from_file_location('swarmr_entry_settings', SERVER)

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """#181 #306 #303 #288 on the Skills 與連接器 page: a plain-words header, a Chinese 「能做什麼」 on every card, writing a Skill,
-the catalog on top with 自己新增 under 進階, one search box that says which other tab has matches, and a 已關閉 section."""
+已連接 on top, then the catalog and 自己新增 under 進階 (#363), one search box that says which other tab has matches, and a 已關閉 section."""
 import json, shutil, subprocess, tempfile, unittest
 from pathlib import Path
 
@@ -19,9 +19,9 @@ class PageSource(unittest.TestCase):
         for words in ('Skill</strong> 是寫給 Bot 的做事方法', '連接器</strong>讓 Bot 能使用外部服務', '所有 Bot、所有模型共用', '知識庫', '記憶'): self.assertIn(words, intro)
         self.assertIn('${dirPageIntro()}<div class="dir-bar">', self.models)
 
-    def test_catalog_first_and_adding_by_hand_under_advanced(self):
+    def test_connected_first_then_catalog_and_adding_by_hand_under_advanced(self):
         page = self.models.split('function directoryPage(')[1].split('\n  }\n')[0]
-        self.assertLess(page.index("${tab === 'mcp' ? catalogSections(q) : ''}"), page.index('${groups.length ? groups.map'))
+        self.assertLess(page.index('${groups.length ? groups.map'), page.index("${tab === 'mcp' ? catalogSections(q) + mcpAdvanced()"))  # #363
         self.assertNotIn('connector-add', page)
         advanced = self.page.split('function mcpAdvanced()')[1].split('\n  }')[0]
         self.assertIn('<span>進階</span>', advanced); self.assertIn('data-action="connector-add">＋ 自己新增', advanced)

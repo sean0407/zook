@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """#303 (#22): a connector you add is tested once at once. Only one that works is switched on for every Bot; one that does not
 stays off with the reason. #288③: connector names that differ only in upper/lower case clash."""
-import base64, copy, http.client, importlib.util, io, json, os, subprocess, sys, tempfile, threading, time, unittest, zipfile
+import copy, http.client, importlib.util, io, json, os, subprocess, sys, tempfile, threading, time, unittest
 from pathlib import Path
 
 SERVER = Path(__file__).resolve().parents[1] / 'backend/server.py'
@@ -86,14 +86,14 @@ class ConnectorAddTest(unittest.TestCase):
         self.assertFalse(out['on']); self.assertTrue(out['test']['changed']); self.assertNotIn(made, self.shared())
 
     def test_a_refused_change_of_keys_leaves_the_old_keys(self):
-        manifest = {'format': 'zook-pack', 'version': 1, 'skills': [], 'connectors': [{'name': 'Packed', 'transport': 'stdio', 'command': '%s %s' % (sys.executable, self.root / 'echo.py'),
-                    'env': {}, 'headers': {}, 'secretName': 'FAKE_KEY', 'moreSecrets': ['EXTRA_KEY']}]}
-        raw = io.BytesIO()
-        with zipfile.ZipFile(raw, 'w') as z: z.writestr('zook.json', json.dumps(manifest))
-        self.assertEqual(self.req('POST', '/api/pack', {'data': base64.b64encode(raw.getvalue()).decode()})[1]['connectors'], ['Packed'])
-        item = next(m for m in self.req('GET', '/api/integrations')[1]['mcp'] if m['name'] == 'Packed'); ident = item['id'].split(':')[1]
-        self.assertEqual(self.req('PATCH', '/api/connectors/' + ident, {'secret': 'first-key-12345', 'moreSecrets': {'EXTRA_KEY': 'extra-key-12345'}})[0], 200)
-        status, _ = self.req('PATCH', '/api/connectors/' + ident, {'secret': 'second-key-12345', 'moreSecrets': {'EXTRA_KEY': 'not a key!'}})
+        # A connector with two keys, copied from Claude's settings (#362: no more 設定包 to bring one in).
+        (self.root / 'two.py').write_text(MCP.replace("'hello'", "'key_' + __import__('os').environ.get('FAKE_TOKEN', 'none').replace('-', '_')"))
+        (self.root / 'home/.claude.json').write_text(json.dumps({'mcpServers': {'Packed': {'command': sys.executable, 'args': [str(self.root / 'two.py')],
+                                                                                            'env': {'FAKE_TOKEN': 'first-key-12345', 'EXTRA_TOKEN': 'extra-key-12345'}}}}))
+        found = next(m for m in self.req('GET', '/api/integrations')[1]['mcp'] if m['name'] == 'Packed' and m['source'] != 'zook')
+        self.assertEqual(self.req('POST', '/api/connector-copy', {'id': found['id']})[0], 201)
+        item = next(m for m in self.req('GET', '/api/integrations')[1]['mcp'] if m['name'] == 'Packed' and m['source'] == 'zook'); ident = item['id'].split(':')[1]
+        status, _ = self.req('PATCH', '/api/connectors/' + ident, {'secret': 'second-key-12345', 'moreSecrets': {'EXTRA_TOKEN': 'not a key!'}})
         self.assertEqual(status, 400)
         self.assertEqual(self.req('POST', '/api/mcp/%s/test' % item['id'], {})[1]['tools'][0]['name'], 'key_first_key_12345')  # nothing was changed
         self.assertEqual(len(list(self.root.glob('[0-9a-f]' * 32))), 2)  # and no stray key left behind

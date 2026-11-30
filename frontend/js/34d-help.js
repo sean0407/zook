@@ -1,5 +1,5 @@
 
-  // 從這裡開始, 說明 and the 常用 entries in the sidebar (#308, #66①, #272): where to begin, said plainly, each step one click away.
+  // 從這裡開始 and 說明 (#308, #66①, #272): where to begin, said plainly, each step one click away. 說明 is in 我的工作區 (#361: no 常用 in the sidebar).
   const START_STEPS = [
     {title: '加帳號', note: '先登入一家 AI（例如 ChatGPT 或 Claude 帳號）。登入由官方工具完成，Zook 看不到密碼。', go: 'data-action="page" data-id="usage"', label: '前往加帳號'},
     {title: '建第一個 Bot', note: '取個名字、說它要幫你做什麼。也可以直接用左邊現成的 Bot。', go: 'data-action="new-bot"', label: '新增 Bot'},
@@ -10,17 +10,7 @@
   function startCard(inChat) {
     if (inChat && state.data.settings.startTips === false) return '';
     const steps = START_STEPS.map((s, i) => `<li><span class="guide-mark" aria-hidden="true">${i + 1}</span><div class="guide-copy"><strong>${s.title}</strong><span>${s.note}</span></div><button type="button" class="secondary small-btn" ${s.go}>${s.label}</button></li>`).join('');
-    return `<section class="start-card" aria-label="從這裡開始"><div class="guide-head"><strong>從這裡開始</strong>${inChat ? '<span class="muted">隨時可以在左邊「說明」再看到</span><button type="button" class="link" data-start="hide">收起</button>' : ''}</div><ol class="guide-steps start-steps">${steps}</ol></section>`;
-  }
-
-  // 常用: the pages people look for most, always in sight at the top of the sidebar; the rest stay in 我的工作區.
-  const SIDE_NAV = [['usage', '◷', '各模型使用量'], ['schedules', '◴', '排程'], ['knowledge', '▤', '知識庫'], ['skills', '✳', 'Skills 與連接器'], ['help', '?', '說明']];
-  // Folded with 常用 on a wide window; on a phone there is no heading to unfold it, so the chips always show (style.css).
-  function sideNav() {
-    if (state.query) return '';
-    const closed = state.collapsed.__nav;
-    const head = `<div class="section-head"><button class="section-toggle" data-action="collapse" data-id="__nav" aria-expanded="${!closed}"><span>常用</span><span>${closed ? '⌄' : '⌃'}</span></button></div>`;
-    return `<nav class="side-nav ${closed ? 'closed' : ''}" aria-label="常用功能">${head}${SIDE_NAV.map(([id, icon, name]) => `<button type="button" class="nav-row ${state.page === id ? 'active' : ''}" data-action="page" data-id="${id}"><span class="nav-ico" aria-hidden="true">${icon}</span>${name}</button>`).join('')}</nav>`;
+    return `<section class="start-card" aria-label="從這裡開始"><div class="guide-head"><strong>從這裡開始</strong>${inChat ? '<span class="muted">隨時可以在左下「我的工作區」的「說明」再看到</span><button type="button" class="link" data-start="hide">收起</button>' : ''}</div><ol class="guide-steps start-steps">${steps}</ol></section>`;
   }
 
   // 說明: where to begin, where each thing is, and a few answers.
@@ -46,7 +36,7 @@
       return;
     }
     if (el.dataset.start === 'hide') {
-      try { state.data.settings = await post('settings', {startTips: false}, 'PATCH'); render(true); toast('已收起。之後在左邊「說明」還看得到'); } catch (err) { toast(err.message); }
+      try { state.data.settings = await post('settings', {startTips: false}, 'PATCH'); render(true); toast('已收起。之後在左下「我的工作區」的「說明」還看得到'); } catch (err) { toast(err.message); }
     }
   });
   document.addEventListener('change', async e => {

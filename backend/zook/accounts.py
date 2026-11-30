@@ -817,7 +817,6 @@ def connector_view(record):
 SKILL_SKIP = {'.git', 'node_modules', '__pycache__', '.venv', '.DS_Store'}
 SKILL_BYTES = 20 * 1024 * 1024
 SKILL_FILES = 2000
-PACK_BYTES = 150 * 1024 * 1024
 ZOOK_SKILL = 'skill-zook:'
 
 

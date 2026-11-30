@@ -260,16 +260,6 @@ class LocalGrantTest(unittest.TestCase):
         self.assertEqual({k: after.get(k) for k in ('access', 'permissionMode', 'isAdmin', 'scripts', 'localLimit', 'accessFolder')},
                          dict(access='workspace', permissionMode='manual', isAdmin=False, scripts=False, localLimit=True, accessFolder=None))
 
-    def test_a_settings_pack_never_turns_a_connector_on(self):
-        import io, zipfile
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, 'w') as z:
-            z.writestr('zook.json', json.dumps(dict(format='zook-pack', version=1, skills=[], connectors=[dict(name='包裡的', transport='stdio', command='/bin/echo', on=True)])))
-        result = m.pack_import(self.store, buf.getvalue())
-        self.assertEqual(result['connectors'], ['包裡的'])
-        record = next(c for c in self.store.data['connectors'] if c['name'] == '包裡的')
-        self.assertNotIn('zook:' + record['id'], self.store.data['settings'].get('sharedMcp') or [])
-
     # Second Codex review (3493768).
     def test_restore_uses_this_macs_sign_ins_and_refreshes_none_for_a_brought_connector(self):
         with self.store.lock: self.store.data['settings']['google'] = dict(email='me@here', secretId='local')
@@ -359,19 +349,6 @@ class LocalGrantTest(unittest.TestCase):
         with store.lock:
             store.data['settings'].pop('heldInSet', None); m.held_in_migrate(store)
         self.assertTrue(far['localLimit']); self.assertNotIn('localLimit', mine)
-
-    def test_a_settings_pack_skill_is_off(self):
-        import io, zipfile
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, 'w') as z:
-            z.writestr('zook.json', json.dumps(dict(format='zook-pack', version=1, connectors=[], skills=[dict(name='報表', folder='report', on=True)])))
-            z.writestr('skills/report/SKILL.md', '---\nname: 報表\ndescription: x\n---\n'); z.writestr('skills/report/make.py', 'print(1)')
-        with mock.patch.object(m, 'skills_home', lambda store: Path(self.temp.name) / 'skills'):
-            (Path(self.temp.name) / 'skills').mkdir()
-            result = m.pack_import(self.store, buf.getvalue())
-        self.assertEqual(len(result['skills']), 1)
-        record = self.store.data['skills'][-1]
-        self.assertIn(m.ZOOK_SKILL + record['id'], self.store.data['settings']['disabledSkills'])
 
     def test_ids_are_lowercase_everywhere(self):
         data = dict(settings={}, bots=[dict(id='ABC', name='a', chats=[dict(id='C1')], chatId='C1')], groups=[dict(id='G1', botIds=['ABC'])],
