@@ -368,7 +368,7 @@ class GroupRuns:
             if not bot or bot_id not in group['botIds']: return None
             if bot.get('preparing'):  # #374: its model is not matched yet; never the default in its place. Back from the next round
                 if (step or {}).get('waitBusy'): return 'busy'
-                group_skip_turn(group, bot, '%s 還在準備，這次沒有查核。' % bot['name'] if (step or {}).get('targetId') else ' 還在準備，這輪先跳過。', step)
+                group_skip_turn(group, bot, ' 還在準備，這輪先跳過。')
                 store.save(); return None
             if any(j['botId'] == bot_id and j['status'] == 'running' for j in store.data['jobs']):
                 if (step or {}).get('waitBusy'): return 'busy'  # a task waits for its member instead of skipping it
