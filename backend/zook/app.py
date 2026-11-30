@@ -396,7 +396,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             final = index == len(chain) - 1
             run_bot = bot if a is None else dict(bot, account=a); backup = not fixed and not reattach and (p, a) != (first[0], first[2]); guard = fixed or backup or not reattach and bool(job.get('resumedBackup'))
             with store.lock:  # #386: resolved once, so every check and the run use the same account; ran says it at once, so it cannot be removed meanwhile
-                run_bot = dict(run_bot, account=(bot_account(run_bot, p) or {}).get('id', ''), pinnedAccount=True); (store.find('jobs', job_id) or {})['ran'] = [p, m, run_bot['account']]
+                run_bot = pinned_bot(run_bot, p); (store.find('jobs', job_id) or {})['ran'] = [p, m, run_bot['account']]
             guard and auto_recheck_live(store, run_bot, p, a)  # asked of the CLI now when Zook cannot watch it
             with store.lock:
                 problem = run_problem(store, run_bot, p, a) if guard else ''  # #132: a 自動配 model and every backup, checked lately to be a subscription (quotasource.py)
@@ -476,6 +476,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             # folder it starts there (Zook's settings go into a .grok folder that is removed afterwards); otherwise in the workspace.
             cli_cwd = root if kind == 'grok' and scope == 'folder' else workspace if kind in ('grok', 'antigravity', 'cursor') else root
             account = bot_account(bot, provider)  # an extra account only applies to the provider it belongs to
+            if bot.get('pinnedAccount') and bot.get('account') and not account: raise RuntimeError('這次要用的帳號已被移除，Zook 沒有改用 CLI 原本的登入。請到編輯 Bot 確認帳號後再試一次。')
             env = provider_env(provider, account)
             env['ZOOK_DATA_DIR'] = str(store.dir)  # zook_gate.py asks before a Bot changes Zook's own data
             for key in ('ZOOK_SCRATCH', 'ZOOK_SCRATCH_ID'): env.pop(key, None)  # never one inherited from elsewhere

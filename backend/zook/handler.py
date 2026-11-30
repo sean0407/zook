@@ -144,10 +144,9 @@ class Handler(BaseHTTPRequestHandler):
             if action == 'profiles/delete':
                 if not account: raise ValueError('帳號無效。')
                 if flow and flow.state == 'running': flow.cancel()
-                with store.lock:
+                with store.lock:  # checked and removed under one lock: a reply cannot take it in between
                     if any(j['status'] == 'running' and account['id'] in ((bot_account(store.find('bots', j['botId']) or {}, provider) or {}).get('id'), (j.get('ran') or ['', '', ''])[2]) for j in store.data['jobs']): raise RuntimeError('有 Bot 正在用這個帳號回覆，等它完成後再移除。')
-                logins.pop(login_key, None)
-                with store.lock:
+                    logins.pop(login_key, None)
                     store.data['accounts'] = [a for a in store.data['accounts'] if a['id'] != account['id']]
                     users = [b for b in store.data['bots'] if b.get('account') == account['id']]
                     for b in users: b['account'] = ''  # back to the CLI's own sign-in, said below; one 自動配 matched is still held to a subscription (#132)

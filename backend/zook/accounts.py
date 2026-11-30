@@ -205,6 +205,14 @@ def bot_account(bot, provider):
     return own if own or bot.get('pinnedAccount') else default_account(provider)  # pinnedAccount: one try of a reply, already resolved (app.py)
 
 
+def pinned_bot(bot, provider):
+    """Lock held. The Bot for one try, its account fixed (bot_account). An account removed after the reply took the Bot stays named,
+    so the try stops (app.py _run_attempt) instead of running on the CLI's own sign-in."""
+    want = bot.get('account') or ''
+    gone = want and not find_account(want)
+    return dict(bot, account=want if gone else (bot_account(bot, provider) or {}).get('id', ''), pinnedAccount=True)
+
+
 def account_dir(account_id):
     if not ACCOUNT_ID.fullmatch(account_id or ''): raise ValueError('帳號無效。')
     path = _active['dir'] / 'accounts' / account_id

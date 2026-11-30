@@ -88,4 +88,21 @@ class DefaultAccountMatchTest(unittest.TestCase):
         with self.store.lock: self.assertEqual([x for x in self.m.match_choices(self.store, 'code') if x[0] == 'codex'], [('codex', 'w1')])
 
 
+    def test_an_account_removed_after_the_reply_started_never_runs_on_the_clis_own_sign_in(self):
+        m, store = self.m, self.store
+        bot = dict(id='a', name='分析師', provider='codex', account='w1', model='', allowCommands=[], messages=[dict(id='m1', role='assistant', content='', status='running')], chats=[])
+        store.data['bots'].append(bot); store.data['jobs'].append(dict(id='j', botId='a', messageId='m1', status='running', createdAt=m.NOW()))
+        started = dict(bot)  # the reply took the Bot as it was
+        store.data['accounts'] = [a for a in store.data['accounts'] if a['id'] != 'w1']; bot['account'] = ''  # then w1 is removed (handler.py)
+        app = m.App(('127.0.0.1', 0), store, self.temp.name, 'local-token'); ran = []
+        real = app._run_attempt
+        def attempt(job_id, prompt, p, model, run_bot, inventory, final): ran.append(run_bot.get('account')); real(job_id, prompt, p, model, run_bot, inventory, final)
+        try:
+            with mock.patch.object(m, 'auto_recheck_live'), mock.patch.object(m, 'auto_recheck'), mock.patch.object(app, '_run_attempt', side_effect=attempt), \
+                    mock.patch.object(m.subprocess, 'Popen', side_effect=AssertionError('the CLI must not start')):
+                app._run_job('j', 'hi', 'codex', '', bot=started)
+        finally: app.server_close()
+        self.assertEqual(ran, ['w1'])  # still the removed account: never '' (the CLI's own sign-in)
+        job = store.find('jobs', 'j'); self.assertEqual(job['status'], 'failed'); self.assertIn('已被移除', job['error'])
+
 if __name__ == '__main__': unittest.main()
