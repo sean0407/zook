@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """#377: a new Bot's first message introduces itself and asks one key question with 2-4 options; made once, never again."""
-import http.client, importlib.util, json, os, subprocess, sys, tempfile, time, unittest
+import http.client, importlib.util, json, os, subprocess, sys, tempfile, time, types, unittest
 from pathlib import Path
 
 SERVER = Path(__file__).resolve().parents[1] / 'backend/server.py'
@@ -40,6 +40,17 @@ class IntroParseTest(unittest.TestCase):
         self.assertTrue(self.m.intro_blocked(store, bot, 'grok', ''))  # its tools cannot all be switched off
         store.data['quota'] = {'codex': {'windows': [{'label': '5 小時', 'usedPercent': 100, 'resetsAt': time.time() + 3600}]}}
         self.assertEqual(self.m.intro_blocked(store, bot, 'codex', ''), '額度已用完')
+
+    def test_not_while_preparing_and_on_the_bots_own_model(self):
+        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        store = self.m.Store(Path(temp.name) / 'data'); self.m._active['data'] = store.data
+        store.data['autoStatus'] = {'codex': dict(signedIn=True, billed=False, checkedAt=time.time())}
+        bot = dict(id='b', name='x', provider='codex', model='gpt-own', preparing=True, messages=[]); store.data['bots'] = [bot]
+        app = types.SimpleNamespace(store=store)
+        self.m.Intros.make_intro(app, 'b')  # still being prepared (#374): nothing made, no error
+        self.assertNotIn('greeted', bot)
+        bot.pop('preparing')
+        self.assertEqual(self.m.Intros._intro_choice(app, bot)[0], ('codex', 'gpt-own', ''))
 
     def test_options_are_read_from_the_end_and_taken_out_of_the_text(self):
         made = self.m.parse_intro('嗨，我是小香。\n要先看哪一款？\n\n【選項】\n- 體香膏\n- 香水')
