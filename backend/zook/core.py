@@ -236,7 +236,7 @@ class StoreBase:
                 job.update(status='failed', error='服務重新啟動，工作已中斷。'); interrupted_at(job, self.stopped_at)  # resume.py carries it on
                 self.finish_message(job, '', 'failed')
         if recovered: self.data['settings']['recovered'] = recovered; sync_halt(self)
-        self.note_damaged()
+        self.note_damaged(); recent_start(self)  # recent.py (#368)
         if self.__dict__.pop('_split_due', False): self.chats_split(self.__dict__.pop('_split_first', False))  # older data: every conversation becomes a file, then the main file changes form
         else: self.save(everything=True)
 
@@ -245,6 +245,7 @@ class StoreBase:
     def save(self, everything=False):
         """Conversations that changed go to their own files first, then the main file. everything=True looks at all of them."""
         Store.rev += 1
+        recent_bump(self)  # recent.py (#368): a new message puts its Bot or group on top
         self.save_chats(everything)
         self.save_main()
 

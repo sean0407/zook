@@ -138,7 +138,7 @@ class KnowledgeSearchServer(unittest.TestCase):
         cli = self.root / 'bin/codex'
         cli.write_text('#!/usr/bin/env python3\nimport os,sys\ns=sys.stdin.read()\nopen(os.environ["PROMPT_FILE"],"w").write(s)\nprint("ok")\n'); cli.chmod(0o755)
         self.prompt = self.root / 'prompt.txt'
-        env = dict(os.environ, PATH=str(self.root / 'bin') + os.pathsep + os.environ['PATH'], PROMPT_FILE=str(self.prompt), ZOOK_NO_INTRO='1', ZOOK_SKIP_UPDATE_CHECK='1', ZOOK_SHELL_ENV='0')
+        env = dict(os.environ, PATH=str(self.root / 'bin') + os.pathsep + '/usr/bin:/bin', PROMPT_FILE=str(self.prompt), ZOOK_NO_INTRO='1', ZOOK_SKIP_UPDATE_CHECK='1', ZOOK_SHELL_ENV='0')
         self.proc = subprocess.Popen([sys.executable, str(SERVER), '--port', '0', '--data-dir', str(self.root / 'data'), '--assets', str(self.root / 'assets')], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
         ready = json.loads(self.proc.stdout.readline()); self.port, self.token = ready['port'], ready['token']
 
