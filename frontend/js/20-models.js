@@ -205,7 +205,7 @@
         moved: i.imported ? '已匯入' : '', importable: i.source !== 'zook' && !i.imported, removable: !!i.removable, canUpdate: !!i.canUpdate, note: (i.notes || []).join(' ')}));
     }
     if (tab === 'mcp') {
-      return (inv.mcp || []).filter(i => !(i.gmail && i.needsSetup)).map(i => {  // #364: Gmail by app password only for who already has it; Google sign-in is the way in
+      return (inv.mcp || []).filter(i => !(i.gmail && i.needsSetup && !(settings.sharedMcp || []).includes(i.id))).map(i => {  // #364: Gmail by app password only for who already has it (or still has it switched on, so a failed one can be fixed or closed here); Google sign-in is the way in
         const on = (settings.sharedMcp || []).includes(i.id);
         const [cls, label] = mcpStatus(i);
         const test = state.mcpTests[i.id], failed = test?.status === 'error' ? '原因：' + (test.error || '不明') : '', blocked = mcpBlocked(i);
