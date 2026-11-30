@@ -105,6 +105,19 @@ class SimpleCreateServerTest(unittest.TestCase):
         self.assertFalse([j for j in self.req('GET', '/api/state')[1]['jobs'] if j.get('botId') == new['id']])  # nothing ran for it
 
 
+class SimpleCreateSyncTest(unittest.TestCase):
+    def test_a_bot_being_prepared_is_not_shared(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('zook_server_for_prep_sync', SERVER); m = importlib.util.module_from_spec(spec); sys.path.insert(0, str(SERVER.parent)); spec.loader.exec_module(m)
+        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        store = m.Store(Path(temp.name) / 'data')
+        with store.lock:
+            bot = dict(id='p1', name='行銷小編', provider='auto', model='', messages=[], chats=[], preparing=True); store.data['bots'].append(bot)
+            self.assertNotIn('bots:p1', m.sync_items(store))  # shared once its model is fixed
+            bot.pop('preparing'); bot['provider'] = 'codex'
+            self.assertIn('bots:p1', m.sync_items(store))
+
+
 def source(name): return (JS / name).read_text(encoding='utf-8')
 
 
