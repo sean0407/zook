@@ -538,13 +538,13 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             stdin_prompt = True
             if kind in ('grok', 'generic'):
                 grok_dir = (pathlib.Path(cli_cwd) if kind == 'grok' else workspace) / '.grok'
-                if grok_dir.parent != workspace:
-                    # The user's own folder: a .grok that is already there is theirs (or another Bot is working there right now) and is never touched.
-                    if os.path.lexists(str(grok_dir)) and not (grok_dir / '.zook-owned').is_file():
-                        raise RuntimeError('這個資料夾裡已經有 .grok 設定，為了不動到它，Grok 不會在這裡執行。請換一個資料夾，或等另一個正在這裡工作的 Bot 完成。')
+                with store.lock:  # every reply using this .grok is listed; only the last one to end removes it (#385)
+                    # The user's own folder: a .grok that is already there is theirs and is never touched.
+                    if grok_dir.parent != workspace and not (grok_dir / '.zook-owned').is_file():
+                        try: grok_dir.mkdir(mode=0o700)  # made here, or it is not Zook's
+                        except FileExistsError: raise RuntimeError('這個資料夾裡已經有 .grok 設定，為了不動到它，Grok 不會在這裡執行。請換一個資料夾，或等另一個正在這裡工作的 Bot 完成。')
                     grok_dir.mkdir(mode=0o700, exist_ok=True); (grok_dir / '.zook-owned').write_text(job_id)
                     self.__dict__.setdefault('grok_dirs', {})[job_id] = grok_dir
-                grok_dir.mkdir(mode=0o700, exist_ok=True)
                 prompt_file = grok_dir / ('.zook-prompt-%s.txt' % job_id)
                 fd = os.open(str(prompt_file), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
                 with os.fdopen(fd, 'w', encoding='utf-8') as f: f.write(prompt)
@@ -760,10 +760,10 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             kept_turn = locals().get('kept')
             if isinstance(kept_turn, LiveTurn) and kept_turn.cli.kind == 'antigravity' and agy_touched(store.dir / 'workspaces' / bot['id']): kept_turn.cli.spoil('回覆中動到了 Antigravity 的設定資料夾')
             if provider_kind(provider) == 'antigravity': agy_cleanup(store, bot['id'], job_id, busy)
-            mine = self.__dict__.get('grok_dirs', {}).pop(job_id, None)  # the .grok Zook put into the user's chosen folder for this reply
-            if mine and (mine / '.zook-owned').is_file(): shutil.rmtree(str(mine), ignore_errors=True)
-            for leftover in (store.dir / 'workspaces').glob('*/.grok/.zook-prompt-%s.txt' % job_id):
-                shutil.rmtree(str(leftover.parent), ignore_errors=True)  # per-job .grok dir: prompt, MCP config, adapter copy
+            with store.lock:
+                dirs = self.__dict__.get('grok_dirs', {}); mine = dirs.pop(job_id, None)  # the .grok (prompt, MCP config, adapter copy) this reply used
+                if mine and mine not in dirs.values() and (mine / '.zook-owned').is_file(): shutil.rmtree(str(mine), ignore_errors=True)
+                elif mine: (mine / ('.zook-prompt-%s.txt' % job_id)).unlink(missing_ok=True)  # another reply still uses it (#385)
         if again: self._run_attempt(job_id, first_prompt, provider, model, first_bot, inventory, final)
 
     def app_tools(self, bot, runtime, group_id=None, origin='user'):
