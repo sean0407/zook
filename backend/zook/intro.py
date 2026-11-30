@@ -130,11 +130,11 @@ class Intros:
             except Exception: pass  # a greeting is a nicety: never let it stop anything else
 
     def _intro_choice(self, bot):
-        """Lock held. (provider, model, account id) for this Bot's greeting, or (None, reason)."""
+        """Lock held. ((provider, model, account id), why not now or '') for this Bot's greeting. The account is fixed here once
+        (pinned_bot: its own, or the CLI's 預設, #386); a 預設 that no longer exists stays named, so the greeting stops."""
         store = self.store
-        provider, model = bot_model(store, bot); account = (bot_account(bot, provider) or {}).get('id', '')  # its own, or the CLI's 預設 (#386)
-        why = intro_blocked(store, bot, provider, account or '')
-        return ((provider, model, account or ''), '') if not why else (None, why)
+        provider, model = bot_model(store, bot); account = pinned_bot(bot, provider)['account']
+        return (provider, model, account), intro_blocked(store, bot, provider, account)
 
     def make_intro(self, bot_id):
         """One greeting at a time per Bot: a second request while it is being made does nothing, so the model is never paid twice."""
@@ -144,7 +144,7 @@ class Intros:
             generating.add(bot_id)
         try: self._make_intro(bot_id)
         finally:
-            with self.store.lock: generating.discard(bot_id)
+            with self.store.lock: generating.discard(bot_id); self.__dict__.get('intro_ran', {}).pop(bot_id, None)
 
     def _make_intro(self, bot_id):
         store = self.store; failed = self.__dict__.setdefault('intro_failed', {})
@@ -155,19 +155,20 @@ class Intros:
             if has_messages(bot): bot['greeted'] = NOW(); store.save(); return  # already talking: no greeting, nothing spent
             source = intro_source(bot)
             if failed.get(bot_id, ('', 0))[0] == source and time.time() - failed[bot_id][1] < INTRO_RETRY: return
-            choice, why = self._intro_choice(bot)
-            needs_status = 'autoStatus' not in store.data or not choice and why in ('最近沒能確認是訂閱帳號', '還沒確認是訂閱帳號')
+            (provider, model, account_id), why = self._intro_choice(bot)
+            self.__dict__.setdefault('intro_ran', {})[bot_id] = account_id  # #386: removing this account now waits for the greeting (handler.py)
+            needs_status = 'autoStatus' not in store.data or why in ('最近沒能確認是訂閱帳號', '還沒確認是訂閱帳號')
+            keys = intro_keys(store, dict(provider=provider, account=account_id, pinnedAccount=True))
         if needs_status and 'autoStatus' not in store.data: refresh_auto_status(store, wait=True)  # which sign-ins are subscriptions: outside the lock
-        elif needs_status: auto_recheck(store, intro_keys(store, bot))  # asked of the CLI now, as before any reply
-        else: auto_recheck(store, [k for k in intro_keys(store, bot) if auto_unwatched(k)])  # a sign-in Zook cannot watch: asked every time
+        elif needs_status: auto_recheck(store, keys)  # asked of the CLI now, as before any reply
+        else: auto_recheck(store, [k for k in keys if auto_unwatched(k)])  # a sign-in Zook cannot watch: asked every time
         with store.lock:
             bot = store.find('bots', bot_id)
             if not bot or intro_source(bot) != source or bot.get('greeted'): return
             if has_messages(bot): bot['greeted'] = NOW(); store.save(); return  # a message arrived meanwhile: nothing spent
-            choice, why = self._intro_choice(bot)
-            if not choice or not find_cli(choice[0]): failed[bot_id] = (source, time.time()); return
-            provider, model, account_id = choice; prompt = intro_prompt(bot, store)
             account = find_account(account_id, provider) if account_id else None
+            if account_id and not account or intro_blocked(store, bot, provider, account_id) or not find_cli(provider): failed[bot_id] = (source, time.time()); return  # the account fixed above, never resolved again: removed meanwhile, it stops
+            prompt = intro_prompt(bot, store)
         folder = pathlib.Path(tempfile.mkdtemp(prefix='intro-', dir=str(self._intro_tmp())))
         try: parsed = self._intro_run(find_cli(provider), provider_kind(provider), model, intro_env(provider, account), folder, prompt)
         finally: shutil.rmtree(str(folder), ignore_errors=True)

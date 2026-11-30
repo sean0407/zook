@@ -145,7 +145,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not account: raise ValueError('帳號無效。')
                 if flow and flow.state == 'running': flow.cancel()
                 with store.lock:  # checked and removed under one lock: a reply cannot take it in between
-                    if any(j['status'] == 'running' and account['id'] in ((bot_account(store.find('bots', j['botId']) or {}, provider) or {}).get('id'), (j.get('ran') or ['', '', ''])[2]) for j in store.data['jobs']): raise RuntimeError('有 Bot 正在用這個帳號回覆，等它完成後再移除。')
+                    if any(j['status'] == 'running' and account['id'] in ((bot_account(store.find('bots', j['botId']) or {}, provider) or {}).get('id'), (j.get('ran') or ['', '', ''])[2]) for j in store.data['jobs']) or account['id'] in (self.server.__dict__.get('intro_ran') or {}).values(): raise RuntimeError('有 Bot 正在用這個帳號回覆，等它完成後再移除。')  # a greeting too (intro.py)
                     logins.pop(login_key, None); chosen = store.data['settings'].get('defaultAccounts')
                     was_default = isinstance(chosen, dict) and chosen.get(provider) == account['id']
                     if was_default: chosen.pop(provider)  # the CLI's own sign-in is the 預設 again; only a stale one stops a reply (pinned_bot)

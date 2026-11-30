@@ -82,6 +82,27 @@ class IntroParseTest(unittest.TestCase):
         self.assertEqual(app._intro_choice(on_default)[0][2], a); self.assertEqual(self.m.intro_keys(store, on_default), ['codex@' + a])
         self.assertEqual(app._intro_choice(own)[0][2], b)  # an account of its own: that one
 
+    def test_a_default_removed_while_the_greeting_is_checked_stops_it(self):
+        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        store = self.m.Store(Path(temp.name) / 'data'); self.m._active['data'] = store.data
+        a = 'a' * 32
+        store.data['accounts'] = [dict(id=a, provider='codex', name='個人', type='login')]
+        store.data['settings']['defaultAccounts'] = {'codex': a}
+        store.data['autoStatus'] = {k: dict(signedIn=True, billed=False, checkedAt=time.time()) for k in ('codex', 'codex@' + a)}
+        store.data['bots'] = [dict(id='b', name='x', provider='codex', account='', messages=[])]
+        runs, seen = [], []
+        class App(self.m.Intros):
+            def __init__(s): s.store = store
+            def _intro_tmp(s): return Path(temp.name)
+            def _intro_run(s, *args, **k): runs.append(args); return dict(content='嗨，我是 x。', usage={'input': 1})
+        app = App()
+        def removed(store_, keys):  # between the two locks: the removal check sees the greeting, then the account goes anyway
+            with store.lock: seen.append(dict(app.intro_ran)); store.data['accounts'] = []
+        with mock.patch.object(self.m, 'find_cli', return_value='/bin/true'), mock.patch.object(self.m, 'auto_recheck', removed), mock.patch.object(self.m, 'budget_add') as spent:
+            app.make_intro('b')
+        self.assertEqual(seen, [{'b': a}]); self.assertEqual(runs, []); spent.assert_not_called()  # never on the CLI's own sign-in, nothing counted
+        self.assertNotIn('greeted', store.data['bots'][0]); self.assertEqual(app.intro_ran, {})
+
     def test_options_are_read_from_the_end_and_taken_out_of_the_text(self):
         made = self.m.parse_intro('嗨，我是小香。\n要先看哪一款？\n\n【選項】\n- 體香膏\n- 香水')
         self.assertEqual(made, dict(greeting='嗨，我是小香。\n要先看哪一款？', options=['體香膏', '香水']))
