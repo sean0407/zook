@@ -7,7 +7,7 @@ module.exports = defineConfig({
   expect: { timeout: 15_000 },
   fullyParallel: true,
   workers: process.env.CI ? 2 : 3,  // each test starts its own Zook backend
-  retries: 1,  // a test that passes only on the retry is listed as flaky in the report
+  retries: 0,  // a test that fails once fails the run
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : [['list']],
   outputDir: 'test-results',
   use: {

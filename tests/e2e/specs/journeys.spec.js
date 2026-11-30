@@ -3,15 +3,11 @@ const { test, expect, sidebar, botButton, sidebarNames, send, createBot, openPag
 
 const header = page => page.getByRole('main').locator('header');
 
-test('J01 第一次打開：看到側欄、輸入框，沒有錯誤訊息', async ({ page }) => {
-  const errors = [];
-  page.on('pageerror', e => errors.push(e.message));
-  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.reload();
+test('J01 第一次打開：看到側欄、輸入框，沒有錯誤訊息', async ({ page, pageErrors }) => {
   await expect(sidebar(page).getByRole('button', { name: '新增 Bot' })).toBeVisible();
   await expect(page.getByRole('textbox', { name: '輸入訊息' })).toBeVisible();
   await expect(page.getByRole('button', { name: '傳送訊息' })).toBeVisible();
-  expect(errors).toEqual([]);
+  expect(pageErrors).toEqual([]);
 });
 
 test('J02 建 Bot：填名稱、人格、工作指示後建立，模型自動配好，側欄出現', async ({ page }) => {
@@ -155,11 +151,17 @@ test.describe('J17 深色與 800 寬', () => {
     await page.getByRole('button', { name: '新增 Bot' }).first().click();
     const dialog = page.getByRole('dialog', { name: '新增 Bot' });
     await fits(page, dialog.getByRole('button', { name: '建立 Bot' }), dialog.getByRole('button', { name: '取消' }), dialog.getByRole('button', { name: '關閉' }));
+    await dialog.getByRole('button', { name: '取消' }).click();
+    await createBot(page, { name: '小幫手', persona: '親切的助理。' });
+    await expect(botButton(page, '小幫手')).toBeVisible();
   });
 
   test('J05 深色、窄視窗', async ({ page }) => {
+    await send(page, '給管理員的訊息');
+    await expect(page.getByRole('main').getByText('假回覆：收到')).toBeVisible();
     await botButton(page, '研究助手').click();
     await expect(header(page).getByRole('button', { name: /^研究助手/ })).toBeVisible();
+    await expect(page.getByRole('main').getByText('給管理員的訊息')).toBeHidden();
     await fits(page, page.getByRole('button', { name: '傳送訊息' }));
   });
 });

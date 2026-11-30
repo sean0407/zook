@@ -25,26 +25,26 @@ async function startZook() {
     { cwd: REPO, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let stderr = '';
   proc.stderr.on('data', d => { stderr = (stderr + d).slice(-4000); });
-  const first = await new Promise((resolve, reject) => {
+  const stop = async () => {
+    if (proc.exitCode === null && proc.signalCode === null) {
+      const done = new Promise(r => proc.once('exit', r));
+      process.kill(proc.pid, 'SIGTERM');
+      await Promise.race([done, new Promise(r => setTimeout(r, 5000))]);
+      if (proc.exitCode === null && proc.signalCode === null) process.kill(proc.pid, 'SIGKILL');
+    }
+    // only the temporary folder this test made; a CLI the backend started may still be finishing a write
+    try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch (e) { console.warn('could not remove ' + root + ': ' + e.message); }
+  };
+  try {
+    const first = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Zook did not start in 20 s\n' + stderr)), 20_000);
     readline.createInterface({ input: proc.stdout }).once('line', line => { clearTimeout(timer); resolve(line); });
     proc.once('exit', code => { clearTimeout(timer); reject(new Error('Zook exited with ' + code + '\n' + stderr)); });
   });
-  proc.stdout.resume();
-  const { port, token } = JSON.parse(first);
-  return {
-    url: `http://127.0.0.1:${port}/`, token, root,
-    async stop() {
-      if (proc.exitCode === null) {
-        const done = new Promise(r => proc.once('exit', r));
-        process.kill(proc.pid, 'SIGTERM');
-        await Promise.race([done, new Promise(r => setTimeout(r, 5000))]);
-        if (proc.exitCode === null) process.kill(proc.pid, 'SIGKILL');
-      }
-      // only the temporary folder this test made; a CLI the backend started may still be finishing a write
-      try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch (e) { console.warn('could not remove ' + root + ': ' + e.message); }
-    },
-  };
+    proc.stdout.resume();
+    const { port, token } = JSON.parse(first);
+    return { url: `http://127.0.0.1:${port}/`, token, root, stop };
+  } catch (e) { await stop(); throw e; }  // did not start: nothing left behind
 }
 
 const test = base.test.extend({
@@ -52,7 +52,10 @@ const test = base.test.extend({
     const zook = await startZook();
     try { await use(zook); } finally { await zook.stop(); }
   },
-  page: async ({ page, zook }, use) => {
+  pageErrors: async ({}, use) => { await use([]); },  // errors on the page from the first load on (J01)
+  page: async ({ page, zook, pageErrors }, use) => {
+    page.on('pageerror', e => pageErrors.push(e.message));
+    page.on('console', m => { if (m.type() === 'error') pageErrors.push(m.text()); });
     await page.context().addCookies([{ name: 'swarmr_session', value: zook.token, domain: '127.0.0.1', path: '/' }]);
     await page.goto(zook.url);
     await base.expect(page.getByRole('textbox', { name: '輸入訊息' })).toBeVisible();
