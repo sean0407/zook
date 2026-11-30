@@ -28,7 +28,7 @@ class TaskInterjectTest(base.TaskEngineTest):
         self.engine(); self.autoaccept = False
         self.rules([{'match': ASKED, 'reply': '含稅，報價單第二頁有寫。'}, {'match': PLAN, 'calls': [create(1, '甲'), after(2, '乙', ['1'])], 'reply': '分好了'},
                     {'match': '=== 工作', 'calls': [done()]}, {'match': WAKE, 'reply': SUMMARY}])
-        self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '做報價', 'mode': 'auto'})
+        self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '做報價'})
         group = self.until(lambda g: ((g.get('taskRun') or {}).get('tasks') or [{}])[0].get('status') == 'review', 'no result waited for the user')
         status, body = self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '這份報價含稅嗎？'})
         self.assertEqual(status, 202, body)
@@ -51,7 +51,7 @@ class TaskInterjectTest(base.TaskEngineTest):
         self.engine()
         self.rules([{'match': ASKED, 'reply': '好，照新預算。'}, {'match': PLAN, 'calls': [create(1, '甲'), after(2, '乙', ['1'])], 'reply': '分好了'},
                     {'match': '請完成第 1 項', 'calls': [done()], 'sleep': 2}, {'match': '=== 工作', 'calls': [done()]}, {'match': WAKE, 'reply': SUMMARY}])
-        self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '辦活動', 'mode': 'auto'})
+        self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '辦活動'})
         self.until(lambda g: any(t['status'] == 'running' for t in (g.get('taskRun') or {}).get('tasks') or []), 'work did not start')
         self.assertTrue(self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '桌菜預算改 3500'})[1]['interjected'])
         self.wait_group()

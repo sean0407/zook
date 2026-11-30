@@ -162,6 +162,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
         place = resume_spot(self, bot, resume_of)  # 重啟後接著做 (resume.py): the cut-off reply's own message, or None
         if attachments and isinstance(content, str) and not content.strip(): content = '（請看附件）'
         if not isinstance(content, str) or not content.strip() or len(content) > 30000: raise ValueError('訊息內容無效。')
+        if bot.get('preparing'): raise Busy('這個 Bot 正在準備，準備好就能回覆。')  # #374: its model is not matched yet, never the default meanwhile (prepare.py)
         if any(j['botId'] == bot['id'] and j['status'] == 'running' for j in store.data['jobs']): raise Busy('此機器人已有執行中的工作。')
         provider, model = use or bot_model(store, bot)  # the Bot's own model: Zook never picks one for a message (#359)
         if not P.spec(store.data, provider) or not isinstance(model, str) or len(model) > 100: raise ValueError('模型設定無效。')
@@ -221,7 +222,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
         with self.store.lock:
             owner = self.store.find('groups', job['groupId']) if job.get('groupId') else self.store.find('bots', job['botId'])
             message = find_message(owner, job['messageId']) if owner else None
-            if message: message['skipped'] = skipped_connectors(session)[:10]; self.store.save()
+            if message: message.update(skipped=skipped_connectors(session)[:10], skippedConnectors=skipped_details(session)[:10]); self.store.save()
 
     def native_session(self, job, provider, model, account, folder):
         """The CLI conversation this reply can continue, or '' to start one from what Zook saved."""
@@ -460,6 +461,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             with store.lock:
                 job = store.find('jobs', job_id)
                 if not job or job['status'] != 'running': return
+                if (store.find('bots', job.get('botId')) or {}).get('preparing'): raise RuntimeError('這個 Bot 還在準備，準備好再試一次。')  # #374: any path, never the default model in its place
                 job['ranOn'] = provider  # this attempt's CLI, for 任務引擎's checks (a backup that takes over writes its own)
                 if bot is None: bot = copy.deepcopy(store.find('bots', job['botId']))
                 added = list(job.get('addedText') or [])

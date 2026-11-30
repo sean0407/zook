@@ -10,6 +10,7 @@
   function choiceButtons(b, messages, running) {
     const last = messages[messages.length - 1];
     if (!choicesOn() || running || !last || last.role === 'user' || last.status !== 'completed' || !Array.isArray(last.options) || (b.queue || []).length) return '';
+    if (last.greeting) return `<div class="choice-row" role="group" aria-label="選項">${last.options.map((o, i) => `<button type="button" class="choice-btn" data-intro-q="${esc(o)}"><b>${'ABCD'[i]}</b> ${esc(o)}</button>`).join('')}</div>`;  // #377: the first greeting's options are sent as if typed
     return `<div class="choice-row" role="group" aria-label="選項">${last.options.map(o => `<button type="button" class="choice-btn" data-choice="${esc(o)}" title="放進輸入框，按 ↑ 才送出">${esc(o)}</button>`).join('')}</div>`;
   }
 

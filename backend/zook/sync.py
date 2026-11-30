@@ -60,7 +60,7 @@ def sync_items(store):
     """Lock held. Everything this Mac shares, as {key: value}. A Bot that is answering right now is left out until it is done."""
     items, busy = {}, _busy_bots(store)
     for bot in store.data['bots']:
-        if bot['id'] in busy: continue
+        if bot['id'] in busy or bot.get('preparing'): continue  # #374: shared once its model is fixed (prepare.py)
         ensure_chats(bot)
         value = {k: bot.get(k) or '' for k in SYNC_BOT_TEXT}
         value.update(pinned=bool(bot.get('pinned')), createdAt=bot.get('createdAt') or '')

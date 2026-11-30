@@ -10,7 +10,7 @@
 CLAIM_DONE = re.compile(r'已(?:經)?(?:另存|存|上傳|交付|交出|產出|輸出|匯出|放|寫入)|存(?:好|妥)|(?:存|放|寫)(?:到|進|入|成)了|交付了|交了|交出了|產出了')
 CLAIM_UNDONE = re.compile(r'尚未|還沒|沒(?:有)?(?:存|放|上傳|交|產出|成功)|未(?:存|放|上傳|交|產出|成功)|其實沒|並沒|不成功|失敗|存不|放不|不了')  # 「已交付，但尚未存到群組檔案」
 CLAIM_NOT = re.compile(r'請|麻煩|需要|要|會|將|預計|準備|打算|記得|負責|應該|必須|可以|待|還沒|尚未|沒有|沒|未|無法|不能|不要|是否|嗎|@')
-CLAIM_ROLES_NOT = ('kickoff', 'moderate', 'verify', 'split_check', 'check_final', 'split_follow')  # handing work out or checking it
+CLAIM_ROLES_NOT = ('kickoff', 'moderate', 'split_check', 'split_follow')  # handing work out or checking it
 _CLAIM_CUT = re.compile(r'[。；;！!？?]')
 _CLAIM_BULLET = re.compile(r'^\s*(?:[-*•・>]|\d{1,2}[.、)）])')
 
@@ -86,7 +86,7 @@ def asked_place_rules(group, writable, moderator):
     places = asked_places(group)
     if not places: return []
     line = '使用者指定的存檔位置：%s。' % '、'.join(places)
-    if moderator in ('verify', 'split_check'): return [line + '查核時一併確認成品也存到了這個位置，沒有就寫出來。']
+    if moderator == 'split_check': return [line + '查核時一併確認成品也存到了這個位置，沒有就寫出來。']
     if moderator in ('kickoff', 'split_plan', 'split_follow'): line += '分工時把這個位置寫給負責製作的成員。'
     if writable: line += '成品除了存進群組檔案，也要另存一份到這個位置（資料夾不存在就建立），存好後寫出完整路徑；存不了就直接說存不了和原因，不要說下一則再存。'
     elif moderator not in ('kickoff', 'moderate'): line += '你這次不能存檔；成品要存到這個位置時，直接說明需要哪位成員存，不要說下一則再存。'
@@ -139,9 +139,8 @@ def ask_first_hold(store, group_id, run_id):
 # ---- 殘留的「正在查核」(#291) ----
 def group_settle_running(store, group):
     """Lock held. A reply still marked running whose job is not running any more (stopped before it began, gone after a restart) is
-    marked failed; a check says so under the reply it was checking."""
+    marked failed."""
     running = {j.get('messageId') for j in store.data.get('jobs') or [] if j.get('status') == 'running'}
     for m in (group or {}).get('messages') or []:
         if m.get('role') == 'assistant' and m.get('status') == 'running' and m.get('id') not in running:
             m['status'] = 'failed'
-            if m.get('checkOf'): m['error'] = m.get('error') or '查核中斷了，沒有完成。可以再試一次。'

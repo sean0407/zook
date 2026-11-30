@@ -776,16 +776,6 @@ class Handler(BaseHTTPRequestHandler):
                         try: run_id = self.server.continue_group(group)
                         except RuntimeError as exc: return self.error(409, str(exc))
                         store.save(); return self.respond(202, {'runId': run_id})
-                    if len(parts) == 4 and parts[3] == 'summarize' and self.command == 'POST':
-                        try: run_id = self.server.summarize_group(group)
-                        except RuntimeError as exc: return self.error(409, str(exc))
-                        store.save(); return self.respond(202, {'runId': run_id})
-                    if len(parts) == 6 and parts[3] == 'messages' and parts[5] == 'verify' and self.command == 'POST':
-                        body = self.body()
-                        try: result = self.server.verify_group_message(group, parts[4], body.get('confirm') is True)
-                        except RuntimeError as exc: return self.error(409, str(exc))
-                        if result.get('needsConfirm'): return self.respond(409, dict(result, error=result['message']))  # nothing started: the window says why and asks
-                        store.save(); return self.respond(202, result)
                     if len(parts) == 4 and parts[3] == 'files' and self.command == 'GET' and not self.device:
                         return self.respond(200, {'files': list_group_files(store, group), 'limit': GROUP_FILES_TOTAL})
                     if len(parts) == 5 and parts[3] == 'files' and self.command == 'GET' and not self.device:
@@ -800,10 +790,6 @@ class Handler(BaseHTTPRequestHandler):
                         with _group_files_lock: found.unlink()  # not while a check is letting files through (#245)
                         (group.get('fileInfo') or {}).pop(parts[4], None); store.save(); sweep_previews_later(store, force=True)  # its preview pictures go with it
                         return self.respond(200, {'ok': True})
-                    if len(parts) == 4 and parts[3] == 'estimate' and self.command == 'POST':
-                        body = self.body(); mode = body.get('mode') or group.get('mode') or 'free'
-                        if mode not in GROUP_MODES or not isinstance(body.get('content', ''), str): raise ValueError('討論方式無效。')
-                        return self.respond(200, group_estimate(store, group, body.get('content', ''), mode))
                     if len(parts) >= 5 and parts[3] in ('tasks', 'gates'): return task_route(self, store, group, parts)  # 任務引擎 (taskcheck.py)
                     if len(parts) == 4 and parts[3] == 'stop' and self.command == 'POST':
                         group_stop_now(self.server, store, group); store.save(); return self.respond(200, group)

@@ -41,7 +41,7 @@ CHECK_MODES = ('auto', 'none', 'same', 'pick')  # the group form's 驗收方式 
 
 def bot_vendor(store, bot):
     """Which vendor a member's replies come from: its own model (#359)."""
-    return provider_kind(bot_model(store, bot or {})[0])
+    return None if (bot or {}).get('preparing') else provider_kind(bot_model(store, bot or {})[0])  # #374: not known until it is ready
 
 
 def group_checkers(store, group, engine=False):

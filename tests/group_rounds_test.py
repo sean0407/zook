@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """回合 (#174, #133, #212, #219, #229): a round is every member an ask needs answering once; handing on and follow-ups are paid
-from the same total; 「繼續」 gives the rounds again; the estimate says so."""
+from the same total; 「繼續」 gives the rounds again."""
 import http.client, importlib.util, json, os, re, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 
@@ -66,8 +66,6 @@ class GroupRounds(unittest.TestCase):
         return self.settle(group)
 
     def runs(self): return [json.loads(x)['name'] for x in self.log.read_text().splitlines()] if self.log.exists() else []
-    def estimate(self, g, content='', mode='free'): return self.req('POST', '/api/groups/%s/estimate' % g['id'], {'content': content, 'mode': mode})[1]
-
     def test_a_round_is_everyone_answering_once(self):
         """Three members, 4 rounds: up to 12 replies, members handing on to each other included; then it pauses and says so in rounds."""
         Path(str(self.log) + '.pingpong').write_text('1')
@@ -97,28 +95,11 @@ class GroupRounds(unittest.TestCase):
         g = self.group()
         self.assertEqual(self.req('PATCH', '/api/groups/' + g['id'], {'turnLimit': 5})[0], 200)
         self.assertEqual(self.req('PATCH', '/api/groups/' + g['id'], {'turnLimit': 6})[0], 400)
-        self.assertEqual(self.estimate(g)['rounds'], 5)
-
-    def test_estimate_says_rounds_and_the_most_it_may_use(self):
-        """#219: a limit of 8 is 8 rounds; the line says what one round is and the most the ask may use."""
-        g = self.group(turnLimit=8)
-        e = self.estimate(g)
-        self.assertEqual((e['replies'], e['rounds'], e['responders'], e['cap']), (3, 8, 3, 24))
-        self.assertIn('預計 3 次回覆（3 位各 1 次）', e['text']); self.assertIn('上限 8 回合，最多 24 次', e['text'])
-        e = self.estimate(g, '@Beta 看一下')
-        self.assertEqual((e['replies'], e['cap']), (1, 8)); self.assertIn('最多 8 次', e['text']); self.assertIn('自動轉交', e['text'])
-        e = self.estimate(g, '', 'split')
-        self.assertIn('預計 4–7 次回覆', e['text']); self.assertIn('主持人退回修正時較多', e['text'])  # #312: the most it may take leads
-
-    def test_estimate_for_auto_says_it_goes_on_until_done(self):
-        self.assertEqual(self.req('PATCH', '/api/settings', {'taskEngine': True})[0], 200)
-        g = self.group(hostId=self.bots['Alpha']['id'])
-        e = self.estimate(g, 'x', 'auto')
-        self.assertIn('做到達成為止', e['text']); self.assertIn('每 10 回合', e['text']); self.assertIn('要不要繼續', e['text']); self.assertIn('含驗收', e['text'])
+        self.assertEqual(self.req('GET', '/api/groups/' + g['id'])[1]['group']['turnLimit'], 5)
 
     def test_the_form_offers_rounds(self):
         js = (ROOT / 'frontend/js/35-groups.js').read_text(encoding='utf-8')
-        self.assertIn('[4, 5, 8, 12, 16]', js); self.assertIn("n + ' 回合'", js); self.assertIn('e.text', js)
+        self.assertIn('[4, 5, 8, 12, 16]', js); self.assertIn("n + ' 回合'", js)
 
 
 class Budget(unittest.TestCase):
@@ -158,7 +139,6 @@ class Budget(unittest.TestCase):
         b = self.m.group_round_budget(self.store, self.group, ['b'], False, 'free'); self.m.round_spend(self.group, b, 4)
         self.group['messages'].append(dict(id='u3', role='user', content='新的問題'))
         self.assertEqual(self.m.group_round_budget(self.store, self.group, ['a', 'b', 'c'], True, 'free')['used'], 0)
-        self.assertIsNone(self.m.group_round_budget(self.store, self.group, [], True, 'free', dict(own=True)))
 
 
 if __name__ == '__main__':

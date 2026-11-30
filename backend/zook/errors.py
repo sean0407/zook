@@ -68,14 +68,20 @@ FAILURE_KINDS = dict(
     model=('模型不可用', False, '到 Bot 設定換一個模型版本，或這次先換一個模型回答。', [dict(action='edit-bot', label='Bot 設定'), _MODEL]),
     busy=('服務忙碌', True, '稍等一兩分鐘再按重試，或先換一個模型回答。', [_RETRY, _MODEL]),
     interrupted=('中斷', True, 'Zook 關閉或重新啟動時這則回覆還沒做完。按重試再做一次。', [_RETRY]),
+    # #369: a connector (MCP) that was refused is not the model's sign-in. Its own page, or answer without it.
+    connector=('連接器失效', False, '到連接器頁重新連接%s，或關閉它再重試；也可以先換一個模型回答。',
+               [dict(action='connector', label='去連接器'), dict(action='connector-off', label='關閉這個連接器再重試'), _MODEL]),
     other=('其他', True, '再試一次；一直發生的話，到「各模型使用量」確認登入狀態，或換一個模型。', [_RETRY, _MODEL]))
 PRIVACY_NEXT = dict(files='到「系統設定 › 隱私權與安全性 › 完整磁碟取用權限」打開 Zook，再按重試；或把檔案移出「桌面」「文件」「下載項目」。',
                     automation='到「系統設定 › 隱私權與安全性 › 自動化」允許 Zook 控制那個 App，再按重試。')
 # The sentence's own words, in order: 「已超過時間上限」 is a timeout, not a limit; 「請先安裝並登入」 is a missing CLI, not a sign-in;
-# the sentence for an unknown failure mentions 登入 only as something to check.
+# the sentence for an unknown failure mentions 登入 only as something to check; 「連接器「X」的授權被拒絕」 is that connector, not the model
+# (after timeout and quota, so a limit that happens to name a connector is still shown as the limit).
 FAILURE_MARKS = (('privacy', ('macOS', '隱私')), ('approval', ('核准',)), ('install', ('找不到所選 CLI', '找不到這個提供者', '尚未安裝')),
-                 ('timeout', ('逾時', '時間上限')), ('quota', ('額度', '用量預算')), ('other', ('沒有完成這次回覆',)), ('auth', ('登入',)), ('network', ('連不上',)),
+                 ('timeout', ('逾時', '時間上限')), ('quota', ('額度', '用量預算')), ('connector', ()), ('other', ('沒有完成這次回覆',)), ('auth', ('登入',)), ('network', ('連不上',)),
                  ('busy', ('太忙', '太多請求')), ('context', ('對話太長',)), ('model', ('不支援目前選的模型',)), ('interrupted', ('工作已中斷',)))
+# #369: only a connector's refused or missing sign-in, in the words runtime.py (and Zook 0.12 and earlier) used for it.
+CONNECTOR_REFUSED = re.compile(r'連接器「[^」]{1,80}」(的授權被拒絕。請到連接器頁重新登入或更新金鑰，或先關閉這個連接器。|這次無法使用：(需要登入|授權被拒絕，請重新登入或更新金鑰))')
 FAILURE_OF_KIND = dict(quota='quota', auth='auth', denied='auth', network='network', rate='busy', busy='busy', context='context', model='model',
                        privacy='privacy', automation='privacy')
 
@@ -84,12 +90,17 @@ def failure_info(job):
     """For a failed job: dict(kind, label, retry, next, actions[, resetAt]). None for any other job."""
     if not isinstance(job, dict) or job.get('status') != 'failed': return None
     text = str(job.get('error') or '')
-    kind = next((k for k, marks in FAILURE_MARKS if any(m in text for m in marks)), '') or FAILURE_OF_KIND.get(job.get('errorKind') or '', 'other')
+    kind = next((k for k, marks in FAILURE_MARKS if (CONNECTOR_REFUSED.fullmatch(text.strip()) if k == 'connector' else any(m in text for m in marks))), '') or FAILURE_OF_KIND.get(job.get('errorKind') or '', 'other')
     label, retry, step, actions = FAILURE_KINDS[kind]
     out = dict(kind=kind, label=label, retry=retry, next=step, actions=[dict(a) for a in actions])
     if kind == 'privacy':
         pane = 'automation' if job.get('errorKind') == 'automation' or '自動化' in text else 'files'
         out['next'] = PRIVACY_NEXT[pane]; out['actions'][0]['pane'] = pane
+    if kind == 'connector':
+        named = re.search(r'連接器「([^」]{1,80})」', text)
+        out['next'] = step % ('「%s」' % named.group(1) if named else '')
+        if named:
+            for a in out['actions'][:2]: a['name'] = named.group(1)
     if kind == 'quota' and isinstance(job.get('quotaResetAt'), str) and job['quotaResetAt']: out['resetAt'] = job['quotaResetAt']
     return out
 

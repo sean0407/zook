@@ -102,7 +102,7 @@ class BackgroundRunTest(unittest.TestCase):
 
     def send(self, text):
         job = self.req('POST', '/api/chat', {'botId': self.bot['id'], 'content': text})[1]['jobId']
-        self.until(lambda: (self.root / 'bin/started').exists())
+        self.until(lambda: (self.root / 'bin/started').exists() and (self.root / 'bin/started').read_text())
         return job
 
     def finished(self, content):

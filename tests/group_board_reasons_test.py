@@ -22,7 +22,7 @@ class HostMissSaysWhy(base.TaskEngineTest):
     def test_a_host_that_fails_says_why_and_the_stop_is_kept(self):
         self.engine()
         self.rules([{'match': base.PLAN, 'crash': True}])
-        status, body = self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '請大家分工完成三件事', 'mode': 'auto'})
+        status, body = self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '請大家分工完成三件事'})
         self.assertEqual(status, 202, body)
         group = self.wait_group(60)
         notes = [m['content'] for m in group['messages'] if m.get('role') == 'system']
@@ -37,7 +37,7 @@ class HostMissSaysWhy(base.TaskEngineTest):
         self.engine()
         self.rules([{'match': base.PLAN, 'calls': [base.create(1, '甲')], 'reply': '分好了'}, {'match': '=== 工作', 'calls': [base.done()], 'reply': '好了'},
                     {'match': base.WAKE, 'crash': True}])
-        status, body = self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '請大家分工完成三件事', 'mode': 'auto'})
+        status, body = self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '請大家分工完成三件事'})
         self.assertEqual(status, 202, body)
         group = self.wait_group(60)
         notes = [m['content'] for m in group['messages'] if m.get('role') == 'system']
@@ -73,11 +73,6 @@ class BoardWords(unittest.TestCase):
         tasks, chat = source('41-tasks.js'), source('10-chat.js')
         self.assertIn('run.stopWhy', tasks)
         self.assertIn('stopWhy', chat)  # a member's 「已停止回覆」 in a stopped run says why
-
-    def test_auto_group_kept_while_engine_off(self):
-        forms, groups = source('50-forms.js'), source('35-groups.js')
-        self.assertIn('keepAuto', forms)
-        self.assertIn('任務引擎已關閉', groups)
 
     def test_delete_says_the_board_goes(self):
         actions = source('40-actions.js')

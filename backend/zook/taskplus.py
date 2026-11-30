@@ -7,9 +7,6 @@ TASK_DEPTH = 2           # the host's tasks are layer 1, a member's helpers laye
 TASK_HELPERS = 3         # helpers one task may have
 
 
-def task_learn_on(store): return (store.data.get('settings') or {}).get('taskLearn') is not False
-
-
 def task_kind_of(spec, given=None):
     """What kind of work a task is: what the host said (code, analysis, quick or image), else guessed from its words."""
     if isinstance(given, str) and given.strip().lower() in TASK_KINDS: return given.strip().lower()
@@ -47,6 +44,7 @@ def task_rate_text(store, vendor, kind):
 def task_pick_by_record(store, group, run, bot, kind, label='主持人指定', changes='files'):
     """(the member to give the task to, why). The host's pick stands unless its vendor's record on this kind of work is poor
     (under half passed, at least three checks) and another member's vendor does clearly better (30 points or more)."""
+    if bot.get('preparing'): return bot, label  # #374: its turn waits until it is ready
     vendor = provider_kind(bot_model(store, bot)[0] or '')
     if not vendor: return bot, label
     passed, checked = task_rate(store, vendor, kind)
@@ -54,7 +52,7 @@ def task_pick_by_record(store, group, run, bot, kind, label='主持人指定', c
     if checked < TASK_RATE_MIN or passed / checked >= 0.5: return bot, basis
     best = None
     for other in [store.find('bots', x) for x in group['botIds']]:
-        if not other or other['id'] in (run['hostId'], bot['id']) or task_can_deliver(store, other, changes): continue
+        if not other or other.get('preparing') or other['id'] in (run['hostId'], bot['id']) or task_can_deliver(store, other, changes): continue
         theirs = provider_kind(bot_model(store, other)[0] or '')
         p2, c2 = task_rate(store, theirs, kind)
         if c2 >= TASK_RATE_MIN and p2 / c2 >= passed / checked + 0.3 and (best is None or p2 / c2 > best[1]): best = (other, p2 / c2, theirs)
@@ -122,7 +120,7 @@ def task_delegate_tool(app, store, job_id, group_id, run_id, task_id, mine, acte
             if rank[changes] > rank.get(task.get('changes') or 'files', 1): raise RuntimeError('助手能做的不能比你這項工作多：你的工作是 %s。' % (task.get('changes') or 'files'))
             child = dict(id=ID(), staged=True, n=len(run['tasks']) + 1, title=title, spec=spec, doneWhen=done_when, assignee=bot['id'], suggested=bot['name'], deps=[], why='', basis='%s 派的助手' % task_member_name(store, task['assignee']),
                          status='ready', attempts=[], failures=0, question='', answer='', changes=changes, kind=task_kind_of(spec, args.get('kind')), depth=(task.get('depth') or 1) + 1, parent=task['n'],
-                         confirmed=task_execution(store) == 'lowrisk' and changes == 'none' and not any(t['status'] == 'stuck' for t in run['tasks']), createdAt=NOW())
+                         confirmed=False, createdAt=NOW())
             run['tasks'].append(child); task['deps'] = list(task.get('deps') or []) + [child['n']]
             attempt.update(state='delegated', endedAt=NOW()); acted(True)
             run['log'].append(dict(at=NOW(), what='delegate', task=task['n'], helper=child['n']))

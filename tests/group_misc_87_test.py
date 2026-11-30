@@ -59,17 +59,12 @@ class GroupPrompt(unittest.TestCase):
         self.assertNotIn('補充不同的角度', self.prompt(moderated=True))  # answering the host already says not to repeat
 
     def test_closing_host_does_not_paste_reports_again(self):
-        for role in ('final', 'check_final', 'moderate'):
+        for role in ('final', 'moderate'):
             self.assertIn('不要整段重貼', self.prompt(bot=0, moderator=role), role)
         merge = self.prompt(bot=0, moderator='split_merge')  # it still merges the whole result, without pasting the reports word for word
         self.assertIn('合併成完整成果', merge); self.assertIn('不要把成員報告的原文整段照貼', merge); self.assertNotIn('存成檔案', merge)  # read-only: cannot save
         self.assertIn('成果很長時存成檔案', self.prompt(bot=0, moderator='split_merge', writable=True))
         self.assertNotIn('不要整段重貼', self.prompt(bot=0, moderator='kickoff'))
-
-    def test_a_check_is_left_as_it_was(self):
-        p = self.prompt(bot=2, moderator='verify', target=self.group['messages'][1])
-        self.assertNotIn('執行 cal', p); self.assertNotIn('不要整段重貼', p)
-
 
 @unittest.skipUnless(NODE, 'node is not installed')
 class Screens(unittest.TestCase):
@@ -88,7 +83,7 @@ console.log(JSON.stringify([messagePreview({instructions: '你是一位行政助
         groups = (JS / '35-groups.js').read_text(encoding='utf-8')
         code = """const state = {data: {bots: [{id: 'a', name: '管理員'}, {id: 'b', name: '研究助手'}, {id: 'c', name: '工作助理'}]}};
 const groupMsgs = g => g.messages, groupMembers = g => g.botIds.map(id => state.data.bots.find(b => b.id === id));
-""" + block(groups, 'function groupWaitText', 'function scheduleGroupEstimate') + r"""
+""" + block(groups, 'function groupWaitText', 'function groupRunBar') + r"""
 const g = messages => ({botIds: ['a', 'b', 'c'], messages});
 const ask = {role: 'user', content: '尾牙？'}, done = id => ({role: 'assistant', botId: id, status: 'completed', content: 'x'}), now = id => ({role: 'assistant', botId: id, status: 'running', content: ''});
 console.log(JSON.stringify([groupWaitText(g([ask, done('a'), now('b')])), groupWaitText(g([ask, now('a')])), groupWaitText(g([ask, done('a'), done('b'), done('c'), now('a')])),
@@ -100,8 +95,6 @@ console.log(JSON.stringify([groupWaitText(g([ask, done('a'), now('b')])), groupW
 
     def test_plain_words_on_the_buttons(self):
         groups = (JS / '35-groups.js').read_text(encoding='utf-8')
-        self.assertIn('請大家做個總結（會多用 1 次額度）', groups); self.assertNotIn('多用一次模型請求', groups)
-        self.assertIn('另一位成員核對事實、數字和檔案，會多用 1 次額度', groups)
         self.assertIn('${esc(groupWaitText(g))}', groups)
         actions = (JS / '40-actions.js').read_text(encoding='utf-8')
         self.assertNotIn("20 MB。${ATTACH_HINT}", actions)  # it was shown as it is written in the 更多選項 window

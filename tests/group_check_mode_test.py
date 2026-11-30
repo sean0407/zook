@@ -119,17 +119,6 @@ class GroupForm(unittest.TestCase):
     def runs(self): return [json.loads(x) for x in self.log.read_text().splitlines()] if self.log.exists() else []
     def order(self): return [(r['name'], r['role']) for r in self.runs()]
 
-    def test_turns_checked_by_the_other_vendor_after_the_work(self):
-        self.say(self.group('turns', names=('丙', '甲', '乙')))
-        self.assertEqual(self.order(), [('甲', 'turn'), ('乙', 'turn'), ('丙', 'check')])
-        self.assertTrue(self.runs()[2]['readonly']); self.assertTrue(self.runs()[0]['tagged'])  # everyone knows who checks
-
-    def test_turns_with_a_member_failing_is_not_checked(self):  # #318①
-        Path(str(self.log) + '.fail.乙').write_text('x')
-        found = self.say(self.group('turns'))
-        self.assertNotIn(('丙', 'check'), self.order())
-        self.assertTrue(any('不用查核' in m['content'] for m in found['messages'] if m['role'] == 'system'))
-
     def test_compare_checks_before_the_comparison(self):
         g = self.group('compare', names=('甲', '乙', '丙', '查核員'), hostId=self.bots['甲']['id'])
         self.say(g)
@@ -149,8 +138,8 @@ class GroupForm(unittest.TestCase):
         self.assertNotIn('丙', [n for n, r in order if r == 'debate'])
 
     def test_no_check_and_the_name_no_longer_decides(self):
-        self.say(self.group('turns', names=('甲', '查核員', '丙'), checkMode='none'))
-        self.assertEqual(self.order(), [('甲', 'turn'), ('查核員', 'turn'), ('丙', 'turn')])
+        self.say(self.group('compare', names=('甲', '查核員', '丙'), checkMode='none'))
+        self.assertEqual({r for _, r in self.order()[:3]}, {'compare'}); self.assertNotIn('check', [r for _, r in self.order()])
         self.assertFalse(any(r['readonly'] for r in self.runs() if r['name'] == '查核員'))
 
     def test_picked_checker_and_its_checks(self):
@@ -160,11 +149,12 @@ class GroupForm(unittest.TestCase):
         self.assertEqual(self.req('POST', '/api/groups', {'botIds': [ids['甲'], ids['乙']], 'checkMode': 'later'})[0], 400)
         made = self.req('POST', '/api/groups', {'botIds': [ids['甲'], ids['乙'], ids['丙']]})[1]  # 團隊、管理員工具、API: no 驗收方式 sent
         self.assertEqual(made['checkMode'], 'auto')
-        g = self.group('turns', names=('甲', '乙', '丙'), checkMode='pick', checkerId=ids['甲'])
-        self.say(g); self.assertEqual(self.order(), [('乙', 'turn'), ('丙', 'turn'), ('甲', 'check')])
+        g = self.group('compare', names=('甲', '乙', '丙'), checkMode='pick', checkerId=ids['甲'])
+        self.say(g); order = self.order()
+        self.assertEqual(sorted(order[:2]), sorted([('乙', 'compare'), ('丙', 'compare')])); self.assertEqual(order[2:], [('甲', 'check'), ('乙', 'compare_diff')])
 
     def test_same_name_is_numbered_and_standing_instructions_reach_replies(self):
-        first = self.group('turns', name='週會'); second = self.group('turns', name='週會'); third = self.group('turns', name='週會')
+        first = self.group('free', name='週會'); second = self.group('free', name='週會'); third = self.group('free', name='週會')
         self.assertEqual([first['name'], second['name'], third['name']], ['週會', '週會（2）', '週會（3）'])
         status, saved = self.req('PATCH', '/api/groups/' + first['id'], {'instructions': '每週一交週報', 'checkMode': 'none', 'name': '週會'})
         self.assertEqual(status, 200, saved); self.assertEqual((saved['instructions'], saved['checkMode'], saved['name']), ('每週一交週報', 'none', '週會'))

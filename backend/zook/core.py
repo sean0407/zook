@@ -222,6 +222,8 @@ class StoreBase:
         self.stopped_at = str(self.data.get('savedAt') or '')  # when the last run last saved: a restored backup keeps its own old time
         for group in self.data['groups']:
             group.pop('compacting', None); task_recover(group, self); group_settle_running(self, group)  # #291
+            if 'mode' in group: group['mode'] = group_mode(group)  # #379: a group saved as 輪流 now discusses 自由
+            if any(isinstance(s, dict) and s.get('role') in GROUP_GONE_ROLES for s in (group.get('paused') or {}).get('steps') or []): group.pop('paused')  # its 繼續 would run a turn that no longer exists
             if group.get('status') == 'running':
                 group.update(status='idle', activeJobId=None, activeJobIds=[], runId=None)
         for job in self.data.get('jobs', []):
@@ -234,7 +236,7 @@ class StoreBase:
                 job.update(status='failed', error='服務重新啟動，工作已中斷。'); interrupted_at(job, self.stopped_at)  # resume.py carries it on
                 self.finish_message(job, '', 'failed')
         if recovered: self.data['settings']['recovered'] = recovered; sync_halt(self)
-        self.note_damaged()
+        self.note_damaged(); recent_start(self)  # recent.py (#368)
         if self.__dict__.pop('_split_due', False): self.chats_split(self.__dict__.pop('_split_first', False))  # older data: every conversation becomes a file, then the main file changes form
         else: self.save(everything=True)
 
@@ -243,6 +245,7 @@ class StoreBase:
     def save(self, everything=False):
         """Conversations that changed go to their own files first, then the main file. everything=True looks at all of them."""
         Store.rev += 1
+        recent_bump(self)  # recent.py (#368): a new message puts its Bot or group on top
         self.save_chats(everything)
         self.save_main()
 
@@ -758,7 +761,9 @@ def permission_mode(store, bot, kind=None):
 
 
 def bot_model(store, bot):
-    """Provider and model for a Bot. The default model only applies when the Bot also uses the default provider."""
+    """Provider and model for a Bot. The default model only applies when the Bot also uses the default provider.
+    Raises NotReady for a Bot still being prepared (#374): its model is matched when that ends, never the default in its place."""
+    if bot.get('preparing'): raise NotReady('%s 還在準備，準備好再試一次。' % (bot.get('name') or '這個 Bot'))
     settings = store.data['settings']
     provider = (bot.get('provider') if bot.get('provider') != 'auto' else '') or settings.get('provider', 'codex')  # a Bot left on 自動選擇 by an older Mac: never a pick (#359)
     model = bot.get('model') or (settings.get('model', '') if provider == settings.get('provider', 'codex') else '')
@@ -766,7 +771,7 @@ def bot_model(store, bot):
 
 
 def bot_model_text(store, bot):
-    return ' '.join(x for x in bot_model(store, bot) if x)
+    return '正在準備…' if bot.get('preparing') else ' '.join(x for x in bot_model(store, bot) if x)
 
 
 # ---- Remote access (other devices reach this Mac through a relay; see ZOOK-REMOTE-DESIGN.md)
