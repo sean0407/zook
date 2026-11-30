@@ -34,6 +34,8 @@ def _agy_args(args):
         elif low == 'cwd' and isinstance(value, str): data['_cwd'] = value
         elif re.search(r'(path|file|directory|dir)s?$', low):
             paths += [v for v in (value if isinstance(value, list) else [value]) if isinstance(v, str) and v]
+            if isinstance(value, str) and re.match(r'(source|src|from|old)', low): data['_src'] = value  # a move's two ends, by name
+            elif isinstance(value, str) and re.match(r'(dest|dst|to|new)', low): data['_dst'] = value
     if paths: data['paths'] = paths
     return data
 
@@ -42,11 +44,13 @@ def read_event(kind, event):
     """(tool, data, cwd, tool_use_id) as zook_gate.decide reads them."""
     if kind == 'antigravity':
         call = event.get('toolCall') if isinstance(event.get('toolCall'), dict) else {}
-        tool, data = str(call.get('name') or ''), _agy_args(call.get('args') if isinstance(call.get('args'), dict) else {})
+        if not isinstance(call.get('args'), dict): raise ValueError('no arguments')  # unexpected: refused
+        tool, data = str(call.get('name') or ''), _agy_args(call['args'])
         ident = call.get('id')
     else:
         tool = str(event.get('tool_name') or event.get('toolName') or '')
-        data = event.get('tool_input') if isinstance(event.get('tool_input'), dict) else event.get('toolInput') if isinstance(event.get('toolInput'), dict) else {}
+        data = event.get('tool_input') if isinstance(event.get('tool_input'), dict) else event.get('toolInput')
+        if not isinstance(data, dict): raise ValueError('no input')  # unexpected: refused
         data, ident = dict(data), event.get('tool_use_id') or event.get('toolUseId')
         if event.get('toolInputTruncated') is True: raise ValueError('truncated')  # a command cut short cannot be read
         if not isinstance(data.get('command'), str) and isinstance(data.get('cmd'), str): data['command'] = data['cmd']  # Codex's exec_command
@@ -58,23 +62,38 @@ def read_event(kind, event):
     low = tool.lower()
     if low in ('apply_patch', 'applypatch'):  # Codex: the patch text names the files it adds, changes, moves and deletes
         text = next((data[k] for k in ('command', 'patch', 'input') if isinstance(data.get(k), str)), '')
-        found = PATCH_FILE.findall(text)
-        data = {'paths': [m[1] or m[2] for m in found], 'deleted': [m[1] for m in found if m[0] == 'Delete']}
+        found, moves, last = PATCH_FILE.findall(text), [], ''
+        for m in found:
+            if m[2] and last: moves.append((last, m[2]))  # Update File: a, then Move to: b
+            last = m[1] if m[0] == 'Update' else ''
+        data = {'paths': [m[1] or m[2] for m in found], 'deleted': [m[1] for m in found if m[0] == 'Delete'], 'moves': moves}
     tool = NAMES.get(low, tool)
     cwd = str(data.pop('_cwd', '') or event.get('cwd') or '')
     return tool, data, cwd, str(ident or '')[:100]
 
 
+def _shell(words, paths, cwd):
+    return zook_gate.decide('bash', {'command': ' '.join([words, '--'] + [shlex.quote(p) for p in paths])}, cwd)
+
+
 def decide(tool, data, cwd):
-    """zook_gate.decide. A patch's deleted files and a move are read as the rm or mv they are, so the shell's rules apply to them
-    (moving to the Trash is deleting); a patch that also changes other files is then checked for those as a write."""
-    deleted = data.pop('deleted', None)
-    if deleted:
-        allowed, why = zook_gate.decide('bash', {'command': 'rm -- ' + ' '.join(shlex.quote(p) for p in deleted)}, cwd)
+    """zook_gate.decide. Deleting and moving are read as the rm or mv they are, so the shell's rules apply to them (moving to the Trash
+    is deleting); a tool whose name says it deletes or moves, with ends that cannot be told apart, is asked as deleting. A patch is
+    checked for each file it deletes and moves, then for the rest as a write. Every check must allow."""
+    src, dst = data.pop('_src', None), data.pop('_dst', None)
+    deleted, moves = data.pop('deleted', None) or [], data.pop('moves', None) or []
+    low = tool.lower()
+    if low != 'delete' and re.search(r'delet|remov|trash|unlink', low) and data.get('paths'): return _shell('rm', data['paths'], cwd)
+    if re.search(r'move|renam', low) and data.get('paths'):
+        return _shell('mv', [src, dst], cwd) if src and dst else _shell('rm', data['paths'], cwd)
+    checks = ([('rm', deleted)] if deleted else []) + [('mv', list(m)) for m in moves]
+    for words, paths in checks:
+        allowed, why = _shell(words, paths, cwd)
+        if not allowed: return allowed, why
+    if checks:
         rest = [p for p in data['paths'] if p not in deleted]
-        if not allowed or not rest: return allowed, why
+        if not rest: return True, ''
         data = {'paths': rest}
-    if tool == 'move' and data.get('paths'): tool, data = 'bash', {'command': 'mv -- ' + ' '.join(shlex.quote(p) for p in data['paths'])}
     return zook_gate.decide(tool, data, cwd)
 
 

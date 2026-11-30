@@ -81,6 +81,9 @@ class Reading(unittest.TestCase):
         self.assertEqual(run('codex', claude_event('apply_patch', {'command': patch % ('Update', '/tmp/x/notes.txt')})), (0, None))
         self.deny('codex', claude_event('apply_patch', {'command': patch % ('Delete', '/tmp/x/notes.txt')}))
         self.deny('codex', claude_event('apply_patch', {'command': patch % ('Add', os.path.expanduser('~/.codex/hooks.json'))}))
+        moved = '*** Begin Patch\n*** Update File: /tmp/x/a.txt\n*** Move to: %s\n*** End Patch\n' % os.path.expanduser('~/.Trash/a.txt')
+        self.deny('codex', claude_event('apply_patch', {'command': moved}))  # moving to the Trash is deleting
+        self.assertEqual(run('codex', {'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'cwd': '/tmp'})[0], 2)  # no input: refused
 
     def test_grok(self):
         code, out = run('grok', dict(claude_event('write', {'file_path': '/tmp/x/a.txt', 'content': 'hi'}), toolName='write'))
@@ -95,6 +98,9 @@ class Reading(unittest.TestCase):
         self.deny('antigravity', agy_event('run_command', {'CommandLine': 'rm -rf old', 'Cwd': '/tmp'}))
         self.deny('antigravity', agy_event('delete_directory', {'DirectoryPath': '/tmp/x/old'}))
         self.deny('antigravity', agy_event('move', {'SourcePath': '/tmp/x/a.txt', 'DestinationPath': os.path.expanduser('~/.Trash/a.txt')}))
+        self.deny('antigravity', agy_event('move', {'DestinationPath': os.path.expanduser('~/.Trash/a.txt'), 'SourcePath': '/tmp/x/a.txt'}))  # either order
+        self.assertEqual(run('antigravity', agy_event('move', {'SourcePath': '/tmp/x/a.txt', 'DestinationPath': '/tmp/x/b.txt'})), (0, {'decision': 'allow'}))
+        self.deny('antigravity', agy_event('remove_file', {'TargetFile': '/tmp/x/a.txt'}))  # a name that says it deletes
         self.deny('antigravity', agy_event('write_to_file', {'TargetFile': os.path.expanduser('~/work/.agents/hooks.json'), 'CodeContent': '{}'}))
 
     def test_anything_unexpected_refuses(self):
