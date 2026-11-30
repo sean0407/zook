@@ -520,6 +520,7 @@
   }
 
   function render(keepScroll = false) {
+    if (state.expired) return;  // 連線已過期 stays (#388)
     applyLook();
     let settingsForm = $('#settings-form');
     let settingsDraft = settingsForm ? Object.fromEntries(new FormData(settingsForm)) : null;
@@ -546,7 +547,9 @@
     saveLastOpen();
     if (localOpen && $('.usage-local')) $('.usage-local').open = true;
     if (pageY && $('.page')) $('.page').scrollTop = pageY;
-    if (state.page === 'usage') drawOverviewChart();  // sized to its column, so it is drawn after the page is in place
+    if (state.page === 'usage') drawOverviewChart();
+    const focus = state.usageFocus && document.querySelector(`[data-row-key="${CSS.escape(state.usageFocus)}"]`);
+    if (focus) { state.usageFocus = ''; focus.scrollIntoView({block: 'center'}); }  // sized to its column, so it is drawn after the page is in place
     document.querySelectorAll('[data-approval-details]').forEach(x => { if (openApprovals.includes(x.dataset.approvalDetails)) x.open = true; });
     if ($('#conversation')) {
       const c = $('#conversation');
