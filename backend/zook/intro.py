@@ -83,11 +83,11 @@ def intro_blocked(store, bot, provider, account_id):
     return ''
 
 
-def intro_args(binary, kind, model):
+def intro_args(binary, kind, model, fast=False):
     if kind == 'codex':
         args = [binary, 'exec', '--json', '--sandbox', 'read-only', '--skip-git-repo-check', '--ephemeral', '--ignore-user-config', '--color', 'never', '-c', 'project_doc_max_bytes=0']
         for feature in INTRO_CODEX_OFF: args += ['--disable', feature]
-        args += ['--enable', 'skip_host_skill_discovery', '-c', 'web_search="disabled"']
+        args += ['--enable', 'skip_host_skill_discovery', '-c', 'web_search="disabled"'] + (['-c', 'model_reasoning_effort="low"'] if fast else [])
         return args + (['--model', model] if model else []) + ['-']
     return [binary, '--print', '--safe-mode', '--strict-mcp-config', '--no-session-persistence', '--tools', '', '--output-format', 'stream-json', '--verbose'] + (['--model', model] if model else [])
 
@@ -132,7 +132,7 @@ class Intros:
         for key in [k for k, (_, at) in failed.items() if time.time() - at > 86400]: failed.pop(key, None)
         with store.lock:
             bot = store.find('bots', bot_id)
-            if not bot: return
+            if not bot or bot.get('preparing'): return  # its persona is still being written (prepare.py)
             source = intro_source(bot)
             if (bot.get('intro') or {}).get('source') == source: return  # still fits
             if failed.get(bot_id, ('', 0))[0] == source and time.time() - failed[bot_id][1] < INTRO_RETRY: return
@@ -169,9 +169,9 @@ class Intros:
         folder = self.store.dir / 'intro-runs'; folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         return folder
 
-    def _intro_run(self, binary, kind, model, env, folder, prompt):
+    def _intro_run(self, binary, kind, model, env, folder, prompt, fast=False):
         """One run of the CLI with everything switched off. Its output is read in memory only."""
-        try: proc = subprocess.Popen(intro_args(binary, kind, model), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=str(folder), env=dict(env, PWD=str(folder)), start_new_session=True)
+        try: proc = subprocess.Popen(intro_args(binary, kind, model, fast), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=str(folder), env=dict(env, PWD=str(folder)), start_new_session=True)
         except OSError: return None
         try: out, _ = proc.communicate(prompt.encode('utf-8', 'replace'), timeout=INTRO_TIMEOUT)
         except subprocess.TimeoutExpired:

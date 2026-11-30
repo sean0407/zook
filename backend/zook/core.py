@@ -761,7 +761,9 @@ def permission_mode(store, bot, kind=None):
 
 
 def bot_model(store, bot):
-    """Provider and model for a Bot. The default model only applies when the Bot also uses the default provider."""
+    """Provider and model for a Bot. The default model only applies when the Bot also uses the default provider.
+    Raises NotReady for a Bot still being prepared (#374): its model is matched when that ends, never the default in its place."""
+    if bot.get('preparing'): raise NotReady('%s 還在準備，準備好再試一次。' % (bot.get('name') or '這個 Bot'))
     settings = store.data['settings']
     provider = (bot.get('provider') if bot.get('provider') != 'auto' else '') or settings.get('provider', 'codex')  # a Bot left on 自動選擇 by an older Mac: never a pick (#359)
     model = bot.get('model') or (settings.get('model', '') if provider == settings.get('provider', 'codex') else '')
@@ -769,7 +771,7 @@ def bot_model(store, bot):
 
 
 def bot_model_text(store, bot):
-    return ' '.join(x for x in bot_model(store, bot) if x)
+    return '正在準備…' if bot.get('preparing') else ' '.join(x for x in bot_model(store, bot) if x)
 
 
 # ---- Remote access (other devices reach this Mac through a relay; see ZOOK-REMOTE-DESIGN.md)
