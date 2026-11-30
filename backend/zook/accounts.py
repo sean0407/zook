@@ -206,11 +206,13 @@ def bot_account(bot, provider):
 
 
 def pinned_bot(bot, provider):
-    """Lock held. The Bot for one try, its account fixed (bot_account). An account removed after the reply took the Bot stays named,
-    so the try stops (app.py _run_attempt) instead of running on the CLI's own sign-in."""
+    """Lock held. The Bot for one try, its account fixed (bot_account). An account removed after the reply took the Bot, or a 預設
+    that no longer exists, stays named, so the try stops (app.py _run_attempt) instead of running on the CLI's own sign-in."""
     want = bot.get('account') or ''
-    gone = want and not find_account(want)
-    return dict(bot, account=want if gone else (bot_account(bot, provider) or {}).get('id', ''), pinnedAccount=True)
+    if not want or find_account(want):
+        own, chosen = bot_account(bot, provider), ((_active['data'].get('settings') or {}).get('defaultAccounts') or {}).get(provider)
+        want = own['id'] if own else chosen if not bot.get('pinnedAccount') and isinstance(chosen, str) and chosen and not find_account(chosen, provider) else ''
+    return dict(bot, account=want, pinnedAccount=True)
 
 
 def account_dir(account_id):

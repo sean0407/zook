@@ -123,4 +123,24 @@ class DefaultAccountMatchTest(unittest.TestCase):
         finally: app.server_close()
         self.assertEqual(seen, [('check', 'w1'), ('run', 'w1'), ('ran', 'w1')])  # never the API key the default became meanwhile
 
+    def test_a_team_draft_fixes_its_account_before_the_lock_is_let_go(self):
+        m, store = self.m, self.store
+        store.data['accounts'].append(dict(id='w2', provider='codex', name='另一個', type='login'))
+        store.data['settings']['defaultAccounts'] = {'codex': 'w1'}
+        store.data['bots'].append(dict(id='c', name='管理員', isAdmin=True, provider='codex', account='w2', model='', allowCommands=[], messages=[], chats=[]))  # its own account is not the one used
+        app = m.App(('127.0.0.1', 0), store, self.temp.name, 'local-token'); seen = []
+        def attempt(job_id, prompt, p, model, run_bot, inventory, final):
+            with store.lock: seen.append((store.find('jobs', job_id).get('ran', [''] * 3)[2], run_bot['account'], run_bot.get('pinnedAccount')))
+        try:
+            with mock.patch.object(app, '_run_attempt', side_effect=attempt), self.assertRaises(RuntimeError): app.draft_team('寫一份行銷企劃', {})
+        finally: app.server_close()
+        self.assertEqual(seen, [('w1', 'w1', True)])  # removing w1 now sees the draft using it
+
+    def test_a_default_removed_while_a_reply_was_on_its_way_stops_it(self):
+        m, store = self.m, self.store
+        store.data['settings']['defaultAccounts'] = {'codex': 'w1'}
+        store.data['accounts'] = [a for a in store.data['accounts'] if a['id'] != 'w1']  # gone, the setting not yet cleared
+        with store.lock: self.assertEqual(m.pinned_bot(dict(id='a', account=''), 'codex')['account'], 'w1')  # named, so the try stops (app.py): never ''
+        with store.lock: self.assertEqual(m.pinned_bot(dict(id='a', account='', pinnedAccount=True), 'codex')['account'], '')  # already fixed to the CLI's own sign-in
+
 if __name__ == '__main__': unittest.main()

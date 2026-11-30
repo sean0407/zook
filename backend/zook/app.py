@@ -477,7 +477,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             # folder it starts there (Zook's settings go into a .grok folder that is removed afterwards); otherwise in the workspace.
             cli_cwd = root if kind == 'grok' and scope == 'folder' else workspace if kind in ('grok', 'antigravity', 'cursor') else root
             account = bot_account(bot, provider)  # an extra account only applies to the provider it belongs to
-            if bot.get('pinnedAccount') and bot.get('account') and not account: raise RuntimeError('這次要用的帳號已被移除，Zook 沒有改用 CLI 原本的登入。請到編輯 Bot 確認帳號後再試一次。')
+            if bot.get('pinnedAccount') and bot.get('account') and not account: raise RuntimeError('這次要用的帳號（或預設帳號）已被移除，Zook 沒有改用 CLI 原本的登入。請到編輯 Bot 或「各模型使用量」確認帳號後再試一次。')
             env = provider_env(provider, account)
             env['ZOOK_DATA_DIR'] = str(store.dir)  # zook_gate.py asks before a Bot changes Zook's own data
             for key in ('ZOOK_SCRATCH', 'ZOOK_SCRATCH_ID'): env.pop(key, None)  # never one inherited from elsewhere
