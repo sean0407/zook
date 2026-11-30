@@ -2,6 +2,10 @@
 const { test, expect, sidebar, botButton, sidebarNames, send, createBot, openPage } = require('../fixtures');
 
 const header = page => page.getByRole('main').locator('header');
+// The Bot names in one part of the sidebar (已釘選, 團隊, …), top to bottom.
+const botsIn = (page, part) => sidebar(page).locator('.side-section', { has: page.getByRole('button', { name: new RegExp('^' + part + ' ') }) })
+  .locator('.side-row[data-action="select-bot"]').evaluateAll(rows => rows.map(r => r.querySelector('.side-name').textContent.trim()));
+const sideTop = page => sidebar(page).locator('.side-scroll').evaluate(el => el.scrollTop);
 
 test('J01 第一次打開：看到側欄、輸入框，沒有錯誤訊息', async ({ page, pageErrors }) => {
   await expect(sidebar(page).getByRole('button', { name: '新增 Bot' })).toBeVisible();
@@ -56,11 +60,68 @@ test('J05 切換 Bot：側欄順序不變，右邊換成該 Bot 的對話', asyn
   expect(await sidebarNames(page)).toEqual(before);
 });
 
-test.fixme('J05 切換 Bot：側欄捲動位置不變（等 PR #144 合併）', async () => {});
+test('J05 切換 Bot：側欄捲動位置不變', async ({ page, zook }) => {
+  await zook.restart(data => {  // enough Bots for the sidebar to scroll
+    for (let i = 1; i <= 30; i++) data.bots.push({ id: 'extra' + i, name: '助手' + i, color: '#14b8a6', shape: 'square', instructions: '', provider: '', model: '', pinned: false, section: '團隊', messages: [] });
+  });
+  await page.context().addCookies([{ name: 'swarmr_session', value: zook.token, domain: '127.0.0.1', path: '/' }]);
+  await page.goto(zook.url);
+  await botButton(page, '助手25').scrollIntoViewIfNeeded();
+  const top = await sideTop(page), order = await botsIn(page, '團隊');
+  expect(top).toBeGreaterThan(0);
+  for (const name of ['助手24', '助手26']) {  // both in view: clicking does not scroll by itself
+    await botButton(page, name).click();
+    await expect(header(page).getByRole('button', { name: new RegExp('^' + name) })).toBeVisible();
+    await expect(page.getByRole('main').getByText('嗨，有事儘管說。')).toBeVisible();  // its greeting arrived and the page was drawn again
+    expect(await sideTop(page)).toBe(top);
+    expect(await botsIn(page, '團隊')).toEqual(order);
+  }
+});
 
-test.fixme('J06 新訊息排序：傳訊息後該 Bot 移到分區最上面，釘選的照舊在最上面（等 #368 合併）', async () => {});
+test('J06 新訊息排序：傳訊息的 Bot 移到分區最上面，自動問候不算，釘選的照舊在最上面', async ({ page }) => {
+  await botButton(page, '工程師').click();
+  await expect(page.getByRole('main').getByText('嗨，有事儘管說。')).toBeVisible();
+  expect(await botsIn(page, '團隊')).toEqual(['管理員', '研究助手', '工程師']);  // the greeting does not count
+  await send(page, '你好');
+  await expect(page.getByRole('main').getByText('假回覆：收到')).toBeVisible();
+  await expect.poll(() => botsIn(page, '團隊')).toEqual(['工程師', '管理員', '研究助手']);
+  await botButton(page, '研究助手').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '釘選' }).click();
+  await expect.poll(() => botsIn(page, '已釘選')).toEqual(['研究助手']);
+  await botButton(page, '管理員').click();
+  await send(page, '你好');
+  await expect(page.getByRole('main').getByText('假回覆：收到')).toBeVisible();
+  await expect.poll(() => botsIn(page, '團隊')).toEqual(['管理員', '工程師']);
+  expect((await sidebarNames(page)).filter(n => ['研究助手', '管理員', '工程師'].includes(n))).toEqual(['研究助手', '管理員', '工程師']);
+});
 
-test.fixme('J07 多選與批次：Shift 範圍選、Cmd 逐一選，右鍵批次釘選、移至、刪除（等 PR #145 合併）', async () => {});
+test('J07 多選與批次：Shift 範圍選、Cmd 逐一選，右鍵批次釘選、移至、刪除', async ({ page }) => {
+  const picked = async () => (await sidebar(page).locator('.side-row[aria-selected="true"] .side-name').allInnerTexts()).map(t => t.trim());
+  const pickTwo = async () => {
+    await expect.poll(picked).toEqual([]);  // the last batch action has finished and dropped its picks
+    await botButton(page, '管理員').click({ modifiers: ['ControlOrMeta'] });
+    await botButton(page, '工程師').click({ modifiers: ['Shift'] });
+    await expect.poll(picked).toEqual(['管理員', '研究助手', '工程師']);
+    await botButton(page, '研究助手').click({ modifiers: ['ControlOrMeta'] });
+    await expect.poll(picked).toEqual(['管理員', '工程師']);
+    await botButton(page, '工程師').click({ button: 'right' });
+  };
+  await pickTwo();
+  await page.getByRole('menuitem', { name: '釘選 2 個 Bot' }).click();
+  await expect.poll(() => botsIn(page, '已釘選')).toEqual(['管理員', '工程師']);
+  await expect.poll(picked).toEqual([]);
+  for (const name of ['管理員', '工程師']) await botButton(page, name).click({ modifiers: ['ControlOrMeta'] });  // 已釘選 now: nothing between them
+  await expect.poll(picked).toEqual(['管理員', '工程師']);
+  await botButton(page, '工程師').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '團隊' }).click();
+  await expect.poll(() => botsIn(page, '團隊')).toEqual(['管理員', '研究助手', '工程師']);
+  await pickTwo();
+  await page.getByRole('menuitem', { name: '刪除 2 個 Bot…' }).click();
+  const ask = page.getByRole('alertdialog');
+  await expect(ask.getByRole('heading', { name: '刪除 2 個 Bot？' })).toBeVisible();
+  await ask.getByRole('button', { name: '刪除' }).click();
+  await expect.poll(() => botsIn(page, '團隊')).toEqual(['研究助手']);
+});
 
 test('J08 刪除 Bot：確認框寫出名稱、有按鈕；取消留下，確認後消失', async ({ page }) => {
   const ask = page.getByRole('alertdialog');
@@ -82,7 +143,18 @@ test('J08 刪除 Bot：確認框寫出名稱、有按鈕；取消留下，確認
   await expect(botButton(page, '研究助手')).toHaveCount(0);
 });
 
-test.fixme('J09 關閉視窗：改過表單後按 X、取消或 Esc 直接關閉，不問要不要放棄（等 #370 合併）', async () => {});
+test('J09 關閉視窗：改過表單後按 X、取消或 Esc 直接關閉，不問要不要放棄', async ({ page }) => {
+  await botButton(page, '研究助手').click();
+  const dialog = page.getByRole('dialog', { name: '編輯 Bot' });
+  for (const close of [() => dialog.getByRole('button', { name: '取消' }).click(), () => dialog.getByRole('button', { name: '關閉' }).click(), () => page.keyboard.press('Escape')]) {
+    await page.getByRole('button', { name: '編輯設定' }).click();
+    await dialog.getByRole('textbox', { name: '為 Bot 命名（必填）' }).fill('改過的名字');
+    await close();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  }
+  await expect(botButton(page, '研究助手')).toBeVisible();  // not saved
+});
 
 test('J10 建群組並對話：主持人分工，收到成員回覆', async ({ page }) => {
   await sidebar(page).getByRole('button', { name: '新增群組' }).click();
