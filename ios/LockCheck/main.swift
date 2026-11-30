@@ -6,11 +6,14 @@ var failures = 0
 func expect(_ ok: Bool, _ what: String) { if !ok { print("FAIL: \(what)"); failures += 1 } }
 
 // Nothing saved (first install or an upgrade) counts as on; only the exact off marker is off.
-expect(LockPolicy.required(stored: nil), "nothing saved is on")
-expect(LockPolicy.required(stored: Data()), "empty data is on")
-expect(LockPolicy.required(stored: Data("OFF".utf8)), "other data is on")
-expect(LockPolicy.required(stored: Data("false".utf8)), "other data is on")
-expect(!LockPolicy.required(stored: LockPolicy.offMarker), "the off marker is off")
+expect(LockPolicy.required(stored: nil, preferenceOff: false), "nothing saved is on")
+expect(LockPolicy.required(stored: Data(), preferenceOff: true), "empty data is on")
+expect(LockPolicy.required(stored: Data("OFF".utf8), preferenceOff: true), "other data is on")
+expect(LockPolicy.required(stored: Data("on".utf8), preferenceOff: true), "the on marker is on")
+expect(!LockPolicy.required(stored: LockPolicy.offMarker, preferenceOff: true), "both say off: off")
+// Turning it on clears either; one of them left over (a failed write, a reinstall) still counts as on.
+expect(LockPolicy.required(stored: LockPolicy.offMarker, preferenceOff: false), "keychain off only: on")
+expect(LockPolicy.required(stored: nil, preferenceOff: true), "preference off only: on")
 
 // Launch.
 expect(LockPolicy.lockOnLaunch(required: true), "on: opens locked")

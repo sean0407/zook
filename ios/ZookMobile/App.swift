@@ -39,27 +39,31 @@ enum CredentialStore {
 }
 
 /// 「打開時要 Face ID」, kept in the iPhone Keychain (this device only: not synced, not restored to another phone) so it
-/// is harder to change behind the App's back than a preferences file. Nothing from the Mac or the pairing link reads or
-/// writes it. Only an exact "off" marker turns the lock off; nothing saved or an unreadable item counts as on.
+/// is harder to change behind the App's back than a preferences file, plus a flag in the App's own preferences: off only
+/// when both say off (LockPolicy.required). Nothing from the Mac or the pairing link reads or writes either.
 enum LockSetting {
     private static let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "app.zook.mobile", kSecAttrAccount as String: "requireFaceID"]
+    private static let preference = "faceIDOff"
 
     static func load() -> Bool {
         var q = query; q[kSecReturnData as String] = true
         var out: AnyObject?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess else { return LockPolicy.required(stored: nil) }
-        return LockPolicy.required(stored: out as? Data)
+        let off = UserDefaults.standard.bool(forKey: preference)
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess else { return LockPolicy.required(stored: nil, preferenceOff: off) }
+        return LockPolicy.required(stored: out as? Data, preferenceOff: off)
     }
 
     /// Saves the value; the caller reads it back with `load()` and keeps the lock on if either says on (LockPolicy.afterSave).
     static func save(_ required: Bool) {
+        if required { UserDefaults.standard.removeObject(forKey: preference) }   // first, so turning on sticks even if the Keychain write fails
         let deleted = SecItemDelete(query as CFDictionary)
         guard !required else {   // if the off item could not be removed, overwrite it so it no longer reads as off
             if deleted != errSecSuccess && deleted != errSecItemNotFound { SecItemUpdate(query as CFDictionary, [kSecValueData as String: Data("on".utf8)] as CFDictionary) }
             return
         }
         var q = query; q[kSecValueData as String] = LockPolicy.offMarker; q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        SecItemAdd(q as CFDictionary, nil)
+        guard SecItemAdd(q as CFDictionary, nil) == errSecSuccess else { return }
+        UserDefaults.standard.set(true, forKey: preference)
     }
 }
 

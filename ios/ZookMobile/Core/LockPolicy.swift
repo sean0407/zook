@@ -7,8 +7,10 @@ enum LockPolicy {
     /// an upgrade from a version without the switch, unreadable data) counts as on.
     static let offMarker = Data("off".utf8)
 
-    /// Whether Face ID is required, from what the phone saved.
-    static func required(stored: Data?) -> Bool { stored != offMarker }
+    /// Whether Face ID is required, from what the phone saved. Off only when both the Keychain item and the App's own
+    /// preferences say off: turning it back on clears either, so one failed write still leaves it on after a restart, and a
+    /// reinstall (which empties the preferences) starts on like a first install.
+    static func required(stored: Data?, preferenceOff: Bool) -> Bool { !(stored == offMarker && preferenceOff) }
 
     /// Whether the App opens locked.
     static func lockOnLaunch(required: Bool) -> Bool { required }
