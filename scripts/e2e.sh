@@ -8,5 +8,11 @@ cd "$(dirname "$0")/../tests/e2e"
 command -v node >/dev/null || export PATH="$HOME/.local/bin:$PATH"
 command -v node >/dev/null || { echo "找不到 node，請先安裝 Node.js。" >&2; exit 1; }
 [ -d node_modules/@playwright/test ] || npm ci --no-audit --no-fund
-# 瀏覽器不會自動下載；缺的話 Playwright 會說要執行：cd tests/e2e && npx playwright install chromium
+# Zook 專用的瀏覽器資料夾：別的專案用另一版 Playwright 安裝時，會清掉共用資料夾裡其他版本的瀏覽器（#389）
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/Library/Caches/zook-playwright}"
+# 瀏覽器不自動下載；缺的話印出安裝指令後停下
+if ! node -e 'process.exit(require("fs").existsSync(require("@playwright/test").chromium.executablePath()) ? 0 : 1)'; then
+  echo "缺少 Playwright 的 Chromium。安裝：cd tests/e2e && PLAYWRIGHT_BROWSERS_PATH=\"$PLAYWRIGHT_BROWSERS_PATH\" npx playwright install chromium" >&2
+  exit 1
+fi
 exec npx playwright test "$@"

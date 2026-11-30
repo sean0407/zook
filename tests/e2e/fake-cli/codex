@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fake Codex CLI for the end-to-end tests: signed in, and answers at once without any AI.
 
-- A Bot's greeting (the intro prompt asks for JSON): a fixed greeting.
+- A Bot's greeting (#377): a fixed greeting with two options.
 - A new Bot being prepared (#374): a fixed persona and work instructions, after 2 seconds.
 - In a group: answers as the Bot whose turn it is; the host splits the work between the other members.
 - Anything else: 「假回覆：收到」, plus the name of an attached .txt file when the prompt mentions one.
@@ -34,8 +34,8 @@ if os.environ.get('FAKE_CLI_LOG'):
 if '替下面這個新 Bot 寫人格和工作指示' in prompt:  # a new Bot being prepared (#374): a moment, so 正在準備… can be seen
     time.sleep(2)
     print('{"persona": "冷靜直接，先給結論。", "instructions": "依名稱做它該做的工作。"}'); sys.exit(0)
-if '"greeting"' in prompt and '"questions"' in prompt:
-    print('{"greeting": "嗨，有事儘管說。", "questions": ["你能做什麼？", "幫我整理資料", "今天要做什麼？"]}'); sys.exit(0)
+if '第一次見到使用者' in prompt:  # a Bot's greeting (#377)
+    print('嗨，有事儘管說。\n【選項】\n- 你能做什麼？\n- 幫我整理資料'); sys.exit(0)
 
 speaker = re.search(r'現在輪到你（(.+?)）回覆', prompt)
 if speaker:

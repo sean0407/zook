@@ -36,11 +36,14 @@ jobs:
           cache-dependency-path: tests/e2e/package-lock.json
       - name: Install Playwright
         working-directory: tests/e2e
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/zook-playwright  # Zook's own browser folder, as in scripts/e2e.sh
         run: npm ci --no-audit --no-fund && npx playwright install --with-deps chromium
       - name: Browser tests
         working-directory: tests/e2e
         env:
           CI: '1'
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/zook-playwright
         run: npx playwright test
       - name: Keep screenshots and traces of failures
         if: failure()
