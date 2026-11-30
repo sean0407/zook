@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""A new Bot greets in its own words and offers questions you might ask it, made once from its persona when it is created or changed."""
+"""#377: a new Bot's first message introduces itself and asks one key question with 2-4 options; made once, never again."""
 import http.client, importlib.util, json, os, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 
@@ -9,12 +9,11 @@ import json, os, sys
 if 'login' in sys.argv: print('Logged in using ChatGPT'); sys.exit(0)
 if set(sys.argv) & {'--help', '--version', 'models', 'app-server'}: sys.exit(0)
 prompt = sys.stdin.read()
-if '見到使用者時說的一句口語化招呼' in prompt and os.environ.get('INTRO_SLOW'): import time; time.sleep(3)
-if '見到使用者時說的一句口語化招呼' not in prompt:
+if '第一次見到使用者' in prompt and os.environ.get('INTRO_SLOW'): import time; time.sleep(3)
+if '第一次見到使用者' not in prompt:
     print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': '一般回覆'}}, ensure_ascii=False)); sys.exit(0)
 open(os.environ['INTRO_LOG'], 'a').write(json.dumps(sys.argv[1:]) + '\\n' + prompt + '\\n=====\\n')
-name = '香氛研發' if '香氛研發' in prompt else '新名字'
-said = json.dumps({'greeting': '嗨！我是%s，今天想從哪個配方開始聊？' % name, 'questions': ['這款體香膏的成分安全嗎？', '保存期限大概多久？', '敏感肌可以用嗎？', '第四題', '第五題']}, ensure_ascii=False)
+said = '嗨，我是硬碟空間管理員 👋 我可以幫你找出是什麼在吃硬碟空間，刪除前一定會先問過你。\\n要先從哪台電腦開始看？\\n\\n【選項】\\n- Mac mini\\n- 筆電\\n- 兩台都要'
 print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': said}}, ensure_ascii=False))  # as Codex reports a reply
 '''
 
@@ -42,22 +41,21 @@ class IntroParseTest(unittest.TestCase):
         store.data['quota'] = {'codex': {'windows': [{'label': '5 小時', 'usedPercent': 100, 'resetsAt': time.time() + 3600}]}}
         self.assertEqual(self.m.intro_blocked(store, bot, 'codex', ''), '額度已用完')
 
-    def test_broken_text_and_stored_junk_are_refused(self):
-        self.assertIsNone(self.m.parse_intro('{"greeting": "\\ud800", "questions": ["\\ud800"]}'))
-        self.assertEqual(self.m.parse_intro('{"greeting": "嗨", "questions": ["/goal 做完"]}')['questions'], ['goal 做完'])  # never a slash command
-        self.assertFalse(self.m.intro_valid(dict(greeting='嗨', questions={'a': 1})))
-        self.assertFalse(self.m.intro_valid(dict(greeting='嗨', questions=['/plan 做'])))  # a restored one must be clean too
-        self.assertFalse(self.m.intro_valid(dict(greeting='嗨\u202e', questions=['好'])))
-        self.assertTrue(self.m.intro_valid(dict(greeting='嗨', questions=['好嗎？'])))
+    def test_options_are_read_from_the_end_and_taken_out_of_the_text(self):
+        made = self.m.parse_intro('嗨，我是小香。\n要先看哪一款？\n\n【選項】\n- 體香膏\n- 香水')
+        self.assertEqual(made, dict(greeting='嗨，我是小香。\n要先看哪一款？', options=['體香膏', '香水']))
+        broken = self.m.parse_intro('嗨，我是小香。要先看哪一款？\n【選項】\n體香膏')  # not as asked: the text only, never an error
+        self.assertEqual(broken, dict(greeting='嗨，我是小香。要先看哪一款？', options=[]))
+        self.assertEqual(self.m.parse_intro('/goal 嗨\u202e')['greeting'], 'goal 嗨')  # never a slash command or a hidden character
+        self.assertIsNone(self.m.parse_intro('   '))
+        self.assertLessEqual(len(self.m.parse_intro('嗨' * 900)['greeting']), 401)
 
-    def test_reply_is_read_strictly(self):
-        ok = self.m.parse_intro('好的：\n```json\n{"greeting": "嗨，我是小香！", "questions": ["A？", "", "B？", 3, "C？", "D？"]}\n```')
-        self.assertEqual(ok, dict(greeting='嗨，我是小香！', questions=['A？', 'B？', 'C？']))
-        self.assertIsNone(self.m.parse_intro('沒有 JSON'))
-        self.assertIsNone(self.m.parse_intro('{"greeting": "", "questions": ["A"]}'))
-        self.assertIsNone(self.m.parse_intro('{"greeting": "嗨", "questions": []}'))
-        long = self.m.parse_intro(json.dumps({'greeting': '嗨' * 300, 'questions': ['問' * 300]}))
-        self.assertLessEqual(len(long['greeting']), 81); self.assertLessEqual(len(long['questions'][0]), 41)
+    def test_the_users_own_memory_is_given_as_reference(self):
+        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        store = self.m.Store(Path(temp.name) / 'data'); self.m._active['data'] = store.data
+        store.data['memories'] = [dict(id='1', content='我叫 Sean，有 Mac mini 和筆電'), dict(id='2', content='Bot 寫的', origin='bot')]
+        prompt = self.m.intro_prompt(dict(name='硬碟空間管理員'), store)
+        self.assertIn('我叫 Sean', prompt); self.assertNotIn('Bot 寫的', prompt)
 
     def test_source_follows_what_the_bot_is(self):
         a = dict(name='研發', jobTitle='研發', persona='細心', instructions='配方', color='#000')
@@ -84,35 +82,41 @@ class IntroServerTest(unittest.TestCase):
         resp = conn.getresponse(); raw = resp.read(); conn.close()
         return resp.status, json.loads(raw)
 
-    def intro_of(self, bot_id, unlike=None):
+    def bot_of(self, bot_id):
+        return next(b for b in self.req('GET', '/api/state')[1]['bots'] if b['id'] == bot_id)
+
+    def greeting_of(self, bot_id):
         for _ in range(150):
-            bot = next(b for b in self.req('GET', '/api/state')[1]['bots'] if b['id'] == bot_id)
-            if bot.get('intro') and bot['intro'] != unlike: return bot['intro']
+            bot = self.bot_of(bot_id)
+            if bot.get('greeted'): return bot
             time.sleep(.1)
         self.fail('no greeting was made')
 
-    def test_made_when_created_and_again_when_the_persona_changes(self):
-        bot = self.req('POST', '/api/bots', {'name': '香氛研發', 'provider': 'codex', 'persona': '細心的配方師', 'jobTitle': '研發', 'permissionMode': 'bypass'})[1]
-        intro = self.intro_of(bot['id'])
-        self.assertEqual(intro['greeting'], '嗨！我是香氛研發，今天想從哪個配方開始聊？'); self.assertEqual(len(intro['questions']), 3)
+    def test_first_message_with_options_made_once(self):
+        bot = self.req('POST', '/api/bots', {'name': '硬碟空間管理員', 'provider': 'codex', 'persona': '細心', 'permissionMode': 'bypass'})[1]
+        msgs = self.greeting_of(bot['id'])['messages']
+        self.assertEqual(len(msgs), 1); self.assertEqual(msgs[0]['role'], 'assistant'); self.assertEqual(msgs[0]['status'], 'completed')
+        self.assertTrue(msgs[0]['content'].startswith('嗨，我是硬碟空間管理員')); self.assertNotIn('【選項】', msgs[0]['content'])
+        self.assertEqual(msgs[0]['options'], ['Mac mini', '筆電', '兩台都要']); self.assertTrue(msgs[0].get('greeting'))
         log = self.log.read_text()
-        self.assertIn('細心的配方師', log); self.assertIn('"--sandbox", "read-only"', log)  # read-only, whatever the Bot may do in chats
-        self.assertIn('web_search=\\"disabled\\"', log); self.assertIn('"--disable", "shell_tool"', log); self.assertNotIn('mcp_servers', log)  # no tools, web or Zook tools
-        self.assertEqual(next(b for b in self.req('GET', '/api/state')[1]['bots'] if b['id'] == bot['id'])['messages'], [])  # nothing lands in the conversation
-        self.req('PATCH', '/api/bots/' + bot['id'], {'color': '#123456'}); time.sleep(.5)
-        self.assertEqual(self.log.read_text().count('====='), 1)  # looks alone do not ask again
-        self.req('PATCH', '/api/bots/' + bot['id'], {'name': '新名字'})
-        self.assertEqual(self.intro_of(bot['id'], unlike=intro)['greeting'], '嗨！我是新名字，今天想從哪個配方開始聊？')
+        self.assertIn('"--sandbox", "read-only"', log); self.assertIn('"--disable", "shell_tool"', log)  # no tools, as before
+        self.req('PATCH', '/api/bots/' + bot['id'], {'name': '新名字', 'persona': '直接'})
+        self.req('POST', '/api/bots/%s/intro' % bot['id'], {}); time.sleep(.5)
+        self.assertEqual(self.log.read_text().count('====='), 1); self.assertEqual(len(self.bot_of(bot['id'])['messages']), 1)  # once only: no second run, no second message
+        status, job = self.req('POST', '/api/chat', {'botId': bot['id'], 'content': '兩台都要'})  # a picked option is sent as if typed
+        self.assertEqual(status, 202, job)
+        for _ in range(100):
+            if self.req('GET', '/api/jobs/' + job['jobId'])[1]['status'] != 'running': break
+            time.sleep(.1)
+        self.assertEqual(self.req('GET', '/api/jobs/' + job['jobId'])[1]['content'], '一般回覆')
 
-    def test_an_older_bot_asks_when_its_empty_conversation_opens(self):
-        bot = next(b for b in self.req('GET', '/api/state')[1]['bots'] if not b.get('intro'))  # a starter Bot made before any greeting
-        bot = self.req('PATCH', '/api/bots/' + bot['id'], {'provider': 'codex'})[1]
-        intro = self.intro_of(bot['id'])
-        status, _ = self.req('POST', '/api/bots/%s/intro' % bot['id'], {})
-        self.assertEqual(status, 202); time.sleep(.5)
-        self.assertEqual(self.log.read_text().count('====='), 1); self.assertTrue(intro['questions'])  # still fits the Bot: not made again
+    def test_an_older_bot_with_an_empty_conversation_is_greeted_when_opened(self):
+        bot = next(b for b in self.req('GET', '/api/state')[1]['bots'] if not b.get('messages'))  # a starter Bot
+        self.req('PATCH', '/api/bots/' + bot['id'], {'provider': 'codex'})
+        self.assertEqual(self.req('POST', '/api/bots/%s/intro' % bot['id'], {})[0], 202)
+        self.assertEqual(len(self.greeting_of(bot['id'])['messages']), 1)
 
-    def test_a_message_is_answered_while_the_greeting_is_being_made(self):
+    def test_a_conversation_already_started_is_not_greeted(self):
         self.proc.terminate(); self.proc.wait(timeout=5); self.proc.stdout.close()
         env = dict(os.environ, PATH=str(self.root / 'bin') + os.pathsep + '/usr/bin:/bin', ZOOK_SKIP_UPDATE_CHECK='1', ZOOK_NO_INTRO='0', INTRO_LOG=str(self.log), ZOOK_SECRETS_DIR=str(self.root / 'secrets'), INTRO_SLOW='1')
         self.proc = subprocess.Popen([sys.executable, str(SERVER), '--port', '0', '--data-dir', str(self.root / 'data'), '--assets', str(self.root / 'assets')], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
@@ -125,7 +129,8 @@ class IntroServerTest(unittest.TestCase):
             if self.req('GET', '/api/jobs/' + job['jobId'])[1]['status'] != 'running': break
             time.sleep(.1)
         self.assertEqual(self.req('GET', '/api/jobs/' + job['jobId'])[1]['content'], '一般回覆')
-        self.assertTrue(self.intro_of(bot['id'])['greeting'])
+        msgs = self.greeting_of(bot['id'])['messages']
+        self.assertEqual([m['role'] for m in msgs], ['user', 'assistant'])  # the greeting came too late: not put in
 
 
 if __name__ == '__main__': unittest.main()
