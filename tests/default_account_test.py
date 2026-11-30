@@ -105,4 +105,22 @@ class DefaultAccountMatchTest(unittest.TestCase):
         self.assertEqual(ran, ['w1'])  # still the removed account: never '' (the CLI's own sign-in)
         job = store.find('jobs', 'j'); self.assertEqual(job['status'], 'failed'); self.assertIn('已被移除', job['error'])
 
+    def test_a_group_summary_checks_and_runs_on_the_same_pinned_account(self):
+        m, store = self.m, self.store
+        store.data['settings'].update(defaultAccounts={'codex': 'w1'}, autoCompact=True)
+        bot = dict(id='a', name='主持', provider='codex', account='', model='', autoAssigned=True, allowCommands=[], messages=[], chats=[])
+        store.data['bots'].append(bot)
+        store.data['groups'].append(dict(id='g1', name='g', botIds=['a'], messages=[dict(id='m%d' % i, role='user', content='話 %d' % i) for i in range(200)], status='idle', runId='r', activeJobId=None))
+        app = m.App(('127.0.0.1', 0), store, self.temp.name, 'local-token'); seen = []
+        def check(store_, job_id, run_bot, p, a, fixed):
+            with store.lock: seen.append(('check', (m.bot_account(run_bot, p) or {}).get('id'))); store.data['settings']['defaultAccounts'] = {'codex': 'k1'}  # the default changes right after the check
+            return True
+        def attempt(job_id, prompt, p, model, run_bot, inventory, final):
+            with store.lock: seen.append(('run', (m.bot_account(run_bot, p) or {}).get('id'))); seen.append(('ran', store.find('jobs', job_id)['ran'][2]))
+        try:
+            with mock.patch.object(m, 'billing_still_ok', check), mock.patch.object(app, '_run_attempt', side_effect=attempt), mock.patch.object(m, 'group_closer', lambda s, g: 'a'), mock.patch.object(m, 'inventory_for', lambda s: {}):
+                app.compact_group('g1', 'r')
+        finally: app.server_close()
+        self.assertEqual(seen, [('check', 'w1'), ('run', 'w1'), ('ran', 'w1')])  # never the API key the default became meanwhile
+
 if __name__ == '__main__': unittest.main()

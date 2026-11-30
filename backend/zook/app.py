@@ -396,7 +396,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             final = index == len(chain) - 1
             run_bot = bot if a is None else dict(bot, account=a); backup = not fixed and not reattach and (p, a) != (first[0], first[2]); guard = fixed or backup or not reattach and bool(job.get('resumedBackup'))
             with store.lock:  # #386: resolved once, so every check and the run use the same account; ran says it at once, so it cannot be removed meanwhile
-                run_bot = pinned_bot(run_bot, p); (store.find('jobs', job_id) or {})['ran'] = [p, m, run_bot['account']]
+                run_bot = pin_attempt(store, job_id, run_bot, p, m)
             guard and auto_recheck_live(store, run_bot, p, a)  # asked of the CLI now when Zook cannot watch it
             with store.lock:
                 problem = run_problem(store, run_bot, p, a) if guard else ''  # #132: a 自動配 model and every backup, checked lately to be a subscription (quotasource.py)
@@ -456,6 +456,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 if (store.find('bots', job.get('botId')) or {}).get('preparing'): raise RuntimeError('這個 Bot 還在準備，準備好再試一次。')  # #374: any path, never the default model in its place
                 job['ranOn'] = provider  # this attempt's CLI, for 任務引擎's checks (a backup that takes over writes its own)
                 if bot is None: bot = copy.deepcopy(store.find('bots', job['botId']))
+                bot = pin_attempt(store, job_id, bot, provider, model)  # #386: any path, the account this try really uses, fixed once
                 added = list(job.get('addedText') or [])
             kind = provider_kind(provider)
             effort = job.get('effort') if ability_on(store, provider, 'effort') else 'standard'  # a CLI version without the option just uses its default

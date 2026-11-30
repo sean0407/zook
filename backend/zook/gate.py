@@ -350,6 +350,14 @@ def native_record(job, w):
     return out
 
 
+def pin_attempt(store, job_id, bot, provider, model):
+    """Lock held. The one place a try fixes its account (#386): pinned_bot, and `ran` written at once so the account cannot be removed
+    meanwhile. Every path that calls billing_still_ok or _run_attempt goes through it, so the check and the run use the same account."""
+    run_bot = pinned_bot(bot, provider); job = store.find('jobs', job_id)
+    if job is not None: job['ran'] = [provider, model, run_bot['account']]
+    return run_bot
+
+
 def billing_still_ok(store, job_id, bot, provider, account, fixed):
     """Before a reply is sent again (its conversation could not be continued, or it was too long): a Bot whose model must not run on API
     billing has its sign-in asked again, as before the first try. False, and the reply stops, when it is no longer a subscription."""
