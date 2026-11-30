@@ -679,7 +679,7 @@ class GroupRuns:
             provider, model = bot_model(store, bot)
             if not held_backups(bot, provider, [(provider, model)]): return  # a Bot held in never runs a custom CLI, not even for a summary
             helper = dict(id=ID(), botId=bot['id'], messageId='', status='running', content='', createdAt=NOW(), toolCalls=[], approvals=[], plan=True, noResume=True, internal='summary')
-            store.data['jobs'].append(helper); bot = copy.deepcopy(bot)
+            store.data['jobs'].append(helper); bot = pin_attempt(store, helper['id'], copy.deepcopy(bot), provider, model)  # checked and run on one account (#386)
             group['compacting'] = True; store.save()
         try: billing_still_ok(store, helper['id'], bot, provider, None, bool(bot.get('autoAssigned') or bot.get('syncedModel') or bot.get('provider') == AUTO)) and self._run_attempt(helper['id'], GROUP_SUMMARY_ASK + text, provider, model, bot, inventory_for(store), True)  # a model Zook matched: only on a subscription (#132)
         except Exception: pass

@@ -193,6 +193,28 @@ def find_account(account_id, provider=None):
     return hit if hit and (provider is None or hit.get('provider') == provider) else None
 
 
+def default_account(provider):
+    """The account the user set as this CLI's 預設 on the usage page (#386, this Mac only), or None: the CLI's own sign-in."""
+    chosen = (_active['data'].get('settings') or {}).get('defaultAccounts')
+    return find_account(chosen.get(provider), provider) if isinstance(chosen, dict) and isinstance(chosen.get(provider), str) else None
+
+
+def bot_account(bot, provider):
+    """The account a Bot really uses on this CLI: its own when it is one of this CLI, else the CLI's 預設 (default_account)."""
+    own = find_account(bot.get('account'), provider)
+    return own if own or bot.get('pinnedAccount') else default_account(provider)  # pinnedAccount: one try of a reply, already resolved (app.py)
+
+
+def pinned_bot(bot, provider):
+    """Lock held. The Bot for one try, its account fixed (bot_account). An account removed after the reply took the Bot, or a 預設
+    that no longer exists, stays named, so the try stops (app.py _run_attempt) instead of running on the CLI's own sign-in."""
+    want = bot.get('account') or ''
+    if not want or find_account(want):
+        own, chosen = bot_account(bot, provider), ((_active['data'].get('settings') or {}).get('defaultAccounts') or {}).get(provider)
+        want = own['id'] if own else chosen if not bot.get('pinnedAccount') and isinstance(chosen, str) and chosen and not find_account(chosen, provider) else ''
+    return dict(bot, account=want, pinnedAccount=True)
+
+
 def account_dir(account_id):
     if not ACCOUNT_ID.fullmatch(account_id or ''): raise ValueError('帳號無效。')
     path = _active['dir'] / 'accounts' / account_id

@@ -60,7 +60,7 @@ class Preparing:
         with store.lock: found = [c for c in match_choices(store, 'quick') if provider_kind(c[0]) in INTRO_KINDS and find_cli(c[0])]
         found.sort(key=lambda c: provider_kind(c[0]) != 'claude')
         for provider, account_id in found:
-            with store.lock: key = intro_keys(store, dict(provider=provider, account=account_id))[0]
+            with store.lock: key = intro_keys(store, dict(provider=provider, account=account_id, pinnedAccount=True))[0]
             if auto_unwatched(key): auto_recheck(store, [key])  # Claude: asked of the CLI right now
             with store.lock:
                 if not intro_blocked(store, {}, provider, account_id): return provider, account_id
@@ -87,7 +87,7 @@ class Preparing:
                 if parsed and parsed.get('usage'):
                     try: budget_add(self, choice[0], parsed['usage'])  # counts toward the month's budget like any reply
                     except Exception: pass
-                with store.lock: key = intro_keys(store, dict(provider=choice[0], account=choice[1]))[0]
+                with store.lock: key = intro_keys(store, dict(provider=choice[0], account=choice[1], pinnedAccount=True))[0]
                 if made and auto_unwatched(key): auto_recheck(store, [key])
                 with store.lock:  # the sign-in it ran on was removed or is no longer a known subscription: not kept
                     if made and (choice[1] and not find_account(choice[1], choice[0]) or auto_billing_problem(store, *choice)): made = None
