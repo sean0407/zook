@@ -65,9 +65,8 @@ def task_running_lane(store, run, task):
         ran, first = job.get('ran'), (job.get('autoChain') or [[None]])[0]
         if isinstance(ran, list) and len(ran) == 3 and ran[0]: return (ran[0], ran[2] or '')  # what the reply really runs on now
         if (job.get('fallback') or {}).get('provider'): return (job['fallback']['provider'], '')
-        if first[0]: return (first[0], first[2] if len(first) > 2 else '')  # 自動選擇 may have picked an extra account
-        lane = task_lane(store, store.find('bots', task['assignee']) or {})
-        if lane[0] != AUTO: return lane
+        if first[0]: return (first[0], first[2] if len(first) > 2 else '')  # a check on the model chosen for it
+        return task_lane(store, store.find('bots', task['assignee']) or {})
     return tuple((run.get('lanes') or {}).get(task['id']) or ('', ''))
 
 
@@ -87,9 +86,8 @@ def task_busy_lanes(store):
 
 
 def task_lane(store, bot):
-    """Which CLI and account a member's task runs on, for the limits: (CLI, account or ''). ('auto', '') for 自動選擇."""
-    provider = bot.get('provider') or (store.data.get('settings') or {}).get('provider') or ''
-    if provider == AUTO: return AUTO, ''
+    """Which CLI and account a member's task runs on, for the limits: (CLI, account or '')."""
+    provider = bot_model(store, bot)[0] if bot else ''
     account = find_account(bot.get('account'), provider)
     return provider, (account or {}).get('id', '') if isinstance(account, dict) else ''
 
@@ -97,7 +95,6 @@ def task_lane(store, bot):
 def task_quota_why(store, bot):
     """Why a member should not take new work now because of its quota, or ''."""
     provider, account = task_lane(store, bot)
-    if provider == AUTO: return ''
     key = provider + ('@' + account if account else '')
     if quota_exhausted(store, key) or quota_exhausted(store, provider) and not account: return '%s 的額度用完了' % provider_label(provider)
     if auto_quota_low(store, key): return '%s 的額度剩不到 10%%' % provider_label(provider)
@@ -108,8 +105,7 @@ def task_quota_why(store, bot):
 def task_member_ok(store, bot):
     """Whether a Bot can take a task: its CLI must be able to use Zook's tools, since the report goes through them."""
     if not bot: return '找不到這位成員。'
-    provider = bot.get('provider') or (store.data.get('settings') or {}).get('provider') or ''
-    if provider == AUTO: return ''
+    provider = bot_model(store, bot)[0]
     if provider_kind(provider) not in PLAN_KINDS: return '它的模型不能使用 Zook 的工具，無法回報結果。'
     if not find_cli(provider): return '它的模型還沒有安裝。'
     return ''
@@ -256,9 +252,9 @@ def task_roster(store, group, run):
     for bot in [store.find('bots', x) for x in group['botIds']]:
         if not bot or bot['id'] == run['hostId']: continue
         why = task_member_ok(store, bot)
-        provider = bot.get('provider') or store.data['settings'].get('provider', '')
+        provider = bot_model(store, bot)[0]
         lines.append('- %s%s%s：%s；模型：%s%s' % (bot['name'], '（%s）' % bot['jobTitle'] if bot.get('jobTitle') else '', CHECKER_TAG if bot['id'] in checking else '',
-                     (bot.get('persona') or bot.get('instructions') or '一般助理')[:150].replace('\n', ' '), '自動選擇' if provider == AUTO else provider_label(provider),
+                     (bot.get('persona') or bot.get('instructions') or '一般助理')[:150].replace('\n', ' '), provider_label(provider),
                      '；不能接工作：' + why if why else ''))
     return '\n'.join(lines) or '（沒有其他成員）'
 

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """#323: the usage page cards, the sidebar and Bot detail rings, the Bot form and the reply's backups read one source (quota_view),
-and a figure Zook cannot trust is 無法確定, never a number. #33: a Bot whose model the user picked first tries the same CLI's other
-accounts, and the default backup order goes by what is left. #321 #207: 偵測使用量 reports what it updated and what it could not."""
+and a figure Zook cannot trust is 無法確定, never a number. #358: a reply's backups are the list the user set, other CLIs only, in
+that order. #321 #207: 偵測使用量 reports what it updated and what it could not."""
 import datetime, importlib.util, json, os, shutil, sys, tempfile, time, unittest
 from unittest import mock
 from pathlib import Path
@@ -21,7 +21,7 @@ def iso(seconds_ago=0): return datetime.datetime.fromtimestamp(time.time() - sec
 class QuotaSourceTest(unittest.TestCase):
     def setUp(self):
         self.m = load(); self.temp = tempfile.TemporaryDirectory(); self.store = self.m.Store(Path(self.temp.name) / 'data')
-        self.store.data['settings'].update(addedProviders=['codex', 'claude', 'grok'], autoModels=['codex', 'claude'])
+        self.store.data['settings'].update(addedProviders=['codex', 'claude', 'grok'])
         self.cli = mock.patch.object(self.m, 'find_cli', return_value='/bin/true'); self.cli.start()  # no AI CLI needs to be installed
 
     def tearDown(self): self.cli.stop(); self.temp.cleanup()
@@ -102,19 +102,18 @@ class QuotaSourceTest(unittest.TestCase):
         ring = self.ring('antigravity'); self.assertEqual((ring['unknown'], ring['week']), (False, 80))
 
     def test_a_pick_runs_only_on_a_fresh_subscription_check(self):
-        # #132: 自動選用 alone (auto_choice_problem) is not enough; the check must be recent and the sign-in files unchanged since.
+        # #132: the check must be recent and the sign-in files unchanged since.
         m, x = self.m, 'c' * 32
         self.store.data['accounts'] = [dict(id=x, provider='codex', name='Waifdance', type='login')]
         bot = dict(id='b', provider='auto')
         self.store.data['autoStatus'] = {'codex@' + x: dict(signedIn=True, billed=False, checkedAt=time.time() - 7200)}  # confirmed two hours ago
-        self.assertEqual(m.auto_choice_problem(self.store, 'codex', x), '')  # what was checked before #132
-        self.assertTrue(m.run_problem(self.store, bot, 'codex', x, True))
+        self.assertTrue(m.run_problem(self.store, bot, 'codex', x))
         self.store.data['autoStatus']['codex@' + x] = dict(signedIn=True, billed=False, checkedAt=time.time(), signIn=m.auth_fingerprint('codex@' + x))
-        self.assertEqual(m.run_problem(self.store, bot, 'codex', x, True), '')  # just checked: fine
+        self.assertEqual(m.run_problem(self.store, bot, 'codex', x), '')  # just checked: fine
         (m.account_dir(x) / 'auth.json').write_text('{}'); os.utime(m.account_dir(x), (time.time() + 5, time.time() + 5))  # signed in again since (maybe with a key)
-        self.assertTrue(m.run_problem(self.store, bot, 'codex', x, True))
+        self.assertTrue(m.run_problem(self.store, bot, 'codex', x))
         self.store.data['autoStatus']['codex@' + x] = dict(signedIn=True, billed=True, checkedAt=time.time(), signIn=m.auth_fingerprint('codex@' + x))
-        self.assertIn('API', m.run_problem(self.store, bot, 'codex', x, True))
+        self.assertIn('API', m.run_problem(self.store, bot, 'codex', x))
 
     def test_an_old_check_is_asked_again_right_before_a_backup_runs(self):
         # #132: Codex's check counts 10 minutes, a stalled member switches after 15: the backup is asked again then, not skipped.
@@ -149,56 +148,37 @@ class QuotaSourceTest(unittest.TestCase):
                          'codex@w1': dict(windows=[dict(label='5 小時', usedPercent=64, resetsAt=now + 3600)], updatedAt=iso(10)),
                          'codex@w2': dict(windows=[dict(label='5 小時', usedPercent=20, resetsAt=now + 3600)], updatedAt=iso(10))}
 
-    def test_a_bot_picked_by_hand_tries_its_other_accounts_first(self):
+    def test_a_bot_never_tries_another_account_of_its_cli(self):  # #358
         self.add_codex_accounts(); m = self.m
         bot = dict(id='b', name='寫手', provider='codex', account='', model='gpt-6', fallbacks=['claude'])
-        chain = m.provider_chain(self.store, bot, 'codex', 'gpt-6')
-        self.assertEqual(chain[:3], [('codex', 'gpt-6'), ('codex', 'gpt-6', 'w2'), ('codex', 'gpt-6', 'w1')])  # most left first, model kept, never the API key
-        self.assertEqual(chain[3][0], 'claude')  # another CLI only after them
-        on_w1 = m.provider_chain(self.store, dict(bot, account='w1'), 'codex', 'gpt-6')
-        self.assertEqual([x[2] if len(x) > 2 else None for x in on_w1[:3]], [None, 'w2', ''])  # its own account is not tried twice; the CLI's own sign-in is one of them
-        self.assertEqual(m.provider_chain(self.store, dict(bot, fallbacks=[]), 'codex', 'gpt-6'), chain[:3])  # 不自動換: still the same CLI's accounts, no other CLI (2026-11-27)
-        self.store.data['settings']['fallbacks'] = []
-        self.assertEqual(m.provider_chain(self.store, dict(id='c', provider='codex', account='', model='gpt-6'), 'codex', 'gpt-6'), chain[:3])  # nothing set in 設定 either
-        self.assertEqual(m.provider_chain(self.store, dict(bot, autoAssigned=True), 'codex', 'gpt-6')[1][0], 'claude')  # 自動選擇 has its own (auto_backups)
-        self.store.data['settings']['autoAccounts'] = {'w2': False}  # 自動選用 turned off: not used without asking
-        self.assertNotIn(('codex', 'gpt-6', 'w2'), m.provider_chain(self.store, bot, 'codex', 'gpt-6'))
-        self.store.data['quota']['codex@w2']['windows'][0]['usedPercent'] = 90  # nearly used up: after another CLI (backups_with_room)
-        self.store.data['settings']['autoAccounts'] = {}
-        backups = m.backups_with_room(self.store, bot, [(x[0], x[1], x[2] if len(x) > 2 else None, True) for x in m.provider_chain(self.store, bot, 'codex', 'gpt-6')[1:]])
-        self.assertEqual([(x[0], x[2]) for x in backups], [('codex', 'w1'), ('claude', None), ('codex', 'w2')])
+        self.assertEqual(m.provider_chain(self.store, bot, 'codex', 'gpt-6'), [('codex', 'gpt-6'), ('claude', '')])
+        self.assertEqual(m.provider_chain(self.store, dict(bot, account='w1'), 'codex', 'gpt-6'), [('codex', 'gpt-6'), ('claude', '')])
+        self.assertEqual(m.provider_chain(self.store, dict(bot, fallbacks=[]), 'codex', 'gpt-6'), [('codex', 'gpt-6')])  # 不自動換: nothing else at all
+        self.assertEqual(m.provider_chain(self.store, dict(bot, autoAssigned=True), 'codex', 'gpt-6'), [('codex', 'gpt-6'), ('claude', '')])  # 自動配 too
+        self.store.data['quota']['claude'] = dict(windows=[dict(label='5 小時', usedPercent=90, resetsAt=time.time() + 3600)], updatedAt=iso(10))
+        self.store.data['settings']['fallbacks'] = ['grok', 'claude']
+        backups = m.backups_with_room(self.store, bot, [(x[0], x[1], None, False) for x in m.provider_chain(self.store, dict(bot, fallbacks=['claude', 'grok']), 'codex', 'gpt-6')[1:]])
+        self.assertEqual([x[0] for x in backups], ['grok', 'claude'])  # nearly used up: last (使用者 2026-11-22)
 
     def test_next_backup_is_what_the_reply_really_tries(self):
         self.add_codex_accounts(); m, data = self.m, self.store.data
-        data['autoStatus']['claude'] = dict(signedIn=True, billed=False, checkedAt=time.time())
         data['quota']['claude'] = dict(windows=[dict(label='5 小時', usedPercent=40, resetsAt=time.time() + 3600)], updatedAt=iso(10))
         bot = dict(id='b', name='寫手', provider='codex', account='', model='gpt-6', fallbacks=['claude'])
-        self.assertEqual(m.next_backup(self.store, bot), 'Codex（Home）')  # most left first
-        data['quota']['codex@w2']['windows'][0]['usedPercent'] = 90
-        self.assertEqual(m.next_backup(self.store, bot), 'Codex（Waifdance）')
-        data['quota']['codex@w1']['windows'][0]['usedPercent'] = 85
-        self.assertEqual(m.next_backup(self.store, bot), 'Claude')  # both nearly used up: another CLI with room comes first
+        self.assertEqual(m.next_backup(self.store, bot), 'Claude')  # never Codex（Home） or Codex（Waifdance）
         data['autoStatus']['claude']['billed'] = True
-        self.assertEqual(m.next_backup(self.store, bot), 'Codex（Waifdance）')  # API billing is never tried
-        data['autoStatus']['codex@w1']['billed'] = True; data['autoStatus']['codex@w2']['billed'] = True
-        self.assertEqual(m.next_backup(self.store, bot), '')
-        data['autoStatus']['claude']['billed'] = False; data['quota']['claude']['windows'][0]['usedPercent'] = 100
-        data['autoStatus']['codex@w1']['billed'] = False; data['quota']['codex@w1']['windows'][0]['usedPercent'] = 100; data['quota']['codex@w2']['windows'][0]['usedPercent'] = 100
-        self.assertEqual(m.next_backup(self.store, bot), 'Claude')  # every one used up: the reply still tries the last one, and so does the page
-        data['autoStatus']['codex@w1']['billed'] = True; data['autoStatus']['claude']['billed'] = True
-        data['quota']['claude']['windows'][0]['usedPercent'] = 40; data['quota']['codex@w2']['windows'][0]['usedPercent'] = 90
-        data['autoStatus']['codex@w2']['billed'] = False; data['bots'].append(dict(bot, messages=[]))
-        self.assertEqual(m.state_view(self.store)['bots'][-1]['nextBackup'], 'Codex（Home）')  # sent with every state; the page only shows it
+        self.assertEqual(m.next_backup(self.store, bot), '')  # API billing is never tried
+        data['autoStatus']['claude']['billed'] = False; data['bots'].append(dict(bot, messages=[]))
+        self.assertEqual(m.state_view(self.store)['bots'][-1]['nextBackup'], 'Claude')  # sent with every state; the page only shows it
         self.assertNotIn('nextBackup', data['bots'][-1])  # never written into the saved Bot
 
-    def test_the_default_order_goes_by_what_is_left(self):
+    def test_the_default_order_is_the_order_set(self):
         now, m = time.time(), self.m
         self.store.data['settings']['fallbacks'] = ['claude', 'grok']
         self.store.data['quota'] = {'claude': dict(windows=[dict(label='5 小時', usedPercent=70, resetsAt=now + 3600)], updatedAt=iso(10)),
                                     'grok': dict(windows=[dict(label='每週', usedPercent=10, resetsAt=None)], updatedAt=iso(10))}
         bot = dict(id='b', name='寫手', provider='codex', account='', model='')
-        self.assertEqual([x[0] for x in m.provider_chain(self.store, bot, 'codex', '')], ['codex', 'grok', 'claude'])
-        self.assertEqual([x[0] for x in m.provider_chain(self.store, dict(bot, fallbacks=['claude', 'grok']), 'codex', '')], ['codex', 'claude', 'grok'])  # its own list stays as set
+        self.assertEqual([x[0] for x in m.provider_chain(self.store, bot, 'codex', '')], ['codex', 'claude', 'grok'])  # not re-ordered by what is left (#358)
+        self.assertEqual([x[0] for x in m.provider_chain(self.store, dict(bot, fallbacks=['grok', 'claude']), 'codex', '')], ['codex', 'grok', 'claude'])  # its own list stays as set
         self.store.data['settings']['fallbacks'] = [{'odd': 1}, 'grok']  # an odd value left in old data: skipped, the reply still runs
         self.assertEqual([x[0] for x in m.provider_chain(self.store, bot, 'codex', '')], ['codex', 'grok'])
 

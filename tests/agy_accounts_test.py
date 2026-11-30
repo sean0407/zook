@@ -313,7 +313,7 @@ class Server(unittest.TestCase):
         quota = self.agy('/api/quota')
         self.assertEqual(round(quota['quota']['windows'][0]['usedPercent']), 10)
         self.assertEqual([(p['name'], p['noQuotaApi'], round(((p['quota'] or {}).get('windows') or [{}])[0].get('usedPercent', -1))) for p in quota['profiles']], [('工作', False, 60), ('其他', False, -1)])
-        self.assertEqual([p.get('autoOn') for p in quota['profiles']], [False, False])  # Antigravity is only picked automatically once turned on
+        self.assertEqual([p.get('autoOn') for p in quota['profiles']], [None, None])  # no 自動選用 switch any more (#359)
         listed = next(p for p in self.req('GET', '/api/providers')[1]['providers'] if p['id'] == 'antigravity')['accounts']
         self.assertEqual([a['name'] for a in listed], ['工作', '其他'])  # 模型與帳號 in the Bot form
         # A Bot on the extra account runs agy in that account's home; the default one as before. Paths in the prompt are the real home.

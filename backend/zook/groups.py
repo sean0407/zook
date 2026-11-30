@@ -273,24 +273,6 @@ def current_paused(store, group, paused):
     return dict(paused, pending=[x for x in paused.get('pending') or [] if x[0] in present and (host or x[2] not in ('final', 'moderate'))], moderated=bool(paused.get('moderated') and host))
 
 
-def group_round_models(store, group, bot_id):
-    """(models the other members have used since the last question, the model this Bot used). Lock held."""
-    messages = group['messages']
-    since = next((i for i in range(len(messages) - 1, -1, -1) if messages[i].get('role') == 'user'), 0)
-    replies = {m['id']: m.get('botId') for m in messages[since:] if m.get('role') == 'assistant'}
-    taken, mine = {}, None
-    for job in store.data['jobs']:
-        if job.get('messageId') not in replies or job.get('status') in ('failed', 'cancelled'): continue
-        model = (job.get('fallback') or {}).get('provider') or (job.get('usage') or {}).get('provider') or ((job.get('autoChain') or [[None]])[0][0])
-        if not model:
-            member = store.find('bots', job.get('botId'))
-            model = bot_model(store, member)[0] if member else None
-        if not model: continue
-        if job.get('botId') == bot_id: mine = model
-        else: taken[job['botId']] = model  # each member counts once, with the model it last used
-    return list(taken.values()), mine
-
-
 class GroupRuns:
     def post_group_message(self, group, content, author=None, attachments=None, effort=None):
         # Caller holds the store lock.
@@ -388,16 +370,9 @@ class GroupRuns:
                 if (step or {}).get('waitBusy'): return 'busy'  # a task waits for its member instead of skipping it
                 group_skip_turn(group, bot, ' 正在其他對話中工作，這次略過。')
                 store.save(); return None
-            step = step or {}; readonly = bool(step.get('readonly') or step.get('noSave')); auto_chain, auto_mark = None, {}
+            step = step or {}; readonly = bool(step.get('readonly') or step.get('noSave')); auto_chain = None
             if not readonly and not step.get('promptFor') and role not in GROUP_CLOSING and bot_id != group_host(store, group) and group_is_checker(store, group, bot): readonly = True  # #245: a 查核員 only reads, whatever the 討論方式
-            if step.get('use'): auto_chain = [list(step['use'])]  # a check stays on the model that was chosen for it
-            elif bot.get('provider') == AUTO:
-                asked = next((m for m in reversed(group['messages']) if m.get('role') == 'user'), {})
-                taken, mine = group_round_models(store, group, bot_id)
-                try: auto_chain, auto_mark = pick_auto(store, asked.get('content'), [a.get('name') for a in asked.get('attachments') or []], readonly, bot=bot, taken=taken, keep=mine)
-                except ValueError as exc:
-                    group['messages'].append(dict(id=ID(), role='system', content='%s 這次略過：%s' % (bot['name'], exc), createdAt=NOW()))
-                    store.save(); return None
+            if step.get('use'): auto_chain = [list(step['use'])]  # a check stays on the model that was chosen for it; otherwise the member's own model (#359)
             provider, model = auto_chain[0][:2] if auto_chain else bot_model(store, bot)
             if readonly and provider_kind(provider) not in PLAN_KINDS:
                 group_skip_turn(group, bot, ' 的模型無法限制成只讀，這次略過。')
@@ -407,16 +382,13 @@ class GroupRuns:
             msg = dict(id=ID(), role='assistant', botId=bot_id, content='', createdAt=NOW(), status='running')
             job = dict(id=ID(), botId=bot_id, groupId=group_id, messageId=msg['id'], status='running', content='', createdAt=NOW(), toolCalls=[], approvals=[],
                        effort=group.get('runEffort') if group.get('runEffort') not in (None, '', 'standard') else pick_effort(bot_effort(bot)))
-            if auto_mark and not readonly and not step.get('use') and auto_quick_effort(store, bot, asked.get('content'), [a.get('name') for a in asked.get('attachments') or []], group.get('runEffortPicked')):
-                job['effort'] = 'fast'; auto_mark = dict(auto_mark, autoWhy=auto_mark.get('autoWhy', '') + QUICK_NOTE)
             if job['effort'] != 'standard': msg['effort'] = job['effort']
             if readonly: job['plan'] = True
             job.update({k: v for k, v in (step.get('job') or {}).items() if k not in ('autoNamed', 'redoOf', 'autoChain', 'ran')}); msg.update(step.get('msg') or {})  # 任務引擎: whose task this is; never a stand-in for the user's own choice
             job['groupFiles'] = True
             starter = next((m for m in reversed(group['messages']) if m.get('role') == 'user' and not m.get('interjected')), {})  # 插話 never changes who started it
             if starter.get('author'): job['origin'] = 'schedule' if starter['author'] == '排程' else 'bot'  # a discussion nobody typed: started by a schedule or by a Bot
-            if auto_chain: job['autoChain'] = auto_chain; msg.update(auto_mark)
-            if auto_mark: refresh_auto(self)
+            if auto_chain: job['autoChain'] = auto_chain
             source = [m for m in group['messages'] if m['id'] in step['attachIds']] if step.get('attachIds') is not None else group['messages'][-20:]  # 任務引擎: the goal's files only
             given, staged = recent_attachments(store, source), True
             try: files = place_attachments(store, bot_id, given)
@@ -700,16 +672,12 @@ class GroupRuns:
             text = (('（先前的摘要）\n' + old['text'] + '\n') if old.get('text') else '') + '\n'.join(reversed(lines))
             bot = store.find('bots', group_closer(store, group) or '')
             if not bot: return
-            provider, model = bot_model(store, bot); account = None
-            if provider == AUTO:
-                try: provider, model, account = pick_auto(store, '整理群組討論摘要', plan=True)[0][0]
-                except (ValueError, IndexError): return
+            provider, model = bot_model(store, bot)
             if not held_backups(bot, provider, [(provider, model)]): return  # a Bot held in never runs a custom CLI, not even for a summary
             helper = dict(id=ID(), botId=bot['id'], messageId='', status='running', content='', createdAt=NOW(), toolCalls=[], approvals=[], plan=True, noResume=True, internal='summary')
             store.data['jobs'].append(helper); bot = copy.deepcopy(bot)
-            if account is not None: bot['account'] = account  # the account 自動選擇 picked, not one the Bot kept from before
             group['compacting'] = True; store.save()
-        try: self._run_attempt(helper['id'], GROUP_SUMMARY_ASK + text, provider, model, bot, inventory_for(store), True)
+        try: billing_still_ok(store, helper['id'], bot, provider, None, bool(bot.get('autoAssigned') or bot.get('syncedModel') or bot.get('provider') == AUTO)) and self._run_attempt(helper['id'], GROUP_SUMMARY_ASK + text, provider, model, bot, inventory_for(store), True)  # a model Zook matched: only on a subscription (#132)
         except Exception: pass
         finally:
             with store.lock: store.data['jobs'][:] = [j for j in store.data['jobs'] if j['id'] != helper['id']]

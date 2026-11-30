@@ -114,11 +114,6 @@ class TaskPlusTest(base.TaskEngineTest):
         answers = next(r for r in self.runs() if '=== 工作 1' in r['prompt'])['answers']
         self.assertTrue(answers[0]['error']); self.assertIn('謹慎', answers[0]['text'])
         self.assertTrue(answers[1]['error'])  # not itself
-        self.req('PATCH', '/api/bots/' + self.bots['丙']['id'], {'provider': 'auto'})
-        self.rules([{'match': PLAN, 'calls': [create(1, '甲')], 'reply': '分好了'}, {'match': '=== 工作 1', 'calls': [delegate('丙'), done('自己做完了。')]}, {'match': WAKE, 'reply': SUMMARY}])
-        self.send()
-        answers = [r for r in self.runs() if '=== 工作 1' in r['prompt']][-1]['answers']
-        self.assertTrue(answers[0]['error']); self.assertIn('自動選擇', answers[0]['text'])
         self.assertEqual(len(run['tasks']), 1)
 
     def test_a_helper_stopped_before_its_turn_ended_never_runs(self):

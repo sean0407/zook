@@ -64,7 +64,6 @@ def intro_valid(intro):
 def intro_keys(store, bot):
     """The sign-ins this Bot's greeting could use, as autoStatus keys."""
     with store.lock:
-        if bot.get('provider') == AUTO: return [p for p in AUTO_MODELS]
         provider = bot_model(store, bot)[0]; account = find_account(bot.get('account'), provider)
         return [auto_account_key(account) if account else provider]
 
@@ -124,12 +123,6 @@ class Intros:
     def _intro_choice(self, bot):
         """Lock held. (provider, model, account id) for this Bot's greeting, or (None, reason)."""
         store = self.store
-        if bot.get('provider') == AUTO:
-            try: chain = pick_auto(store, '請打招呼', plan=True, bot=bot)[0]
-            except ValueError as exc: return None, str(exc)
-            for p, m, *rest in chain:
-                if not intro_blocked(store, bot, p, rest[0] if rest else ''): return (p, m, rest[0] if rest else ''), ''
-            return None, '沒有可用的訂閱帳號'
         provider, model = bot_model(store, bot); account = bot.get('account') if find_account(bot.get('account'), provider) else ''
         why = intro_blocked(store, bot, provider, account or '')
         return ((provider, model, account or ''), '') if not why else (None, why)

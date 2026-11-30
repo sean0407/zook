@@ -5,8 +5,8 @@
 #   it uses; time spent waiting for the user's approval does not count (app.py's wait loop). However long it runs, a reply that
 #   keeps doing something is never stopped for it.
 # - Stopping is the usual stop of that one reply's own CLI (terminate_tree / kill_group in app.py), nothing else.
-# - The backup is the next model in the reply's own order (provider_chain / auto_backups / backups_with_room: accounts with less
-#   than 20% left go last, the same CLI's other accounts are tried). The group is told in one plain sentence who stalled and
+# - The backup is the next model in the reply's own order (provider_chain / backups_with_room: the backup list the user set, other
+#   CLIs only, accounts with less than 20% left last; never another account of the same CLI, #358). The group is told in one plain sentence who stalled and
 #   which model takes over.
 # - A reply taken up after a restart (its CLI went on under its runner while Zook was closed, background.py) is never handed to a
 #   backup: Zook did not watch what it did meanwhile, and its backups were not set up again. It is stopped and the user decides.
