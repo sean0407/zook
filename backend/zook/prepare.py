@@ -23,12 +23,7 @@ def prep_mark(store, bot):
 
 
 def prep_prompt(store, bot):
-    mems = [m for m in store.data.get('memories') or [] if isinstance(m, dict) and not m.get('botId') and not m.get('origin') and isinstance(m.get('content'), str)]
-    lines, size = [], 0
-    for m in reversed(mems[-30:]):  # the newest first, about 3,000 characters at most
-        line = '- ' + ' '.join(m['content'].split())[:300]
-        if size + len(line) > 3000: break
-        lines.append(line); size += len(line)
+    lines = user_memory_lines(store)
     return PREP_ASK + '名稱：' + str(bot.get('name') or '')[:100] + ('\n使用者的記憶：\n' + '\n'.join(lines) if lines else '')
 
 

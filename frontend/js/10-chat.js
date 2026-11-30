@@ -376,7 +376,7 @@
     const clean = t => String(t || '').replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/^\/+/, '').trim();
     const intro = b.intro && typeof b.intro.greeting === 'string' && Array.isArray(b.intro.questions) ? {greeting: clean(b.intro.greeting), questions: b.intro.questions.filter(q => typeof q === 'string').map(clean).filter(Boolean).slice(0, 3)} : null;
     if (b.preparing) introAsked[b.id] = Date.now();  // #374: its greeting comes once its persona is written
-    if (!intro && Date.now() - (introAsked[b.id] || 0) > 120000) { introAsked[b.id] = Date.now(); post(`bots/${encodeURIComponent(b.id)}/intro`, {}).catch(() => {}); }
+    if (!intro && !b.greeted && Date.now() - (introAsked[b.id] || 0) > 120000) { introAsked[b.id] = Date.now(); post(`bots/${encodeURIComponent(b.id)}/intro`, {}).catch(() => {}); }
     const questions = (intro?.questions || []).map(q => `<button type="button" class="intro-q" data-intro-q="${esc(q)}">${esc(q)}</button>`).join('');
     return `<div class="empty-chat">${avatar(b, 'hero')}<h1>${esc(intro ? intro.greeting : `嗨，我是${b.name}。`)}</h1>${questions ? `<div class="intro-questions" aria-label="你可以問我">${questions}</div>` : '<p class="muted">直接在下面輸入想聊的事。</p>'}</div>`;
   }
