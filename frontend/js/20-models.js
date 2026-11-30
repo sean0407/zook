@@ -26,25 +26,10 @@
     {id: 'bypass', name: '全部允許', hint: '只有高風險動作會問', rows: ['讀取：直接執行', 'Zook 內變更：直接執行', '程式與外部服務：直接執行']},
   ];
   const ALWAYS_ASK = '刪除、帳號與權限、寄信或發布';
-  const EFFORT_LABEL = {fast: '快速回答', medium: '中等思考', deep: '深入思考'};
-  // Replies from when 自動選擇 picked a model per message (before #359) keep their small mark; those saved by 0.9.0 carry it as a sentence.
-  const AUTO_KINDS = {simple: '簡單題', code: '寫程式', image: '看圖', analysis: '長篇分析'};
-  const AUTO_OLD = {'簡短問答': 'simple', '寫程式': 'code', '看圖': 'image', '長篇分析': 'analysis'};
-  const autoInfo = m => {
-    if (m.auto) return {mark: m.auto, why: m.autoWhy || ''};
-    const old = /^自動選用 (.+?)：(簡短問答|寫程式|看圖|長篇分析)(（.+）)?$/.exec(m.note || '');
-    return old ? {mark: `${old[1]} ${AUTO_OLD[old[2]]}`, why: m.note} : null;
-  };
-  const withAutoMark = (html, m) => {
-    const info = autoInfo(m);
-    if (!info) return html;
-    const kind = AUTO_KINDS[info.mark.split(' ').pop()], name = kind ? info.mark.slice(0, info.mark.lastIndexOf(' ')) : info.mark;
-    const mark = `<span class="auto-mark" title="${esc(info.why)}">（自動選了 ${esc(name)}${kind ? '・' + kind : ''}）</span>`;
-    return html.endsWith('</p>') ? `${html.slice(0, -4)} ${mark}</p>` : `${html}<p class="auto-mark-line">${mark}</p>`;
-  };
-  const skippedNote = m => (m.skipped || []).length ? '這次沒用到的連接器：' + m.skipped.join('、') : '';
-  const skippedGo = m => { const c = (m.skipped || []).length && (m.skippedConnectors || []).find(x => x.id); return c ? ` <button type="button" class="link" data-action="connector-go" data-id="${esc(c.id)}" data-name="${esc(c.name)}">去連接器</button>` : ''; };  // #369
-  const noteLine = m => { const parts = [m.status === 'cancelled' ? '已停止回覆' : '', EFFORT_LABEL[m.effort], autoInfo(m) && !m.auto ? '' : m.note, skippedNote(m)].filter(Boolean); return (parts.length ? `<small class="msg-note">${esc(parts.join(' · '))}${skippedGo(m)}</small>` : '') + (m.unseenLayout ? '<small class="msg-note msg-warn">Zook 檢查：這則回覆說逐頁看過版面，但這次沒有把任何一頁轉成圖片，版面其實還沒看過。可以請它轉成圖片再檢查一次。</small>' : ''); };  // #264: the words kept from a stopped reply say it stopped; #355: a look at the pages it never took (app.py)
+  // #380: under a reply only that it was stopped and that a backup model answered (and Zook's word on a reply to carry on, or a
+  // message sent meanwhile it did not read). Which model answered, the thinking level, connectors left out and Zook's checks are not shown.
+  const KEPT_NOTE = /^(這次改用 |回覆途中補充的訊息)/;
+  const noteLine = m => { const parts = [m.status === 'cancelled' ? '已停止回覆' : '', ...String(m.note || '').split('；').filter(x => x && (m.resumable || KEPT_NOTE.test(x)))]; return parts.filter(Boolean).length ? `<small class="msg-note">${esc(parts.filter(Boolean).join(' · '))}</small>` : ''; };
   // 思考強度 beside the message box: remembered per Bot or group while Zook is open; starts at the Bot's default.
   // #246 table helpers: the thinking levels, 存取範圍 and what each CLI can do come from its row in the CLI table (backend/zook/clitable.py).
   const cliTable = () => state.data?.cliTable || {efforts: [], access: [], clis: {}};
@@ -201,13 +186,6 @@
   const nativeReason = a => { const risky = [...new Set(((a.arguments || {}).actions || []).map(x => x && x.kind).filter(k => k !== 'unclear' && NATIVE_REASON[k]))]; return risky.length ? `高風險動作（${risky.map(k => NATIVE_REASON[k]).join('、')}），一律需要核准` : '這個指令的寫法（例如用變數當程式、內嵌程式碼）讓 Zook 確認不了它不會刪檔或對外送出，所以先問你；看詳細內容確認是你要的再允許'; };
   const CATEGORY_REASON = {danger: '高風險動作（刪除、安全性或對外發送），一律需要核准', code: '會執行程式碼', external_write: '會修改外部服務', external_read: '會查詢外部服務', internal: '會變更 Zook 內的資料'};
 
-  function personaPanel(b) {
-    const draft = state.personaDrafts?.[b.id];
-    const value = draft ?? (b.persona || '');
-    const dirty = draft !== undefined && draft !== (b.persona || '');
-    return `<form class="persona-panel" id="persona-form" data-id="${esc(b.id)}"><label class="detail-title" for="persona-input">人格檔案</label><textarea id="persona-input" name="persona" maxlength="20000" placeholder="還沒有人格設定。寫下個性和語氣，每次回覆都會帶入。">${esc(value)}</textarea><div class="persona-actions"><small class="muted">${value.length.toLocaleString()} / 20,000 字</small>${dirty ? '<button type="button" class="link" data-action="persona-reset">還原</button>' : ''}<button class="primary small-btn" ${dirty ? '' : 'disabled'}>儲存人格</button></div></form>`;
-  }
-
   // Directory: Skills / connectors / plugins in one place, laid out like an app directory.
   const SOURCE_NAMES = {zook: 'Zook Skills', agents: '你的 Skills', claude: 'Claude Skills', codex: 'Codex Skills', shared: '共用 Skills 庫', builtin: 'Zook 內建',
     'claude-code': 'Claude Code 插件'};
@@ -342,12 +320,6 @@
     modal('選擇使用「' + (id === 'builtin:workspace' ? 'Bot 工作區' : item.name) + '」的 Bot', `<form id="mcp-bots-form" data-id="${esc(id)}"><div class="modal-body"><p class="muted">選擇哪些 Bot 可以使用。</p><div class="member-pick">${state.data.bots.map(b => `<label class="ability-option"><input type="checkbox" name="bots" value="${esc(b.id)}" ${(b.enabledMcp || []).includes(id) ? 'checked' : ''}><span>${avatar(b)}<strong>${esc(b.name)}</strong><small>${esc((b.persona || b.instructions || '').slice(0, 40))}</small></span></label>`).join('')}</div></div><div class="modal-foot"><button type="button" class="secondary" data-action="close-modal">取消</button><button class="primary">儲存</button></div></form>`);
   }
 
-  // The memory page is otherwise only in the 我的工作區 menu; a Bot's details say what it remembers and lead there.
-  function memoryNote(b) {
-    const mems = state.data.memories || [], own = mems.filter(m => m.botId === b.id).length, shared = mems.filter(m => !m.botId).length;
-    return `<div class="detail-title">記憶 <button class="link" data-action="page" data-id="memory">查看全部</button></div><div class="detail-empty">${own || shared ? `這個 Bot 記住 ${own} 則，另外知道所有 Bot 共用的 ${shared} 則。` : '還沒有記憶。對 Bot 說「記住…」它就會記下。'}</div>`;
-  }
-
   // #96⑧/#215③: which CLI and account a Bot uses, the model it really runs on (a Bot on 預設 says the one its last reply used)
   // and its thinking level, in one line: 「Codex（Waifdance）· gpt-6-luna · 思考強度：深入」.
   function botModelLine(b, withEffort = true) {
@@ -359,8 +331,9 @@
     const effort = '思考強度：' + (efforts().find(x => x.id === (b.effort || st.effort))?.name || '標準');
     return [providerShort(p) + (account ? '（' + account + '）' : ''), model, withEffort ? effort : ''].filter(Boolean).join(' · ');
   }
+  // #380: the panel is only 產出, the files this Bot made (Grok's file area); 人格 is changed in 編輯 Bot.
   function detail(b) {
-    return `${detailBackdrop()}<aside class="detail" aria-label="詳情"><button class="detail-close icon-btn" data-action="toggle-detail" aria-label="關閉詳情">×</button><div class="detail-profile">${avatar(b,'big')}<h2>${esc(b.name)}</h2><p>${esc(botModelLine(b))}${troubleBadge(b)}</p><p>${esc(permText(b))}</p>${b.autoAssigned && b.autoReason ? `<p class="muted small">自動配好：${esc(b.autoReason)}</p>` : ''}<button class="secondary detail-edit" data-action="edit-bot">編輯設定</button></div><div class="tabs"><button data-action="detail" data-id="persona" class="${state.detail==='persona'?'active':''}">人格</button><button data-action="detail" data-id="activity" class="${state.detail==='activity'?'active':''}">動態</button><button data-action="detail" data-id="database" class="${state.detail==='database'?'active':''}">知識庫</button><button data-action="detail" data-id="outputs" class="${state.detail==='outputs'?'active':''}">產出</button></div>${state.detail==='persona'?personaPanel(b):state.detail==='outputs'?outputsPanel(b):state.detail==='database'?`${knowledgeDetail(b)}${memoryNote(b)}`:`<div class="detail-title">最近動態</div>${toolTimeline(b.id)}${(b.messages||[]).length?`<div class="detail-empty">最近對話 ${esc(formatDate(b.messages.at(-1).createdAt))}</div>`:'<div class="detail-empty">這裡會顯示最近的對話動態。</div>'}`}${usageDock()}</aside>`
+    return `${detailBackdrop()}<aside class="detail" aria-label="詳情"><button class="detail-close icon-btn" data-action="toggle-detail" aria-label="關閉詳情">×</button><div class="detail-profile">${avatar(b,'big')}<h2>${esc(b.name)}</h2><p>${esc(botModelLine(b))}${troubleBadge(b)}</p><p>${esc(permText(b))}</p>${b.autoAssigned && b.autoReason ? `<p class="muted small">自動配好：${esc(b.autoReason)}</p>` : ''}<button class="secondary detail-edit" data-action="edit-bot">編輯設定</button></div>${outputsPanel(b)}</aside>`
   }
 
   function formatDate(d) {
@@ -530,7 +503,6 @@
     let input = previousInput?.value || '';
     let cursor = document.activeElement === previousInput ? [previousInput.selectionStart, previousInput.selectionEnd] : null;
     let openApprovals = [...document.querySelectorAll('[data-approval-details][open]')].map(x => x.dataset.approvalDetails);
-    const railFocus = document.activeElement?.dataset?.rail;  // a reply streaming in must not take the keyboard off the rail
     const controlFocus = focusedControl();  // a switch or menu just changed keeps the keyboard when the page is redrawn (#188⑤)
     const keepSide = sideScrollKeep();  // 34f-sidescroll.js: the sidebar list stays where it was (#367)
     app.innerHTML = `<div class="layout">${state.page === 'chat' ? '' : '<button type="button" class="skip-link" data-skip>跳到頁面內容</button>'}${sidebar()}${state.page==='chat'?(activeGroup()?groupChat():chat()):page()}</div>`;
@@ -540,7 +512,6 @@
       if (cursor !== null) { $('#chat-input').focus(); $('#chat-input').setSelectionRange(cursor[0], cursor[1]); }
     }
     updateMentionMenu();
-    refreshSlash();
     saveLastOpen();
     if (localOpen && $('.usage-local')) $('.usage-local').open = true;
     if (pageY && $('.page')) $('.page').scrollTop = pageY;
@@ -549,8 +520,7 @@
     if ($('#conversation')) {
       const c = $('#conversation');
       if (!keepFocus()) c.scrollTo({top: c.querySelector(':scope > .empty-chat') ? 0 : y != null && !nearBottom ? y : c.scrollHeight, behavior: 'instant'});  // an empty chat starts at 從這裡開始
-      updateChatNav();  // the rail's current question and the 直接到底 button follow where the page now is
-      if (railFocus) [...document.querySelectorAll('[data-rail]')].find(x => x.dataset.rail === railFocus)?.focus();
+      updateChatNav();  // the 直接到底 button follows where the page now is
     }
     if ($('#settings-form')) {
       const f = $('#settings-form');

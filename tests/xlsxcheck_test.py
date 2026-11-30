@@ -142,13 +142,13 @@ class AfterReply(unittest.TestCase):
         job = dict(id=os.urandom(8).hex(), botId=self.bot['id'], chatId='c1', messageId=msg['id'], status='completed', content=content, createdAt=iso(start), finishedAt=iso(end), toolCalls=[])
         self.store.data['jobs'].append(job); return job, msg
 
-    def test_only_files_this_reply_changed_are_checked_and_the_note_goes_under_it(self):
+    def test_only_files_this_reply_changed_are_checked(self):
         old = self.work / '上週.xlsx'; write_xlsx(old, [('a', [cell('A1', '', 'SUM(B1:B2)')])]); os.utime(str(old), (time.time() - 3600, time.time() - 3600))
         start = time.time(); write_xlsx(self.work / '報表.xlsx', [('業績', s01())]); (self.work / 'notes.md').write_text('x')
         job, msg = self.reply(start, time.time() + 1)
         self.m.xlsx_after_reply(self.store, job['id'])
-        self.assertIn('報表.xlsx：', msg['note']); self.assertIn('總計公式可能把小計重複加總', msg['note']); self.assertNotIn('上週.xlsx', msg['note'])
-        self.assertTrue(job['xlsxIssues'])
+        self.assertEqual([x['file'] for x in job['xlsxIssues']], ['報表.xlsx'])
+        self.assertNotIn('note', msg)  # #380: only the Bot is told (xlsx_carry), nothing under the reply
 
     def test_nothing_is_added_when_the_files_are_sound(self):
         start = time.time(); write_xlsx(self.work / 'ok.xlsx', [('a', [cell('A1', 1), cell('A2', 1, 'SUM(A1)')])])
@@ -227,10 +227,10 @@ class EndToEnd(unittest.TestCase):
     def last_message(self): return next(b for b in self.req('GET', '/api/state')[1]['bots'] if b['id'] == self.bot['id'])['messages'][-1]
     def last_prompt(self): return json.loads((self.root / 'bin/runs.jsonl').read_text().splitlines()[-1])['prompt']
 
-    def test_the_note_shows_under_the_reply_and_the_bot_hears_it_next_time(self):
+    def test_the_bot_hears_it_next_time(self):
         self.say('做報表 MAKE-XLSX'); self.say('好')  # sent the moment the reply shows as done
         notes = [m.get('note') or '' for m in next(b for b in self.req('GET', '/api/state')[1]['bots'] if b['id'] == self.bot['id'])['messages']]
-        self.assertTrue(any(n.startswith('報表.xlsx：') and '業績!C12' in n for n in notes), notes)
+        self.assertFalse(any('報表.xlsx：' in n for n in notes), notes)  # #380: not under the reply
         self.assertIn('重複加總', self.last_prompt()); self.assertTrue(self.last_prompt().rstrip().endswith('好'))  # the question still comes last
         self.say('再一次'); self.assertNotIn('重複加總', self.last_prompt())
 

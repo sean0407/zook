@@ -216,14 +216,6 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
         store.data['jobs'].append(job); store.save(); self.start_job(job, prompt, provider, model, copy.deepcopy(bot), inventory)
         return job
 
-    def note_skipped(self, job, session):
-        """Under the reply: which connectors could not be used this time, including ones that failed when the Bot reached for them."""
-        if not session or not session.unavailable: return
-        with self.store.lock:
-            owner = self.store.find('groups', job['groupId']) if job.get('groupId') else self.store.find('bots', job['botId'])
-            message = find_message(owner, job['messageId']) if owner else None
-            if message: message.update(skipped=skipped_connectors(session)[:10], skippedConnectors=skipped_details(session)[:10]); self.store.save()
-
     def native_session(self, job, provider, model, account, folder):
         """The CLI conversation this reply can continue, or '' to start one from what Zook saved."""
         store = self.store
@@ -514,7 +506,6 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 if session.lazy: prompt += '\n已連接的外部服務：%s。需要用到時，先用 zook_connector_tools 查它能做什麼，再用 zook_connector_call 執行；用不到就不必查。' % '、'.join(sorted(session.lazy))
                 if session.unavailable:
                     prompt += '\n這些連接器這次無法使用：%s。使用者問到相關內容時，直接說明原因，請他到連接器頁處理，不要假裝查過。' % '、'.join(skipped_connectors(session))
-                    self.note_skipped(job, session)
                 with store.lock:
                     if job['status'] != 'running' or job_id not in self.workers: return
                     self.workers[job_id]['tools'] = tools
@@ -543,13 +534,13 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             stdin_prompt = True
             if kind in ('grok', 'generic'):
                 grok_dir = (pathlib.Path(cli_cwd) if kind == 'grok' else workspace) / '.grok'
-                if grok_dir.parent != workspace:
-                    # The user's own folder: a .grok that is already there is theirs (or another Bot is working there right now) and is never touched.
-                    if os.path.lexists(str(grok_dir)) and not (grok_dir / '.zook-owned').is_file():
-                        raise RuntimeError('這個資料夾裡已經有 .grok 設定，為了不動到它，Grok 不會在這裡執行。請換一個資料夾，或等另一個正在這裡工作的 Bot 完成。')
+                with store.lock:  # every reply using this .grok is listed; only the last one to end removes it (#385)
+                    # The user's own folder: a .grok that is already there is theirs and is never touched.
+                    if grok_dir.parent != workspace and not (grok_dir / '.zook-owned').is_file():
+                        try: grok_dir.mkdir(mode=0o700)  # made here, or it is not Zook's
+                        except FileExistsError: raise RuntimeError('這個資料夾裡已經有 .grok 設定，為了不動到它，Grok 不會在這裡執行。請換一個資料夾，或等另一個正在這裡工作的 Bot 完成。')
                     grok_dir.mkdir(mode=0o700, exist_ok=True); (grok_dir / '.zook-owned').write_text(job_id)
                     self.__dict__.setdefault('grok_dirs', {})[job_id] = grok_dir
-                grok_dir.mkdir(mode=0o700, exist_ok=True)
                 prompt_file = grok_dir / ('.zook-prompt-%s.txt' % job_id)
                 fd = os.open(str(prompt_file), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
                 with os.fdopen(fd, 'w', encoding='utf-8') as f: f.write(prompt)
@@ -681,7 +672,6 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             parsed = parse_cli_output(kind if kind in PLAN_KINDS else 'plain', output.decode('utf-8', errors='replace'), model)
             parsed = live_answers(kept, parsed)
             if parsed['quota']: self.record_quota(provider, parsed['quota'], account['id'] if account else '')
-            self.note_skipped(job, session)
             if resume and proc.returncode != 0 and session_lost((stderr or b'').decode('utf-8', 'replace')):
                 with store.lock: job['resumeGone'] = True
             if kind == 'claude' and 'ZOOK_GATE_MARK' in env: claude_gate_after(store, env, getattr(kept, 'gate', None) or gate_before, any(w.get('_ref') for w in parsed.get('web') or []))
@@ -740,7 +730,6 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                     self.remember_session(job, provider, model, account, cli_cwd, cli_session(kind, output.decode('utf-8', errors='replace')))
                     store.finish_message(job, content, 'completed')
                     if missing: (find_message(store.find('bots', job['botId']), job['messageId']) or {})['missingFiles'] = missing  # #258 (outputs.py)
-                    if not job.get('groupId') and claimed_unrendered(content, job.get('toolCalls'), kind): (find_message(store.find('bots', job['botId']), job['messageId']) or {})['unseenLayout'] = True  # #355: as a group's (groupfiles.py)
                     if options: (find_message(store.find('bots', job['botId']), job['messageId']) or {})['options'] = options
                     if isinstance(kept, LiveTurn) and (kept.pending or kept.__dict__.get('unsure')): (find_message(store.find('bots', job['botId']), job['messageId']) or {})['note'] = '回覆途中補充的訊息它沒有讀到，請再傳一次。' if kept.pending else '回覆途中補充的訊息，Zook 關閉前不確定它有沒有讀到；回覆沒提到的話，請再傳一次。'
                     store.save()
@@ -765,10 +754,10 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             kept_turn = locals().get('kept')
             if isinstance(kept_turn, LiveTurn) and kept_turn.cli.kind == 'antigravity' and agy_touched(store.dir / 'workspaces' / bot['id']): kept_turn.cli.spoil('回覆中動到了 Antigravity 的設定資料夾')
             if provider_kind(provider) == 'antigravity': agy_cleanup(store, bot['id'], job_id, busy)
-            mine = self.__dict__.get('grok_dirs', {}).pop(job_id, None)  # the .grok Zook put into the user's chosen folder for this reply
-            if mine and (mine / '.zook-owned').is_file(): shutil.rmtree(str(mine), ignore_errors=True)
-            for leftover in (store.dir / 'workspaces').glob('*/.grok/.zook-prompt-%s.txt' % job_id):
-                shutil.rmtree(str(leftover.parent), ignore_errors=True)  # per-job .grok dir: prompt, MCP config, adapter copy
+            with store.lock:
+                dirs = self.__dict__.get('grok_dirs', {}); mine = dirs.pop(job_id, None)  # the .grok (prompt, MCP config, adapter copy) this reply used
+                if mine and mine not in dirs.values() and (mine / '.zook-owned').is_file(): shutil.rmtree(str(mine), ignore_errors=True)
+                elif mine: (mine / ('.zook-prompt-%s.txt' % job_id)).unlink(missing_ok=True)  # another reply still uses it (#385)
         if again: self._run_attempt(job_id, first_prompt, provider, model, first_bot, inventory, final)
 
     def app_tools(self, bot, runtime, group_id=None, origin='user'):

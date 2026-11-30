@@ -1,42 +1,7 @@
-
-  // What is left of each model's limits: small rings at the bottom of the sidebar, and the same bars at the top of the usage page.
-  // Two rings per model: the outer one is the five-hour limit, the inner one the weekly limit.
-  const ringLevel = x => !x.known ? 'off' : x.left == null ? 'none' : x.left < 20 ? 'low' : '';
-  const ringTone = left => left < 20 ? 'low' : left < 50 ? 'mid' : '';
-  function ringArc(r, left, blocked) {
-    const c = 2 * Math.PI * r, part = left == null ? 0 : Math.max(0, Math.min(100, left)) / 100 * c;
-    return `<circle class="ring-track ${left == null ? 'empty' : ''}" cx="20" cy="20" r="${r}"></circle>${left == null || part < 0.5 ? '' : `<circle class="ring-fill ${blocked ? 'blocked' : ringTone(left)}" cx="20" cy="20" r="${r}" stroke-dasharray="${part.toFixed(2)} ${c.toFixed(2)}" transform="rotate(-90 20 20)"></circle>`}`;
-  }
-  // A model with both limits gets two rings; one with a single limit gets one; one without any gets a faint dotted ring.
-  function ringSvg(x) {
-    const both = x.fiveHour != null && x.week != null, only = x.fiveHour ?? x.week;
-    return `<svg viewBox="0 0 40 40" aria-hidden="true">${both ? ringArc(17.5, x.fiveHour, x.week <= 0) + ringArc(13, x.week) : ringArc(17.5, only)}<text class="ring-num" x="20" y="23.2" text-anchor="middle">${x.unknown ? '?' : x.left == null ? '–' : Math.round(x.left)}</text></svg>`;
-  }
-  const ringPart = (label, v) => `${label}${v == null ? '沒有資料' : '剩餘 ' + Math.round(v) + '%'}`;
-  const ringText = x => !x.known ? `${x.name}：尚未登入` : x.unknown ? `${x.name}：額度無法確定` : x.out ? `${x.name}：額度已用完` : x.left == null ? `${x.name}：沒有額度資料` : `${x.name}：${[x.fiveHour != null ? (x.week != null && x.week <= 0 ? '5 小時被每週額度擋住' : ringPart('5 小時', x.fiveHour)) : '', x.week != null ? ringPart('每週', x.week) : ''].filter(Boolean).join('，')}`;
-  function leftBars(x) {
-    if (!x.known) return '<p class="quota-empty">登入後才能查看額度。</p>';
-    if (x.unknown) return `<p class="quota-empty">${esc(x.note || '額度無法確定')}。</p>`;  // #323: no figure Zook does not trust
-    if (!x.windows.length) return '<p class="quota-empty">這個模型不提供額度資料。</p>';
-    return quotaRows(x.windows.map(w => ({label: w.label, usedPercent: 100 - w.left, resetsAt: w.resetsAt})));  // the same bars as the cards
-  }
-  // At the foot of the right-hand column, three to a row, with every model Zook knows. It is hidden together with that column.
-  function usageDock() {
-    const rings = state.data?.rings || [];
-    if (!rings.length) return '';
-    const open = rings.find(x => x.id === state.ringOpen);
-    return `<div class="usage-dock" aria-label="各模型剩餘額度">${open ? `<div class="ring-card" role="dialog" aria-label="${esc(open.name)} 剩餘額度"><strong>${esc(open.name)}</strong>${leftBars(open)}${open.fiveHour != null && open.week != null ? '<small class="muted">外圈是 5 小時額度，內圈是每週額度。</small>' : ''}<button class="text-btn" data-action="page" data-id="usage">查看用量</button></div>` : ''}${rings.map(x => `<button class="ring ${ringLevel(x)} ${state.ringOpen === x.id ? 'active' : ''}" data-ring="${esc(x.id)}" title="${esc(ringText(x))}" aria-label="${esc(ringText(x))}" aria-expanded="${state.ringOpen === x.id}">${ringSvg(x)}<span>${esc(x.name)}</span></button>`).join('')}</div>`;
-  }
   // Sections of the usage page that stay folded until asked for; the choice survives a redraw.
   if (!state.folds) state.folds = {};
   const fold = (key, title, html, openByDefault) => `<details class="usage-fold" data-fold="${esc(key)}" ${(state.folds[key] ?? !!openByDefault) ? 'open' : ''}><summary>${esc(title)}</summary>${html}</details>`;
   document.addEventListener('toggle', e => { if (e.target.dataset?.fold) state.folds[e.target.dataset.fold] = e.target.open; }, true);
-
-  document.addEventListener('click', e => {
-    const ring = e.target.closest('[data-ring]');
-    if (ring) { state.ringOpen = state.ringOpen === ring.dataset.ring ? null : ring.dataset.ring; render(true); return; }
-    if (state.ringOpen && (!e.target.closest('.ring-card') || e.target.closest('[data-action]'))) { state.ringOpen = null; if (!e.target.closest('[data-action]')) render(true); }
-  });
 
   // The overview: what the replies would have cost at API prices, a line per model over time, and where the tokens went.
   const USAGE_SPANS = [{id: '7', name: '近 7 天'}, {id: '30', name: '近 30 天'}, {id: '90', name: '近 90 天'}];
