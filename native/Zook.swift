@@ -129,7 +129,7 @@ final class ZookApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         }
         guard message.name == "zookWindow", let body = message.body as? [String: Any] else { return }
         if body["quit"] as? Bool == true { NSApp.terminate(nil); return }
-        if body["relogin"] as? Bool == true { signIn(); return }  // an update is ready to be swapped in
+        if body["relogin"] as? Bool == true { if message.frameInfo.isMainFrame { signIn() }; return }  // an update is ready to be swapped in
         if let zoom = body["zoom"] as? Double {  // 設定 → 外觀：text size for the whole window, and light or dark for its frame
             webView.pageZoom = CGFloat(min(1.6, max(0.6, zoom)))
             if let dark = body["dark"] as? Bool { window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua) }

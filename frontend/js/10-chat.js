@@ -183,7 +183,7 @@
     } catch {
       body = {}
     }
-    if (res.status === 403 && body.error === '禁止存取。') return sessionExpired();
+    if (res.status === 403 && body.signedOut === true) return sessionExpired();
     if (!res.ok) throw Object.assign(Error(body.error || `請求失敗 (${res.status})`), {status: res.status});
     return body;
   }
