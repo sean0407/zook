@@ -84,6 +84,7 @@ class Reading(unittest.TestCase):
         moved = '*** Begin Patch\n*** Update File: /tmp/x/a.txt\n*** Move to: %s\n*** End Patch\n' % os.path.expanduser('~/.Trash/a.txt')
         self.deny('codex', claude_event('apply_patch', {'command': moved}))  # moving to the Trash is deleting
         self.assertEqual(run('codex', {'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'cwd': '/tmp'})[0], 2)  # no input: refused
+        self.assertEqual(run('codex', claude_event('apply_patch', {'diff': 'x'}))[0], 2)  # a patch it cannot read: refused
 
     def test_grok(self):
         code, out = run('grok', dict(claude_event('write', {'file_path': '/tmp/x/a.txt', 'content': 'hi'}), toolName='write'))
@@ -101,6 +102,8 @@ class Reading(unittest.TestCase):
         self.deny('antigravity', agy_event('move', {'DestinationPath': os.path.expanduser('~/.Trash/a.txt'), 'SourcePath': '/tmp/x/a.txt'}))  # either order
         self.assertEqual(run('antigravity', agy_event('move', {'SourcePath': '/tmp/x/a.txt', 'DestinationPath': '/tmp/x/b.txt'})), (0, {'decision': 'allow'}))
         self.deny('antigravity', agy_event('remove_file', {'TargetFile': '/tmp/x/a.txt'}))  # a name that says it deletes
+        self.deny('antigravity', agy_event('move', {'Source': '/tmp/x/a.txt', 'Destination': os.path.expanduser('~/.Trash/a.txt')}))
+        self.deny('antigravity', agy_event('move', {'What': '/tmp/x/a.txt'}))  # ends it cannot tell: refused
         self.deny('antigravity', agy_event('write_to_file', {'TargetFile': os.path.expanduser('~/work/.agents/hooks.json'), 'CodeContent': '{}'}))
 
     def test_anything_unexpected_refuses(self):

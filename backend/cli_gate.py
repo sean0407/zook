@@ -32,7 +32,7 @@ def _agy_args(args):
         if low in ('commandline', 'command', 'input') and isinstance(value, str): data['command'] = value
         elif low in ('content', 'codecontent', 'contents'): data['content'] = value
         elif low == 'cwd' and isinstance(value, str): data['_cwd'] = value
-        elif re.search(r'(path|file|directory|dir)s?$', low):
+        elif re.search(r'(path|file|directory|dir)s?$', low) or re.fullmatch(r'(source|destination|src|dst|dest|from|to|target)', low):
             paths += [v for v in (value if isinstance(value, list) else [value]) if isinstance(v, str) and v]
             if isinstance(value, str) and re.match(r'(source|src|from|old)', low): data['_src'] = value  # a move's two ends, by name
             elif isinstance(value, str) and re.match(r'(dest|dst|to|new)', low): data['_dst'] = value
@@ -63,6 +63,7 @@ def read_event(kind, event):
     if low in ('apply_patch', 'applypatch'):  # Codex: the patch text names the files it adds, changes, moves and deletes
         text = next((data[k] for k in ('command', 'patch', 'input') if isinstance(data.get(k), str)), '')
         found, moves, last = PATCH_FILE.findall(text), [], ''
+        if not found: raise ValueError('patch')  # a patch Zook cannot read: refused
         for m in found:
             if m[2] and last: moves.append((last, m[2]))  # Update File: a, then Move to: b
             last = m[1] if m[0] == 'Update' else ''
@@ -84,7 +85,8 @@ def decide(tool, data, cwd):
     deleted, moves = data.pop('deleted', None) or [], data.pop('moves', None) or []
     low = tool.lower()
     if low != 'delete' and re.search(r'delet|remov|trash|unlink', low) and data.get('paths'): return _shell('rm', data['paths'], cwd)
-    if re.search(r'move|renam', low) and data.get('paths'):
+    if re.search(r'move|renam', low) and not data.get('paths'): return False, '看不出這次搬移的來源和目的地，所以擋下了。'
+    if re.search(r'move|renam', low):
         return _shell('mv', [src, dst], cwd) if src and dst else _shell('rm', data['paths'], cwd)
     checks = ([('rm', deleted)] if deleted else []) + [('mv', list(m)) for m in moves]
     for words, paths in checks:
