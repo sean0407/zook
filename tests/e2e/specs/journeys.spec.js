@@ -66,9 +66,12 @@ test('J05 切換 Bot：側欄捲動位置不變', async ({ page, zook }) => {
   });
   await page.context().addCookies([{ name: 'swarmr_session', value: zook.token, domain: '127.0.0.1', path: '/' }]);
   await page.goto(zook.url);
-  await botButton(page, '助手25').scrollIntoViewIfNeeded();
+  await expect(page.getByRole('textbox', { name: '輸入訊息' })).toBeVisible();
+  await expect(async () => {  // the sidebar may be drawn again meanwhile (first poll, a greeting): find the row again each try
+    await botButton(page, '助手25').scrollIntoViewIfNeeded({ timeout: 2000 });
+    expect(await sideTop(page)).toBeGreaterThan(0);
+  }).toPass();
   const top = await sideTop(page), order = await botsIn(page, '團隊');
-  expect(top).toBeGreaterThan(0);
   for (const name of ['助手24', '助手26']) {  // both in view: clicking does not scroll by itself
     await botButton(page, name).click();
     await expect(header(page).getByRole('button', { name: new RegExp('^' + name) })).toBeVisible();
