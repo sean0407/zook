@@ -109,9 +109,6 @@ class TaskRuns:
         if (run.get('checkpoint') or {}).get('state') == 'ended':  # the user chose 到此為止 (#174)
             out['stop'] = '任務停在這裡；主持人整理的進度在上面。'
             return out
-        if not task_on(store) and (run.get('awaitingConfirm') or any(g.get('status') == 'pending' for g in run.get('gates') or []) or any(t['status'] == 'review' for t in run['tasks'])):
-            out['stop'] = '任務引擎已關閉，等你確認或決定的工作不會開始。'
-            return out
         task_resolve_deps(run)
         for t in run['tasks']:  # finished work nobody of another vendor can check waits for the user (等你看結果), before anything waiting for it is looked at
             if t['status'] == 'verifying' and (t.get('verify') or {}).get('state') == 'waiting' and task_pick_verifier(store, group, run, t, set()) == 'none':
@@ -155,7 +152,7 @@ class TaskRuns:
         due = task_replies_due(store, group, run)  # #312: the replies of ten rounds are used: nothing new starts before the host sums up
         chosen = [] if waiting or due else self._task_choose(store, run, running, ready)
         working = {j['botId'] for j in store.data['jobs'] if j.get('status') == 'running'} | {t['assignee'] for t, _, _ in chosen}
-        most, per_cli = task_limits(store); lanes = task_busy_lanes(store)
+        most, per_cli = TASK_PARALLEL, {}; lanes = task_busy_lanes(store)
         for _, lane, _ in chosen: lanes[tuple(lane)] = lanes.get(tuple(lane), 0) + 1
         active = len(running) + len(chosen) + len([x for x in run['tasks'] if x['status'] == 'verifying' and (x.get('verify') or {}).get('state') == 'running'])
         for t in run['tasks']:  # a finished task waiting for its check: a member of another vendor checks it
@@ -201,7 +198,7 @@ class TaskRuns:
     def _task_choose(self, store, run, running, ready):
         """Lock held. [(task, (CLI, account), model to use or None)] that may start now: within the group's limit and each CLI's
         (counted by the model each running task really uses, backups included), a few at a time, one task per member at a time."""
-        most, per_cli = task_limits(store)
+        most, per_cli = TASK_PARALLEL, {}
         lanes = task_busy_lanes(store)  # every group's running tasks and checks, by the model they really use
         checking = [t for t in run['tasks'] if t['status'] == 'verifying' and (t.get('verify') or {}).get('state') == 'running']
         working = {j['botId'] for j in store.data['jobs'] if j.get('status') == 'running'}

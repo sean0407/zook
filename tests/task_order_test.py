@@ -47,20 +47,6 @@ class TaskOrderTest(base.TaskEngineTest):
         plan = next(r for r in self.runs() if r['match'] == PLAN)
         self.assertEqual([a['error'] for a in plan['answers']], [False, False, True])  # it can only wait for a task that exists
 
-    def test_one_cli_at_a_time_when_set(self):
-        self.engine()
-        self.assertEqual(self.req('PATCH', '/api/settings', {'taskMax': 7})[0], 400)
-        self.assertEqual(self.req('PATCH', '/api/settings', {'taskCliLimits': {'claude': 9}})[0], 400)
-        self.assertEqual(self.req('PATCH', '/api/settings', {'taskCliLimits': {'claude': 1}})[0], 200)
-        self.rules([{'match': PLAN, 'calls': [create(1, '甲'), create(2, '乙'), create(3, '丙')], 'reply': '分好了'},
-                    {'match': '=== 工作', 'calls': [done()], 'sleep': 0.8},
-                    {'match': WAKE, 'reply': SUMMARY}])
-        run = self.send()['taskRun']
-        self.assertEqual([t['status'] for t in run['tasks']], ['done'] * 3)
-        work = sorted((r for r in self.runs() if r['match'] == '=== 工作'), key=lambda r: r['began'])
-        for earlier, later in zip(work, work[1:]): self.assertGreaterEqual(later['began'], earlier['ended'] - 0.05)
-        self.assertEqual((run['batches'], run['wakes']), (1, 1))
-
     def test_a_member_low_on_quota_hands_the_task_to_another(self):
         codex = self.req('POST', '/api/bots', {'name': '丁', 'provider': 'codex'})[1]
         group = self.req('POST', '/api/groups', {'name': '混合', 'botIds': [self.bots['主持']['id'], self.bots['甲']['id'], codex['id']], 'hostId': self.bots['主持']['id']})[1]
@@ -114,7 +100,6 @@ class TaskOrderTest(base.TaskEngineTest):
 
     def test_a_busy_member_does_not_hold_up_the_others(self):
         self.engine()
-        self.assertEqual(self.req('PATCH', '/api/settings', {'taskMax': 2})[0], 200)
         self.rules([{'match': PLAN, 'calls': [create(1, '甲'), create(2, '甲'), create(3, '乙')], 'reply': '分好了'},
                     {'match': '=== 工作', 'calls': [done()], 'sleep': 1.5}, {'match': WAKE, 'reply': SUMMARY}])
         run = self.send()['taskRun']
@@ -131,14 +116,6 @@ class TaskOrderTest(base.TaskEngineTest):
         self.assertEqual([t['status'] for t in run['tasks']], ['failed', 'failed'])
         wakes = [r for r in self.runs() if r['match'] == WAKE]
         self.assertEqual(len(wakes), 2); self.assertIn('主持人沒有回答', wakes[1]['prompt']); self.assertIn('前面的工作沒有完成', wakes[1]['prompt'])
-
-    def test_files_put_back_keep_only_valid_task_settings(self):
-        m = base.load()
-        settings = dict(taskEngine=True, taskMax=True, taskCliLimits=['claude'])
-        m.task_settings_clean(settings)
-        self.assertEqual(settings, dict(taskEngine=True))
-        good = dict(taskMax=3, taskCliLimits={'claude': 2}); m.task_settings_clean(good)
-        self.assertEqual(good, dict(taskMax=3, taskCliLimits={'claude': 2}))
 
     def workers_any(self): return [r for r in self.runs() if r['match'] == '=== 工作']
 

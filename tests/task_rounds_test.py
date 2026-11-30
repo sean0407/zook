@@ -49,7 +49,7 @@ class TaskRounds(unittest.TestCase):
 
     def run_until(self, answers, seconds=90):
         """Send the goal; confirm the plan; answer each check in turn with the next of answers. Returns the group once it is idle."""
-        self.assertEqual(self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '請比較三家報價', 'mode': 'auto'})[0], 202)
+        self.assertEqual(self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '請比較三家報價'})[0], 202)
         answers, end = list(answers), time.time() + seconds
         while time.time() < end:
             group = self.get(); run = group.get('taskRun') or {}
@@ -118,7 +118,7 @@ class TaskRounds(unittest.TestCase):
 class TaskRoundsTyped(TaskRounds):
     """「繼續」 typed in the chat while the check waits answers it, as the card would."""
     def run_until(self, answers, seconds=90):
-        self.assertEqual(self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '請比較三家報價', 'mode': 'auto'})[0], 202)
+        self.assertEqual(self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '請比較三家報價'})[0], 202)
         answers, end = list(answers), time.time() + seconds
         while time.time() < end:
             group = self.get(); run = group.get('taskRun') or {}

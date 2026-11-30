@@ -222,6 +222,8 @@ class StoreBase:
         self.stopped_at = str(self.data.get('savedAt') or '')  # when the last run last saved: a restored backup keeps its own old time
         for group in self.data['groups']:
             group.pop('compacting', None); task_recover(group, self); group_settle_running(self, group)  # #291
+            if 'mode' in group: group['mode'] = group_mode(group)  # #379: a group saved as 輪流 now discusses 自由
+            if any(isinstance(s, dict) and s.get('role') in GROUP_GONE_ROLES for s in (group.get('paused') or {}).get('steps') or []): group.pop('paused')  # its 繼續 would run a turn that no longer exists
             if group.get('status') == 'running':
                 group.update(status='idle', activeJobId=None, activeJobIds=[], runId=None)
         for job in self.data.get('jobs', []):
@@ -234,7 +236,7 @@ class StoreBase:
                 job.update(status='failed', error='服務重新啟動，工作已中斷。'); interrupted_at(job, self.stopped_at)  # resume.py carries it on
                 self.finish_message(job, '', 'failed')
         if recovered: self.data['settings']['recovered'] = recovered; sync_halt(self)
-        self.note_damaged()
+        self.note_damaged(); recent_start(self)  # recent.py (#368)
         if self.__dict__.pop('_split_due', False): self.chats_split(self.__dict__.pop('_split_first', False))  # older data: every conversation becomes a file, then the main file changes form
         else: self.save(everything=True)
 
@@ -243,6 +245,7 @@ class StoreBase:
     def save(self, everything=False):
         """Conversations that changed go to their own files first, then the main file. everything=True looks at all of them."""
         Store.rev += 1
+        recent_bump(self)  # recent.py (#368): a new message puts its Bot or group on top
         self.save_chats(everything)
         self.save_main()
 

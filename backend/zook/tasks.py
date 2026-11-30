@@ -8,8 +8,8 @@
 TASK_MAX = 12        # tasks in one run
 TASK_WAKES = 8       # no longer stops a run (#174: it goes on until its goal is reached, asking every TASK_CHECK_EVERY rounds); kept for old books
 TASK_ATTEMPTS = 30   # attempts in one run, all tasks together
-TASK_PARALLEL = 4    # tasks at the same time, unless 設定 says otherwise
-TASK_PER_CLI = 3     # tasks on one CLI at the same time (each account of it counted on its own), unless 設定 says otherwise
+TASK_PARALLEL = 4    # tasks at the same time (#379: fixed, no longer in 設定)
+TASK_PER_CLI = 3     # tasks on one CLI at the same time (each account of it counted on its own; fixed like TASK_PARALLEL)
 TASK_START_EVERY = 2  # tasks started in one go; the next ones a moment later
 TASK_STATES = dict(pending='等前面的工作', ready='待開始', running='進行中', asked='等主持人回答', blocked='卡住了', verifying='驗收中', waiting='等你決定', review='等你看結果',
                    done='完成', failed='沒有完成', stuck='已停下，等你決定', unknown='狀態不明', cancelled='已停止')
@@ -39,45 +39,6 @@ def task_file_names(files):
     """What a member says it handed in: one line each, nothing hidden, never cut (#180)."""
     clean = lambda x: ' '.join(''.join(' ' if unicodedata.category(ch) == 'Cc' else '' if unicodedata.category(ch) == 'Cf' else ch for ch in x).split())
     return [y for y in (clean(x) for x in files) if y]
-
-
-def task_on(store): return (store.data.get('settings') or {}).get('taskEngine') is True
-
-
-def task_fields(body, changes):
-    """Settings this file owns. Used by upkeep_fields()."""
-    if 'taskEngine' in body:
-        if not isinstance(body['taskEngine'], bool): raise ValueError('taskEngine 無效。')
-        changes['taskEngine'] = body['taskEngine']
-    if 'taskMax' in body:
-        if type(body['taskMax']) is not int or body['taskMax'] not in (1, 2, 3, 4, 5, 6): raise ValueError('同時進行的工作數無效。')
-        changes['taskMax'] = body['taskMax']
-    if 'taskCliLimits' in body:
-        value = body['taskCliLimits']
-        if not isinstance(value, dict) or len(value) > 20 or any(not isinstance(k, str) or len(k) > 40 or type(v) is not int or v not in (1, 2, 3, 4) for k, v in value.items()): raise ValueError('每家 CLI 的上限無效。')
-        changes['taskCliLimits'] = dict(value)
-    if 'taskExecution' in body:
-        if body['taskExecution'] not in ('ask', 'lowrisk'): raise ValueError('結論後的執行方式無效。')
-        changes['taskExecution'] = body['taskExecution']
-    if 'taskLearn' in body:
-        if not isinstance(body['taskLearn'], bool): raise ValueError('依驗收紀錄派工的設定無效。')
-        changes['taskLearn'] = body['taskLearn']
-
-
-def task_limits(store):
-    """(tasks at once, {CLI: tasks at once}) from 設定."""
-    settings = store.data.get('settings') or {}
-    most = settings['taskMax'] if type(settings.get('taskMax')) is int and settings['taskMax'] in (1, 2, 3, 4, 5, 6) else TASK_PARALLEL
-    limits = settings.get('taskCliLimits') if isinstance(settings.get('taskCliLimits'), dict) else {}
-    return most, {k: v for k, v in limits.items() if isinstance(k, str) and type(v) is int and v in (1, 2, 3, 4)}
-
-
-def task_settings_clean(settings):
-    """A file put back keeps only 任務引擎 settings this code would have accepted."""
-    for key in ('taskEngine', 'taskMax', 'taskCliLimits', 'taskExecution', 'taskLearn'):
-        if key in settings:
-            try: task_fields({key: settings[key]}, {})
-            except ValueError: settings.pop(key)
 
 
 def task_resolve_deps(run):
@@ -236,13 +197,6 @@ def task_run_ok(run):
         if any(not isinstance(a, dict) or any(k in a and not isinstance(a[k], (str, int, bool, type(None))) for k in ('state', 'summary', 'reason', 'outcome')) or not isinstance(a.get('files', []), list) or len(a.get('files', [])) > 20
                or any(not isinstance(x, str) or len(x) > TASK_FILE_CHARS for x in a.get('files', [])) for a in t['attempts']): return False
     return True
-
-
-def task_keep_local(old, new):
-    """A file put back never turns 任務引擎 on, and never lets work start without being asked."""
-    for key in ('taskEngine', 'taskExecution'):
-        if key in (old.get('settings') or {}): new['settings'][key] = old['settings'][key]
-        else: new['settings'].pop(key, None)
 
 
 def task_stop(store, group):
@@ -540,12 +494,12 @@ def task_tools(app, job_id, runtime):
                 reason = ' '.join(''.join(' ' if unicodedata.category(ch) == 'Cc' else '' if unicodedata.category(ch)[0] == 'C' else ch for ch in str(args.get('reason') or '')).split())[:100]
                 label = '主持人：' + reason if reason else '主持人指定'
                 basis = '依剩餘額度改派' if bot is not suggested else label
-                if bot is suggested and task_learn_on(store) and bot['id'] != run['hostId']: bot, basis = task_pick_by_record(store, group, run, bot, kind, label, changes)  # #71: the host's own share stays its own
+                if bot is suggested and bot['id'] != run['hostId']: bot, basis = task_pick_by_record(store, group, run, bot, kind, label, changes)  # #71: the host's own share stays its own
                 if is_checker(bot) and not is_checker(suggested): bot, moved, basis = suggested, '', label  # #245: work is never moved onto a 查核員
                 if checking and not is_checker(bot): bot, moved, basis = suggested, '', label  # a check stays with the 查核員 the host chose
                 if checking or is_checker(bot): changes = 'none'  # a 查核員's task only reads, also when it went to someone else
                 # New work waits for the user's 「照這個做」, unless 設定 lets work that changes nothing start by itself.
-                confirmed = task_execution(store) == 'lowrisk' and changes == 'none' and not any(t['status'] == 'stuck' for t in run['tasks'])
+                confirmed = False  # #379: new work always waits for 「照這個做」 (先問我)
                 task = dict(id=ID(), n=len(run['tasks']) + 1, title=title, spec=spec, doneWhen=done_when, assignee=bot['id'], suggested=suggested['name'], deps=deps,
                             why=moved, basis=basis, kind=kind, depth=1, status='pending' if deps else 'ready', attempts=[], failures=0, question='', answer='', changes=changes, confirmed=confirmed, staged=True, createdAt=NOW(),
                             **({'check': True} if checking else {}))

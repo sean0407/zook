@@ -73,7 +73,6 @@ def backup_check(data):
         if len(ids) != len(set(ids)): raise ValueError('備份檔的內容不完整。')
     for g in data.get('groups') or []:
         if 'taskRun' in g and not task_run_ok(g['taskRun']): g.pop('taskRun')  # 任務引擎's books, only in the shape Zook writes
-    task_settings_clean(data['settings'])
     if isinstance(data['settings'].get('backup'), dict): data['settings']['backup'].pop('folder', None)  # a place on some Mac's disk is never taken from a copy
     for bot in data['bots'] + [b for b in data.get('deletedBots') or [] if isinstance(b, dict)]:  # what this Mac allows is never in a copy
         bot['scripts'] = False; limit_locally(bot)
@@ -120,7 +119,6 @@ def backup_restore(app, name, stop=False):
         data.setdefault('settings', {}).update(keep_settings)  # with this Mac's phones goes how long they stay valid
         if 'backup' not in keep_settings: data['settings'].pop('backup', None)
         browser_keep_local(store.data, data)  # a copy never turns the browser on
-        task_keep_local(store.data, data)  # nor 任務引擎, nor work that starts by itself
         usage_detect_keep_local(store.data, data)  # nor 自動偵測使用量
         restore_keep_access(store.data, data)  # what this Mac allows each Bot is what it allows now (gate.py)
         here = copy.deepcopy(store.data)
@@ -370,7 +368,7 @@ def budget_view(store):
 
 def upkeep_fields(data, body, changes):
     """Checks the settings this file owns. Used by update() for kind 'settings'."""
-    browser_fields(body, changes); task_fields(body, changes); backup_fields(data, body, changes)
+    browser_fields(body, changes); backup_fields(data, body, changes)
     if 'rules' in body:
         if not isinstance(body['rules'], str) or len(body['rules']) > 10000: raise ValueError('固定規則太長，最多 10000 字。')
         changes['rules'] = body['rules'].strip()

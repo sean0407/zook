@@ -3,7 +3,7 @@
 Runs on a throwaway Zook with real CLIs (uses a little quota). Compares the group modes, e.g. 分工 against the task engine.
 
     python3 scripts/task_bench.py --mode split [--save docs/0.17-bench-split.json]
-    python3 scripts/task_bench.py --mode auto  [--save …]   (turns 任務引擎 on in the throwaway Zook)
+    python3 scripts/task_bench.py --mode auto  [--save …]
 """
 import argparse, json, os, pathlib, sys, tempfile, time
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
@@ -19,14 +19,14 @@ def run(mode, port, keep):
     folder = pathlib.Path(tempfile.mkdtemp(prefix='zook-bench-'))
     z = acc.Zook(folder, port)
     try:
-        z.req('PATCH', 'settings', dict(permissionMode='auto', **({'taskEngine': True} if mode == 'auto' else {})))
+        z.req('PATCH', 'settings', dict(permissionMode='auto'))
         host = z.req('POST', 'bots', dict(name='統籌', provider='claude', jobTitle='統籌'))
         a = z.req('POST', 'bots', dict(name='小柯', provider='codex', jobTitle='研究'))
         b = z.req('POST', 'bots', dict(name='小克', provider='claude', jobTitle='文案'))
         group = z.req('POST', 'groups', dict(name='出遊小組', botIds=[host['id'], a['id'], b['id']], hostId=host['id'], mode=mode, turnLimit=16))
         if 'id' not in group: raise SystemExit('建立群組失敗：%s' % group)
         began = time.time()
-        sent = z.req('POST', 'groups/%s/messages' % group['id'], dict(content=TOPIC, mode=mode))
+        sent = z.req('POST', 'groups/%s/messages' % group['id'], dict(content=TOPIC))
         if sent.get('httpStatus'): raise SystemExit('送出失敗：%s' % sent)
         end = began + 900
         while time.time() < end:

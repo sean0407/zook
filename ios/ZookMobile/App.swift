@@ -38,12 +38,44 @@ enum CredentialStore {
     static func clear() { SecItemDelete(query as CFDictionary) }
 }
 
+/// 「打開時要 Face ID」, kept in the iPhone Keychain (this device only: not synced, not restored to another phone) so it
+/// is harder to change behind the App's back than a preferences file, plus a flag in the App's own preferences: off only
+/// when both say off (LockPolicy.required). Nothing from the Mac or the pairing link reads or writes either.
+enum LockSetting {
+    private static let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "app.zook.mobile", kSecAttrAccount as String: "requireFaceID"]
+    private static let preference = "faceIDOff"
+
+    static func load() -> Bool {
+        var q = query; q[kSecReturnData as String] = true
+        var out: AnyObject?
+        let off = UserDefaults.standard.bool(forKey: preference)
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess else { return LockPolicy.required(stored: nil, preferenceOff: off) }
+        return LockPolicy.required(stored: out as? Data, preferenceOff: off)
+    }
+
+    /// Saves the value; the caller reads it back with `load()` and keeps the lock on if either says on (LockPolicy.afterSave).
+    static func save(_ required: Bool) {
+        if required { UserDefaults.standard.removeObject(forKey: preference) }   // first, so turning on sticks even if the Keychain write fails
+        let deleted = SecItemDelete(query as CFDictionary)
+        guard !required else {   // if the off item could not be removed, overwrite it so it no longer reads as off
+            if deleted != errSecSuccess && deleted != errSecItemNotFound { SecItemUpdate(query as CFDictionary, [kSecValueData as String: Data("on".utf8)] as CFDictionary) }
+            return
+        }
+        var q = query; q[kSecValueData as String] = LockPolicy.offMarker; q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        guard SecItemAdd(q as CFDictionary, nil) == errSecSuccess else { return }
+        UserDefaults.standard.set(true, forKey: preference)
+    }
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     @Published var credentials: Credentials?
     @Published var state: LinkState = .connecting
     @Published var home: Home?
-    @Published var locked = true
+    /// 「打開時要 Face ID」: changed only by `setRequireFaceID` (the switch in 設定).
+    @Published private(set) var requireFaceID: Bool
+    @Published var locked: Bool
+    private var verifying = false
     @Published var pendingCode: String?
     @Published var lastOnline: Date?
     /// The time of the last message the user has seen in each conversation; anything newer shows an unread dot.
@@ -60,6 +92,9 @@ final class AppModel: ObservableObject {
     var api: ZookAPI? { link.map(ZookAPI.init) }
 
     init() {
+        let required = LockSetting.load()
+        requireFaceID = required
+        locked = LockPolicy.lockOnLaunch(required: required)
         credentials = CredentialStore.load()
         lastOnline = UserDefaults.standard.object(forKey: "lastOnline") as? Date
         if ProcessInfo.processInfo.environment["ZOOK_UI_TEST_UNLOCKED"] == "1" { locked = false }   // simulator checks only
@@ -141,7 +176,7 @@ final class AppModel: ObservableObject {
             }
         } else if active, self.background != .invalid { UIApplication.shared.endBackgroundTask(self.background); self.background = .invalid }
         if background { leftAt = Date() }
-        if active, let left = leftAt, Date().timeIntervalSince(left) > 60 { locked = true }
+        if active, LockPolicy.lockOnReturn(required: requireFaceID, away: leftAt.map { Date().timeIntervalSince($0) }) { locked = true }
         if active { leftAt = nil }
     }
 
@@ -152,6 +187,29 @@ final class AppModel: ObservableObject {
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { locked = false; return }   // no passcode set on this device
         context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "解鎖 Zook") { ok, _ in
             Task { @MainActor in if ok { self.locked = false; await self.refreshHome() } }
+        }
+    }
+
+    /// The 「打開時要 Face ID」 switch. Turning it on is immediate; turning it off first asks for Face ID or the passcode,
+    /// and a failure, a cancel, or a phone that cannot ask keeps it on.
+    func setRequireFaceID(_ on: Bool) {
+        guard !verifying, on != requireFaceID else { objectWillChange.send(); return }
+        func store(verified: Bool) {
+            let wanted = LockPolicy.afterToggle(current: requireFaceID, requested: on, verified: verified)
+            LockSetting.save(wanted)
+            requireFaceID = LockPolicy.afterSave(wanted: wanted, reloaded: LockSetting.load())
+        }
+        if on { store(verified: false); return }
+        let context = LAContext()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { objectWillChange.send(); return }
+        verifying = true; objectWillChange.send()
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "關閉「打開時要 Face ID」") { ok, _ in
+            Task { @MainActor in
+                self.verifying = false
+                store(verified: ok)
+                self.objectWillChange.send()
+            }
         }
     }
 }

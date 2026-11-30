@@ -60,16 +60,6 @@ class TaskPlusTest(base.TaskEngineTest):
         seen = {}
         self.restart(lambda d: seen.update(d.get('taskStats') or {}))
         self.assertEqual(seen['codex']['quick'], [5, 5])  # the check counted for the vendor that did the work
-        # Turned off: the host's pick stands.
-        self.assertEqual(self.req('PATCH', '/api/settings', {'taskLearn': 'no'})[0], 400)
-        self.assertEqual(self.req('PATCH', '/api/settings', {'taskLearn': False})[0], 200)
-        mine = create(1, '甲'); mine['arguments']['reason'] = '它熟悉\n這個主題'
-        self.rules([{'match': PLAN, 'calls': [mine], 'reply': '分好了'}, {'match': CHECK, 'calls': [verdict('pass')]},
-                    {'match': '=== 工作 1', 'calls': [done('做完了。')]}, {'match': WAKE, 'reply': SUMMARY}])
-        task = self.send()['taskRun']['tasks'][0]
-        self.assertEqual((task['assignee'], task['basis']), (self.bots['甲']['id'], '主持人：它熟悉 這個主題'))
-        board = [m for m in self.req('GET', '/api/groups/' + self.group['id'])[1]['group']['messages'] if m.get('taskBoard')][-1]
-        self.assertIn('派工依據：主持人：它熟悉 這個主題', board['content'])
 
     def group_now(self): return self.req('GET', '/api/groups/' + self.group['id'])[1]['group']
 
@@ -82,13 +72,13 @@ class TaskPlusTest(base.TaskEngineTest):
         self.fail('waited too long')
 
     def test_a_helper_starts_only_after_the_turn_that_asked_for_it_ended_well(self):
-        self.engine(); self.assertEqual(self.req('PATCH', '/api/settings', {'taskExecution': 'lowrisk'})[0], 200)
+        self.engine()
         self.rules([{'match': PLAN, 'calls': [create(1, '甲')], 'reply': '分好了'}, {'match': HELPER, 'calls': [done('查好了。')]},
                     {'match': BACK, 'calls': [done('主工作完成了。')]}, {'match': '=== 工作 1', 'calls': [delegate('乙')], 'sleep': 1.5}, {'match': WAKE, 'reply': SUMMARY}])
         run = self.send()['taskRun']
         self.assertEqual([t['status'] for t in run['tasks']], ['done', 'done'])
         asked = next(r for r in self.runs() if '=== 工作 1' in r['prompt'] and BACK not in r['prompt']); helper = next(r for r in self.runs() if HELPER in r['prompt'])
-        self.assertGreaterEqual(helper['began'], asked['ended'] - 0.05)  # read-only helpers start by themselves here, but not before
+        self.assertGreaterEqual(helper['began'], asked['ended'] - 0.05)  # a helper starts only after the turn that asked for it
         # The turn fails after asking: the helper never starts, and the task is tried again like any try that did not finish.
         self.rules([{'match': PLAN, 'calls': [create(1, '甲')], 'reply': '分好了'}, {'match': HELPER, 'calls': [done('查好了。')]},
                     {'match': '這項工作上一次沒有完成', 'calls': [done('自己做完了。')]}, {'match': '=== 工作 1', 'calls': [delegate('乙')], 'crash': True},
@@ -103,7 +93,7 @@ class TaskPlusTest(base.TaskEngineTest):
         self.engine(); self.autoconfirm = False
         self.rules([{'match': PLAN, 'calls': [create(1, '甲')], 'reply': '分好了'}, {'match': HELPER, 'calls': [done('查好了。')]},
                     {'match': '=== 工作 1', 'calls': [delegate('乙')]}, {'match': WAKE, 'reply': SUMMARY}])
-        self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '做事', 'mode': 'auto'})
+        self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '做事'})
         self.confirm(self.until(lambda g: (g.get('taskRun') or {}).get('awaitingConfirm')))
         self.until(lambda g: len(g['taskRun']['tasks']) == 2 and g['taskRun'].get('awaitingConfirm'))  # the helper waits for 「照這個做」 too
         self.req('POST', '/api/groups/%s/stop' % self.group['id'], {})
@@ -127,10 +117,10 @@ class TaskPlusTest(base.TaskEngineTest):
         self.assertEqual(len(run['tasks']), 1)
 
     def test_a_helper_stopped_before_its_turn_ended_never_runs(self):
-        self.engine(); self.assertEqual(self.req('PATCH', '/api/settings', {'taskExecution': 'lowrisk'})[0], 200)
+        self.engine()
         self.rules([{'match': PLAN, 'calls': [create(1, '甲')], 'reply': '分好了'}, {'match': HELPER, 'calls': [done('查好了。')]},
                     {'match': '=== 工作 1', 'calls': [delegate('乙')], 'sleep': 4}, {'match': WAKE, 'reply': SUMMARY}])
-        self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '做事', 'mode': 'auto'})
+        self.req('POST', '/api/groups/%s/messages' % self.group['id'], {'content': '做事'})
         self.until(lambda g: ((g.get('taskRun') or {}).get('awaitingConfirm') and self.confirm(g) and False) or len((g.get('taskRun') or {}).get('tasks') or []) == 2)
         self.req('POST', '/api/groups/%s/stop' % self.group['id'], {})
         run = self.until(lambda g: g['status'] != 'running')['taskRun']

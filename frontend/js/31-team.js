@@ -36,7 +36,7 @@
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-team]');
     if (!el) return;
-    if (el.dataset.team === 'open') leaveModalForm().then(go => { if (go) teamAsk(); });  // from a Bot or group form with changes: asks first (#297)
+    if (el.dataset.team === 'open') leaveModalForm().then(go => { if (go) teamAsk(); });  // not while a form is being saved
     else if (el.dataset.team === 'again') teamAsk(state.team?.goal || '');
     else if (el.dataset.team === 'remove') { teamRead(); state.team.roles.splice(Number(el.dataset.id), 1); teamPreview(); }
   });

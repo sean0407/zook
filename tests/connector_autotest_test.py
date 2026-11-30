@@ -21,7 +21,7 @@ class ConnectorAddTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(); self.root = Path(self.temp.name)
         (self.root / 'assets').mkdir(); (self.root / 'assets/index.html').write_text('x'); (self.root / 'home').mkdir()
-        (self.root / 'mcp.py').write_text(MCP); (self.root / 'echo.py').write_text(MCP.replace("'hello'", "'key_' + __import__('os').environ.get('FAKE_KEY', 'none').replace('-', '_')")); (self.root / 'slow.py').write_text('import time\ntime.sleep(1.5)\n' + MCP); (self.root / 'broken.py').write_text('import sys\nsys.stderr.write("no token\\n"); sys.exit(3)\n')
+        (self.root / 'mcp.py').write_text(MCP); (self.root / 'echo.py').write_text(MCP.replace("'hello'", "'key_' + __import__('os').environ.get('FAKE_KEY', 'none').replace('-', '_')")); (self.root / 'slow.py').write_text('import os, time\nhere = os.path.dirname(os.path.abspath(__file__))\nopen(os.path.join(here, "started"), "w").close()\nwhile not os.path.exists(os.path.join(here, "go")): time.sleep(0.05)\n' + MCP); (self.root / 'broken.py').write_text('import sys\nsys.stderr.write("no token\\n"); sys.exit(3)\n')
         env = dict(os.environ, HOME=str(self.root / 'home'), ZOOK_SKIP_UPDATE_CHECK='1', ZOOK_NO_INTRO='1', ZOOK_SECRETS_DIR=str(self.root))
         self.proc = subprocess.Popen([sys.executable, str(SERVER), '--port', '0', '--data-dir', str(self.root / 'data'), '--assets', str(self.root / 'assets')],
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
@@ -62,8 +62,10 @@ class ConnectorAddTest(unittest.TestCase):
         body = dict({'name': 'Slow', 'transport': 'stdio', 'command': '%s %s' % (sys.executable, self.root / 'slow.py')}, **extra)
         out = {}
         worker = threading.Thread(target=lambda: out.update(self.req('POST', '/api/connectors', body)[1])); worker.start()
-        time.sleep(0.6); ident = next(m for m in self.req('GET', '/api/integrations')[1]['mcp'] if m['name'] == 'Slow')['id'].split(':')[1]
-        change(ident); worker.join(30)
+        end = time.time() + 30
+        while not (self.root / 'started').exists() and time.time() < end: time.sleep(0.05)  # saved, and its first test is running
+        ident = next(m for m in self.req('GET', '/api/integrations')[1]['mcp'] if m['name'] == 'Slow')['id'].split(':')[1]
+        change(ident); (self.root / 'go').touch(); worker.join(30)
         return out['id'], ident, out
 
     def test_a_change_made_and_undone_during_the_test_keeps_it_off(self):

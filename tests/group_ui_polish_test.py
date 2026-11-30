@@ -5,7 +5,7 @@
 #130: the task board is steps, one card per task with its words one per line, and a 「下一步」 line says who has to act; an older
 board (whose run is gone) is drawn as lines too, not one grey run of text.
 #132: the member list marks the host, and the permission words are short (the long ones stay in the tooltip).
-#223①: an empty group teaches what happens next, and in 自動 explains the task board, 「照這個做」 and the reply estimate."""
+#223①: an empty group teaches what happens next, and in 自動 explains the task board and 「照這個做」."""
 import re, unittest
 from pathlib import Path
 
@@ -27,18 +27,12 @@ class ModeWords(unittest.TestCase):
     def test_split_and_auto_say_how_they_differ(self):
         groups, tasks = source('35-groups.js'), source('41-tasks.js')
         split = re.search(r"\{id: 'split', name: '主持人分工', hint: '([^']+)'\}", groups).group(1)
-        auto = re.search(r"\{id: 'auto', name: '自動（主持人決定）', hint: '([^']+)'\}", tasks).group(1)
+        auto = re.search(r"\{id: 'auto', name: '自動（主持人決定）', hint: '([^']+)'\}", groups).group(1)
         self.assertIn('一輪', split)  # one pass, in the conversation
         self.assertIn('任務板', auto); self.assertIn('驗收', auto); self.assertIn('好幾輪', auto)
-        for mode in ('free', 'turns', 'debate', 'compare'):
-            hint = re.search(r"\{id: '%s', name: '[^']+', hint: '([^']+)'\}" % mode, groups).group(1)
+        for mode in ('free', 'debate', 'compare'):
+            hint = re.search(r"\{id: '%s', name: '[^']+', hint: '([^']+)'" % mode, groups).group(1)
             self.assertGreater(len(hint), 14, mode)  # a sentence, not two words
-
-    def test_auto_estimate_is_explained(self):
-        groups = source('35-groups.js')
-        self.assertIn('預計至少', groups)  # 自動 has no upper bound: 「最多 N」 was wrong there
-        self.assertIn('驗收和重做會再多', groups)
-
 
 class TaskBoard(unittest.TestCase):
     def test_board_is_steps_with_a_next_step(self):
@@ -81,7 +75,7 @@ class EmptyGroup(unittest.TestCase):
         chat, groups = source('10-chat.js'), source('35-groups.js')
         self.assertIn('groupEmptyView(g)', function(chat, 'groupChat'))
         view = function(groups, 'groupEmptyView')
-        for words in ('任務板', '照這個做', '預計', '@'):
+        for words in ('任務板', '照這個做', '@'):
             self.assertIn(words, view)
         self.assertIn('.group-howto', (ROOT / 'frontend/style.css').read_text(encoding='utf-8'))
 

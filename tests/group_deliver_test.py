@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
-"""群組回覆次數與交件判斷 (#312, #91⑥, #110⑥, #266, #327, #335, #319, #326, #291, #273④, #140③): a check asked for is paid from the
-ask's rounds and the estimate counts checks; 「說交了但沒有」 only for a member saying it handed a file over; a deck's note belongs to
+"""群組回覆次數與交件判斷 (#312, #91⑥, #110⑥, #266, #327, #335, #319, #326, #291, #273④, #140③): 「說交了但沒有」 only for a member saying it handed a file over; a deck's note belongs to
 the member that saved it and a wide deck labelled 4:3 is not reported to the user; the place the user named reaches every member and
-is looked at; a host asking the user first starts nobody; a check left 「正在查核」 is marked failed."""
+is looked at; a host asking the user first starts nobody."""
 import datetime, http.client, json, os, shutil, subprocess, sys, tempfile, time, unittest, zipfile
 from pathlib import Path
 
@@ -74,33 +73,6 @@ class Server(unittest.TestCase):
         return self.settle(group)
 
     def runs(self): return [json.loads(x) for x in self.log.read_text().splitlines()] if self.log.exists() else []
-    def estimate(self, g, content='', mode='free'): return self.req('POST', '/api/groups/%s/estimate' % g['id'], {'content': content, 'mode': mode})[1]
-
-    def test_a_check_asked_for_is_paid_from_the_rounds_of_the_ask(self):
-        """#266②, #273⑤: 請其他成員查核 is a reply of the same ask; it never starts the count again."""
-        g = self.group(turnLimit=4); found = self.say(g)
-        self.assertEqual(found['roundBudget']['used'], 3)
-        reply = next(x for x in found['messages'] if x.get('botId') == self.bots['Alpha']['id'])
-        status, body = self.req('POST', '/api/groups/%s/messages/%s/verify' % (g['id'], reply['id']), {'confirm': True}); self.assertEqual(status, 202, body)
-        found = self.settle(g)
-        self.assertEqual(found['roundBudget']['used'], 4)
-
-    def test_estimate_counts_checks_and_redoing(self):
-        """#312, #91⑥, #110⑥: a 分工 group with a checker says the range, with the check and a redo in it."""
-        g = self.group(hostId=self.bots['Alpha']['id'], checkMode='pick', checkerId=self.bots['Gamma']['id'], turnLimit=4)
-        e = self.estimate(g, '', 'split')
-        self.assertEqual(e['replies'], 4)  # the host plans, Beta works, Gamma checks, the host merges
-        self.assertEqual(e['most'], 9)  # Beta saves again and Gamma checks again; Beta redoes, Gamma checks again, the host merges again
-        self.assertIn('預計 4–9 次回覆', e['text']); self.assertIn('含查核', e['text'])
-
-    def test_estimate_for_auto_counts_the_checks(self):
-        """#312: 自動 said 「預計至少 4 次，驗收與重做另計」; the checks are counted now."""
-        self.assertEqual(self.req('PATCH', '/api/settings', {'taskEngine': True})[0], 200)
-        g = self.group(hostId=self.bots['Alpha']['id'])
-        e = self.estimate(g, 'x', 'auto')
-        self.assertEqual(e['replies'], 6)  # the host plans, two members work, each work is checked by another vendor, the host sums up
-        self.assertIn('含驗收', e['text']); self.assertNotIn('驗收和重做另計', e['text']); self.assertIn('30 次回覆', e['text'])
-
     def test_a_host_asking_the_user_first_starts_nobody(self):
         """#335: 「確認完再交給專員開工」 does not start the members."""
         self.says.write_text(json.dumps({'Alpha': '本次目標與產出：尾牙企劃\n日期和預算還不清楚，確認完再交給專員開工。\n1. 預算多少？'}))
@@ -114,14 +86,6 @@ class Server(unittest.TestCase):
         found = self.say(self.group(hostId=self.bots['Alpha']['id'], mode='split'), '@Alpha 再補一份報價')
         self.assertEqual([r['name'] for r in self.runs()], ['Alpha'])
         self.assertTrue(any('主持人要先問你' in (x.get('content') or '') for x in found['messages']))
-
-    def test_estimate_counts_the_check_of_named_work(self):
-        """#312: naming the host alone, or one maker, still counts the check and the redo."""
-        g = self.group(hostId=self.bots['Alpha']['id'], checkMode='pick', checkerId=self.bots['Gamma']['id'], turnLimit=4)
-        e = self.estimate(g, '@Alpha 再改一下', 'split')
-        self.assertEqual(e['most'], 9); self.assertIn('預計最多 9 次回覆', e['text'])
-        e = self.estimate(g, '@Beta 改一下', 'split')
-        self.assertEqual((e['replies'], e['most']), (2, 4)); self.assertIn('含查核', e['text'])  # Beta works, Gamma checks; Beta saves again, Gamma checks again
 
     def test_the_place_the_user_named_reaches_every_member(self):
         """#273④, #266①: every member is told where the user wants the results."""
@@ -224,28 +188,12 @@ class Units(unittest.TestCase):
         for text in ('Beta：做報價單，完成後等你確認後再寄出', '專員：整理名單', '做完請你確認', '資料夠了，不用先問你，直接分工'):
             self.assertFalse(m.host_asks_first(text), text)
 
-    def test_a_check_asked_for_after_a_pause_keeps_the_pause(self):
-        """A check asked for after the ask paused at its rounds never takes the place of what 「繼續」 goes on with."""
-        group = dict(paused=dict(kind='free', pending=[['a', False, None]]), messages=[])
-        m.GroupRuns._pause_group(None, group, 4, dict(kind='steps', steps=[dict(role='check_final', bots=['h'])]))
-        self.assertEqual(group['paused']['kind'], 'free'); self.assertIn('回合上限已用完', group['messages'][-1]['content'])
-
     def test_a_reply_still_running_is_not_marked_failed(self):
         store = m.Store(self.root / 'data')
         group = dict(id='g1', messages=[dict(id='c', role='assistant', status='running', checkOf='a'), dict(id='d', role='assistant', status='running')])
         store.data['jobs'].append(dict(id='j', messageId='c', status='running'))
         m.group_settle_running(store, group)
         self.assertEqual([x['status'] for x in group['messages']], ['running', 'failed'])
-
-    def test_a_check_left_running_is_marked_failed(self):
-        """#291: after a restart a check still marked 「正在查核」 with no reply running fails, and says so."""
-        store = m.Store(self.root / 'data')
-        store.data['groups'].append(dict(id='g1', name='組', botIds=[], status='idle', messages=[
-            dict(id='a', role='assistant', botId='x', content='好', status='completed'), dict(id='c', role='assistant', botId='y', content='', status='running', checkOf='a')]))
-        store.save(everything=True)
-        again = m.Store(self.root / 'data')
-        check = again.find('groups', 'g1')['messages'][1]
-        self.assertEqual(check['status'], 'failed'); self.assertIn('查核', check['error'])
 
     def test_auto_sums_up_when_replies_reach_ten_rounds(self):
         """#312: in 自動 checks and redos count too: ten rounds of replies (every member answering once is one) also sum up first."""
