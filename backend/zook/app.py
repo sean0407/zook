@@ -817,7 +817,8 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
         pin_key = lambda a: json.dumps(a, sort_keys=True, ensure_ascii=False)
         def update_needs(args):
             with store.lock: hit = [b['id'] for b in store.data['bots'] if b['name'].strip().lower() == str(args.get('bot_name') or '').strip().lower()]
-            pinned[pin_key(args)] = hit[0] if hit else None
+            key, now = pin_key(args), hit[0] if hit else None
+            pinned[key] = now if pinned.get(key, now) == now else '!'  # two cards alike for different Bots: neither is run
             return 'always'
         def update_bot(args):
             """#394: only its name, work and model; never 存取範圍, permissions, 管理員, Skills or connectors. All that the card says, or nothing."""

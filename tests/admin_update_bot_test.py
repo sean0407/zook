@@ -95,6 +95,10 @@ class AdminUpdateBotTest(unittest.TestCase):
             self.store.data['bots'].append(dict(self.writer_before, id='new', name='業務', messages=[], chats=[]))
         with self.assertRaises(RuntimeError): handler(args)
         self.assertNotEqual(self.store.find('bots', 'new').get('jobTitle'), '業務員')
+        need(args)  # a second card alike, now for the new 業務: neither card runs
+        with self.assertRaises(RuntimeError): handler(args)
+        done = handler({'bot_name': '業務', 'provider': 'codex', 'model': ' '})  # blank model: the default, as the card says
+        self.assertEqual(self.store.find('bots', 'new')['model'], ''); self.assertEqual(done['applied']['model'], '預設')
 
     def test_bot_on_the_default_in_settings(self):
         handler, _ = self.tools()['zook_update_bot']

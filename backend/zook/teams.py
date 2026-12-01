@@ -226,7 +226,8 @@ def update_bot_plan(store, target, args):
     name, work and model, all of them or none; never wider than before (local_choice as from outside this Mac's window)."""
     body = {k: args[k] for k in ('name', 'jobTitle', 'persona', 'instructions', 'color') if isinstance(args.get(k), str) and args[k].strip()}
     if 'name' in body and any(b is not target and b['name'].strip().lower() == body['name'].strip().lower() for b in store.data['bots']): raise RuntimeError('已經有名為「%s」的 Bot。' % body['name'].strip())
-    wanted, named, now = dict(args), str(args.get('provider') or '').strip(), _bot_provider(target, store.data)  # now: a Bot on the default in 設定 uses that
+    wanted = {k: v.strip() if isinstance(v, str) else v for k, v in args.items()}  # blank is not given, as on the card
+    named, now = str(wanted.get('provider') or ''), _bot_provider(target, store.data)  # now: a Bot on the default in 設定 uses that
     if named == AUTO: raise RuntimeError('不能改成自動配，請指定模型。這次沒有修改。')
     if not named and any(wanted.get(k) for k in ('model', 'account', 'effort')): wanted['provider'] = now
     chosen, notes = tool_bot_fields(store, wanted)
