@@ -170,7 +170,7 @@ def claude_gate_after(store, env, gate, used_tools):
 
 
 # #390: Codex, Grok and Antigravity with the whole Mac ask at the same boundaries, through their own PreToolUse hook (backend/cli_gate.py).
-# Their access is not narrowed: the hook only asks. Gemini is not among them (its hook could not be set up and checked here; see the PR).
+# Their access is not narrowed: the hook only asks. Gemini (#392) runs without Zook's tools, so it is set up apart (gemini_gate_*).
 CLI_GATE_KINDS = ('codex', 'grok', 'antigravity')
 
 
@@ -190,6 +190,49 @@ def grok_gate_file(grok_dir, wait):
     """Grok reads hooks from the trusted workspace's .grok/hooks (a folder of Zook's, removed after the reply); failClosed: a crash refuses."""
     folder = pathlib.Path(grok_dir) / 'hooks'; folder.mkdir(mode=0o700, exist_ok=True)
     (folder / 'zook-gate.json').write_text(json.dumps({'hooks': {'PreToolUse': [{'hooks': [dict(cli_gate_hook('grok', wait), failClosed=True)]}]}}), encoding='utf-8')
+
+
+def gemini_gate_file(workspace, wait, env):
+    """Gemini reads hooks from the .gemini of the folder it starts in: the Bot's workspace (guard_gemini_folder clears it first), never
+    the home folder's, which is the user's own. Gemini runs the tool when its hook fails, times out or gives no answer, so the hook's
+    command says no itself whenever the check does not end well, and Gemini's own limit is past Zook's for the whole reply and past the
+    longest wait for the user's answer (a hook that hangs ends with the reply). hooksConfig.enabled here outranks the user's settings;
+    a user's hooksConfig.disabled naming this hook would still drop it, so then Gemini does not run at all."""
+    script = str(pathlib.Path(__file__).with_name('cli_gate.py'))  # __file__ is backend/server.py in this namespace
+    refuse = json.dumps({'decision': 'deny', 'reason': 'Zook 的安全檢查沒有完成，所以擋下了這個動作。請直接告訴使用者。'})  # ASCII only
+    command = '%s %s gemini || { printf %%s %s; exit 2; }' % (shlex.quote(gate_python()), shlex.quote(script), shlex.quote(refuse))
+    system = pathlib.Path(env.get('GEMINI_CLI_SYSTEM_SETTINGS_PATH') or '/Library/Application Support/GeminiCli/settings.json')
+    # Read only, never changed: the user's settings may name the hook in hooksConfig.disabled; the system ones outrank the workspace's
+    # hooksConfig too. Either way, or when a file cannot be read, Gemini is not run.
+    for path, words in ((pathlib.Path(env.get('GEMINI_CLI_HOME') or pathlib.Path.home()) / '.gemini' / 'settings.json', ('zook-gate',)),
+                        (system, ('zook-gate', 'hooksConfig')), (pathlib.Path(env.get('GEMINI_CLI_SYSTEM_DEFAULTS_PATH') or system.with_name('system-defaults.json')), ('zook-gate',))):
+        try: text = path.read_text(encoding='utf-8', errors='replace')
+        except FileNotFoundError:
+            if not os.path.lexists(str(path)): continue
+            text = 'zook-gate'  # a link to nothing: cannot tell
+        except OSError: text = 'zook-gate'  # cannot tell
+        text = re.sub(r'\\u([0-9a-fA-F]{4})', lambda m: chr(int(m.group(1), 16)), text)  # JSON may spell a letter as \u0041
+        if any(w.lower() in text.lower() for w in words): raise RuntimeError('Gemini 的設定（%s）可能關掉 Zook 的安全檢查，所以這次沒有執行 Gemini。請移除其中的 zook-gate 或 hooksConfig 後再試。' % path)
+    limit = min((max(LONG_JOB_TIMEOUT, int(wait)) + 3600) * 1000, 2 ** 31 - 1)  # milliseconds; Node takes a longer one as 1 ms
+    hook = {'name': 'zook-gate', 'type': 'command', 'command': command, 'timeout': limit}
+    folder = pathlib.Path(workspace) / '.gemini'; folder.mkdir(mode=0o700, exist_ok=True)
+    (folder / 'settings.json').write_text(json.dumps({'hooksConfig': {'enabled': True}, 'hooks': {'BeforeTool': [{'hooks': [hook]}]}}), encoding='utf-8')
+
+
+def gemini_gate_worker(app, job_id, bot, workspace, inventory, env):
+    """Gemini has no Zook tools, so its hook asks through a worker of its own: a session with no tools, only the approval card
+    (RuntimeSession.gate). Returns the session to close when the reply ends, or None when the reply is no longer running."""
+    store = app.store
+    session = runtime_module().RuntimeSession([], [], bot['allowCommands'], workspace, lambda *a: app.approve(job_id, *a), lambda event: app.record_event(job_id, event),
+                                              inventory=inventory or inventory_for(store), permission_mode=lambda: app.live_permission(bot['id'], job_id))
+    with store.lock:
+        job = store.find('jobs', job_id)
+        if not job or job['status'] != 'running': session.close(); return None
+        token = bg_token(app, job) or secrets.token_urlsafe(32)
+        app.workers[job_id] = {'token': token, 'session': session, 'tools': []}
+        wait = tool_wait(app.schedule_run_for(job) is not None)
+    env.update(ZOOK_WORKER_TOKEN=token, ZOOK_TOOL_WAIT=str(wait), ZOOK_WORKER_URL='http://127.0.0.1:%d/api/worker/%s' % (app.server_address[1], job_id))
+    return session
 
 
 def cli_gate_after(store, kind, gate, used_tools):
