@@ -162,26 +162,19 @@
     }
     const form = e.target.closest('form');
     if (!form || !form.querySelector('.model-picker')) return;
-    if (e.target.name === 'providerChoice' || e.target.name === 'provider') {
-      if (e.target.name === 'providerChoice') {  // the Bot form: the model and the account in one menu, CLI or CLI::account
-        const [provider, account] = e.target.value.split('::');
-        const same = form.elements.provider.value === provider;
-        form.elements.provider.value = provider; form.elements.account.value = account || '';
-        if (same) { saveBotDraft(form); return; }  // only another account of the same CLI: its model stays
+    if (e.target.name === 'providerChoice') {  // the Bot form's 帳號: another account of the chosen CLI; its model stays
+      form.elements.account.value = e.target.value.split('::')[1] || '';
+    } else if (e.target.name === 'modelSelect') {  // #391: CLI::model, or 預設 (empty) on the Bot form
+      const v = e.target.value, cut = v.indexOf('::'), provider = cut < 0 ? '' : v.slice(0, cut), before = form.elements.provider.value;
+      form.elements.provider.value = provider; form.elements.model.value = cut < 0 ? '' : v.slice(cut + 2);
+      if (form.elements.modelCustom) form.elements.modelCustom.value = '';  // 設定's typed name gives way to the one picked
+      if (form.id === 'bot-form' && provider !== before) {  // the 帳號 menu follows; another CLI starts on its own sign-in and 標準 (G44, #159②)
+        const dp = state.data.settings.provider || 'codex', same = (provider || dp) === (before || dp), sel = form.elements.providerChoice;
+        if (!same) { form.elements.account.value = ''; setDropdown(form, 'effort', ''); form.querySelector('.model-note').textContent = '換了一家，帳號和思考強度已改回預設。'; }
+        const account = form.elements.account.value;
+        sel.innerHTML = choiceOptions(provider, account); sel.value = provider + (account ? '::' + account : '');
+        syncFeatureRows(form);
       }
-      form.elements.model.value = '';
-      form.elements.modelSelect.value = '';
-      if (form.elements.modelCustom) { form.elements.modelCustom.value = ''; form.elements.modelCustom.hidden = true; }
-      if (form.id === 'bot-form') setDropdown(form, 'effort', '');  // G44 (#159②): another CLI's 深入 is not carried over
-      form.dataset.providerChanged = '1';
-      form.querySelector('.model-note').textContent = '換了一家，型號和思考強度已改回預設，正在讀取能選的型號…';
-      loadModels(form);
-    } else if (e.target.name === 'modelSelect') {
-      const custom = form.elements.modelCustom;
-      const isCustom = !!custom && e.target.value === '__custom__';
-      if (custom) custom.hidden = !isCustom;
-      form.elements.model.value = isCustom ? custom.value : e.target.value;
-      if (isCustom) custom.focus();
     }
     if (form.id === 'bot-form') saveBotDraft(form);
   });
@@ -260,7 +253,7 @@
         };
         const firstFallback = !Array.isArray(form.botBase?.fallbacks) ? '' : form.botBase.fallbacks.length ? form.botBase.fallbacks[0] : '__none';
         if (!form.botBase) for (const key of ['persona', 'instructions']) if (!data[key]) delete data[key];  // #374: opened while being prepared: what it writes stays
-        if (!form.botBase && d.get('providerChoice') === form.dataset.firstChoice) { delete data.provider; delete data.model; delete data.account; }  // and its model is matched when preparing ends
+        if (!form.botBase && d.get('providerChoice') + '|' + d.get('model') === form.dataset.firstChoice) { delete data.provider; delete data.model; delete data.account; }  // and its model is matched when preparing ends
         if (d.has('fallbackChoice') && d.get('fallbackChoice') !== firstFallback) data.fallbacks = d.get('fallbackChoice') === '__none' ? [] : !d.get('fallbackChoice') || d.get('fallbackChoice') === '__default' ? null : [d.get('fallbackChoice')];
         // #364: 存取範圍 is fixed; only a Bot Zook held in can be given the whole Mac back (#284: a Claude or Cursor Bot, behind the gate).
         if (d.get('heldAccess') === 'full' && !form.querySelector('[data-held-access]').hidden) Object.assign(data, {access: 'full', accessFolder: ''});

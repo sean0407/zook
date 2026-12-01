@@ -603,24 +603,16 @@
   };
   const accountCount = provider => (((state.providers || []).find(p => p.id === (provider || state.data.settings.provider || 'codex')) || {}).accounts || []).length;
   const accountField = (provider, selected) => `帳號<select name="account">${accountOptions(provider, selected)}</select>${accountCount(provider) ? '' : '<small class="muted field-hint">這個模型目前只有預設帳號。<button type="button" class="link" data-action="accounts-from-form">新增其他帳號</button></small>'}`;
-  // 模型與帳號 in the Bot form: 使用預設, 自動配 (only when making a Bot: matched once, then fixed, #359), then each CLI on its own sign-in
-  // followed by each of its extra accounts.
-  const choiceOptions = (provider, account, editing) => {
-    const list = (state.providers || [{id: 'codex', name: 'Codex'}, {id: 'claude', name: 'Claude'}]);
-    const picked = provider === 'auto' ? 'auto' : (provider || '') + (account ? '::' + account : '');
+  // 帳號 in the Bot form (#391: the CLI and its model are one menu above it): the CLI's own sign-in, then each extra account, as
+  // CLI or CLI::account (「::account」: a Bot on 預設 with an extra account of the default CLI).
+  const choiceOptions = (provider, account) => {
+    const id = provider || state.data.settings.provider || 'codex', picked = provider + (account ? '::' + account : '');
     // 已用完／剩不到 20% (#154③). Reading every account live can take a while; until it is back, a CLI's own sign-in goes by the
     // figures the sidebar rings already have, so the words are in the list before anything is picked.
     const ringMark = id => { const r = (state.data?.rings || []).find(x => x.id === id); return !r ? '' : r.unknown ? '・額度無法確定' : r.left == null ? '' : r.left <= 0 ? '・已用完' : r.left < 20 ? '・剩不到 20%' : ''; };
-    const mark = value => { const [p, a] = value.split('::'), id = p || state.data.settings.provider || 'codex'; return p === 'auto' ? '' : !state.quota && !a ? ringMark(id) : levelMark(accountLevel(id, a || '')); };
-    const opt = (value, label) => `<option value="${esc(value)}" ${picked === value ? 'selected' : ''}>${esc(label + mark(value))}</option>`;
-    const kept = !provider && account ? list.flatMap(p => p.accounts || []).find(a => a.id === account) : null;  // an older Bot: the default CLI with one of its extra accounts
-    const fallback = list.find(p => p.id === (state.data.settings.provider || 'codex')), short = String(fallback?.name || state.data.settings.provider || 'Codex').split('（')[0];
-    // The default CLI on its own sign-in is the 預設 line, so it is not listed again, unless this Bot picked it itself (then （固定）).
-    const mainOf = id => mainAccountName(id), dflt = mainOf(fallback?.id || state.data.settings.provider || 'codex');
-    return opt('', '預設（目前是 ' + short + (dflt ? '・' + dflt : '') + '）') + (kept ? opt('::' + account, '預設（目前是 ' + short + '）・' + kept.name) : '') + (editing ? '' : opt('auto', '自動配（依人格和工作指示，建立時配一次）')) + list.map(p => {
-      const name = String(p.name).split('（')[0], extra = p.accounts || [], own = p.id === fallback?.id ? (picked === p.id ? '固定' : null) : '';
-      return (own === null ? '' : opt(p.id, extra.length || own ? name + '（' + [extra.length ? '預設帳號' + (mainOf(p.id) ? '・' + mainOf(p.id) : '') : '', own].filter(Boolean).join('・') + '）' : name)) + extra.map(a => opt(p.id + '::' + a.id, name + '（' + a.name + (a.type === 'key' ? '・API 金鑰' : '') + '）')).join('');
-    }).join('');
+    const mark = a => provider === 'auto' ? '' : !state.quota && !a ? ringMark(id) : levelMark(accountLevel(id, a || ''));
+    const opt = (a, label) => `<option value="${esc(provider + (a ? '::' + a : ''))}" ${picked === provider + (a ? '::' + a : '') ? 'selected' : ''}>${esc(label + mark(a))}</option>`;
+    const extra = ((state.providers || []).find(p => p.id === id) || {}).accounts || [], main = mainAccountName(id);
+    return opt('', '預設帳號' + (main ? '・' + main : '')) + extra.map(a => opt(a.id, a.name + (a.type === 'key' ? '（API 金鑰）' : ''))).join('');
   };
-  const providerOptions = (selected, withDefault, withAuto) => (withDefault ? `<option value="" ${!selected ? 'selected' : ''}>使用預設</option>` : '') + (withAuto ? `<option value="auto" ${selected === 'auto' ? 'selected' : ''}>自動選擇</option>` : '') + (state.providers || [{id: 'codex', name: 'Codex'}, {id: 'claude', name: 'Claude'}]).map(p => `<option value="${esc(p.id)}" ${selected === p.id ? 'selected' : ''}>${esc(p.name)}${p.installed === false ? '（未安裝）' : ''}</option>`).join('');
 

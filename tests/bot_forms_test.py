@@ -69,7 +69,7 @@ class FormWords(unittest.TestCase):
         self.assertIn("'依序換 ' + left.join('、')", code)  # the 預設 line: the order in 設定 (#358)
         self.assertIn("levelMark(accountLevel(value, ''))", code)  # 已用完 beside a fallback, as beside an account (#43③)
         self.assertIn("[data-auto-reason]')?.toggleAttribute('hidden'", code)  # 自動配好… goes once another model is picked (#205③)
-        self.assertIn('正在讀取這一家的型號…', code)  # the last CLI's model is not shown while the new list loads (#43⑥)
+        self.assertIn('換了一家，帳號和思考強度已改回預設。', code)  # #391: another CLI picked in the one menu
         self.assertIn("replace(/^換了一家[^。]*。/, '')", code)  # a model picked by hand ends that line (#43⑤)
 
     def test_quota_line_names_the_kind_of_model(self):

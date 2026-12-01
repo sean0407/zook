@@ -30,7 +30,8 @@ test('J03 編輯 Bot：改名稱和模型後儲存，重開視窗仍是新值', 
   await page.getByRole('button', { name: '編輯設定' }).click();
   let dialog = page.getByRole('dialog', { name: '編輯 Bot' });
   await dialog.getByRole('textbox', { name: '為 Bot 命名（必填）' }).fill('研究員');
-  await dialog.getByRole('combobox', { name: /模型與帳號/ }).selectOption({ label: 'Claude' });
+  await dialog.locator('.model-picker .dd-btn').click();  // #391: 家＋型號 in one menu
+  await dialog.getByRole('option', { name: 'Claude · 建議的型號' }).click();
   await dialog.getByRole('button', { name: '儲存' }).click();
   await expect(dialog).toBeHidden();
   await page.reload();
@@ -38,7 +39,7 @@ test('J03 編輯 Bot：改名稱和模型後儲存，重開視窗仍是新值', 
   await page.getByRole('button', { name: '編輯設定' }).click();
   dialog = page.getByRole('dialog', { name: '編輯 Bot' });
   await expect(dialog.getByRole('textbox', { name: '為 Bot 命名（必填）' })).toHaveValue('研究員');
-  await expect(dialog.getByRole('combobox', { name: /模型與帳號/ }).locator('option:checked')).toHaveText('Claude');
+  await expect(dialog.locator('.model-picker .dd-label')).toHaveText('Claude · 建議的型號');
 });
 
 test('J04 單聊收到回覆，對話留在原位', async ({ page }) => {
