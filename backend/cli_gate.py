@@ -76,7 +76,20 @@ def _gemini_search(tool, data, cwd):
                 if _key_name(full): raise ValueError('key file')  # *.pem, .env*: refused (the hook's command says no)
             else: paths.append(full)
     if not paths: raise ValueError('search')  # nothing to read where: refused
-    return {'paths': paths}
+    return {'paths': paths + [k for p in paths if os.path.isdir(p) and not zook_gate._holds_secrets(p) for k in _key_files(p)]}
+
+
+def _key_files(folder, most=20000):
+    """The key files a search from this folder could reach (by name, or a link into a key folder), whatever its pattern says, so
+    the check asks for them. A folder too big to look through is refused."""
+    found, seen = [], 0
+    for top, dirs, files in os.walk(folder):  # links to folders are listed, not followed
+        for name in dirs + files:
+            seen += 1
+            if seen > most: raise ValueError('too many files')
+            path = os.path.join(top, name)
+            if zook_gate.secret_name(path) or zook_gate._secret_path(path): found.append(path)
+    return found
 
 
 def read_event(kind, event):

@@ -69,7 +69,10 @@ def run(kind, event, env=None):
 def claude_event(tool, data): return {'hook_event_name': 'PreToolUse', 'tool_name': tool, 'tool_input': data, 'cwd': '/tmp'}
 
 
-def gemini_event(tool, data, cwd='/tmp'): return {'hook_event_name': 'BeforeTool', 'tool_name': tool, 'tool_input': data, 'cwd': cwd}
+EMPTY = tempfile.mkdtemp()  # a Bot folder with nothing in it
+
+
+def gemini_event(tool, data, cwd=EMPTY): return {'hook_event_name': 'BeforeTool', 'tool_name': tool, 'tool_input': data, 'cwd': cwd}
 
 
 def agy_event(tool, args): return {'hookEventName': 'PreToolUse', 'cwd': '/tmp', 'toolCall': {'id': 'x', 'name': tool, 'args': args}}
@@ -127,6 +130,10 @@ class Reading(unittest.TestCase):
         for event in (g('read_many_files', {'include': [work + '/**/*.md']}, work), g('glob', {'pattern': '**/*.py', 'dir_path': work}, work),
                       g('grep_search', {'pattern': 'TODO', 'dir_path': work}, work), g('read_many_files', {'include': ['notes.txt']}, work)):
             self.assertEqual(run('gemini', event), (0, {'decision': 'allow'}), event)
+        keys = tempfile.mkdtemp(); [Path(keys, n).write_text('k') for n in ('auth.json', 'id_rsa', 'notes.md')]  # a pattern that may reach a key file: asked
+        for event in (g('read_many_files', {'include': ['auth.jso?']}, keys), g('glob', {'pattern': 'id_?sa', 'dir_path': keys}, keys),
+                      g('grep_search', {'pattern': 'x', 'dir_path': keys}, keys), g('read_many_files', {'include': [keys + '/*.md']}, keys)):
+            code, out = run('gemini', event); self.assertEqual((code, out.get('decision')), (0, 'deny'), event)
         for event in (g('run_shell_command', {'command': 'rm a.txt'}), g('read_file', {'file_path': ssh + '/id_rsa'}),
                       g('read_many_files', {'include': [ssh + '/id_rsa']}), g('read_many_files', {'include': ['.gemini/*']}), g('read_many_files', {'include': ['.ssh/config']}), g('read_many_files', {'include': ['**/.ssh/id_*']}), g('read_many_files', {'include': ['**/*.md']}),
                       g('read_many_files', {'include': [ssh + '/id_*']}), g('glob', {'pattern': '.ssh/*'}), g('glob', {'pattern': '**/*', 'dir_path': os.path.expanduser('~')}),
