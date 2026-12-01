@@ -141,6 +141,10 @@ class Reading(unittest.TestCase):
                       g('list_directory', {'dir_path': '.ssh'}, os.path.expanduser('~')), g('glob', {'pattern': '*', 'dir_path': '.ssh'}, os.path.expanduser('~')),
                       g('write_file', {'file_path': os.path.expanduser('~/.gemini/settings.json'), 'content': '{}'})):
             code, out = run('gemini', event); self.assertEqual((code, out.get('decision')), (0, 'deny'), event)
+        other, linked = tempfile.mkdtemp(), tempfile.mkdtemp(); Path(other, 'auth.json').write_text('k'); os.symlink(other, os.path.join(linked, 'more'))
+        code, out = run('gemini', g('read_many_files', {'include': ['*/**/*.json']}, linked)); self.assertEqual((code, out.get('decision')), (0, 'deny'))  # through a link
+        os.symlink(os.path.expanduser('~'), os.path.join(linked, 'home'))
+        code, out = run('gemini', g('glob', {'pattern': '**/*.md', 'dir_path': linked}, linked)); self.assertEqual((code, out.get('decision')), (0, 'deny'))
         shut = Path(tempfile.mkdtemp(), 'shut'); shut.mkdir(); shut.chmod(0)  # a folder it cannot look into: refused
         try: self.assertEqual(run('gemini', g('glob', {'pattern': '**/*', 'dir_path': str(shut.parent)}, str(shut.parent)))[0], 2)
         finally: shut.chmod(0o700)

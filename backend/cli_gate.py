@@ -81,15 +81,21 @@ def _gemini_search(tool, data, cwd):
 
 def _key_files(folder, most=20000):
     """The key files a search from this folder could reach (by name, or a link into a key folder), whatever its pattern says, so
-    the check asks for them. A folder too big to look through is refused."""
-    found, seen = [], 0
-    def stop(error): raise error  # a folder that cannot be listed: refused, not skipped
-    for top, dirs, files in os.walk(folder, onerror=stop):  # links to folders are listed, not followed
-        for name in dirs + files:
+    the check asks for them. Links to folders are followed too (Gemini's glob may), each real folder once; a folder that cannot be
+    listed, or too much to look through, is refused."""
+    def stop(error): raise error
+    found, seen, been = [], 0, set()
+    for top, dirs, files in os.walk(folder, onerror=stop, followlinks=True):
+        real = os.path.realpath(top)
+        if real in been: dirs[:] = []; continue  # a link back to a folder already looked through
+        been.add(real)
+        for name in list(dirs) + files:
             seen += 1
             if seen > most: raise ValueError('too many files')
             path = os.path.join(top, name)
-            if zook_gate.secret_name(path) or zook_gate._secret_path(path): found.append(path)
+            if zook_gate.secret_name(path) or zook_gate._secret_path(path) or (name in dirs and zook_gate._holds_secrets(path)):
+                found.append(path)
+                if name in dirs: dirs.remove(name)  # asked about as a whole; not looked into
     return found
 
 
