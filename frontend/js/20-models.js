@@ -304,57 +304,51 @@
     })
   }
 
-  // typed: 設定頁 still lets a model name be typed; the Bot form only offers the list (G44, #103②: every choice is a menu).
-  function modelPicker(model, bare = false, typed = true) {
-    return `<div class="field model-picker"><label>${bare ? '' : '型號'}<select name="modelSelect" aria-label="型號"><option value="">使用預設</option>${typed ? '<option value="__custom__">自己輸入型號…</option>' : ''}</select></label><input type="hidden" name="model" value="${esc(model)}">${typed ? '<input name="modelCustom" aria-label="自己輸入的型號" placeholder="輸入型號名稱" hidden>' : ''}<div class="model-tools"><span class="model-note" role="status" aria-live="polite">正在讀取型號清單…</span><button type="button" class="link" data-action="refresh-models" aria-label="重新整理型號清單">重新整理清單</button></div></div>`;
+  // #391: 家＋型號 in one menu (編輯 Bot, 設定的預設模型). Its value is 「CLI::model」 (empty model: that CLI's 建議的型號).
+  function modelPicker(model, bare = false) {
+    return `<div class="field model-picker"><label>${bare ? '' : '模型'}<select name="modelSelect" aria-label="模型"></select></label><input type="hidden" name="model" value="${esc(model)}"><div class="model-tools"><span class="model-note" role="status" aria-live="polite"></span><button type="button" class="link" data-action="refresh-models" aria-label="重新整理型號清單">重新整理清單</button></div></div>`;
   }
 
-  // #220: a long list (Cursor's ~300) in its families, each family's models together in the list's own order.
-  const modelOptionsHtml = (models, label, grouped) => grouped ? [...new Set(models.map(m => m.family || '其他'))].map(f => `<optgroup label="${esc(f)}">${models.filter(m => (m.family || '其他') === f).map(m => `<option value="${esc(m.id)}">${esc(label(m))}</option>`).join('')}</optgroup>`).join('') : models.map(m => `<option value="${esc(m.id)}">${esc(label(m))}</option>`).join('');
+  // Each CLI a group with its 建議的型號 first (#220: a long list split by family); a model the list does not have stays, said.
+  function modelMenu(clis, lists, current, head = '') {
+    return head + clis.map(p => {
+      const d = lists[p.id], models = Array.isArray(d?.models) ? d.models : [], name = providerShort(p.id), at = p.id + '::', head = name + (p.installed === false ? '（未安裝）' : '');
+      const split = cliRow(p.id).modelGroups || models.length > 20;
+      const rows = [{id: '', name: '建議的型號', group: head}, ...models.map(m => ({id: m.id, name: (m.name || m.id) + (m.source === 'cache' ? '（最近用過）' : ''), group: split ? name + ' · ' + (m.family || '其他') : head}))];
+      if (current.startsWith(at) && current !== at && !models.some(m => at + m.id === current)) { const id = current.slice(at.length); rows.push({id, name: (modelWords(id, p.id) || id) + (d ? '（不在這一家的清單裡，可能無法回覆）' : ''), group: head}); }
+      return [...new Set(rows.map(r => r.group))].map(g => `<optgroup label="${esc(g)}">${rows.filter(r => r.group === g).map(r => `<option value="${esc(at + r.id)}">${esc(name + ' · ' + r.name)}</option>`).join('')}</optgroup>`).join('');
+    }).join('');
+  }
+  // Every CLI's list, read once and kept until 重新整理清單; the menu is drawn at once and again as each list comes in.
   async function loadModels(form, force = false) {
     if (!form || !form.isConnected) return;
-    form.modelRequest?.abort();
-    const select = form.elements.modelSelect, custom = form.elements.modelCustom;  // custom: only where a name may be typed (設定頁)
-    if (form.elements.provider.value === 'auto') { select.disabled = false; form.querySelector('.model-note').textContent = '先在上面選一家模型與帳號，這裡才會列出能選的型號。'; return; }
-    const controller = new AbortController();
-    form.modelRequest = controller;
-    const provider = form.elements.provider.value || state.data.settings.provider || 'codex';
-    const note = form.querySelector('.model-note');
-    note.textContent = '正在讀取型號清單…';
-    select.disabled = true; mirrorSelects(form);  // G44 (#159③): nothing to pick, and nothing half-read to save, until this CLI's list is in
-    // A list that comes back after another CLI was picked is not this one's (#251①).
-    const stale = () => !form.isConnected || form.modelRequest !== controller || form.elements.provider.value !== provider && !!form.elements.provider.value;
-    try {
-      const data = await api(`models?provider=${encodeURIComponent(provider)}${force?'&refresh=1':''}`, {signal: controller.signal});
-      if (stale()) return;
-      const current = form.elements.model.value;
-      const wasCustom = select.value === '__custom__';
-      const models = Array.isArray(data.models) ? data.models : [];
-      state.modelNames[provider] = Object.fromEntries(models.filter(m => m.name && m.name !== m.id).map(m => [m.id, m.name]));  // for the Bot's header
-      // 預設 names the model as the list does (#281②); a default the list no longer has says so instead of a look-alike name.
-      const st = state.data.settings, listed = models.find(m => m.id === st.model), named = provider === (st.provider || 'codex') && st.model ? (listed?.name || st.model + (models.length ? '，清單裡沒有這個型號' : '')) : '';
-      const pinned = named && current !== st.model ? st.model : null;  // the default model shows once, as 預設; a Bot that picked it itself keeps it as （固定）
-      const unlisted = !custom && current && !models.some(m => m.id === current) ? `<option value="${esc(current)}">${esc(modelWords(current, provider) || current)}（不在這一家的清單裡，可能無法回覆）</option>` : '';  // kept as it is, and said
-      select.innerHTML = `<option value="">${esc(form.id === 'bot-form' ? (named ? '預設（目前是 ' + named + '）' : '預設（這一家建議的型號）') : '建議的型號（由這一家決定）')}</option>` + modelOptionsHtml(models.filter(m => form.id !== 'bot-form' || m.id !== pinned), m => (m.name || m.id) + (m.source === 'cache' ? '（最近用過）' : '') + (form.id === 'bot-form' && named && m.id === st.model ? '（固定）' : ''), cliRow(provider).modelGroups || models.length > 20) + unlisted + (custom ? '<option value="__custom__">自己輸入型號…</option>' : '');
-      const known = models.some(m => m.id === current);
-      if (custom && ((current && !known) || wasCustom)) {
-        select.value = '__custom__'; custom.value = current; custom.hidden = false;
-      } else {
-        select.value = current || ''; if (custom) custom.hidden = true;
-      }
-      note.textContent = (form.dataset.providerChanged ? '換了一家，型號和思考強度已改回預設，需要時可以再選。' : '') + (data.note || (models.length ? '' : '這一家沒有列出可選的型號，會用它建議的。'));
-      delete form.dataset.providerChanged;
-      select.disabled = false;
+    const st = state.data.settings, bot = form.id === 'bot-form', lists = state.modelLists || (state.modelLists = {}), waits = state.modelWaits || (state.modelWaits = {});
+    const clis = state.providers || [{id: 'codex'}, {id: 'claude'}];  // one not installed is listed too, said, with nothing to read
+    const draw = () => {
+      if (!form.isConnected) return;
+      const p = form.elements.provider.value, m = form.elements.model.value, select = form.elements.modelSelect, dp = st.provider || 'codex';
+      const current = bot && (p === 'auto' || !p && !m) ? '' : (p || dp) + '::' + m;  // a Bot on 預設 with a model of its own: the default CLI's
+      const head = bot ? `<option value="">${esc('預設（目前是 ' + providerShort(dp) + ' · ' + (st.model ? modelWords(st.model, dp) || st.model : '建議的型號') + '）')}</option>` : '';
+      select.innerHTML = modelMenu(clis, lists, current, head); select.value = current;
       mirrorSelects(form);
-    } catch (error) {
-      if (error.name === 'AbortError' || stale()) return;
-      const current = form.elements.model.value;
-      if (current && custom) { select.value = '__custom__'; custom.value = current; custom.hidden = false; }
-      else if (current && ![...select.options].some(o => o.value === current)) { select.insertAdjacentHTML('beforeend', `<option value="${esc(current)}">${esc(modelWords(current, provider) || current)}</option>`); select.value = current; }
-      note.textContent = `讀不到型號清單：${error.message}。可以按「重新整理清單」再試一次。`;
-      select.disabled = false;
-      mirrorSelects(form);
+    };
+    if (force) clis.forEach(p => { delete lists[p.id]; delete waits[p.id]; });
+    draw();
+    const stamp = form.modelStamp = (form.modelStamp || 0) + 1, note = form.querySelector('.model-note'), left = clis.filter(p => !lists[p.id] && p.installed !== false);
+    if (left.length) {
+      note.textContent = '正在讀取型號清單…';
+      const ask = p => {  // one request a CLI at a time; an older one that ends after 重新整理清單 asked again writes nothing
+        const req = api(`models?provider=${encodeURIComponent(p.id)}${force ? '&refresh=1' : ''}`).then(d => {
+          if (waits[p.id] !== req) return;
+          lists[p.id] = d;
+          state.modelNames[p.id] = Object.fromEntries((d.models || []).filter(m => m.name && m.name !== m.id).map(m => [m.id, m.name]));  // for the Bot's header
+        }, () => { if (waits[p.id] === req) lists[p.id] = {models: [], error: true}; }).finally(() => { if (waits[p.id] === req) delete waits[p.id]; });
+        return waits[p.id] = req;
+      };
+      await Promise.all(left.map(p => (waits[p.id] || ask(p)).then(draw)));
     }
+    const failed = clis.filter(p => lists[p.id]?.error).map(p => providerShort(p.id));  // kept until 重新整理清單, so drawing the page again does not ask again
+    if (form.isConnected && form.modelStamp === stamp) note.textContent = failed.length ? `讀不到 ${failed.join('、')} 的型號清單，可以按「重新整理清單」再試一次。` : '';
   }
 
   function saveBotDraft(form) {
@@ -467,7 +461,7 @@
     }
     if ($('#settings-form')) {
       const f = $('#settings-form');
-      if (settingsDraft) { f.elements.provider.value = settingsDraft.provider; f.elements.model.value = settingsDraft.model; }
+      if (settingsDraft) { f.elements.provider.value = settingsDraft.provider; f.elements.model.value = settingsDraft.model; if (f.elements.modelCustom) f.elements.modelCustom.value = settingsDraft.modelCustom || ''; }
       loadModels(f);
     }
     settingsAfterRender(settingsDraft);
@@ -546,7 +540,7 @@
       restoreBotDraft(form); form.elements.name.focus();
       return;
     }
-    modal('編輯 Bot', `<form id="bot-form" novalidate><div class="modal-body">${look}<div class="form-grid model-area"><label class="field">模型與帳號<select name="providerChoice">${choiceOptions(editing ? b.provider || '' : 'auto', b.account || '', editing)}</select><input type="hidden" name="provider" value="${esc(editing ? b.provider || '' : 'auto')}"><input type="hidden" name="account" value="${esc(b.account || '')}"><small class="field-hint quota-warn" data-quota-warn hidden></small><small class="muted field-hint" data-auto-hint hidden>建立時依人格和工作指示配好一家、一個帳號，之後固定用它，不會每則訊息換；還沒能確認哪個訂閱帳號可用時，先用設定的預設模型。</small>${autoNote}<small class="muted field-hint">另一個帳號要先在「各模型使用量」新增。<button type="button" class="link" data-action="accounts-from-form">新增帳號</button></small></label>${modelPicker(b.model||'', false, false)}</div><div class="setting-list in-form"><div data-effort-row>${settingRow('思考強度', '', dropdown('effort', ownEffort === 'standard' ? '' : ownEffort, [{id: '', name: '標準（預設）'}, ...efforts().filter(x => x.id !== 'standard')]))}<p class="muted small effort-hint" data-effort-hint hidden></p></div><div data-effort-fixed hidden>${settingRow('思考強度', '<span data-effort-note></span>', '')}</div></div><details class="advanced persona-area"><summary>人格與工作指示</summary><label class="field persona-field">人格檔案（選填）<textarea name="persona" maxlength="20000" rows="5" placeholder="個性、語氣、擅長的事。例如：冷靜直接的資深工程師，先給結論，不確定就說不確定。">${esc(b.persona||'')}</textarea></label><label class="field">工作指示（選填）<textarea name="instructions" placeholder="負責的工作和做法。例如：審查程式碼，只列出會出錯的問題。">${esc(b.instructions||'')}</textarea></label></details><details class="advanced"><summary>進階設定</summary><p class="muted small">預設跟著「設定」。只有這個 Bot 要不一樣時才改。Skills 和連接器由所有 Bot 共用，在「Skills 與連接器」頁設定。</p><div class="setting-list in-form">${heldRow}${Array.isArray(b.fallbacks) ? `<div data-fixed-model>${settingRow('備用模型', '模型不能用時改用', dropdown('fallbackChoice', fallbackValue, withDefault([{id: '__none', name: '不自動換'}, ...providerList()], (st.fallbacks || []).length > 1 ? null : (st.fallbacks || [])[0] || '__none', fallbackValue, fallbackDefault)))}</div>` : ''}<div data-feature-row="multi">${settingRow('分工給小幫手', '大工作讓 Bot 再找幾個小幫手同時做，用量較多', dropdown('featureMulti', featureChoice('multi'), featureOptions('multi')))}</div>${featureChoice('image') ? `<div data-feature-row="image">${settingRow('圖片生成', '用 AI 生成圖片', dropdown('featureImage', featureChoice('image'), featureOptions('image')))}</div>` : ''}${featureChoice('browser') ? `<div data-feature-row="browser">${settingRow('內建瀏覽器', '開網頁閱讀、截圖、在搜尋框輸入（每次先問你）；不能登入。要先開啟「上網搜尋」', dropdown('featureBrowser', featureChoice('browser'), featureOptions('browser')))}</div>` : ''}</div></details></div><div class="modal-foot"><button type="button" class="link" data-action="delete-bot" style="margin-right:auto;color:#b55">刪除 Bot</button><button type="button" class="secondary" data-action="close-modal">取消</button><button class="primary">儲存</button></div></form>`);
+    modal('編輯 Bot', `<form id="bot-form" novalidate><div class="modal-body">${look}<div class="form-grid model-area">${modelPicker(b.model || '')}<label class="field">帳號<select name="providerChoice">${choiceOptions(b.provider || '', b.account || '')}</select><input type="hidden" name="provider" value="${esc(editing ? b.provider || '' : 'auto')}"><input type="hidden" name="account" value="${esc(b.account || '')}"><small class="field-hint quota-warn" data-quota-warn hidden></small><small class="muted field-hint" data-auto-hint hidden>建立時依人格和工作指示配好一家、一個帳號，之後固定用它，不會每則訊息換；還沒能確認哪個訂閱帳號可用時，先用設定的預設模型。</small>${autoNote}<small class="muted field-hint">另一個帳號要先在「各模型使用量」新增。<button type="button" class="link" data-action="accounts-from-form">新增帳號</button></small></label></div><div class="setting-list in-form"><div data-effort-row>${settingRow('思考強度', '', dropdown('effort', ownEffort === 'standard' ? '' : ownEffort, [{id: '', name: '標準（預設）'}, ...efforts().filter(x => x.id !== 'standard')]))}<p class="muted small effort-hint" data-effort-hint hidden></p></div><div data-effort-fixed hidden>${settingRow('思考強度', '<span data-effort-note></span>', '')}</div></div><details class="advanced persona-area"><summary>人格與工作指示</summary><label class="field persona-field">人格檔案（選填）<textarea name="persona" maxlength="20000" rows="5" placeholder="個性、語氣、擅長的事。例如：冷靜直接的資深工程師，先給結論，不確定就說不確定。">${esc(b.persona||'')}</textarea></label><label class="field">工作指示（選填）<textarea name="instructions" placeholder="負責的工作和做法。例如：審查程式碼，只列出會出錯的問題。">${esc(b.instructions||'')}</textarea></label></details><details class="advanced"><summary>進階設定</summary><p class="muted small">預設跟著「設定」。只有這個 Bot 要不一樣時才改。Skills 和連接器由所有 Bot 共用，在「Skills 與連接器」頁設定。</p><div class="setting-list in-form">${heldRow}${Array.isArray(b.fallbacks) ? `<div data-fixed-model>${settingRow('備用模型', '模型不能用時改用', dropdown('fallbackChoice', fallbackValue, withDefault([{id: '__none', name: '不自動換'}, ...providerList()], (st.fallbacks || []).length > 1 ? null : (st.fallbacks || [])[0] || '__none', fallbackValue, fallbackDefault)))}</div>` : ''}<div data-feature-row="multi">${settingRow('分工給小幫手', '大工作讓 Bot 再找幾個小幫手同時做，用量較多', dropdown('featureMulti', featureChoice('multi'), featureOptions('multi')))}</div>${featureChoice('image') ? `<div data-feature-row="image">${settingRow('圖片生成', '用 AI 生成圖片', dropdown('featureImage', featureChoice('image'), featureOptions('image')))}</div>` : ''}${featureChoice('browser') ? `<div data-feature-row="browser">${settingRow('內建瀏覽器', '開網頁閱讀、截圖、在搜尋框輸入（每次先問你）；不能登入。要先開啟「上網搜尋」', dropdown('featureBrowser', featureChoice('browser'), featureOptions('browser')))}</div>` : ''}</div></details></div><div class="modal-foot"><button type="button" class="link" data-action="delete-bot" style="margin-right:auto;color:#b55">刪除 Bot</button><button type="button" class="secondary" data-action="close-modal">取消</button><button class="primary">儲存</button></div></form>`);
     const form = $('#bot-form');
     form.dataset.id = b.id || ''; form.dataset.heldOn = heldOn;
     if (b.id && !b.preparing) form.botBase = botBase(b);  // #162 (while #374 prepares it, what is written there is not a change made elsewhere): sent with 儲存, so a change made elsewhere meanwhile is not overwritten
@@ -558,13 +552,13 @@
       state.quota = q;
       if (!form.isConnected) return;
       const sel = form.elements.providerChoice, v = sel.value;
-      sel.innerHTML = choiceOptions(form.elements.provider.value, form.elements.account.value, !!form.dataset.id); sel.value = v; syncFeatureRows(form);
+      sel.innerHTML = choiceOptions(form.elements.provider.value, form.elements.account.value); sel.value = v; syncFeatureRows(form);
     }).catch(() => {});
     if (!state.accounts) api('accounts').then(a => {  // the main sign-in's name beside 預設 (#281③)
       state.accounts = a;
       if (!form.isConnected) return;
       const sel = form.elements.providerChoice, v = sel.value, [p, acc] = v.split('::');  // what is chosen now, which may not be saved yet
-      sel.innerHTML = choiceOptions(p, acc || '', !!form.dataset.id); sel.value = v;
+      sel.innerHTML = choiceOptions(p, acc || ''); sel.value = v;
     }).catch(() => {});
     const selected = {enabledSkills: b.enabledSkills || [], enabledMcp: b.enabledMcp || []};
     if (!b.id) { try { const d = JSON.parse(sessionStorage.getItem('swarmr-new-bot-draft') || '{}'); selected.enabledSkills = d.enabledSkills || []; selected.enabledMcp = d.enabledMcp || []; } catch (_) {} }

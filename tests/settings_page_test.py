@@ -115,7 +115,7 @@ class Words(unittest.TestCase):
             self.assertFalse(word in JS, word)
 
     def test_new_words_are_there(self):
-        for word in ('預設用哪家 AI', '備用 AI ', '分工給小幫手', '自己輸入型號…'):  # #364: the conversation switches are fixed, not shown
+        for word in ('預設模型', '備用 AI ', '分工給小幫手', '自己輸入型號'):  # #364: the conversation switches are fixed, not shown
             self.assertTrue(word in JS, word)
 
 class Saving(unittest.TestCase):

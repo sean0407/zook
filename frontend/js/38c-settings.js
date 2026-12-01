@@ -5,7 +5,7 @@
   // The model row lets its note run under the whole row, so a long note never squeezes the title into one character a line (#75①, #188②).
   function modelSection(s) {
     const fallbacks = s.fallbacks || [];
-    return `<h2 class="settings-h">模型</h2><p class="muted small settings-note">沒有另外指定的 Bot 用這裡的 AI。改了就會存好。</p><form id="settings-form" class="setting-list">${settingRow('預設用哪家 AI', '新的 Bot 和沒有另外指定的 Bot 用這一家', `<select name="provider" class="plain-select" aria-label="預設用哪家 AI">${providerOptions(s.provider || 'codex', false)}</select>`)}<div class="setting-row model-row"><div class="setting-copy"><strong>預設型號</strong><span>同一家 AI 的不同版本。不確定就選「建議的型號」</span></div><div class="setting-control">${modelPicker(s.model || '', true)}</div></div></form><div class="setting-list">${[0, 1].map(i => settingRow('備用 AI ' + (i + 1), i ? '另一家備用' : 'Bot 的 AI 額度用完、未登入或連不上時，依序改用這裡選的別家 AI；剩不到 20% 的排最後，API 計費或還沒確認是訂閱的不會換上，也不會換同一家的其他帳號。都選「不使用」就不換。回覆裡會註明改用哪一個', dropdown('fallback' + i, fallbacks[i] || '', [{id: '', name: '不使用'}, ...providerList().map(p => ({...p, name: p.name + troubleMark(modelTrouble(p.id, ''))}))], 'data-fallback-slot'))).join('')}</div>`;
+    return `<h2 class="settings-h">模型</h2><p class="muted small settings-note">沒有另外指定的 Bot 用這裡的 AI。改了就會存好。</p><form id="settings-form" class="setting-list"><div class="setting-row model-row"><div class="setting-copy"><strong>預設模型</strong><span>新的 Bot 和沒有另外指定的 Bot 用哪一家、哪個型號。不確定就選那一家的「建議的型號」</span></div><div class="setting-control"><input type="hidden" name="provider" value="${esc(s.provider || 'codex')}">${modelPicker(s.model || '', true)}</div></div></form><div class="setting-list">${[0, 1].map(i => settingRow('備用 AI ' + (i + 1), i ? '另一家備用' : 'Bot 的 AI 額度用完、未登入或連不上時，依序改用這裡選的別家 AI；剩不到 20% 的排最後，API 計費或還沒確認是訂閱的不會換上，也不會換同一家的其他帳號。都選「不使用」就不換。回覆裡會註明改用哪一個', dropdown('fallback' + i, fallbacks[i] || '', [{id: '', name: '不使用'}, ...providerList().map(p => ({...p, name: p.name + troubleMark(modelTrouble(p.id, ''))}))], 'data-fallback-slot'))).join('')}</div>${settingsFold('model-typed', `<div class="setting-list">${settingRow('自己輸入型號', '清單裡沒有時，輸入「預設模型」那一家的型號名稱；留空就用上面選的', '<input class="relay-input" name="modelCustom" form="settings-form" aria-label="自己輸入型號" placeholder="型號名稱" spellcheck="false">')}</div>`)}`;
   }
 
   // The settings page draws its two lists of choices (provider, model) like every other menu (#188⑥).
@@ -39,12 +39,11 @@
     sel.dispatchEvent(new Event('change', {bubbles: true}));
   });
 
-  // 改了就存 (#300): 預設用哪家 AI and 預設型號 save as they change; a typed model name and 自訂指示 once typing pauses, or on leaving the box.
+  // 改了就存 (#300): 預設模型 saves as it changes; a typed model name (#391: under 進階) and 自訂指示 once typing pauses, or on leaving the box.
   async function saveModelSettings(form) {
-    const st = state.data.settings, provider = form.elements.provider.value || 'codex', model = form.elements.model.value || '';
-    if (form.elements.modelSelect.value === '__custom__' && !model) return;  // nothing typed yet
+    const st = state.data.settings, provider = form.elements.provider.value || 'codex', model = form.elements.modelCustom?.value.trim() || form.elements.model.value || '';
     if (provider === (st.provider || 'codex') && model === (st.model || '')) return;
-    await autoSave(provider !== (st.provider || 'codex') ? '預設用哪家 AI' : '預設型號', {provider, model});
+    await autoSave('預設模型', {provider, model});
   }
   // Saves in a row: only the last answer is kept and marked, so one that comes back late cannot put back an older value or mark the wrong row.
   async function autoSave(title, change) {
@@ -67,11 +66,10 @@
   document.addEventListener('change', e => {
     const form = e.target.closest?.('#settings-form');
     if (!form || e.target.dataset?.mirrorOf) return;
-    if (e.target.name === 'modelSelect' && e.target.value === '__custom__') return;  // waits for the name
     setTimeout(() => saveModelSettings(form));  // after 50-forms.js has put the choice into the form
   });
   document.addEventListener('input', e => {
-    if (e.target.name === 'modelCustom' && e.target.closest('#settings-form')) soon(() => saveModelSettings(e.target.closest('form')), 900);
+    if (e.target.name === 'modelCustom' && e.target.form?.id === 'settings-form') soon(() => saveModelSettings(e.target.form), 900);
     if (e.target.name === 'rules' && e.target.closest('#rules-form')) { state.rulesDraft = e.target.value; clearTimeout(saveRules.timer); saveRules.timer = setTimeout(() => saveRules(e.target), 900); }
   });
   document.addEventListener('focusout', e => { if (e.target.name === 'rules' && e.target.closest?.('#rules-form')) saveRules(e.target); });

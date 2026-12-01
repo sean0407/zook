@@ -132,15 +132,16 @@ class Front(unittest.TestCase):
         self.assertNotIn('dd-search', short)
 
     @unittest.skipUnless(shutil.which('node'), 'needs node')
-    def test_model_options_grouped(self):
-        fn = snippet('20-models.js', r'  const modelOptionsHtml = .*?\n')
+    def test_model_options_grouped(self):  # #391: a long list's families are groups of their own CLI in the one menu
+        fn = snippet('20-models.js', r'  function modelMenu\(.*?\n  \}\n')
+        stub = 'const esc = s => String(s); const providerShort = id => "Cursor"; const modelWords = () => ""; const cliRow = () => ({modelGroups: %s});'
         models = [{'id': 'a', 'name': 'A1', 'family': 'Claude'}, {'id': 'b', 'name': 'B1', 'family': 'GPT'}, {'id': 'c', 'name': 'A2', 'family': 'Claude'}]
-        html = run_js('const esc = s => String(s);\n%s\nconsole.log(JSON.stringify(modelOptionsHtml(%s, m => m.name, true)))' % (fn, json.dumps(models)))
-        self.assertEqual(re.findall(r'<optgroup label="([^"]+)">', html), ['Claude', 'GPT'])
+        call = '\nconsole.log(JSON.stringify(modelMenu([{id: "cursor"}], {cursor: {models: %s}}, "cursor::")))' % json.dumps(models)
+        html = run_js(stub % 'true' + fn + call)
+        self.assertEqual(re.findall(r'<optgroup label="([^"]+)">', html), ['Cursor', 'Cursor · Claude', 'Cursor · GPT'])
         self.assertLess(html.index('A2'), html.index('B1'))  # a family's models together, in the list's own order
-        flat = run_js('const esc = s => String(s);\n%s\nconsole.log(JSON.stringify(modelOptionsHtml(%s, m => m.name, false)))' % (fn, json.dumps(models)))
-        self.assertNotIn('optgroup', flat)
-
+        flat = run_js(stub % 'false' + fn + call)
+        self.assertEqual(re.findall(r'<optgroup label="([^"]+)">', flat), ['Cursor'])
 
 if __name__ == '__main__':
     unittest.main()
