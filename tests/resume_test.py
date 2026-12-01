@@ -323,6 +323,20 @@ class TaskPickupTest(unittest.TestCase):
         self.assertEqual(group['taskRun']['tasks'][0]['status'], 'unknown'); self.assertIn('重試', group['messages'][-1]['content'])
 
 
+class CliPidTest(unittest.TestCase):
+    def test_a_cli_still_starting_is_noted(self):
+        # #393: right after it starts, a script CLI is still going through env to its interpreter, and ps shows only (env) for it.
+        m = load(); g = m.note_cli_pid.__globals__
+        self.addCleanup(g.__setitem__, 'process_started', g['process_started']); g['process_started'] = lambda pid: ('Tue Dec  1 10:00:00 2026', '(env)')
+        class Store:
+            data = {'jobs': [dict(id='j1')]}; saved = 0
+            def find(self, kind, x): return next((j for j in self.data['jobs'] if j['id'] == x), None)
+            def save(self): self.saved += 1
+        store = Store(); proc = type('P', (), {'pid': 4242})()
+        m.note_cli_pid(store, 'j1', proc, '/x/bin/codex')
+        self.assertEqual(store.data['jobs'][0]['cliPid'], [4242, '/x/bin/codex', 'Tue Dec  1 10:00:00 2026']); self.assertEqual(store.saved, 1)
+
+
 class ToolWatchTest(unittest.TestCase):
     def test_each_cli_says_when_a_built_in_tool_starts(self):
         m = load(); seen = m.native_tool_started

@@ -43,8 +43,9 @@ def note_cli_pid(store, job_id, proc, binary):
     pid = getattr(proc, 'pid', None) or getattr(getattr(getattr(proc, 'cli', None), 'proc', None), 'pid', None)
     job = store.find('jobs', job_id)
     if job is None or not pid or (job.get('cliPid') or [0])[0] == int(pid): return
-    started, command = process_started(pid)
-    if started and binary and str(binary) in command: job['cliPid'] = [int(pid), str(binary), started]; store.save()  # on disk before a crash can come
+    started, _ = process_started(pid)  # Zook's own child, not waited for yet: the number is that CLI's. Its command line may not be readable
+    # yet (a script CLI still going through env to its interpreter shows only "(env)", #393); it is compared at the next start (stop_left_behind).
+    if started and binary: job['cliPid'] = [int(pid), str(binary), started]; store.save()  # on disk before a crash can come
 
 
 def stop_left_behind(record):
