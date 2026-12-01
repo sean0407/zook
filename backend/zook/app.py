@@ -486,7 +486,8 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             scratch = scratch_env(store, bot['id'], env) if native and selected and scope != 'folder' else None  # its own scratch files, cleaned by zook_clean_scratch
             if scratch: self.__dict__.setdefault('scratch_of', {}).setdefault(job_id, (bot, scratch))  # swept when the whole reply ends, retries included
             features = active_features(bot, kind, native, planning, scope)
-            cli_gate = kind in CLI_GATE_KINDS and native and selected and scope == 'full'  # #390: asked at the safety boundaries, as Claude and Cursor
+            cli_gate = native and scope == 'full' and (kind in CLI_GATE_KINDS and selected or provider == 'gemini')  # #390 #392: asked at the safety boundaries, as Claude and Cursor
+            if cli_gate and provider == 'gemini': cli_cwd = workspace  # its hook is in the workspace's .gemini; it still reaches the home folder (--include-directories)
             gate_before = claude_gate_env(store, env, ['Bash'], scope, root, workspace) if cli_gate else None  # only its mark: nothing is narrowed
             with store.lock: job.update(features=features, nativeAccess=[scope, str(root), permission_mode(store, bot, kind), bool(native)], runKind=kind)
             resume = self.native_session(job, provider, model, account, cli_cwd)
@@ -532,7 +533,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 if native: prompt += '\n工具說明：' + gate_access_note(access_note(scope, root, kind in ('codex', 'antigravity') or (kind == 'cursor' and scope == 'full'), kind == 'grok'), kind, cli_gate) + 'Skill、連接器、記憶與團隊相關動作使用 zook 工具，zook 工具會依使用者設定的主動性決定是否先請使用者核准；需要時直接呼叫，被拒絕再說明即可。' + (scope_save_note(scope, root, held_save_folder(store, job, bot['id'], scope, root, workspace), job, kind) if kind != 'claude' or claude_hooks_allowed(env=env) else '')  # where to save instead (#86 #88); Claude only with its tools
                 else: prompt += '\n工具說明：檔案讀寫與其他動作請使用 zook 工具。zook 工具會依使用者設定的主動性決定是否先請使用者核准，與本機 CLI 沙箱是否唯讀無關；需要時直接呼叫，被拒絕再說明即可。'
                 if native: prompt += scratch_note(scratch)
-            if not selected and scope != 'workspace': prompt += '\n工具說明：' + access_note(scope, root, True)
+            if not selected and scope != 'workspace': prompt += '\n工具說明：' + (gate_access_note(access_note(scope, root, True).replace('目前所在位置是使用者的個人資料夾（%s）' % root, '你目前在 Bot 的工作資料夾，使用者的個人資料夾是 %s' % root), kind, True) if cli_gate else access_note(scope, root, True))
             if choices_for(store, job): prompt += CHOICE_NOTE
             prompt += xlsx_carry(store, job)  # what the reply before saved wrong in an Excel file (xlsxcheck.py)
             prompt += latest_ask_note(self.__dict__.get('latest_asks', {}).get(job_id))  # the Skill list and tool notes above can bury the question
@@ -578,7 +579,16 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                     if resume: args += ['--resume', resume]
                 else:
                     if provider == 'gemini': guard_gemini_folder(cli_cwd, workspace)
+                    if provider == 'gemini' and cli_gate:  # #392: its BeforeTool hook, asking through a worker of its own
+                        try:
+                            session = gemini_gate_worker(self, job_id, bot, workspace, inventory, env)
+                            if session: gemini_gate_file(workspace, env['ZOOK_TOOL_WAIT'], env)
+                        except Exception:
+                            with store.lock: job['mayHaveActed'] = True  # whatever failed: never handed to a backup CLI that has no gate
+                            raise
+                        if not session: return
                     args, stdin_prompt = P.command_args(P.spec(store.data, provider), str(prompt_file), prompt, model, full=scope == 'full', binary=binary)
+                    if provider == 'gemini' and cli_gate: args += ['--include-directories', str(root)]
             elif kind == 'antigravity':
                 live_drop_bot(self, bot['id'], job); prepare_antigravity_folder(workspace, scope, root, wait, cli_gate)  # one agy per Bot: they share its workspace
                 if scope != 'workspace': prompt += '\n你目前在 Bot 的工作資料夾，要處理的檔案在 %s。' % root
