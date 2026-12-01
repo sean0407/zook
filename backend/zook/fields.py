@@ -102,7 +102,6 @@ def update(target, body, kind):
         if relay.startswith('ws://') and not re.match(r'ws://(127\.0\.0\.1|localhost)(:|/|$)', relay): raise ValueError('中繼伺服器網址要以 wss:// 開頭。')
         if value.get('enabled') and not relay: raise ValueError('請先填入中繼伺服器網址。')
         changes['remote'] = dict(enabled=bool(value.get('enabled')), relayUrl=relay)
-    if kind == 'settings' and 'remoteExpiryDays' in body: changes['remoteExpiry'] = remote_expiry_set(target, body['remoteExpiryDays'])
     if kind in ('settings', 'bot') and 'fallbacks' in body:
         value = body['fallbacks']
         if value is None and kind == 'bot': changes['fallbacks'] = None  # follow the default order
@@ -124,21 +123,6 @@ def update(target, body, kind):
     if kind == 'bot' and 'account' in body:
         if body['account'] != '' and not find_account(body['account'] if isinstance(body['account'], str) else None): raise ValueError('帳號無效。')
         changes['account'] = body['account']
-    if kind in ('bot', 'settings') and ('access' in body or 'accessFolder' in body):
-        access = body.get('access', target.get('access') or ('' if kind == 'bot' and 'access' in target else 'full')); folder = body.get('accessFolder', target.get('accessFolder') or '')
-        if access not in ACCESS_SCOPES + (('',) if kind == 'bot' else ()) or not isinstance(folder, str) or len(folder) > 1000: raise ValueError('存取範圍無效。')
-        if access == 'folder':
-            chosen = pathlib.Path(folder.strip()).expanduser()
-            if not folder.strip() or not chosen.is_absolute() or not chosen.is_dir(): raise ValueError('請選擇一個存在的資料夾。')
-            folder = str(chosen.resolve())
-        changes['access'] = access; changes['accessFolder'] = folder if access == 'folder' else ''
-    if 'permissionMode' in body and kind in ('bot', 'settings'):
-        allowed = ('manual', 'auto', 'bypass') + (('',) if kind == 'bot' else ())
-        if body['permissionMode'] not in allowed: raise ValueError('主動性設定無效。')
-        changes['permissionMode'] = body['permissionMode']
-    if kind == 'settings' and 'autoUpdateCheck' in body:
-        if not isinstance(body['autoUpdateCheck'], bool): raise ValueError('autoUpdateCheck 無效。')
-        changes['autoUpdateCheck'] = body['autoUpdateCheck']
     if kind == 'settings' and 'usageDetectEvery' in body:
         value = body['usageDetectEvery']
         if isinstance(value, bool) or value not in USAGE_DETECT_CHOICES: raise ValueError('自動偵測的間隔無效。')
@@ -157,8 +141,8 @@ def update(target, body, kind):
         value = body['features']
         if not isinstance(value, dict) or any(k not in FEATURES or not isinstance(v, bool) for k, v in value.items()): raise ValueError('特色功能設定無效。')
         changes['features'] = value
-    if kind in ('bot', 'settings') and 'effort' in body:
-        if body['effort'] not in tuple(EFFORTS) + (('',) if kind == 'bot' else ()): raise ValueError('思考強度無效。')
+    if kind == 'bot' and 'effort' in body:  # #364: a Bot's own; no default in 設定 any more
+        if body['effort'] not in tuple(EFFORTS) + ('',): raise ValueError('思考強度無效。')
         changes['effort'] = body['effort']
     if kind == 'bot' and 'scripts' in body:
         if not isinstance(body['scripts'], bool): raise ValueError('scripts 無效。')

@@ -322,7 +322,6 @@ class GateTest(unittest.TestCase):
         args = self.last_args(); self.assertEqual(args[args.index('--add-dir') + 1], '/')
 
     def test_whole_mac_and_ordinary_work_goes_ahead(self):
-        self.req('PATCH', '/api/bots/' + self.bot['id'], {'permissionMode': 'manual', 'access': 'workspace'})  # kept, not used for a Claude Bot
         job = self.ask('EXCEL')
         self.assertEqual(job['status'], 'completed', job.get('error'))
         self.assertEqual(job['content'], 'excel=allow read=allow'); self.assertEqual(job.get('approvals') or [], [])
@@ -336,8 +335,6 @@ class GateTest(unittest.TestCase):
         allowed = args[args.index('--allowedTools') + 1].split(',')
         self.assertFalse(set(allowed) & {'Bash', 'Read', 'Write', 'Edit', 'Glob', 'Grep'})  # nothing runs without the hook's own answer
         self.assertEqual(job['nativeAccess'][0], 'full'); self.assertEqual(job['nativeAccess'][2], 'auto')
-        bot = next(b for b in self.req('GET', '/api/state')[1]['bots'] if b['id'] == self.bot['id'])
-        self.assertEqual((bot['permissionMode'], bot['access']), ('manual', 'workspace'))  # the data is kept
 
     def test_one_card_lists_every_action_and_keeps_no_command(self):
         job = self.ask('TWO', answer='deny')

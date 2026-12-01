@@ -107,7 +107,9 @@ class TaskPlusTest(base.TaskEngineTest):
 
     def test_no_helper_when_its_member_cannot_deliver(self):
         self.engine()
-        self.req('PATCH', '/api/bots/' + self.bots['乙']['id'], {'provider': 'codex', 'permissionMode': 'manual'})  # 謹慎 is for the CLIs other than Claude and Cursor
+        self.req('PATCH', '/api/bots/' + self.bots['乙']['id'], {'provider': 'codex'})
+        # #364: 謹慎 is no longer chosen; only a Bot this Mac held in (localLimit) is still 謹慎
+        self.restart(lambda d: next(b for b in d['bots'] if b['id'] == self.bots['乙']['id']).update(localLimit=True))
         self.rules([{'match': PLAN, 'calls': [create(1, '甲')], 'reply': '分好了'},
                     {'match': '=== 工作 1', 'calls': [delegate('乙', changes='files'), delegate('甲'), done('自己做完了。')]}, {'match': WAKE, 'reply': SUMMARY}])
         run = self.send()['taskRun']

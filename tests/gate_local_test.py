@@ -30,7 +30,7 @@ class LocalRulesTest(unittest.TestCase):
         made = dict(id='b1', name='a', provider='claude'); m.set_gate_full(made)
         self.assertTrue(made['gateFull'])
         self.assertEqual((m.permission_mode(store, made, 'claude'), m.bot_scope(made, 'claude')), ('auto', ('full', '')))
-        synced = dict(id='b2', name='b', provider='cursor', permissionMode='manual', access='workspace')  # arrived from another Mac
+        synced = dict(id='b2', name='b', provider='cursor', localLimit=True)  # arrived from another Mac: held in (sync.py hold_in)
         self.assertEqual((m.permission_mode(store, synced, 'cursor'), m.bot_scope(synced, 'cursor')), ('manual', ('workspace', '')))
         other = dict(id='b3', name='c', provider='codex', gateFull=True); m.set_gate_full(other)
         self.assertNotIn('gateFull', other)
@@ -139,7 +139,8 @@ class LocalRulesTest(unittest.TestCase):
         self.assertEqual((moved.get('gateFull'), moved['localLimit']), (None, True))
         self.assertEqual((m.permission_mode(store, moved, 'codex'), m.bot_scope(moved, 'codex')), ('manual', ('workspace', '')))  # not its old 全部允許
         after = dict(moved, name='x'); m.local_choice(moved, after, dict(name='x', access='workspace', permissionMode='manual')); self.assertTrue(after['localLimit'])  # the form sends what it has
-        after = dict(moved); m.local_choice(moved, after, dict(access='folder')); self.assertNotIn('localLimit', after)  # changed here by the user
+        after = dict(moved); m.local_choice(moved, after, dict(access='folder')); self.assertIn('localLimit', after)  # #364: a retired choice lifts nothing
+        after = dict(moved); m.local_choice(moved, after, dict(access='full')); self.assertNotIn('localLimit', after)  # given the whole Mac back here by the user
         data = dict(bots=[dict(id='b', name='b', provider='claude', gateFull=True, scripts=True)], settings={}, deletedBots=[dict(id='d', name='d', provider='codex', scripts=True)])
         m.backup_check(data)
         self.assertEqual((data['bots'][0].get('gateFull'), data['bots'][0]['localLimit'], data['bots'][0]['scripts'], data['deletedBots'][0]['scripts']), (None, True, False, False))
@@ -174,7 +175,6 @@ class LocalRulesTest(unittest.TestCase):
 
     def test_form_keeps_what_a_bot_set_itself(self):
         page = ''.join(p.read_text(encoding='utf-8') for p in sorted((ROOT / 'frontend/js').glob('*.js')))
-        self.assertIn("const ownAccess = accessChoices().some(x => x.id === b.access) ? b.access : '';", page)
         self.assertIn("const featureChoice = key => b.features && key in b.features ? (b.features[key] ? 'on' : 'off') : '';", page)
         self.assertIn("options.filter(o => !d || o.id !== d.id || o.id === own)", page)  # a value the Bot set itself stays choosable, even when it equals the default
         self.assertIn('盡力攔下', page)  # the limit of reading commands is said plainly

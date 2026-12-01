@@ -62,12 +62,11 @@ class BackupSettingsTest(Harness, unittest.TestCase):
         out = self.backups()
         self.assertEqual({k: out['settings'][k] for k in ('auto', 'every', 'keep', 'withFiles')}, dict(auto=True, every='daily', keep=14, withFiles=False))
         self.assertTrue(out['settings']['isDefault']); self.assertEqual(out['settings']['folder'], str((self.data / 'backups').resolve()))
-        self.assertEqual(out['choices']['keep'], [3, 7, 14, 30, 60])
-        status, s = self.req('PATCH', '/api/settings', {'backup': {'auto': False, 'every': 'weekly', 'keep': 7, 'withFiles': True}})
+        status, s = self.req('PATCH', '/api/settings', {'backup': {'auto': False, 'every': 'weekly', 'withFiles': True}})
         self.assertEqual(status, 200, s)
         got = self.backups()['settings']
-        self.assertEqual((got['auto'], got['every'], got['keep'], got['withFiles']), (False, 'weekly', 7, True))
-        for bad in ({'every': 'hourly'}, {'keep': 5}, {'auto': 'yes'}, {'withFiles': 1}, {'folder': '/tmp'}, 'x'):
+        self.assertEqual((got['auto'], got['every'], got['keep'], got['withFiles']), (False, 'weekly', 14, True))  # keep is fixed at 14 (#364)
+        for bad in ({'every': 'hourly'}, {'keep': 7}, {'auto': 'yes'}, {'withFiles': 1}, {'folder': '/tmp'}, 'x'):
             self.assertEqual(self.req('PATCH', '/api/settings', {'backup': bad})[0], 400, bad)
         # The place is only ever one the user picked in the Mac's own chooser, never a path sent in.
         self.assertEqual(self.req('POST', '/api/backups/folder', {'folder': str(self.root)})[0], 400)
@@ -105,12 +104,12 @@ class BackupSettingsTest(Harness, unittest.TestCase):
 
     def test_restore_keeps_this_macs_phone_and_backup_settings(self):
         old = self.req('POST', '/api/backups', {})[1]['name']  # made with the defaults
-        self.assertEqual(self.req('PATCH', '/api/settings', {'backup': {'auto': False, 'every': 'weekly', 'keep': 7, 'withFiles': False}, 'remoteExpiryDays': 90})[0], 200)
+        self.assertEqual(self.req('PATCH', '/api/settings', {'backup': {'auto': False, 'every': 'weekly', 'withFiles': False}})[0], 200)
         self.stop()
         data = json.loads((self.data / 'swarmr.json').read_text()); data['settings']['remote'] = {'enabled': False, 'relayUrl': 'https://relay.example.test'}
         (self.data / 'swarmr.json').write_text(json.dumps(data)); self.start()
         before = {k: self.req('GET', '/api/state')[1]['settings'][k] for k in ('remote', 'remoteExpiry', 'backup')}
-        self.assertEqual(before['remoteExpiry']['days'], 90); self.assertEqual(before['backup']['every'], 'weekly')
+        self.assertEqual(before['remoteExpiry']['days'], 30); self.assertEqual(before['backup']['every'], 'weekly')
         self.assertEqual(self.req('POST', '/api/backups/%s/restore' % old, {})[0], 200)
         after = self.req('GET', '/api/state')[1]['settings']
         self.assertEqual({k: after[k] for k in ('remote', 'remoteExpiry', 'backup')}, before)
@@ -204,9 +203,9 @@ class BackupSettingsTest(Harness, unittest.TestCase):
         self.assertIn('stop: true', js); self.assertNotIn('backupStopAll', js)  # the page asks for it in the same request, never stops and waits itself
 
     def test_backup_section_says_what_is_in_it(self):
-        js = (ROOT / 'frontend/js/39-upkeep.js').read_text()
-        self.assertIn('記憶', js.split('function backupSection')[1].split('const BUDGET_OVER')[0])
-        self.assertIn('不含檔案', js); self.assertIn('在 Finder 顯示', js); self.assertIn('停止後還原', js)
+        js = (ROOT / 'frontend/js/39-upkeep.js').read_text(); tabs = (ROOT / 'frontend/js/38e-settingtabs.js').read_text()
+        self.assertIn('記憶', tabs.split('function dataTab')[1].split('function backupMore')[0])
+        self.assertIn('不含檔案', js); self.assertIn('在 Finder 顯示', tabs); self.assertIn('停止後還原', js)
         actions = (ROOT / 'frontend/js/40-actions.js').read_text()
         self.assertNotIn("'Zook-export.json'", actions)
 
@@ -221,11 +220,11 @@ class BackupScheduleTest(Harness, unittest.TestCase):
         for p in (self.data / 'backups').glob('zook-auto-*'): p.unlink()
         time.sleep(2.5); self.assertEqual(self.autos(), [])
         folder = self.data / 'backups'; folder.mkdir(exist_ok=True)
-        for day in range(1, 6): (folder / ('zook-auto-202001%02d-000000.json' % day)).write_text('{}')
-        self.req('PATCH', '/api/settings', {'backup': {'auto': True, 'keep': 3}})
+        for day in range(1, 17): (folder / ('zook-auto-202001%02d-000000.json' % day)).write_text('{}')
+        self.req('PATCH', '/api/settings', {'backup': {'auto': True}})
         end = time.time() + 8
-        while time.time() < end and len(self.autos()) != 3: time.sleep(0.3)
-        self.assertEqual(len(self.autos()), 3); self.assertNotIn('zook-auto-20200101-000000.json', self.autos())
+        while time.time() < end and len(self.autos()) != 14: time.sleep(0.3)
+        self.assertEqual(len(self.autos()), 14); self.assertNotIn('zook-auto-20200101-000000.json', self.autos())
         # Weekly: a copy from two days ago is recent enough.
         self.req('PATCH', '/api/settings', {'backup': {'auto': False}}); time.sleep(1.5)
         for p in (self.data / 'backups').glob('zook-auto-*'): p.unlink()

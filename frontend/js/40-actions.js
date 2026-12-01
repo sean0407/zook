@@ -154,9 +154,6 @@
           if (el.dataset.clear !== undefined) state.dirQuery = '';
           await loadPage(id); render();  // reads the list again: a plugin installed meanwhile shows up
           break;
-        case 'dir-filter':
-          state.dirFilter = id; render(true);
-          break;
         case 'dir-expand':
           state.dirExpanded = {...(state.dirExpanded || {}), [id]: !state.dirExpanded?.[id]}; render(true);
           break;
@@ -402,8 +399,6 @@
           const note = state.data.knowledge.find(n => n.id === id);
           if (await ask({title: '刪除「' + (note?.title || '這則知識') + '」？', lines: [note?.source ? '會一併刪除上傳的檔案「' + note.source + '」。' : '', '刪除後無法復原，Bot 之後不會再參考它。'], run: () => api('knowledge/' + encodeURIComponent(id), {method: 'DELETE'})})) {
             await refresh();
-            const ks = state.knowSearch;  // a 試搜尋 shown before may quote what is gone: asked again
-            if (ks?.result) { try { ks.result = await post('knowledge/search', {query: ks.query, botId: ks.botId}); } catch (_) { delete ks.result; } render(true); }
             toast('已刪除知識')
           }
           break;
@@ -419,11 +414,6 @@
           }
           break;
         }
-        case 'choose-folder': {
-          const picked = (await post('choose-folder')).path, form = $('#bot-form');
-          if (picked && form) { form.elements.accessFolder.value = picked; form.querySelector('[data-access-path]').textContent = picked; saveBotDraft(form); recheckForm(form); }
-          break;
-        }
         case 'close-modal':
           requestCloseModal();  // closes at once, dropping what was typed (#370)
           break;
@@ -431,7 +421,6 @@
           if (e.target === el && !modalRoot.querySelector('form')) closeModal();
           break;
         case 'avatar-pick': { const panel = $('#bot-form .avatar-panel'); panel.hidden = !panel.hidden; break; }
-        case 'default-folder': { const picked = (await post('choose-folder')).path; if (picked) { state.data.settings = await post('settings', {access: 'folder', accessFolder: picked}, 'PATCH'); render(true); toast('已更新「存取範圍」'); } break; }
         case 'shape':
           $('#bot-form [name=shape]').value = id;
           $$('.shape-btn').forEach(x => x.classList.toggle('selected', x.dataset.id === id));
@@ -524,8 +513,6 @@
           toast(made.on ? '已加入，連線正常' : made.test?.status === 'ready' ? '已加入，連線正常。原本是關閉的，要用時再打開' : connectorAddedNote(made));
           break;
         }
-        case 'catalog-why': catalogWhy(id); break;
-        case 'jump-templates': $('#skill-templates')?.scrollIntoView({behavior: 'smooth', block: 'start'}); break;
         case 'found-toggle': state.foundOpen = !state.foundOpen; render(true); break;
         case 'catalog-add': await catalogAdd(id); break;
         case 'connector-login': {

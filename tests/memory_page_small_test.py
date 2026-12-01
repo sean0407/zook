@@ -32,9 +32,7 @@ class MemoryPage(unittest.TestCase):
         self.assertIn('min-height: 44px', rule.group(1)); self.assertIn('min-width: 44px', rule.group(1))
 
     def test_the_page_says_what_each_reply_reads(self):
-        page = block(JS('20-models.js'), "} else if (state.page === 'memory') {", "} else if (state.page === 'mcp-legacy')")
-        self.assertIn('最近 40 則', page)
-        self.assertIn('不論哪一家的 Bot', page)
+        page = block(JS('38e-settingtabs.js'), '  function memoryList()', '\n  }\n')  # #364: in 設定 → 個人化; the longer explanation went with the page
         self.assertIn('原 Bot 已刪除，沒有 Bot 會用到', page)  # ② unchanged: a deleted Bot's memory says nobody reads it
 
     def test_member_permission_line_wraps(self):

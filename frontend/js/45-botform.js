@@ -1,6 +1,6 @@
   // The Bot form and the other windows (#43 #44 #115 #120 #156 #205 #209 #224): what is still missing is said next to the button
   // that was pressed, each long text says how much it may hold, a name another Bot already has is pointed out, and 帳號／備用模型
-  // say what they do. Nothing here blocks saving except an empty required field or 指定資料夾 without a folder.
+  // say what they do. Nothing here blocks saving except an empty required field.
   const TEXT_LIMITS = {name: 80, persona: 20000, instructions: 10000};  // the Mac keeps at most 100 / 20,000 / 10,000 (fields.py)
   const needName = x => x.dataset.needName || (x.closest('label')?.firstChild?.nodeType === 3 ? x.closest('label').firstChild.textContent : '').replace(/（.*$/, '').trim() || x.getAttribute('aria-label') || '這一欄';
   const missingFields = form => [...form.elements].filter(x => x.required && !x.disabled && !x.closest('[hidden]') && !String(x.value).trim());
@@ -18,18 +18,10 @@
     const names = [...new Set(missingFields(form).map(needName))];
     formNote(form, names.length ? '還沒填：' + names.join('、') + '。' : '');
   }
-  // 存取範圍 is 指定資料夾 but no folder was picked: open 進階設定 at that row and say so beside the button (#205④).
-  function needFolder(form) {
-    const row = form.querySelector('[data-access-folder]');
-    row?.closest('details')?.setAttribute('open', '');
-    row?.classList.add('row-need'); row?.scrollIntoView({block: 'center'});
-    formNote(form, '存取範圍選了「指定資料夾」：請按「選擇資料夾…」選一個，或改選別的範圍。', 'folder');
-  }
   function recheckForm(form) {
     const note = form?.querySelector('.form-need');
     if (!note || ['conflict', 'same'].includes(note.dataset.kind)) return;  // 「已在別處修改」 stays until the window is opened again
-    if (note.dataset.kind !== 'folder') { sayMissing(form); return; }
-    if (form.elements.access?.value !== 'folder' || form.elements.accessFolder?.value) { formNote(form, ''); form.querySelector('.row-need')?.classList.remove('row-need'); }
+    sayMissing(form);
   }
   function countLine(field) {
     const limit = TEXT_LIMITS[field?.name], el = limit && field.form?.querySelector(`[data-count-for="${field.name}"]`);

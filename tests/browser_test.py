@@ -184,19 +184,15 @@ class BrowserTurnsTest(choices_test.ChoicesTest):
         with store.lock: store.data['bots'].append(bot); store.data['settings']['webSearch'] = True
         self.assertEqual(m.browser_allowed(store, 'b1', 'user'), '')
         self.assertIn('群組討論', m.browser_allowed(store, 'b1', 'user', group=True))
-        with store.lock: store.data['settings']['browserAutomation'] = True
-        self.assertEqual(m.browser_allowed(store, 'b1', 'user', group=True), '')
+        with store.lock: store.data['settings']['browserAutomation'] = True  # #364: the old switch no longer opens it
+        self.assertIn('群組討論', m.browser_allowed(store, 'b1', 'user', group=True))
 
-    def test_turns_not_sent_by_the_user_only_when_allowed(self):
+    def test_turns_not_sent_by_the_user_never_get_it(self):
         self.turn_on()
         self.call('zook_browser_open', dict(url='example.com'))
         mine = self.req('POST', '/api/schedules', {'botId': self.bot['id'], 'content': '看看網站', 'time': '00:00', 'repeat': 'daily', 'on': False})[1]
         job = origin_test.OriginTest.run_schedule_once(self, mine['id'])
         self.assertNotIn('zook_browser_open', self.tools_of(job)); self.assertEqual(self.logged(), [])
-        self.assertEqual(self.req('PATCH', '/api/settings', {'browserAutomation': 'yes'})[0], 400)
-        self.assertEqual(self.req('PATCH', '/api/settings', {'browserAutomation': True})[0], 200)
-        job = origin_test.OriginTest.run_schedule_once(self, mine['id'])
-        self.assertIn('zook_browser_open', self.tools_of(job)); self.assertTrue(self.logged())
 
     def test_offered_for_clis_with_zook_tools(self):
         providers = {p['id']: p for p in self.req('GET', '/api/providers')[1]['providers']}
@@ -233,7 +229,6 @@ class BrowserRulesTest(unittest.TestCase):
         copy_ = dict(settings=dict(browserAutomation=True, features={'browser': True, 'multi': True}),
                      bots=[dict(id='a', features={'browser': True}), dict(id='b', features={'browser': True}), dict(id='new', features={'browser': True, 'image': True})])
         self.m.browser_keep_local(current, copy_)
-        self.assertIs(copy_['settings']['browserAutomation'], False)
         self.assertEqual(copy_['settings']['features'], {'browser': False, 'multi': True})
         self.assertEqual([b.get('features') for b in copy_['bots']], [{'browser': False}, {}, {'image': True}])
 

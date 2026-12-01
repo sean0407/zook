@@ -192,21 +192,24 @@ test('J12 用量頁：每個帳號一張卡片、可調整順序；新增帳號�
   await expect(dialog).toBeHidden();
 });
 
-test('J14 設定頁：每個段落打得開；改一個開關後重新整理，值仍在', async ({ page }) => {
+test('J14 設定頁：五個分頁打得開；改一個開關後重新整理，值仍在', async ({ page }) => {
   await page.getByRole('button', { name: '設定', exact: true }).click();
   const main = page.getByRole('main');
-  const nav = main.getByRole('navigation', { name: '跳到設定的段落' });
-  await expect(main.locator('.loading-block')).toHaveCount(0);  // 遠端連線 shows while it loads, then goes away on a Mac without it
-  for (const name of await nav.getByRole('button').allInnerTexts()) {
-    await nav.getByRole('button', { name, exact: true }).click();
-    await expect(main.getByRole('heading', { name: new RegExp('^(▾ )?' + name + '$'), level: 2 })).toBeInViewport();  // 進階 folds open
+  const tabs = main.getByRole('tablist', { name: '設定分頁' });
+  expect(await tabs.getByRole('tab').allInnerTexts()).toEqual(['一般', '個人化', '模型', '裝置', '資料控管']);
+  for (const name of ['個人化', '模型', '裝置', '資料控管', '一般']) {
+    await tabs.getByRole('tab', { name, exact: true }).click();
+    await expect(tabs.getByRole('tab', { name, exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(main.getByRole('tabpanel')).toBeVisible();
   }
-  const web = main.getByRole('switch', { name: '上網搜尋' });
+  await tabs.getByRole('tab', { name: '個人化', exact: true }).click();
+  const web = main.getByRole('switch', { name: '上網' });
   const was = await web.isChecked();
+  const saved = page.waitForResponse(r => r.url().includes('/api/settings') && r.request().method() === 'PATCH');
   await web.setChecked(!was);
-  await page.reload();
-  if (!(await main.getByRole('heading', { name: '設定', level: 1 }).isVisible())) await page.getByRole('button', { name: '設定', exact: true }).click();
-  await expect(main.getByRole('switch', { name: '上網搜尋' })).toBeChecked({ checked: !was });
+  await saved;
+  await page.reload();  // the address keeps the tab (#settings/personal)
+  await expect(main.getByRole('switch', { name: '上網' })).toBeChecked({ checked: !was });
 });
 
 test.describe('J17 深色與 800 寬', () => {

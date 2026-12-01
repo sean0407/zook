@@ -4,7 +4,6 @@
 import stat as _stat, zipfile as _zipfile
 
 BACKUP_EVERY = {'daily': 1, 'weekly': 7}
-BACKUP_KEEP_CHOICES = (3, 7, 14, 30, 60)
 BACKUP_FILE_TOPS = ('uploads', 'group-files', 'workspaces', 'knowledge')  # knowledge: files added to 知識庫 (knowledge.py)
 BACKUP_SUBFOLDER = 'Zook 備份'  # made inside the folder the user picked, so Zook never trims files of its own among theirs
 BACKUP_SKIP_DIRS = {'node_modules', '__pycache__', 'venv'}  # and every hidden folder (.git, .claude, .ssh …): CLI sign-ins live there
@@ -30,7 +29,7 @@ def backup_settings(store):
     except (OSError, ValueError): pointer = {}
     raw['folder'] = pointer.get('folder') if isinstance(pointer, dict) else ''
     return dict(auto=raw.get('auto') is not False, every=raw.get('every') if raw.get('every') in BACKUP_EVERY else 'daily',
-                keep=raw.get('keep') if raw.get('keep') in BACKUP_KEEP_CHOICES and not isinstance(raw.get('keep'), bool) else 14,
+                keep=14,  # #364: fixed; a number an older version saved is not used
                 withFiles=raw.get('withFiles') is True, folder=raw.get('folder') if isinstance(raw.get('folder'), str) else '')
 
 
@@ -38,11 +37,10 @@ def backup_fields(data, body, changes):
     """PATCH /api/settings {backup: {...}}: only the choices the page offers. The place is never set here (see backup_folder_route)."""
     if 'backup' not in body: return
     value = body['backup']
-    if not isinstance(value, dict) or not value or set(value) - {'auto', 'every', 'keep', 'withFiles'}: raise ValueError('備份設定無效。')
+    if not isinstance(value, dict) or not value or set(value) - {'auto', 'every', 'withFiles'}: raise ValueError('備份設定無效。')
     for key in ('auto', 'withFiles'):
         if key in value and not isinstance(value[key], bool): raise ValueError('備份設定無效。')
     if 'every' in value and value['every'] not in BACKUP_EVERY: raise ValueError('備份頻率無效。')
-    if 'keep' in value and (isinstance(value['keep'], bool) or value['keep'] not in BACKUP_KEEP_CHOICES): raise ValueError('保留份數無效。')
     now = data['settings'].get('backup') if isinstance(data['settings'].get('backup'), dict) else {}
     changes['backup'] = dict(now, **value)
 
@@ -387,7 +385,7 @@ def backup_view(store):
     items = [dict(x, label=labels.get(x['name'], ''), hasFiles=x['name'].endswith('.zip')) for x in backup_list(store)]
     running = store.__dict__.get('backup_running')
     return dict(items=items, running=running, restoring=bool(store.__dict__.get('backup_restoring')), lastNote=store.__dict__.get('backup_note') or '',
-                filesSize=backup_files_size(store), filesLimit=backup_files_limit(), choices=dict(keep=list(BACKUP_KEEP_CHOICES), every=list(BACKUP_EVERY)),
+                filesSize=backup_files_size(store), filesLimit=backup_files_limit(), choices=dict(every=list(BACKUP_EVERY)),
                 settings=dict(auto=cfg['auto'], every=cfg['every'], keep=cfg['keep'], withFiles=cfg['withFiles'], folder=str((chosen or home).resolve()),
                               isDefault=not cfg['folder'], missing=bool(cfg['folder'] and not chosen)))
 

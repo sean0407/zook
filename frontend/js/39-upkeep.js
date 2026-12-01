@@ -4,21 +4,7 @@
 
   function rulesSection() {
     const rules = state.data.settings.rules || '';
-    return `<h2 class="settings-h">固定規則</h2><p class="muted small settings-note">所有 Bot 每次回覆都會遵守，比各自的工作指示優先。打完字就會自動存好。</p><form id="rules-form" class="rules-form"><textarea name="rules" maxlength="10000" rows="5" aria-label="固定規則" placeholder="例如：一律用繁體中文回答。金額一律標示幣別。">${esc(rules)}</textarea><div class="rules-status" data-saved-for="固定規則"></div></form>`;
-  }
-
-  // 備份與還原 (queue #232, #50, #51): settings as switches and dropdowns, a name for a backup made by hand, and what a restore changes.
-  const BACKUP_EVERY = [{id: 'daily', name: '每天'}, {id: 'weekly', name: '每週'}];
-  function backupSection() {
-    const info = state.backupInfo, list = state.backups;
-    const cfg = info?.settings, files = cfg?.withFiles;
-    const rows = !list ? loadingBlock('正在讀取備份…') : list.length ? `<div class="plain-rows">${list.map(b => `<div class="plain-row"><div class="plain-copy"><strong>${esc(formatDate(b.at))}${b.label ? ' · ' + esc(b.label) : ''}</strong><span>${esc(b.kindName)} · ${fmtSize(b.size)}${b.hasFiles ? ' · 含檔案' : ''}</span></div><div class="plain-actions backup-row-actions"><button class="secondary small-btn" data-up="backup-restore" data-id="${esc(b.name)}">還原</button><button class="secondary small-btn danger-text" data-up="backup-delete" data-id="${esc(b.name)}">刪除</button></div></div>`).join('')}</div>` : '<div class="blank">還沒有備份。</div>';
-    const what = '備份內容：Bot、對話、記憶、知識、排程與設定。密碼和金鑰留在鑰匙圈，不會放進備份。' + (files ? '也包含附件、群組檔案、知識庫的檔案和 Bot 工作資料夾裡的產出。' : '不含檔案（附件、群組檔案、知識庫的檔案、Bot 產出）；要一起備份請打開「包含檔案」。');
-    const size = info ? `${info.filesSize == null ? '正在計算檔案大小' : info.filesSize ? `目前約 ${fmtSize(info.filesSize)}` : '目前沒有檔案'}；超過 ${fmtSize(info.filesLimit)} 時這次只備份資料。隱藏檔、名稱像金鑰或密碼的檔案（例如 .env）不會放進去。` : '';
-    const where = cfg ? `${esc(cfg.folder)}${cfg.missing ? '<br><span class="error-text">選的資料夾現在找不到，暫時存在預設位置。</span>' : ''}` : '';
-    const settings = cfg ? `<div class="setting-list">${settingRow('自動備份', '', toggle('data-backup-set="auto"', cfg.auto, '自動備份'))}${settingRow('頻率', '', dropdown('backupEvery', cfg.every, BACKUP_EVERY, 'data-backup-set="every"'))}${settingRow('保留份數', '只算自動備份；手動備份保留最近 20 份', dropdown('backupKeep', String(cfg.keep), info.choices.keep.map(n => ({id: String(n), name: n + ' 份'})), 'data-backup-set="keep"'))}${settingRow('包含檔案', esc(size), toggle('data-backup-set="withFiles"', cfg.withFiles, '包含檔案'))}${settingRow('備份位置', where + (cfg.isDefault ? '（預設位置）' : ''), `<div class="backup-place"><button class="secondary small-btn" data-up="backup-folder">選擇資料夾</button>${cfg.isDefault ? '' : '<button class="secondary small-btn" data-up="backup-folder-reset">改回預設</button>'}<button class="secondary small-btn" data-up="backup-reveal">在 Finder 顯示</button></div>`)}</div>` : '';
-    const running = info?.running ? '<p class="muted small">正在建立含檔案的備份…完成後會出現在下面。</p>' : info?.restoring ? '<p class="muted small">正在補回備份裡的檔案…</p>' : '';
-    return `<h2 class="settings-h" id="settings-backup">備份與還原</h2><p class="muted small settings-note">${what}</p>${settings}<div class="setting-actions backup-actions"><button class="primary" data-up="backup-now" ${info?.running ? 'disabled' : ''}>立即備份</button><button class="secondary" data-action="export">匯出成檔案</button><button class="secondary" data-up="backup-pick">匯入備份檔</button><input type="file" id="backup-file" accept=".json,.gz,application/json,application/gzip" hidden></div><p class="muted small settings-note">「立即備份」存一份到上面的備份位置，可以取名，之後在下面一鍵還原。「匯出成檔案」下載一份資料給你自己保管或搬到別台 Mac（不含檔案），要用時按「匯入備份檔」加入清單，再按「還原」。</p>${running}${rows}`;
+    return `<h2 class="settings-h">自訂指示</h2><p class="muted small settings-note">所有 Bot 每次回覆都會遵守，比各自的工作指示優先。打完字就會自動存好。</p><form id="rules-form" class="rules-form"><textarea name="rules" maxlength="10000" rows="5" aria-label="自訂指示" placeholder="例如：一律用繁體中文回答。金額一律標示幣別。">${esc(rules)}</textarea><div class="rules-status" data-saved-for="自訂指示"></div></form>`;
   }
 
   const BUDGET_OVER = [{id: 'warn', name: '只提醒', hint: '繼續回覆'}, {id: 'switch', name: '改用備用模型', hint: '沒有備用模型時照常回覆'}, {id: 'stop', name: '停止回覆', hint: '到下個月或調高上限為止'}];
@@ -43,7 +29,7 @@
       if (key === 'backupInfo') state.backups = state.backupInfo.items || [];
       if (state.page === p) render(true);
     };
-    if (p === 'settings') { fill('backupInfo', 'backups'); fill('sync', 'sync'); }
+    if (p === 'settings') { fill('backupInfo', 'backups'); fill('sync', 'sync'); fill('botUsage', 'usage/bots'); }  // botUsage: 資料控管's 最近刪除
     if (p === 'usage') fill('budget', 'budget');
     if (p === 'activity') loadActivity();  // 39b-activity.js
   }
@@ -81,8 +67,6 @@
         state.data.settings = await post('settings', {budgets: {[t.dataset.budget]: Number(t.value)}}, 'PATCH'); await loadUpkeep('usage'); toast('已更新預算');
       } else if (t.dataset.budgetOver !== undefined) {
         state.data.settings = await post('settings', {budgetOver: t.value}, 'PATCH'); await loadUpkeep('usage'); toast('已更新');
-      } else if (t.dataset.activityKind !== undefined) {
-        state.activityKind = t.value; state.activityOpen = ''; await loadUpkeep('activity');
       } else if (t.dataset.activityResult !== undefined) {
         state.activityResult = t.value; state.activityOpen = ''; await loadUpkeep('activity');
       }
@@ -91,13 +75,13 @@
 
   document.addEventListener('submit', e => { if (e.target.id === 'rules-form') e.preventDefault(); });  // saved as it is typed (38c-settings.js)
 
-  // Skill templates: listed under the Skills you have, grouped the same way; one click adds one.
-  function templateSections(query) {
-    if (!state.templates) { api('skill-templates').then(x => { state.templates = x.items; if (state.page === 'skills') render(true); }).catch(() => { state.templates = []; }); return ''; }
-    const q = (query || '').toLowerCase(), left = state.templates.filter(t => !t.added && (!q || (t.name + t.description + t.category).toLowerCase().includes(q)));
+  // Skill templates (#364): 「從範本開始」 in the 新增 Skill window; one click adds one.
+  function templateSections() {
+    if (!state.templates) { api('skill-templates').then(x => { state.templates = x.items; const box = $('#skill-form [data-templates]'); if (box) box.outerHTML = templateSections(); }).catch(() => { state.templates = []; }); return '<div data-templates></div>'; }
+    const left = state.templates.filter(t => !t.added);
     if (!left.length) return '';
     const card = t => `<article class="dir-card catalog-card template-card">${itemIcon(t.name)}<div class="dir-body"><div class="dir-title"><h3 title="${esc(t.name)}">${esc(t.name)}</h3><button class="primary small-btn" data-up="template-add" data-id="${esc(t.id)}" aria-label="加入「${esc(t.name)}」">加入</button></div><p class="dir-desc">${esc(t.description.replace(/。$/, ''))}</p><div class="dir-meta"><span>${esc(t.category)}</span></div></div></article>`;
-    return `<section class="dir-section catalog-intro" id="skill-templates"><h2 class="catalog-head">Skill 範本</h2><p class="muted">寫好的常用 Skill，按一下加入，所有 Bot 都能用。</p></section><section class="dir-section"><div class="dir-grid">${left.map(card).join('')}</div></section>`;
+    return `<details class="advanced skill-templates"><summary>從範本開始</summary><p class="muted small">寫好的常用 Skill，按一下加入，所有 Bot 都能用。</p><div class="dir-grid">${left.map(card).join('')}</div></details>`;
   }
   document.addEventListener('click', async e => {
     const el = e.target.closest?.('[data-up="template-add"]');
@@ -108,6 +92,7 @@
       state.templates = (await api('skill-templates')).items; state.integrations = await api('integrations');
       // The new Skill is shown first under 已開啟, marked, and brought into view (#183).
       state.dirFresh = (state.integrations.skills || []).find(x => x.source === 'zook' && x.name === made.name)?.id || '';
+      if ($('#skill-form')) closeModal();
       render(true); toast('已加入「' + made.name + '」，放在「已開啟」最上面，所有 Bot 都能用');
       document.querySelector(`[data-card="${CSS.escape(state.dirFresh)}"]`)?.scrollIntoView({behavior: 'smooth', block: 'center'});
     } catch (err) { el.disabled = false; toast(err.message); }
@@ -124,15 +109,13 @@
   });
 
   // Voice input: the Mac app listens and sends the words back; they are added to what is already typed.
-  const VOICE_LANGS = [{id: '', name: '跟隨系統語言'}, {id: 'zh-TW', name: '中文（台灣）'}, {id: 'en-US', name: 'English'}, {id: 'ja-JP', name: '日本語'}];
   const VOICE_ERRORS = {mic: '沒有麥克風權限。請到「系統設定 → 隱私權與安全性 → 麥克風」打開 Zook。', speech: '沒有語音辨識權限。請到「系統設定 → 隱私權與安全性 → 語音辨識」打開 Zook。', unavailable: '這台 Mac 目前無法辨識這個語言。'};
-  const voiceSection = () => `<h2 class="settings-h">語音輸入</h2><div class="setting-list">${settingRow('辨識語言', '按訊息框旁的麥克風開始，再按一次結束', dropdown('voiceLang', state.data.settings.voiceLang || '', VOICE_LANGS, 'data-voice-lang'))}</div>`;
   function toggleVoice() {
     const bridge = window.webkit?.messageHandlers?.zookVoice;
     if (!bridge) { toast('語音輸入要在 Zook App 裡使用'); return; }
     if (state.voice) { bridge.postMessage({stop: true}); return; }
     state.voice = {base: $('#chat-input')?.value || '', key: effortKey()};
-    bridge.postMessage({start: true, lang: state.data.settings.voiceLang || ''});
+    bridge.postMessage({start: true, lang: ''});  // #364: the system's language, no choice in 設定
   }
   window.zookVoice = info => {
     if (!info || !state.voice) return;
@@ -146,21 +129,16 @@
       if (info.state === 'error') toast(VOICE_ERRORS[info.reason] || '語音輸入無法啟動。'); else $('#chat-input')?.focus();
     }
   };
-  document.addEventListener('change', async e => {
-    if (e.target.dataset.voiceLang === undefined) return;
-    try { state.data.settings = await post('settings', {voiceLang: e.target.value}, 'PATCH'); toast('已更新'); } catch (err) { toast(err.message); }
-  });
-
   // Several Macs kept alike through a folder they all see.
   const SYNC_JOIN = [{id: 'replace', name: '換成同步資料夾的內容', hint: '這台現有的 Bot、對話、知識和記憶會先備份再移除'}, {id: 'merge', name: '兩邊合併', hint: '這台現有的資料也會出現在其他 Mac'}];
   function syncSection() {
     const s = state.sync;
-    const note = '<p class="muted small settings-note">選一個每台 Mac 都看得到的資料夾（例如 iCloud 雲碟）。會同步 Bot、對話、知識、記憶和固定規則；密碼、登入、連接器、權限、排程、群組和檔案留在各自的 Mac。</p>';
-    if (!s) return `<h2 class="settings-h">多台 Mac 同步</h2>${note}${loadingBlock('正在讀取…')}`;
-    if (!s.on) return `<h2 class="settings-h">多台 Mac 同步</h2>${note}<div class="setting-list">${settingRow('同步資料夾', '尚未設定', '<button class="secondary" data-up="sync-pick">選擇資料夾</button>')}</div>`;
+    const note = '<p class="muted small settings-note">選一個每台 Mac 都看得到的資料夾（例如 iCloud 雲碟）。只同步你自己的 Mac：Bot、對話、知識、記憶和自訂指示；密碼、登入、連接器、權限、排程、群組和檔案留在各自的 Mac。</p>';
+    if (!s) return `<h3 class="settings-h">多台 Mac 同步</h3>${note}${loadingBlock('正在讀取…')}`;
+    if (!s.on) return `<h3 class="settings-h">多台 Mac 同步</h3>${note}<div class="setting-list">${settingRow('同步資料夾', '尚未設定', '<button class="secondary" data-up="sync-pick">選擇資料夾</button>')}</div>`;
     const others = (s.others || []).map(o => o.name).join('、');
     const status = s.lastError ? `<span class="error-text">${esc(s.lastError)}</span>` : `${s.lastAt ? '上次同步 ' + esc(formatDate(s.lastAt)) : '尚未同步'}${others ? ' · 其他 Mac：' + esc(others) : ' · 還沒有其他 Mac 加入'}`;
-    return `<h2 class="settings-h">多台 Mac 同步</h2>${note}<div class="setting-list">${settingRow('同步資料夾', esc(s.folder), '<button class="secondary" data-up="sync-stop">停止同步</button>')}${settingRow('這台 Mac：' + esc(s.deviceName), status, '<button class="secondary" data-up="sync-now">立即同步</button>')}</div>`;
+    return `<h3 class="settings-h">多台 Mac 同步</h3>${note}<div class="setting-list">${settingRow('同步資料夾', esc(s.folder), '<button class="secondary" data-up="sync-stop">停止同步</button>')}${settingRow('這台 Mac：' + esc(s.deviceName), status, '<button class="secondary" data-up="sync-now">立即同步</button>')}</div>`;
   }
   document.addEventListener('click', async e => {
     const el = e.target.closest?.('[data-up^="sync-"]');
@@ -281,22 +259,3 @@
     } catch (err) { el.disabled = false; toast(err.message); }
   });
 
-  // Conversation settings.
-  const chatSection = () => `<h2 class="settings-h">對話</h2><div class="setting-list">${settingRow('回覆逐字顯示', '回覆時文字逐步出現；關閉後等整段完成才顯示', toggle('data-stream-replies', state.data.settings.streamReplies !== false, '回覆逐字顯示'))}${settingRow('Bot 忙碌時排隊', 'Bot 還在回覆時送出的訊息會排在後面；關閉後要等它回覆完才能再傳', toggle('data-queue-busy', state.data.settings.queueWhenBusy !== false, 'Bot 忙碌時排隊'))}${settingRow('對話過長時自動整理', '對話長到 AI 讀不完時，把前面整理成重點再接著聊；原本的訊息都還在', toggle('data-auto-compact', state.data.settings.autoCompact !== false, '對話過長時自動整理'))}${settingRow('接著問時回得更快', '同一個對話接著問時，Zook 先不關掉這家 AI 的程式（CLI），下一次回得比較快；閒置十分鐘後自動關閉', toggle('data-keep-cli', state.data.settings.keepCli !== false, '接著問時回得更快'))}${settingRow('結束時繼續在背景跑', '結束 Zook 或更新時，正在回覆的對話繼續跑完，重開後接回來；關閉後結束 Zook 會停止回覆', toggle('data-background-runs', state.data.settings.backgroundRuns !== false, '結束時繼續在背景跑'))}${settingRow('Bot 提問時顯示按鈕', 'Bot 需要你選擇時，把選項做成按鈕讓你點；做到一半也能停下來問你', toggle('data-choice-buttons', state.data.settings.choiceButtons !== false, 'Bot 提問時顯示按鈕'))}</div>`;
-  document.addEventListener('change', async e => {
-    if (e.target.dataset.streamReplies === undefined) return;
-    try { state.data.settings = await post('settings', {streamReplies: e.target.checked}, 'PATCH'); toast(e.target.checked ? '回覆會逐字顯示' : '回覆會整段顯示'); }
-    catch (err) { e.target.checked = !e.target.checked; toast(err.message); }
-  });
-
-  document.addEventListener('change', async e => {
-    if (e.target.dataset.queueBusy === undefined) return;
-    try { state.data.settings = await post('settings', {queueWhenBusy: e.target.checked}, 'PATCH'); toast(e.target.checked ? '忙碌時送出的訊息會排隊' : '已關閉排隊'); }
-    catch (err) { e.target.checked = !e.target.checked; toast(err.message); }
-  });
-
-  document.addEventListener('change', async e => {
-    if (e.target.dataset.autoCompact === undefined) return;
-    try { state.data.settings = await post('settings', {autoCompact: e.target.checked}, 'PATCH'); toast(e.target.checked ? '對話過長時會自動整理' : '已關閉自動整理'); }
-    catch (err) { e.target.checked = !e.target.checked; toast(err.message); }
-  });

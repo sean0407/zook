@@ -168,22 +168,12 @@ class KnowledgeSearchServer(unittest.TestCase):
             time.sleep(.05)
         prompt = self.prompt.read_text(encoding='utf-8')
         self.assertIn('【出處：規定（檔案：規定.md） › 保固】', prompt); self.assertIn('旗艦款保固兩年', prompt)
-        status, found = self.request('POST', '/api/knowledge/search', {'query': '旗艦款保固多久', 'botId': ''})
-        self.assertEqual(status, 200); self.assertEqual(found['mode'], 'match'); self.assertIn('保固兩年', found['passages'][0]['text'])
-        self.assertEqual(found['passages'][0]['label'], '規定（檔案：規定.md） › 保固')
-        self.assertEqual(self.request('POST', '/api/knowledge/search', {'query': '', 'botId': ''})[0], 400)
-        self.assertEqual(self.request('POST', '/api/knowledge/search', {'query': 'x', 'botId': 'nobody'})[0], 400)
-        self.assertEqual(self.request('POST', '/api/knowledge/search', {'query': 'x', 'botId': 0})[0], 400)
-        self.request('DELETE', '/api/knowledge/' + upload['id'])
-        found = self.request('POST', '/api/knowledge/search', {'query': '旗艦款保固多久', 'botId': ''})[1]
-        self.assertNotIn('保固兩年', json.dumps(found, ensure_ascii=False))
 
 
 class KnowledgeSearchPage(unittest.TestCase):
-    def test_try_search_box_and_detail_default(self):
+    def test_no_try_search_box_and_detail_default(self):
         js = '\n'.join(f.read_text(encoding='utf-8') for f in sorted((ROOT / 'frontend/js').glob('*.js')))
-        self.assertIn('id="know-search-form"', js); self.assertIn("post('knowledge/search'", js); self.assertIn("form.id === 'know-search-form'", js)
-        self.assertIn("dropdown('botId', ks.botId", js)  # choices as a dropdown
+        self.assertNotIn('id="know-search-form"', js); self.assertNotIn("post('knowledge/search'", js)  # #364: 試搜尋 removed
         start = js.index("case 'new-note':"); self.assertIn('noteModal();', js[start:js.index('break;', start)])  # from a Bot's details too: 所有 Bot
         self.assertIn("dropdown('botId', n.botId || ''", js)
         self.assertNotIn('Bot 會讀最新的', js)

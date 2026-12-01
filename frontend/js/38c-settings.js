@@ -1,28 +1,5 @@
 
-  // 設定頁 (#75, #76, #186–#188): a table of contents, the model rows, menus drawn alike, what is saved and what is not, its own address.
-
-  // One button per section heading. Filled in after the page is drawn, so it always matches the sections shown.
-  const settingsNav = () => '<nav class="settings-nav" aria-label="跳到設定的段落"></nav>';
-  function fillSettingsNav() {
-    const nav = $('.settings-nav');
-    if (!nav || nav.childElementCount) return;
-    nav.innerHTML = [...document.querySelectorAll('.page h2.settings-h')].filter(h => !h.closest('.settings-adv') || h.closest('summary')).map((h, i) => { h.dataset.navIndex = i; return `<button type="button" class="nav-chip" data-settings-jump="${i}">${esc(h.textContent.replace(/（.*）$/, ''))}</button>`; }).join('');
-  }
-  document.addEventListener('click', e => {
-    const b = e.target.closest?.('[data-settings-jump]');
-    if (!b) return;
-    const h = document.querySelector(`.page h2.settings-h[data-nav-index="${b.dataset.settingsJump}"]`);
-    if (!h) return;
-    const fold = h.closest('details');
-    if (fold && !fold.open) fold.open = true;  // 進階 opens when it is jumped to
-    h.scrollIntoView({block: 'start'});
-    h.tabIndex = -1; h.focus({preventScroll: true});  // the keyboard goes on from that section
-  });
-
-  // 進階 (#300, decision 2026-11-26): 多台 Mac 同步、更新 under one fold, closed until opened; it stays as left while the page is drawn again.
-  function advancedSettings() {
-    return `<details class="settings-adv" data-fold="settingsAdvanced" ${state.folds.settingsAdvanced ? 'open' : ''}><summary><h2 class="settings-h">進階</h2><span class="muted small">多台 Mac 同步、版本更新</span></summary>${syncSection()}${updateSection()}</details>`;
-  }
+  // 設定頁 (#75, #76, #186–#188, #364): the model rows, menus drawn alike, what is saved and what is not, its own address (tabs: 38e-settingtabs.js).
 
   // 模型: every choice here is saved the moment it changes, like the rest of the page (#300).
   // The model row lets its note run under the whole row, so a long note never squeezes the title into one character a line (#75①, #188②).
@@ -62,7 +39,7 @@
     sel.dispatchEvent(new Event('change', {bubbles: true}));
   });
 
-  // 改了就存 (#300): 預設用哪家 AI and 預設型號 save as they change; a typed model name and 固定規則 once typing pauses, or on leaving the box.
+  // 改了就存 (#300): 預設用哪家 AI and 預設型號 save as they change; a typed model name and 自訂指示 once typing pauses, or on leaving the box.
   async function saveModelSettings(form) {
     const st = state.data.settings, provider = form.elements.provider.value || 'codex', model = form.elements.model.value || '';
     if (form.elements.modelSelect.value === '__custom__' && !model) return;  // nothing typed yet
@@ -84,7 +61,7 @@
     clearTimeout(saveRules.timer);
     const value = box.value;
     if (value.trim() === (state.data.settings.rules || '')) { state.rulesDraft = null; return; }
-    if (await autoSave('固定規則', {rules: value}) && box.value === value) state.rulesDraft = null;
+    if (await autoSave('自訂指示', {rules: value}) && box.value === value) state.rulesDraft = null;
   }
   const soon = (fn, ms) => { clearTimeout(soon.timer); soon.timer = setTimeout(fn, ms); };
   document.addEventListener('change', e => {
@@ -131,9 +108,15 @@
   }
 
   // Each page has its own address (#settings, #schedules …), so reloading stays there (#188④, #76④, #168③); a conversation has none.
-  const PAGE_HASHES = ['settings', 'schedules', 'usage', 'skills', 'mcp', 'plugins', 'memory', 'knowledge', 'activity', 'help'];
+  // 設定's tabs too (#settings/model). 記憶 is in 設定 → 個人化 now (#364): an old #memory opens it there.
+  const PAGE_HASHES = ['settings', 'schedules', 'usage', 'skills', 'mcp', 'plugins', 'knowledge', 'activity', 'help'];
+  function pageFromHash(hash) {
+    const [page, tab] = String(hash || '').replace(/^#/, '').split('/');
+    if (page === 'memory') return {page: 'settings', tab: 'personal'};
+    return PAGE_HASHES.includes(page) ? {page, tab: page === 'settings' ? tab || '' : ''} : null;
+  }
   function syncSettingsHash() {
-    const want = PAGE_HASHES.includes(state.page) ? '#' + state.page : '', has = PAGE_HASHES.includes(location.hash.slice(1)) ? location.hash : '';
+    const want = PAGE_HASHES.includes(state.page) ? '#' + state.page + (state.page === 'settings' && settingsTab() !== 'general' ? '/' + settingsTab() : '') : '', has = pageFromHash(location.hash) ? location.hash : '';
     try {
       if (want && want !== has) history.replaceState(null, '', want);
       else if (!want && has) history.replaceState(null, '', location.pathname + location.search);
@@ -144,7 +127,6 @@
     if (!state.data) return;
     syncSettingsHash();
     if (state.page !== 'settings') return;
-    fillSettingsNav();
     mirrorSelects($('#settings-form'));
     keepRulesDraft();
     showSavedFlash();
@@ -164,15 +146,11 @@
     const dd = a.closest?.('.dd');
     if (dd) { const name = dd.querySelector('input[type=hidden]')?.name; return name ? {dd: name} : null; }
     if (a.matches?.('.switch') && a.getAttribute('aria-label')) return {sw: a.getAttribute('aria-label')};
-    if (a.dataset?.settingsJump !== undefined) return {jump: a.dataset.settingsJump};
-    if (a.dataset?.navIndex !== undefined) return {heading: a.dataset.navIndex};
     return null;
   }
   function restoreControlFocus(k) {
     if (!k || (document.activeElement && document.activeElement !== document.body)) return;
     const el = k.dd ? [...document.querySelectorAll('.dd > input[type=hidden]')].find(i => i.name === k.dd)?.closest('.dd').querySelector('.dd-btn')
-      : k.jump !== undefined ? document.querySelector(`[data-settings-jump="${k.jump}"]`)
-      : k.heading !== undefined ? (h => { if (h) h.tabIndex = -1; return h; })(document.querySelector(`.page h2.settings-h[data-nav-index="${k.heading}"]`))
       : [...document.querySelectorAll('.switch')].find(x => x.getAttribute('aria-label') === k.sw);
     el?.focus({preventScroll: true});
   }

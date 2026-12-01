@@ -56,27 +56,21 @@ def mobile_photo_allowed(app, device_id):
     sent[device_id] = recent + [now]; return True
 
 
-# ---- How long a paired phone stays valid without being used (設定 > 遠端連線 > 自動失效)
-REMOTE_EXPIRY_CHOICES = (7, 30, 90, 365, 0)  # days; 0 = never (the phone must then be revoked by hand if lost)
+# ---- How long a paired phone stays valid without being used: fixed at 30 days (#364, 2026-11-30), no longer chosen in 設定.
+REMOTE_EXPIRY_CHOICES = (30,)  # days
 REMOTE_EXPIRY_DEFAULT = 30
 
 
 def remote_expiry(settings):
-    """The chosen period and when it was chosen. A new period counts from then, so choosing a shorter one never cuts a phone off at once."""
+    """The period and when it started counting. A period saved by an older version (7, 90, 365 days or never) is not used."""
     value = settings.get('remoteExpiry') if isinstance(settings.get('remoteExpiry'), dict) else {}
     days = value.get('days')
     return (days if type(days) is int and days in REMOTE_EXPIRY_CHOICES else REMOTE_EXPIRY_DEFAULT), value.get('since')
 
 
-def remote_expiry_set(settings, days):
-    """For PATCH /api/settings {remoteExpiryDays}: the new value of settings['remoteExpiry']."""
-    if type(days) is not int or days not in REMOTE_EXPIRY_CHOICES: raise ValueError('自動失效期限無效。')
-    current, since = remote_expiry(settings)
-    return dict(days=days, since=since if days == current and since else NOW())
-
-
 def remote_expiry_repair(settings):
-    """At load: a missing or damaged setting starts counting now, so no phone paired before it existed is cut off at once."""
+    """At load: a missing or damaged setting, or one an older version saved with another period, starts counting now, so no phone
+    is cut off at once by the fixed 30 days."""
     days, since = remote_expiry(settings)
     if not isinstance(settings.get('remoteExpiry'), dict) or settings['remoteExpiry'].get('days') != days or _remote_stamp(since) is None:
         settings['remoteExpiry'] = dict(days=days, since=NOW())

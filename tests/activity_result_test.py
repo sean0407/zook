@@ -63,7 +63,6 @@ class ActivityResultTest(unittest.TestCase):
         self.assertEqual(len(self.items(kind='approval')), 1)
 
     def test_page_text_and_filters(self):
-        self.assertTrue('這個分類目前沒有紀錄' in JS, '這個分類目前沒有紀錄')  # #61②
         self.assertTrue('data-activity-result' in JS, 'data-activity-result')  # 結果 dropdown
         self.assertTrue("data-up=\"act-open\"" in JS)  # a line opens to its detail
         self.assertTrue('下一步' in JS, '下一步')

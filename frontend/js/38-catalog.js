@@ -9,10 +9,10 @@
   function catalogSections(query) {
     if (!state.catalog) { loadCatalog(); return '<section class="dir-section"><h2 class="catalog-head">連接器目錄</h2><div class="detail-empty">正在讀取目錄…</div></section>'; }
     const q = (query || '').toLowerCase(), groups = {};
-    state.catalog.filter(i => !i.added && (!q || (i.name + i.about + i.category).toLowerCase().includes(q))).forEach(i => (groups[i.category] = groups[i.category] || []).push(i));
+    state.catalog.filter(i => !i.added && i.auth !== 'manual' && (!q || (i.name + i.about + i.category).toLowerCase().includes(q))).forEach(i => (groups[i.category] = groups[i.category] || []).push(i));
     const card = i => {
       const [label, hint] = CATALOG_AUTH[i.auth], busy = state.catalogBusy;
-      const action = i.auth === 'manual' ? `<button class="link" data-action="catalog-why" data-id="${esc(i.id)}" aria-label="${esc(i.name + ' 為什麼不行？')}">為什麼不行？</button>` : `<button class="${i.auth === 'key' ? 'secondary' : 'primary'} small-btn" data-action="catalog-add" data-id="${esc(i.id)}" aria-label="${esc(label + '「' + i.name + '」')}" ${busy ? 'disabled' : ''}>${busy === i.id ? '處理中…' : label}</button>`;
+      const action = `<button class="${i.auth === 'key' ? 'secondary' : 'primary'} small-btn" data-action="catalog-add" data-id="${esc(i.id)}" aria-label="${esc(label + '「' + i.name + '」')}" ${busy ? 'disabled' : ''}>${busy === i.id ? '處理中…' : label}</button>`;
       const failed = state.catalogErrors?.[i.id];
       return `<article class="dir-card catalog-card ${i.auth === 'manual' ? 'off' : ''}">${itemIcon(i.name, i.icon)}<div class="dir-body"><div class="dir-title"><h3 title="${esc(i.name)}">${esc(i.name)}</h3>${action}</div><p class="dir-desc">${esc(i.about.replace(/。$/, ''))}</p><div class="dir-meta"><span>由 ${esc(i.vendor || i.name)} 提供 · ${esc(hint)}</span></div>${failed ? `<p class="dir-note error-text">沒有連上：${esc(failed)}</p>` : ''}</div></article>`;
     };
@@ -20,10 +20,6 @@
     return `<section class="dir-section catalog-intro"><h2 class="catalog-head">連接器目錄</h2><p class="muted">各家官方連接器，按一下加入。加入時會先測試連線，成功才開啟給所有 Bot。</p></section>${body || '<div class="detail-empty">目錄裡的連接器都已經加入，或沒有符合搜尋的項目。</div>'}`;
   }
   function renderCatalog() { render(true); }
-  function catalogWhy(id) {
-    const item = (state.catalog || []).find(i => i.id === id) || {name: '這個服務'};
-    modal(`為什麼 ${item.name} 不能一鍵加入`, `<div class="modal-body"><p>要連上 ${esc(item.name)}，得先有一組在它那邊登記過的「應用程式身分」。</p><p><strong>目錄裡可以一鍵加入的服務</strong>，都允許任何應用程式當場自動登記，所以 Zook 按一下就能完成。</p><p><strong>${esc(item.name)} 不開放自動登記。</strong>它只接受事先申請、經它審核過的應用程式。Claude、ChatGPT 能一鍵連上，是因為 Anthropic 和 OpenAI 各自向它申請過。Zook 還沒有申請，所以連不上。</p><p class="muted">要讓 Zook 也能一鍵加入，需要以 Zook 的名義向 ${esc(item.name)} 申請一組應用程式身分，再內建到 Zook 裡。申請通過後，所有使用者都能一鍵使用。</p></div><div class="modal-foot"><button type="button" class="primary" data-action="close-modal">知道了</button></div>`);
-  }
   // A result from before signing in would keep saying the connector needs a sign-in, so it is tested again.
   async function retestConnector(id) {
     delete state.mcpTests[id];

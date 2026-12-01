@@ -61,28 +61,15 @@
     if (!state.knowDraftShown) { state.knowDraftShown = true; if (knowDraft()) setTimeout(() => { if (state.page === 'knowledge' && !document.querySelector('.modal')) noteModal(); }); }
     const notes = state.data.knowledge.filter(n => !state.query || matches(n.title) || matches(n.content) || matches(n.source || '') || (n.tags || []).some(matches));
     knowWatch();
-    return `<p class="muted know-intro">放公司規定、產品資料等參考資料，Bot 回覆時會自動參考。預設所有 Bot 共用，也可以指定只給某個 Bot。</p><p class="muted small know-intro">可以貼上文字，或上傳檔案（${KNOW_TYPES}），每個檔案 ${KNOW_MB} MB 以內，最多 ${KNOW_FILES} 個檔案。每次回覆，Zook 會依問題從整個知識庫找出相關段落給 Bot（最多約 ${KNOW_BUDGET.toLocaleString()} 字），並標明出處，Bot 可以說出依據。</p>`
-      + (state.data.knowledge.length ? knowSearchBox() : '') + (notes.length ? `<div class="cards">${notes.map(knowledgeCard).join('')}</div>` : '<div class="blank">知識庫是空的。按「＋ 新增知識」貼上文字或上傳檔案，Bot 回覆時就會參考。</div>');
-  }
-  // 試搜尋: type a question and see the passages a Bot would get for it, for every Bot or for one Bot (its own items added).
-  function knowSearchBox() {
-    const ks = state.knowSearch || {}, r = ks.result;
-    const who = [{id: '', name: '所有 Bot', hint: '只看所有 Bot 共用的知識'}, ...state.data.bots.map(b => ({id: b.id, name: b.name, hint: '共用的知識，加上只給它的'}))];
-    const said = !r ? '' : {all: '知識庫內容不多，每次回覆都會全部給 Bot：', match: `找到 ${r.passages.length} 段相關內容，回覆時會給 Bot（越前面越相關）：`, recent: '沒有找到相關段落。這種問題會改給 Bot 最新幾則知識的開頭：', none: '這個範圍沒有可用的知識。'}[r.mode] || '';
-    const rows = (r?.passages || []).map(p => `<div class="know-hit"><strong>${esc(p.label)}</strong><p>${esc(p.text)}${p.chars > p.text.length ? '…' : ''}</p></div>`).join('');
-    return `<form id="know-search-form" class="know-search"><div class="know-search-row"><input name="query" required maxlength="2000" placeholder="試搜尋：輸入一個問題，看 Bot 會讀到哪些段落" aria-label="試搜尋的問題" value="${esc(ks.query || '')}">${dropdown('botId', ks.botId || '', who)}<button class="secondary">試搜尋</button></div>${said ? `<p class="muted small">${esc(said)}</p>${rows}` : ''}</form>`;
-  }
-  async function knowSearch(form) {
-    const d = new FormData(form), query = String(d.get('query') || '').trim(), botId = d.get('botId') || '';
-    const result = await post('knowledge/search', {query, botId});
-    state.knowSearch = {query, botId, result}; render(true);
+    return `<p class="muted know-intro">放公司規定、產品資料等參考資料，Bot 回覆時會自動參考。所有 Bot 共用。</p><p class="muted small know-intro">可以貼上文字，或上傳檔案（${KNOW_TYPES}），每個檔案 ${KNOW_MB} MB 以內，最多 ${KNOW_FILES} 個檔案。每次回覆，Zook 會依問題從整個知識庫找出相關段落給 Bot（最多約 ${KNOW_BUDGET.toLocaleString()} 字），並標明出處，Bot 可以說出依據。</p>`
+      + (notes.length ? `<div class="cards">${notes.map(knowledgeCard).join('')}</div>` : '<div class="blank">知識庫是空的。按「＋ 新增知識」貼上文字或上傳檔案，Bot 回覆時就會參考。</div>');
   }
   // While a file is being read, look again every 2 seconds (not while a window or a menu is open, so nothing typed is lost).
   function knowWatch() {
     if (state.knowTimer || !state.data.knowledge.some(n => n.status === 'processing')) return;
     state.knowTimer = setTimeout(async () => {
       state.knowTimer = null;
-      if (document.querySelector('.modal') || document.querySelector('.dd.open') || document.activeElement?.closest('.know-search')) return knowWatch();
+      if (document.querySelector('.modal') || document.querySelector('.dd.open')) return knowWatch();
       try { await refresh(); render(true); } catch (_) { knowWatch(); }
     }, 2000);
   }
@@ -92,7 +79,7 @@
     const text = fromFile ? `<p class="muted small">內容來自檔案「${esc(n.source)}」（${esc(KNOW_STATE[n.status || 'ready'])}）。要換內容，請刪除後重新上傳。</p>`
       : `<div class="know-part" data-part="text"><label class="field">內容<textarea name="content" required>${esc(n.content || '')}</textarea></label><small class="muted know-count"></small></div>`;
     const file = isNew ? `<div class="know-part" data-part="file" hidden><div class="field">檔案<div class="watch-pick"><input type="file" name="file" accept="${KNOW_ACCEPT}" style="display:none" disabled><span class="watch-path know-file-name">尚未選擇</span><button type="button" class="secondary small-btn" data-know-pick>選擇檔案</button></div><small class="muted">支援 ${KNOW_TYPES}。每個檔案 ${KNOW_MB} MB 以內，知識庫最多 ${KNOW_FILES} 個檔案。上傳後 Zook 會讀出文字，卡片顯示「處理中」，完成後變成「Bot 可使用」。</small></div></div>` : '';
-    modal(isNew ? '新增知識' : '編輯知識', `<form id="note-form"><div class="modal-body">${source}<label class="field">標題<input name="title" maxlength="300" required value="${esc(n.title || '')}"></label>${text}${file}<div class="field">給誰用${dropdown('botId', n.botId || '', knowAudience())}</div></div><div class="modal-foot"><button type="button" class="secondary" data-action="close-modal">取消</button><button class="primary">儲存</button></div></form>`);
+    modal(isNew ? '新增知識' : '編輯知識', `<form id="note-form"><div class="modal-body">${source}<label class="field">標題<input name="title" maxlength="300" required value="${esc(n.title || '')}"></label>${text}${file}<details class="advanced" ${n.botId ? 'open' : ''}><summary>進階</summary><div class="field">給誰用${dropdown('botId', n.botId || '', knowAudience())}</div></details></div><div class="modal-foot"><button type="button" class="secondary" data-action="close-modal">取消</button><button class="primary">儲存</button></div></form>`);
     const form = $('#note-form'); form.dataset.id = n.id || '';
     const dup = form.elements.title.closest('.field');
     dup.insertAdjacentHTML('beforeend', '<small class="field-hint know-dup" hidden></small>');

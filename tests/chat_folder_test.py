@@ -39,10 +39,5 @@ class ChatFolder(choices_test.ChoicesTest):
         self.assertNotEqual(pick(first), pick(self.prompt()))
 
 
-    def test_a_bot_kept_to_one_folder_saves_there(self):  # it may not write into its workspace, so it is not sent there
-        app = (Path(__file__).resolve().parents[1] / 'backend/zook/app.py').read_text(encoding='utf-8')
-        self.assertIn("saving = '' if bot_scope(bot)[0] == 'folder' else", app)
-        m = choices_test.load(); m._active['data'] = {'settings': {}}
-        self.assertEqual(m.bot_scope(dict(provider='codex', access='folder', accessFolder='/x'))[0], 'folder')
 
 if __name__ == '__main__': unittest.main()

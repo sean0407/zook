@@ -29,10 +29,6 @@ class Knowledge(unittest.TestCase):
         forms = source('50-forms.js'); at = forms.index("form.id === 'note-form'")
         self.assertIn('knowError', forms[at:at + 300])
 
-    def test_delete_clears_the_old_trial_search(self):
-        actions = source('40-actions.js'); at = actions.index("case 'delete-note':")
-        self.assertIn('knowSearch', actions[at:actions.index('break;', at)])
-
     def test_draft_kept_over_a_reload(self):
         text = source('36c-knowledge.js')
         self.assertIn('swarmr-know-draft', text)

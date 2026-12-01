@@ -8,9 +8,8 @@ _detect_guard = threading.Lock()
 
 
 def usage_detect_every(store):
-    """Minutes between automatic detections, 0 when 自動偵測 is off."""
-    value = (store.data.get('settings') or {}).get('usageDetectEvery', 0)
-    return value if not isinstance(value, bool) and value in USAGE_DETECT_CHOICES else 0
+    """Minutes between automatic detections: every 30 minutes, fixed (#364, 2026-11-30); the Mac no longer offers a choice."""
+    return 30
 
 
 def usage_detect_gate(app):
@@ -87,7 +86,8 @@ def _detect_usage_due(app, now):
         every = usage_detect_every(store)
         if not every: return False
         last = store.data.get('usageDetectedAt')
-        if not isinstance(last, (int, float)) or isinstance(last, bool): return True
+        if not app.__dict__.get('usage_detect_armed') or not isinstance(last, (int, float)) or isinstance(last, bool):  # never a request right at start:
+            app.usage_detect_armed = True; store.data['usageDetectedAt'] = max(last, now) if isinstance(last, (int, float)) and not isinstance(last, bool) else now; return False  # counts from now
         if now < last: store.data['usageDetectedAt'] = now; return False
         return now - last >= every * 60
 

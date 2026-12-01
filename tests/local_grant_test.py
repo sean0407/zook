@@ -128,11 +128,9 @@ class LocalGrantTest(unittest.TestCase):
         candidate = dict(sub, access='full'); m.local_choice(sub, candidate, dict(access='full'), local=False)
         self.assertTrue(candidate['localLimit'])  # anything that is not this Mac's window
         self.assertTrue(self.store.find('bots', bot_id)['localLimit'])
-        status, body = self.req('PATCH', '/api/bots/' + bot_id, dict(permissionMode='auto'))  # the user, here: only what was changed
+        status, body = self.req('PATCH', '/api/bots/' + bot_id, dict(access='full'))  # the user, here (#364: fixed whole Mac and 全部允許)
         self.assertEqual(status, 200); self.assertNotIn('localLimit', body)
-        self.assertEqual(self.held(self.store.find('bots', bot_id)), ('auto', ('workspace', '')))
-        status, body = self.req('PATCH', '/api/bots/' + bot_id, dict(access='full'))
-        self.assertEqual(self.held(self.store.find('bots', bot_id)), ('auto', ('full', '')))
+        self.assertEqual(self.held(self.store.find('bots', bot_id)), ('bypass', ('full', '')))
 
 
     # Codex review of 3399496: nothing that is not the user in this Mac's window widens a Bot or starts a new program.
@@ -391,15 +389,6 @@ class LocalGrantTest(unittest.TestCase):
             store = self.app.store; store.data['deletedBots'] = [dict(id='x', name='x', recovered='old.json', access='full', permissionMode='bypass')]
             store.data['settings'].pop('heldInSet', None); m.held_in_migrate(store)
         self.assertEqual((store.data['deletedBots'][0]['access'], store.data['deletedBots'][0]['localLimit']), ('workspace', True))
-
-    def test_after_recovery_new_bots_start_in_their_workspace(self):
-        store = self.store
-        with store.lock:
-            store.data['settings'].update(access='full', permissionMode='bypass'); m.backup_write(store, 'auto', store.data)
-            store.path.write_text('{broken'); m.recover_data(store)
-        self.assertEqual((store.data['settings']['access'], store.data['settings']['permissionMode']), ('workspace', 'manual'))
-        m._active['data'] = store.data
-        self.assertEqual(m.bot_scope(dict(id='n', name='n', provider='codex'), 'codex'), ('workspace', ''))
 
     def test_sync_judges_a_move_by_the_cli_it_moves_to(self):
         store = self.store

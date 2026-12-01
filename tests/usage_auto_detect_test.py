@@ -32,47 +32,42 @@ class AutoDetect(unittest.TestCase):
         gate = server.usage_detect_gate(self.app)
         with gate: pass
 
-    def test_setting_is_off_by_default_and_saved(self):
-        self.assertEqual(server.usage_detect_every(self.store), 0)
-        self.assertEqual(server.set_usage_detect(self.store, 30), {'usageDetectEvery': 30})
-        again = server.Store(Path(self.temp.name))  # after Zook restarts
-        self.assertEqual(server.usage_detect_every(again), 30)
+    def arm(self, now):
+        """The first look after start only starts the count (#364): never a request right at start."""
+        self.assertFalse(server.usage_detect_tick(self.app, now=now)); self.assertEqual(self.calls, [])
+        self.assertEqual(self.store.data['usageDetectedAt'], now)
 
-    def test_only_offered_intervals_are_accepted(self):
-        for bad in (5, 45, -15, '15', True, None, 15.5, [15]):
-            with self.assertRaises(ValueError, msg=repr(bad)): server.set_usage_detect(self.store, bad)
-        with self.assertRaises(ValueError): server.update(self.store.data['settings'], {'usageDetectEvery': 7}, 'settings')
-        self.assertEqual(server.usage_detect_every(self.store), 0)
-        for good in (0, 15, 30, 60, 180):
-            self.assertEqual(server.set_usage_detect(self.store, good)['usageDetectEvery'], good)
+    def test_interval_is_fixed_at_30_minutes(self):
+        self.assertEqual(server.usage_detect_every(self.store), 30)
+        self.store.data['settings']['usageDetectEvery'] = 0  # a value an older version saved is not used
+        self.assertEqual(server.usage_detect_every(self.store), 30)
 
     def test_quota_view_reports_the_setting(self):
-        server.set_usage_detect(self.store, 60)
         handler = server.Handler.__new__(server.Handler); handler.server = self.app; handler.device = None
         with mock.patch.dict(server.__dict__, account_status=lambda provider: dict(status='logged_out', method='', name=provider, plan='', email='')):
-            self.assertEqual(handler.quota()['usageDetectEvery'], 60)
+            self.assertEqual(handler.quota()['usageDetectEvery'], 30)
 
-    def test_off_never_detects(self):
-        self.assertFalse(server.usage_detect_tick(self.app, now=time.time() + 10 ** 6))
-        server.set_usage_detect(self.store, 15); server.set_usage_detect(self.store, 0)
-        self.assertFalse(server.usage_detect_tick(self.app, now=time.time() + 10 ** 6))
-        self.assertEqual(self.calls, [])
+    def test_first_look_after_start_never_detects(self):
+        self.store.data['usageDetectedAt'] = 1000.0  # long ago, before this start
+        now = time.time()
+        self.assertFalse(server.usage_detect_tick(self.app, now=now)); self.assertEqual(self.calls, [])
+        self.assertEqual(self.store.data['usageDetectedAt'], now)
 
     def test_detects_when_the_interval_has_passed(self):
-        server.set_usage_detect(self.store, 15)
-        now = time.time()
-        self.assertTrue(server.usage_detect_tick(self.app, now=now))  # never detected before
+        now = time.time(); self.arm(now)
+        self.assertFalse(server.usage_detect_tick(self.app, now=now + 29 * 60))  # not yet
+        self.assertTrue(server.usage_detect_tick(self.app, now=now + 30 * 60))
         self.wait_idle(); self.assertEqual(len(self.calls), 1)
         last = self.store.data['usageDetectedAt']
-        self.assertFalse(server.usage_detect_tick(self.app, now=last + 14 * 60))  # not yet
-        self.assertTrue(server.usage_detect_tick(self.app, now=last + 15 * 60))
+        self.assertFalse(server.usage_detect_tick(self.app, now=last + 29 * 60))  # not yet
+        self.assertTrue(server.usage_detect_tick(self.app, now=last + 30 * 60))
         self.wait_idle(); self.assertEqual(len(self.calls), 2)
         self.assertIsNone(self.app.codex_quota_caches.get('codex'))
 
     def test_the_button_also_resets_the_timer(self):
-        server.set_usage_detect(self.store, 60)
+        self.arm(time.time() - 3600)
         self.assertTrue(server.detect_usage_now(self.app))
-        self.assertFalse(server.usage_detect_tick(self.app, now=time.time() + 30 * 60))
+        self.assertFalse(server.usage_detect_tick(self.app, now=time.time() + 29 * 60))
         self.assertEqual(len(self.calls), 1)
 
     def test_only_one_detection_at_a_time(self):
@@ -155,37 +150,14 @@ class AutoDetect(unittest.TestCase):
         self.assertFalse(server.usage_detect_tick(self.app))
         self.assertFalse(self.app.usage_detect_lock.locked()); self.assertEqual(self.calls, [])
 
-    def test_timer_sees_off_saved_just_before_it_has_the_lock(self):
-        server.set_usage_detect(self.store, 15)
-        test = self
-        inner = threading.Lock()
-        class Lock:
-            def acquire(self, blocking=True):
-                server.set_usage_detect(test.store, 0); return inner.acquire(blocking)
-            def release(self): inner.release()
-            def locked(self): return inner.locked()
-        self.app.usage_detect_lock = Lock()
-        self.assertFalse(server.usage_detect_tick(self.app, now=time.time() + 10 ** 6))
-        self.assertFalse(inner.locked()); self.assertEqual(self.calls, [])
-
-    def test_failed_save_leaves_the_setting_as_it_was(self):
-        with mock.patch.object(self.store, 'save', side_effect=OSError('disk full')):
-            with self.assertRaises(OSError): server.set_usage_detect(self.store, 15)
-        self.assertEqual(server.usage_detect_every(self.store), 0); self.assertNotIn('usageDetectEvery', self.store.data['settings'])
-        self.assertFalse(server.usage_detect_tick(self.app, now=time.time() + 10 ** 6))
-        server.set_usage_detect(self.store, 60)
-        with mock.patch.object(self.store, 'save', side_effect=OSError('disk full')):
-            with self.assertRaises(OSError): server.set_usage_detect(self.store, 0)
-        self.assertEqual(server.usage_detect_every(self.store), 60)
-
-    def test_restoring_a_backup_keeps_this_macs_setting_and_clock(self):
+    def test_restoring_a_backup_keeps_this_macs_clock(self):
         with self.store.lock:
-            server.set_usage_detect(self.store, 15); self.store.data['usageDetectedAt'] = 1000.0
+            self.store.data['usageDetectedAt'] = 1000.0
             name = server.backup_write(self.store, 'manual', self.store.data)
-            server.set_usage_detect(self.store, 0); self.store.data['usageDetectedAt'] = 2000.0; self.store.save()
+            self.store.data['usageDetectedAt'] = 2000.0; self.store.save()
             server.backup_restore(self.app, name)
         data = self.app.store.data
-        self.assertEqual(server.usage_detect_every(self.app.store), 0); self.assertEqual(data['usageDetectedAt'], 2000.0)
+        self.assertEqual(data['usageDetectedAt'], 2000.0)
         new = dict(settings={'usageDetectEvery': 30}, usageDetectedAt=5.0)
         server.usage_detect_keep_local(dict(settings={}), new)
         self.assertEqual(new, dict(settings={}))
@@ -210,20 +182,19 @@ class AutoDetect(unittest.TestCase):
         server.detect_usage_now(self.app); self.assertEqual(len(self.calls), 3)
 
     def test_quota_auto_route_answers_what_the_mac_has(self):
-        server.set_usage_detect(self.store, 60)
         status = server.usage_detect_status(self.app)
-        self.assertEqual((status['usageDetectEvery'], status['doneAt'], status['running']), (60, 0, False))
+        self.assertEqual((status['usageDetectEvery'], status['doneAt'], status['running']), (30, 0, False))
 
     # ---- P3
     def test_open_page_learns_a_detection_has_ended(self):
         before = server.usage_detect_status(self.app)['doneAt']
-        server.set_usage_detect(self.store, 15); self.assertTrue(server.usage_detect_tick(self.app)); self.wait_idle()
+        now = time.time(); self.arm(now - 3600); self.assertTrue(server.usage_detect_tick(self.app, now=now)); self.wait_idle()
         self.assertGreater(server.usage_detect_status(self.app)['doneAt'], before)
         js = (BACKEND.parent / 'frontend' / 'js' / '32-usage.js').read_text(encoding='utf-8')
         self.assertIn("api('quota/auto')", js); self.assertIn('refreshQuota()', js)
 
     def test_thread_that_cannot_start_lets_go_of_the_lock(self):
-        server.set_usage_detect(self.store, 15)
+        self.arm(time.time())
         with mock.patch.object(server.threading.Thread, 'start', side_effect=RuntimeError("can't start new thread")):
             with self.assertRaises(RuntimeError): server.usage_detect_tick(self.app, now=time.time() + 10 ** 6)
         self.assertFalse(server.usage_detect_gate(self.app).locked())
@@ -241,13 +212,12 @@ class AutoDetect(unittest.TestCase):
         self.release.set(); t.join(5); self.assertFalse(server.usage_detect_gate(self.app).locked())
 
     def test_clock_going_back_does_not_run_early(self):
-        server.set_usage_detect(self.store, 15)
-        now = time.time()
+        now = time.time(); self.arm(now - 60)
         with self.store.lock: self.store.data['usageDetectedAt'] = now + 3600  # the clock was moved back an hour since
         self.assertFalse(server.usage_detect_tick(self.app, now=now))
         self.assertEqual(self.store.data['usageDetectedAt'], now)
-        self.assertFalse(server.usage_detect_tick(self.app, now=now + 14 * 60))
-        self.assertTrue(server.usage_detect_tick(self.app, now=now + 15 * 60)); self.wait_idle()
+        self.assertFalse(server.usage_detect_tick(self.app, now=now + 29 * 60))
+        self.assertTrue(server.usage_detect_tick(self.app, now=now + 30 * 60)); self.wait_idle()
         self.assertEqual(len(self.calls), 1)
 
     def test_change_from_the_phone_is_in_the_activity_log(self):

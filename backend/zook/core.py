@@ -211,7 +211,7 @@ class StoreBase:
         if 'sharedMcp' not in self.data['settings']:
             # Connectors became shared: carry over every connector any Bot was already using.
             self.data['settings']['sharedMcp'] = list(dict.fromkeys(x for b in self.data.get('bots', []) for x in b.get('enabledMcp') or []))
-        self.data['settings'].setdefault('permissionMode', 'manual')
+        fixed_settings(self.data)  # upkeep.py: what 設定 no longer offers (#364)
         # The first-run guide is only for a fresh start: a workspace that has already been used never sees it.
         self.data['settings'].setdefault('onboarded', bool(self.data.get('jobs')) or any(b.get('messages') for b in self.data.get('bots', [])))
         bots = self.data.get('bots', [])
@@ -523,7 +523,7 @@ def local_choice(before, after, body, local=True):
     if any(k in body and (body[k] or '') != (before.get(k) or '') for k in ('provider', 'account', 'model')): after.pop('syncedModel', None)  # picked here
     if 'provider' in body and (body['provider'] or '') != (before.get('provider') or ''):
         set_gate_full(after); after.pop('localLimit', None)
-    elif any(k in body and (body[k] or '') != (before.get(k) or '') for k in ('access', 'accessFolder', 'permissionMode')):
+    elif body.get('access') == 'full' and before.get('localLimit'):  # #364: the only choice left is giving a held Bot the whole Mac back
         if provider_kind(_bot_provider(after)) not in GATED_KINDS or after.get('provider') == 'auto' or after.get('gateFull'): after.pop('localLimit', None)
         elif body.get('access') == 'full':  # #284: 「整台 Mac」 for a held Claude or Cursor Bot is the gate, as picking its model here again
             for k in ('access', 'accessFolder', 'permissionMode'): after.pop(k, None); after.update({k: before[k]} if k in before else {})
@@ -576,17 +576,16 @@ def bot_access(bot, workspace, kind=None):
 
 
 def bot_scope(bot, kind=None):
-    """(access scope, chosen folder). A Bot without its own choice follows the default in 設定."""
+    """(access scope, chosen folder). The whole Mac, fixed like Grok Bot (#364); a 存取範圍 saved by an older version is not used.
+    Only a Bot this Mac held in (localLimit) or a Claude or Cursor Bot answered by a backup CLI stays in its workspace."""
     if gated_bot(bot, kind): return 'full', ''
     if gated_fallback(bot, kind) or bot.get('localLimit'): return 'workspace', ''
-    if bot.get('access') in ACCESS_SCOPES: return bot['access'], bot.get('accessFolder') or ''
-    settings = _active['data'].get('settings') or {}
-    return (settings['access'], settings.get('accessFolder') or '') if settings.get('access') in ACCESS_SCOPES else ('full', '')
+    return 'full', ''
 
 
 def bot_effort(bot):
-    """The Bot's own 思考強度, or the default in 設定."""
-    return bot.get('effort') or (_active['data'].get('settings') or {}).get('effort') or 'standard'
+    """The Bot's own 思考強度, or 標準 (#364: no default in 設定 any more)."""
+    return bot.get('effort') or 'standard'
 
 
 def access_note(scope, root, commands, grok=False):
@@ -704,8 +703,7 @@ def colors_for(index):
 def permission_mode(store, bot, kind=None):
     if gated_bot(bot, kind, store.data): return 'auto'
     if gated_fallback(bot, kind, store.data) or bot.get('localLimit'): return 'manual'
-    mode = bot.get('permissionMode') or store.data['settings'].get('permissionMode') or 'manual'
-    return mode if mode in ('manual', 'auto', 'bypass') else 'manual'
+    return 'bypass'  # #364: fixed like Grok Bot, no longer chosen; a 主動性 saved by an older version is not used
 
 
 def bot_model(store, bot):
@@ -839,7 +837,7 @@ def mobile_settings(store, inventory):
     """What the phone's settings screen shows about this Mac. Read-only: these are changed on the Mac."""
     settings = store.data['settings']; on = set(shared_mcp_ids(store, inventory)); skills = set(shared_skill_ids(store, inventory))
     provider = settings.get('provider', 'codex')
-    return dict(mac=socket.gethostname().split('.')[0], permissionMode=settings.get('permissionMode') or 'manual', webSearch=bool(settings.get('webSearch')),
+    return dict(mac=socket.gethostname().split('.')[0], permissionMode='bypass', webSearch=bool(settings.get('webSearch')),
                 model=' '.join(x for x in (provider_label(provider).split('（')[0], settings.get('model', '')) if x),
                 connectors=[dict(id=x['id'], name='Bot 工作區' if x['id'] == 'builtin:workspace' else x['name'], on=x['id'] in on) for x in inventory['mcp']][:200],
                 skills=[dict(id=x['id'], name=x['name'], on=x['id'] in skills) for x in inventory['skills']][:500],

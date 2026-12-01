@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""The usage page's cards can be put in order (dragged, or most left first), the message box has stop and send side by side,
+"""The usage page's cards can be put in order (dragged), the message box has stop and send side by side,
 and a message is on screen at once: nothing slow (a connector's sign-in being renewed) stands between pressing send and the Mac
 taking the message."""
 import http.client, http.server, importlib.util, json, os, re, subprocess, sys, tempfile, threading, time, unittest, uuid
@@ -33,33 +33,21 @@ class CardOrder(unittest.TestCase):
 
     def test_custom_order_survives_accounts_coming_and_going(self):
         items = [self.card(k) for k in ('codex', 'codex::a1', 'claude', 'grok')]
-        settings = dict(usageCardOrder=['grok', 'gone::x', 'claude', 'codex'], usageCardSort='custom')  # codex::a1 is new, gone::x was removed
+        settings = dict(usageCardOrder=['grok', 'gone::x', 'claude', 'codex'])  # codex::a1 is new, gone::x was removed
         self.assertEqual([x['id'] for x in self.m.usage_card_sort(settings, items)], ['grok', 'claude', 'codex', 'codex::a1'])
         self.assertEqual([x['id'] for x in self.m.usage_card_sort({}, items)], ['codex', 'codex::a1', 'claude', 'grok'])  # nothing saved: as listed
 
-    def test_auto_puts_most_left_first_and_used_up_or_signed_out_last(self):
-        later = time.time() + 3600
-        w = lambda label, used: dict(label=label, usedPercent=used, resetsAt=later)
-        items = [self.card('signedout', status='not_logged_in'), self.card('out', windows=[w('5 小時', 100), w('每週', 10)]),
-                 self.card('codex', windows=[w('5 小時', 70), w('每週', 0)]),   # the five-hour limit is the one to watch: 30% left
-                 self.card('weekly', windows=[w('每週', 20)]),                  # only a weekly one: 80% left
-                 self.card('nodata', windows=[]), self.card('claude', windows=[w('5 小時', 40), w('每週', 90)])]
-        got = [x['id'] for x in self.m.usage_card_sort(dict(usageCardSort='auto', usageCardOrder=['claude']), items)]
-        self.assertEqual(got, ['weekly', 'claude', 'codex', 'nodata', 'out', 'signedout'])
-        reset = [self.card('past', windows=[dict(label='5 小時', usedPercent=100, resetsAt=time.time() - 60)])]  # it has reset: full again
-        self.assertEqual(self.m.usage_card_focus(reset[0]), (0, 100.0))
-
     def test_settings_are_checked(self):
         changes = {}
-        self.m.usage_card_fields({'usageCardSort': 'auto', 'usageCardOrder': ['codex', 'codex', 'claude::a']}, changes)
-        self.assertEqual(changes, {'usageCardSort': 'auto', 'usageCardOrder': ['codex', 'claude::a']})
-        for bad in ({'usageCardSort': 'random'}, {'usageCardOrder': 'codex'}, {'usageCardOrder': [1]}, {'usageCardOrder': ['x'] * 201}, {'usageCardOrder': ['']}):
+        self.m.usage_card_fields({'usageCardOrder': ['codex', 'codex', 'claude::a']}, changes)
+        self.assertEqual(changes, {'usageCardOrder': ['codex', 'claude::a']})
+        for bad in ({'usageCardOrder': 'codex'}, {'usageCardOrder': [1]}, {'usageCardOrder': ['x'] * 201}, {'usageCardOrder': ['']}):
             with self.assertRaises(ValueError): self.m.usage_card_fields(bad, {})
 
     def test_the_page(self):
         page = frontend()
-        for part in ("{id: 'custom', name: '自訂（可拖動）'}", "{id: 'auto', name: '自動（剩最多的在前）'}", 'class="usage-family-head" draggable="true"', "usageCardSort: 'custom'", 'data-card-sort'):
-            self.assertIn(part, page)
+        self.assertIn('class="usage-family-head" draggable="true"', page)
+        self.assertNotIn('data-card-sort', page)  # #364: no sort menu, the order is only dragged
         self.assertNotIn('interject-pick', page); self.assertNotIn('busySend', page); self.assertNotIn('interject:', page)  # the switch is gone
         chat = (ROOT / 'frontend/js/10-chat.js').read_text(encoding='utf-8')
         bot_box = re.search(r'data-action="voice".{0,400}?</form>', chat.split('function activeGroup')[0], re.S).group(0)

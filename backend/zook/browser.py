@@ -479,8 +479,8 @@ def browser_allowed(store, bot_id, origin, group=False):
         settings = store.data.get('settings') or {}
         if not browser_chosen(bot): return '這個 Bot 的內建瀏覽器已關閉。'
         if settings.get('webSearch') is not True: return '「上網搜尋」已關閉，內建瀏覽器也不能用。'
-        if (origin or 'user') != 'user' and settings.get('browserAutomation') is not True:
-            return '這個回合是由%s啟動的；設定裡沒有允許非使用者的回合使用內建瀏覽器。' % (ORIGIN_NAMES.get(origin) or ('群組討論' if origin == 'group' else '其他來源'))
+        if (origin or 'user') != 'user':  # #364: fixed, no longer a switch in 設定
+            return '這個回合是由%s啟動的；內建瀏覽器只給你自己送出的訊息使用。' % (ORIGIN_NAMES.get(origin) or ('群組討論' if origin == 'group' else '其他來源'))
     return ''
 
 
@@ -559,7 +559,6 @@ def browser_keep_local(current, data):
     """Restoring a backup: who may browse stays as this Mac has it now. A Bot this Mac does not have gets no browser."""
     now = current.get('settings') or {}
     settings = data.setdefault('settings', {})
-    settings['browserAutomation'] = now.get('browserAutomation') is True
     local = {b.get('id'): (b.get('features') or {}).get('browser') for b in current.get('bots') or [] if isinstance(b.get('features'), dict)}
     for target, value in [(settings, (now.get('features') or {}).get('browser') if isinstance(now.get('features'), dict) else None)] + [(b, local.get(b.get('id'))) for b in data.get('bots') or []]:
         features = target.get('features') if isinstance(target.get('features'), dict) else {}
@@ -568,7 +567,3 @@ def browser_keep_local(current, data):
         if features or 'features' in target: target['features'] = features
 
 
-def browser_fields(body, changes):
-    if 'browserAutomation' in body:
-        if not isinstance(body['browserAutomation'], bool): raise ValueError('browserAutomation 無效。')
-        changes['browserAutomation'] = body['browserAutomation']

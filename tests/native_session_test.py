@@ -79,10 +79,8 @@ class NativeSessions(unittest.TestCase):
         self.say('藍鯨有多大'); self.assertTrue(self.last()['prompt'].rstrip().endswith('藍鯨有多大'))
         self.say('牠吃什麼'); self.assertIn('resume', self.last()['args']); self.assertTrue(self.last()['prompt'].rstrip().endswith('牠吃什麼'))
 
-    def test_changing_access_or_planning_starts_over(self):
-        self.say('問題'); self.req('PATCH', '/api/bots/' + self.bot['id'], {'access': 'workspace'})
-        self.say('換範圍後'); self.assertNotIn('resume', self.last()['args'])
-        self.say('同範圍'); self.assertIn('resume', self.last()['args'])
+    def test_planning_starts_over(self):  # #364: 存取範圍 is fixed, so only planning is left to change here
+        self.say('問題'); self.say('同範圍'); self.assertIn('resume', self.last()['args'])
         self.wait(self.req('POST', '/api/chat', {'botId': self.bot['id'], 'content': '先規劃', 'plan': True})[1])
         self.say('開始做'); self.assertNotIn('resume', self.last()['args'])
 

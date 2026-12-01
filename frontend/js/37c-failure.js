@@ -35,7 +35,7 @@
   }
   async function openConnector(id, name) {
     const c = await findConnector(id, name);
-    state.dirQuery = c?.name || name || ''; state.dirFilter = 'all'; state.dirFresh = c?.id || '';
+    state.dirQuery = c?.name || name || ''; state.dirFresh = c?.id || '';
     await loadPage('mcp');
     if (c) document.querySelector(`[data-card="${CSS.escape(c.id)}"]`)?.scrollIntoView({behavior: 'smooth', block: 'center'});
     else if (name && !(state.integrations?.mcp || []).some(i => String(i.name).toLowerCase() === String(name).toLowerCase())) toast(`找不到連接器「${name}」，可能已經移除或改名`);

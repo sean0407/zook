@@ -61,9 +61,9 @@ class UnsavedChanges(unittest.TestCase):
 
 class MemoryPage(unittest.TestCase):
     def test_page_says_bots_keep_it(self):
-        page = source('20-models.js')
-        page = page[page.index("} else if (state.page === 'memory') {"):page.index("} else if (state.page === 'mcp-legacy')")]
-        self.assertIn('記憶由 Bot 自己記', page); self.assertIn('「忘掉…」', page); self.assertIn('「記住…」', page)
+        page = source('38e-settingtabs.js')  # #364: 設定 → 個人化
+        page = page[page.index('  function memoryList()'):page.index('  // 裝置:')]
+        self.assertIn('Bot 自己記住的偏好', page); self.assertIn('「忘掉…」', page); self.assertIn('「記住…」', page)
         self.assertIn('delete-memory', page)  # 刪除 was there before and stays
         self.assertNotIn('edit-memory', page); self.assertNotIn('add-memory', page)
 

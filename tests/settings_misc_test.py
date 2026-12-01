@@ -178,14 +178,14 @@ class PagesKeepTheirAddress(unittest.TestCase):
     def test_schedules_page_has_an_address(self):
         code = js()
         self.assertRegex(code, r"PAGE_HASHES = \[[^\]]*'schedules'")
-        self.assertIn('const page = location.hash.slice(1); if (PAGE_HASHES.includes(page))', code)
+        self.assertIn('const at = pageFromHash(location.hash); if (at)', code)
 
     def test_address_comes_before_the_kept_page(self):
         """A page in the address (#168③) is opened first; the Skills or connectors page kept from before (#97) only when the
         reload is on the chat, so the two never fight over which page shows."""
         code = js()
         after_reload = code[code.index('restoreLastOpen();'):]
-        self.assertLess(after_reload.index('PAGE_HASHES.includes(page)) { state.page = page;'), after_reload.index('restorePage();'))
+        self.assertLess(after_reload.index('if (at) { state.page = at.page;'), after_reload.index('restorePage();'))
         self.assertIn("if (KEPT_PAGES.includes(page) && state.page === 'chat') loadPage(page)", code)
         for page in ('skills', 'mcp', 'plugins'): self.assertRegex(code, r"PAGE_HASHES = \[[^\]]*'%s'" % page)  # the kept pages have an address too
 

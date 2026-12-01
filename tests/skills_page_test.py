@@ -89,7 +89,7 @@ console.log(JSON.stringify(ctx.out));
         self.assertEqual(items['zook:on']['group'], '已連接'); self.assertEqual(items['zook:off']['group'], '已關閉')
         self.assertEqual(items['codex:x']['group'], '在這台 Mac 上找到的')  # not one you added: stays with what was found
         self.assertEqual(items['zook:on']['description'], '能做什麼：搜尋、讀取和編輯 Notion 的頁面與資料庫。')
-        self.assertIn('按「測試連線」看它能做什麼', items['zook:off']['description'])
+        self.assertNotIn('測試連線', items['zook:off']['description'])  # #364: no 測試連線 button
 
     def test_an_empty_tab_names_the_tab_with_matches(self):
         state = self.state(skills=[{'id': 's:a', 'name': 'Notion 筆記', 'description': '整理筆記。', 'source': 'zook'}], mcp=[{'id': 'zook:n', 'name': 'Notion', 'source': 'zook', 'editable': True}])

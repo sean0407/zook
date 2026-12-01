@@ -2322,3 +2322,10 @@ label.attach-btn { display: inline-flex; align-items: center; justify-content: c
 .bot-menu .bot-menu-sub { padding-left: 22px; }
 .bot-menu .nav-item:disabled { opacity: .45; cursor: default; background: none; }
 .bot-menu .bot-menu-danger { color: #c0392b; border-top: 1px solid #eee; border-radius: 0 0 8px 8px; margin-top: 4px; }
+/* 設定的五個分頁 (#364) */
+.nav-chip.active { background: #111; color: #fff; font-weight: 600; }
+.own-devices { max-width: 760px; margin: 0 0 18px; padding: 10px 14px; border-radius: 10px; background: #f6f6f6; font-size: 13px; }
+.settings-adv > summary h3::before { content: '▸ '; color: var(--muted); }
+.settings-adv[open] > summary h3::before { content: '▾ '; }
+.usage-more .usage-block > h2 { display: block; }
+.skill-templates { margin-top: 14px; }

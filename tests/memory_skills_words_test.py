@@ -13,17 +13,18 @@ class MemoryPage(unittest.TestCase):
     def setUp(self):
         self.models, self.actions = JS('20-models.js'), JS('40-actions.js')
 
-    def test_the_page_says_what_memory_is(self):
-        self.assertIn('這裡是 Bot 幫你記住的習慣和偏好（例如：回覆用條列）。標「所有 Bot 共用」的每個 Bot 都知道；標 Bot 名稱的只有那個 Bot 知道。', self.models)
-        self.assertIn('要改請直接跟 Bot 說「記住…」或「忘掉…」', self.models)  # #298: told first, in the lead line
-        self.assertNotIn('Bot 記下的長期記憶', self.models)
-        self.assertIn("'所有 Bot 共用'", self.models)
-        self.assertIn('原 Bot 已刪除，沒有 Bot 會用到', self.models)
-        self.assertNotIn(' 記下 · ', self.models)
-        self.assertIn("' 記住'", self.models)
+    def test_the_page_says_what_memory_is(self):  # #364: 記憶 is in 設定 → 個人化 (38e-settingtabs.js)
+        tabs = JS('38e-settingtabs.js')
+        self.assertIn('Bot 自己記住的偏好。要改請直接跟 Bot 說「記住…」或「忘掉…」', tabs)
+        self.assertNotIn('Bot 記下的長期記憶', tabs)
+        self.assertIn("'所有 Bot 共用'", tabs)
+        self.assertIn('原 Bot 已刪除，沒有 Bot 會用到', tabs)
+        self.assertNotIn(' 記下 · ', tabs)
+        self.assertIn("' 記住'", tabs)
 
     def test_settings_lead_to_it(self):
-        self.assertIn("settingRow('記憶', 'Bot 記住的偏好，點此查看'", self.models)
+        self.assertIn('<h2 class="settings-h">記憶</h2>${memoryList()}', JS('38e-settingtabs.js'))
+        self.assertIn("if (p === 'memory') { p = 'settings'; state.settingsTab = 'personal'; }", ''.join(JS(f.name) for f in sorted((ROOT / 'frontend/js').glob('*.js'))))
 
     def test_delete_asks_in_zook_and_says_it_cannot_be_undone(self):
         self.assertNotIn("confirm('確定刪除這則記憶？')", self.actions)
