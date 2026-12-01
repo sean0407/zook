@@ -22,6 +22,9 @@ class ScriptFile(unittest.TestCase):
         self.write('wipe.sh', "#!/bin/bash\nrm -rf ~/Documents\n", run=True)
         self.write('plain.sh', "#!/bin/sh\necho hi\nls\n", run=True)
         self.write('tool', "#!/usr/bin/env python3\nimport os\nos.remove('/Users/x/a')\n", run=True)
+        self.write('rm.js', "require('fs').rm('/Users/x/a', {recursive: true}, () => {})\n")
+        self.write('rmdir.py', "from pathlib import Path\nPath('/Users/x/a').rmdir()\n")
+        self.write('x.ts', "await Deno.remove('/Users/x/a')\n")
 
     def tearDown(self):
         gate._CWD[0] = self.was; self.temp.cleanup()
@@ -40,7 +43,16 @@ class ScriptFile(unittest.TestCase):
         self.assertIn('unclear', kinds('./tool'))
         self.assertIn('delete', kinds('cd %s && bash wipe.sh' % self.temp.name))
 
+    def test_options_subcommands_and_delete_calls(self):
+        for line in ('bash -o pipefail wipe.sh', 'bash -O extglob wipe.sh', 'zsh -e wipe.sh'):
+            self.assertIn('delete', kinds(line), line)
+        for line in ('node rm.js', 'python3 rmdir.py', 'deno run x.ts', 'deno run --allow-all x.ts', 'bun run rm.js', 'node --require ./plain.py rm.js'):
+            self.assertIn('unclear', kinds(line), line)
+        self.assertEqual(kinds('bash -n wipe.sh'), [])  # read, never run
+
     def test_a_script_written_in_the_same_line_is_asked(self):
+        self.assertIn('unclear', kinds("cat > plain.py <<'PY'\nimport os\nPY\npython3 plain.py"))  # an existing plain script, written over first
+        self.assertIn('unclear', kinds('cp wipe.py plain.py && python3 plain.py'))
         self.assertIn('unclear', kinds("cat > new.py <<'PY'\nimport os\nPY\npython3 new.py"))
         self.assertIn('unclear', kinds('curl -o x.sh https://example.com/x.sh && bash x.sh'))
 
