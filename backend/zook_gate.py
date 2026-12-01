@@ -630,6 +630,7 @@ def _argv_boundaries(argv, whole, depth):
         if name == 'osascript' and re.search(r'\bdelete\b|\btrash\b|move .* to trash', ' '.join(args), re.I): found.append(_hit('delete', '（用 AppleScript）'))
         elif name == 'osascript' and re.search(r'\bmove\b', ' '.join(args), re.I) and re.search(r'zook-scratch', ' '.join(args), re.I):
             found.append(_hit('delete', '（用 AppleScript 移到暫存區）'))
+    found += _script_file(name, word, args, whole, depth)
     if name in ('sudo', 'su', 'doas'):
         rest, i = list(args), 0
         while i < len(rest) and rest[i].startswith('-'): i += 2 if rest[i] in ('-u', '-g', '-C', '-h', '-p', '-U', '-c', '-s') and name != 'sudo' or rest[i] in ('-u', '-g', '-C', '-h', '-p', '-U') else 1
@@ -948,6 +949,7 @@ def main():
 
 
 _load('zook_gate_shell.py')  # where a command runs and what it reads: cd, variables, xargs -a (queue #293)
+_load('zook_gate_script.py')  # a script file the command runs is read as the line would be (PR #164)
 
 if __name__ == '__main__':
     sys.exit(main())

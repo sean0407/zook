@@ -254,8 +254,16 @@ def agy_touched(workspace):
         place = pathlib.Path(workspace) / name
         if not os.path.lexists(str(place)): continue
         if name != '.agents' or place.is_symlink() or not place.is_dir(): return True
-        if sorted(str(p.relative_to(place)) for p in place.rglob('*')) != ['mcp_config.json']: return True
+        found = sorted(str(p.relative_to(place)) for p in place.rglob('*'))
+        if found not in (['mcp_config.json'], ['hooks.json', 'mcp_config.json']) or (found[0] == 'hooks.json' and not agy_own_hooks(place / 'hooks.json')): return True
     return False
+
+
+def agy_own_hooks(path):
+    """The .agents/hooks.json is exactly the gate Zook wrote (#390), whatever its wait."""
+    try: hooks = json.loads(path.read_text(encoding='utf-8')); wait = hooks['zook-gate']['PreToolUse'][0]['hooks'][0]['timeout'] - 60
+    except (OSError, ValueError, KeyError, IndexError, TypeError): return False
+    return not path.is_symlink() and hooks == {'zook-gate': {'PreToolUse': [{'matcher': '*', 'hooks': [cli_gate_hook('antigravity', wait)]}]}}
 
 
 def live_mark(args, cwd, env, origin, extra=''):
