@@ -218,6 +218,43 @@ def tool_bot_fields(store, args):
     return fields, notes
 
 
+HELD_WORDS = '換模型後只限工作資料夾、動手前先問'
+
+
+def update_bot_plan(store, target, args):
+    """Lock held. (the Bot after zook_update_bot, the fields it changes) (#394), or RuntimeError; nothing is changed here. Only its
+    name, work and model, all of them or none; never wider than before (local_choice as from outside this Mac's window)."""
+    body = {k: args[k] for k in ('name', 'jobTitle', 'persona', 'instructions', 'color') if isinstance(args.get(k), str) and args[k].strip()}
+    if 'name' in body and any(b is not target and b['name'].strip().lower() == body['name'].strip().lower() for b in store.data['bots']): raise RuntimeError('已經有名為「%s」的 Bot。' % body['name'].strip())
+    wanted = {k: v.strip() if isinstance(v, str) else v for k, v in args.items()}  # blank is not given, as on the card
+    named, now = str(wanted.get('provider') or ''), _bot_provider(target, store.data)  # now: a Bot on the default in 設定 uses that
+    if named == AUTO: raise RuntimeError('不能改成自動配，請指定模型。這次沒有修改。')
+    if not named and any(wanted.get(k) for k in ('model', 'account', 'effort')): wanted['provider'] = now
+    chosen, notes = tool_bot_fields(store, wanted)
+    if notes: raise RuntimeError(''.join(notes) + '這次沒有修改。')  # the card said it: never only part of it
+    if named: chosen = dict(dict(model='', account=''), **chosen)  # as the card says: 型號、帳號改回預設 unless named
+    if chosen.get('provider') == now: chosen.pop('provider')
+    change = dict(body, **chosen)
+    if not change: raise RuntimeError('沒有可以修改的欄位。')
+    after = copy.deepcopy(target)
+    try: update(after, change, 'bot')
+    except ValueError as exc: raise RuntimeError(str(exc))
+    local_choice(target, after, change, local=False)  # not the user in this Mac's window: never wider, a new CLI holds it in
+    if any(k in change for k in ('provider', 'model', 'account')):
+        for key in AUTO_MARKERS: after.pop(key, None)
+        after['syncedModel'] = True  # a model another Bot named: only on a subscription (#132)
+    return after, change
+
+
+def update_bot_card(store, shown, args):
+    """Lock held. The 核准 card: the Bot, each field, and when the new model holds it in."""
+    text = update_bot_words(shown)
+    hit = [b for b in store.data['bots'] if b['name'].strip().lower() == str(args.get('bot_name') or '').strip().lower()]
+    try: after = update_bot_plan(store, hit[0], args)[0] if hit else {}
+    except RuntimeError as exc: return '%s（允許也不會修改：%s）' % (text, str(exc).replace('這次沒有修改。', '').rstrip('。'))  # refused when it runs
+    return text + ('；' + HELD_WORDS if after.get('localLimit') and not hit[0].get('localLimit') else '')
+
+
 def team_role_model(store, raw, name):
     """Lock held. {provider, effort} the user confirmed for one role. A role sent without a model (an older window) is 自動配; one
     left on 「請選擇」, or with a model this Mac cannot use, stops the whole team before anything is made."""

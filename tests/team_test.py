@@ -45,7 +45,7 @@ class TeamToolsTest(unittest.TestCase):
         everyone = {'zook_remember', 'zook_forget', 'zook_list_schedules', 'zook_create_schedule', 'zook_update_schedule', 'zook_delete_schedule'}
         self.assertEqual(set(self.tools(self.other)), everyone)
         tools = self.tools(self.admin)
-        self.assertEqual(set(tools), everyone | {'zook_list_team', 'zook_create_bot', 'zook_create_group', 'zook_start_group_discussion'})
+        self.assertEqual(set(tools), everyone | {'zook_list_team', 'zook_create_bot', 'zook_update_bot', 'zook_create_group', 'zook_start_group_discussion'})
         self.assertFalse(tools['zook_list_team'][1])
         self.assertTrue(all(tools[n][1] for n in ('zook_create_bot', 'zook_create_group', 'zook_start_group_discussion')))
 

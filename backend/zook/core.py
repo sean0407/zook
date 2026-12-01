@@ -731,6 +731,19 @@ DEVICE_ALLOWED = [('GET', r'/api/state'), ('GET', r'/api/jobs/[^/]+'), ('POST', 
                   ('GET', r'/api/mobile/schedules'), ('POST', r'/api/mobile/schedules/[^/]+'), ('POST', r'/api/mobile/photos'), ('POST', r'/api/mobile/bots/[^/]+/chats'), ('GET', r'/api/notifications')]
 
 
+UPDATE_WORDS = (('name', '名稱改為「%s」'), ('jobTitle', '職稱改為「%s」'), ('provider', '模型改為 %s'), ('model', '型號改為 %s'), ('account', '帳號改為 %s'),
+                ('effort', '思考強度改為 %s'), ('color', '顏色改為 %s'), ('persona', '改寫人格'), ('instructions', '改寫工作指示'))
+
+
+def update_bot_words(a):
+    """The 核准 card for zook_update_bot (#394): which Bot, and every field it would change."""
+    shown = lambda k, v: provider_label(v).split('（')[0] if k == 'provider' else str(v)[:40]
+    given = lambda k: isinstance(a.get(k), str) and a[k].strip()
+    parts = [w % shown(k, a[k]) if '%s' in w else w for k, w in UPDATE_WORDS if given(k)]
+    if given('provider'): parts += [w for k, w in (('model', '型號改回預設'), ('account', '帳號改回預設帳號')) if not given(k)]  # what it does to them
+    return '修改 Bot「%s」：%s' % (a.get('bot_name') or '', '、'.join(parts) or '沒有指定要改的欄位')
+
+
 def describe_call(call):
     """One plain-language line for something a Bot did (the same wording as the Mac's activity list)."""
     a = call.get('arguments') or {}; name = call.get('name') or ''
@@ -742,7 +755,7 @@ def describe_call(call):
     if name == 'native_command': return str(a['summary'])[:200] if isinstance(a.get('summary'), str) and a['summary'] not in ('', '執行指令') else '在工作資料夾執行指令'
     fixed = {'zook_read_skill': '閱讀 Skill「%s」的說明' % (call.get('sourceLabel') or 'Skill'), 'zook_read_skill_resource': '查看 Skill 的參考資料「%s」' % base(a.get('path')),
              'zook_run_skill_helper': '執行 Skill 附帶的小程式', 'zook_native_gate': str(a.get('title') or '做需要核准的動作')[:200], 'zook_workspace_list': '查看工作區裡有哪些檔案', 'zook_group_file_read': '讀取群組共用檔案「%s」' % (a.get('name') or ''), 'zook_workspace_read': '讀取檔案「%s」' % base(a.get('path')),
-             'zook_workspace_write': '把內容存成檔案「%s」' % base(a.get('path')), 'zook_list_team': '查看團隊裡有哪些 Bot 和群組', 'zook_create_bot': '新增 Bot「%s」' % (a.get('name') or ''),
+             'zook_workspace_write': '把內容存成檔案「%s」' % base(a.get('path')), 'zook_list_team': '查看團隊裡有哪些 Bot 和群組', 'zook_create_bot': '新增 Bot「%s」' % (a.get('name') or ''), 'zook_update_bot': update_bot_words(a),
              'zook_create_group': '建立群組「%s」' % (a.get('name') or '、'.join(a.get('bot_names') or [])), 'zook_start_group_discussion': '在群組「%s」發起討論' % (a.get('group_name') or ''),
              'zook_feature': '使用%s' % str(a.get('feature') or '特色功能'), 'zook_remember': '記住一件事：「%s」' % str(a.get('content') or '')[:60], 'zook_forget': '忘掉一則記憶：「%s」' % str(a.get('content') or '')[:60], 'zook_ask_user': '問你：「%s」' % str(a.get('question') or '')[:60], 'zook_list_schedules': '查看排程',
              'zook_create_schedule': '建立排程「%s」' % str(a.get('content') or '')[:40], 'zook_update_schedule': '修改排程', 'zook_delete_schedule': '刪除排程',
