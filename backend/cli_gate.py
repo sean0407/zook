@@ -45,6 +45,16 @@ def _agy_args(args):
     return data
 
 
+def _key_name(pattern):
+    """A file pattern that could name a key file (*.pem, .env*, {id_rsa,x}): its {a,b} spelled out, and each wildcard tried as
+    nothing and as a letter, against zook_gate's names of key files."""
+    forms = [pattern]
+    for _ in range(4):  # {…} inside {…}: a few levels
+        forms = [f[:m.start()] + alt + f[m.end():] for f in forms[:64] for m in [re.search(r'\{([^{}]*)\}', f)] if m for alt in m.group(1).split(',')] or forms
+    forms = [re.sub(r'\[!?\^?([^\]])[^\]]*\]', c, re.sub(r'[*?]', w, f)) for f in forms[:64] for w in ('', 'x') for c in ('', 'x', r'\1')]  # [ab]: none, a letter, its first
+    return any(zook_gate.secret_name(f) for f in forms)
+
+
 def _gemini_search(tool, data, cwd):
     """Gemini's read_many_files, glob and grep_search, read as the search they are (zook_gate's rule for rg and find): each pattern's
     fixed folder before its first wildcard, from dir_path, or from each of Gemini's folders (its workspace and the home folder, given
@@ -54,7 +64,7 @@ def _gemini_search(tool, data, cwd):
     starts = [os.path.join(cwd or home, os.path.expanduser(where))] if where else [cwd or home, home]
     patterns = data['include'] if tool == 'read_many_files' else [data.get('pattern') if tool == 'glob' else '']
     paths, extra = [], str(data.get('include_pattern') or '') if tool == 'grep_search' else ''  # the files a search looks at, a glob too
-    if '..' in extra or re.search(r'\{[^}]*/', extra): raise ValueError('pattern')
+    if '..' in extra or re.search(r'\{[^}]*/', extra) or (extra and _key_name(os.path.join(cwd or home, extra))): raise ValueError('pattern')
     for raw in patterns:
         text = os.path.expanduser(str(raw or ''))
         for full in [text] if os.path.isabs(text) else [os.path.join(s, text) for s in starts]:
@@ -63,7 +73,7 @@ def _gemini_search(tool, data, cwd):
                 if '..' in full or re.search(r'\{[^}]*/', full): raise ValueError('pattern')
                 fixed = GLOB.split(full)[0]
                 paths.append((fixed if fixed.endswith('/') else os.path.dirname(fixed)) or '/')
-                if zook_gate.secret_name(re.sub(r'[*?]', 'x', full)): paths.append(re.sub(r'[*?]', 'x', full))  # *.pem, .env*
+                if _key_name(full): raise ValueError('key file')  # *.pem, .env*: refused (the hook's command says no)
             else: paths.append(full)
     if not paths: raise ValueError('search')  # nothing to read where: refused
     return {'paths': paths}
