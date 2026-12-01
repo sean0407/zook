@@ -57,10 +57,10 @@
     nameTaken(form);
     // 帳號 and 備用模型 in words (#43): what the menu decides, where other accounts come from, and that the same CLI is never a fallback.
     const accounts = form.querySelector('[data-action="accounts-from-form"]')?.parentElement;
-    if (accounts?.firstChild?.nodeType === 3) accounts.firstChild.textContent = '這個 Bot 用哪一家、哪個帳號回覆。同一家的其他帳號要先到「各模型使用量」按「＋ 帳號」加入。';
+    if (accounts?.firstChild?.nodeType === 3) accounts.firstChild.textContent = '上面選的那一家用哪個帳號回覆。同一家的其他帳號要先到「各模型使用量」按「＋ 帳號」加入。';
     setRowText(form.querySelector('[data-fixed-model] .setting-row'), '額度用完或出錯時，這一則改用這裡選的別家 AI；剩不到 20% 的排最後，API 計費的不會換上，回覆裡會註明。不會換同一家的其他帳號；選「不自動換」就不換');
     setRowText(form.querySelector('input[name="effort"]')?.closest('.setting-row'), '回答前想多久；想越久越仔細，也越慢、用量越多');
-    form.dataset.firstChoice = form.elements.providerChoice?.value ?? '';
+    form.dataset.firstChoice = (form.elements.providerChoice?.value ?? '') + '|' + (form.elements.model?.value ?? '');  // #391: the CLI, account and model it opened with
   }
   // The text under 備用模型's 預設 line: the order 設定 gives, without the Bot's own CLI, which is never switched to.
   function fallbackDefaultLabel(id) {
@@ -78,12 +78,9 @@
     const form = e.target.closest?.('form');
     if (!form) return;
     recheckForm(form);
-    if (form.id !== 'bot-form' || e.target.name !== 'providerChoice') return;
+    if (form.id !== 'bot-form' || !['providerChoice', 'modelSelect'].includes(e.target.name)) return;
     // 自動配好… is about the model it was given; once another one is picked it no longer applies (#205③).
-    form.querySelector('[data-auto-reason]')?.toggleAttribute('hidden', e.target.value !== form.dataset.firstChoice);
-    // A different CLI: the model menu still lists the last one's models until the new list comes, so it is emptied now (#43⑥).
-    const provider = e.target.value.split('::')[0];
-    if (provider !== form.elements.provider.value && provider !== 'auto') { form.elements.modelSelect.innerHTML = '<option value="">正在讀取這一家的型號…</option>'; form.elements.modelSelect.disabled = true; mirrorSelects(form); }
+    setTimeout(() => form.querySelector('[data-auto-reason]')?.toggleAttribute('hidden', form.elements.providerChoice.value + '|' + form.elements.model.value !== form.dataset.firstChoice));  // after 50-forms.js has put the choice into the form
   });
   // Picking a model by hand ends the 「換了一家，型號已改回…」 line: it is about the model Zook chose (#43⑤).
   document.addEventListener('change', e => {

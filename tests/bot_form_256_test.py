@@ -89,26 +89,25 @@ class ModelArea(unittest.TestCase):
         self.assertLess(form.index("settingRow('思考強度'"), form.index('name="persona"'))
 
     def test_chosen_from_a_menu_only(self):
-        self.assertIn("modelPicker(b.model||'', false, false)", JS)
+        self.assertIn("${modelPicker(b.model || '')}", JS)  # #391: 家＋型號, from the lists only
         self.assertIn('（不在這一家的清單裡，可能無法回覆）', JS)
         self.assertNotIn('<option value="__custom__">自己輸入型號…</option>\';', JS)  # the placeholder while a new list is read
 
     def test_plain_refresh_and_lock(self):
         self.assertIn('>重新整理清單</button>', JS); self.assertNotIn('>重新偵測</button>', JS)
         self.assertNotIn('可以按「重新偵測」', JS)
-        self.assertIn('select.disabled = true', JS); self.assertIn('select.disabled = false', JS)
 
     def test_new_cli_resets_effort(self):
         self.assertIn("setDropdown(form, 'effort', '')", JS)
 
     def test_a_late_list_for_another_cli_is_dropped(self):
-        self.assertIn('form.elements.provider.value !== provider', JS)
+        self.assertIn('lists[p.id] = d;', JS)  # #391: each CLI's list is its own group
 
     def test_auto_line_goes_with_auto(self):  # #333③: 自動配's line under 模型與帳號 stayed for every other choice
         self.assertIn('.field small.muted[hidden] { display: none; }', (ROOT / 'frontend/style.css').read_text(encoding='utf-8'))
 
     def test_default_named_as_in_the_list(self):
-        self.assertIn('清單裡沒有這個型號', JS)
+        self.assertIn("'預設（目前是 ' + providerShort(dp) + ' · '", JS)
 
 
 class NoInitiative(unittest.TestCase):
