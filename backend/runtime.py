@@ -798,7 +798,7 @@ class RuntimeSession:
                     raise RuntimeError('Tool arguments do not match the selected tool schema.')
                 for key, value in frozen.items():
                     expected = schema['properties'][key]['type']
-                    if (expected == 'string' and not isinstance(value, str)) or (expected == 'array' and (not isinstance(value, list) or not all(isinstance(x, str) for x in value))):
+                    if (expected == 'string' and not isinstance(value, str)) or (expected == 'array' and (not isinstance(value, list) or not all(isinstance(x, dict if schema['properties'][key].get('items', {}).get('type') == 'object' else str) for x in value))):
                         raise RuntimeError('Tool argument has an invalid type.')
             if name in self.routes:
                 source = self.routes[name][0]

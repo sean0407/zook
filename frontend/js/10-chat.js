@@ -291,7 +291,7 @@
       case 'zook_workspace_write': return `把內容存成檔案「${fileName(a.path)}」`;
       case 'zook_list_team': return '查看團隊裡有哪些 Bot 和群組';
       case 'zook_create_bot': return `新增 Bot「${a.name || ''}」`;
-      case 'zook_update_bot': return `修改 Bot「${a.bot_name || ''}」`;
+      case 'zook_update_bot': return `修改 Bot「${(Array.isArray(a.bots) ? a.bots : []).map(b => (b && b.bot_name) || '').join('」「')}」`;
       case 'zook_create_group': return `建立群組「${a.name || (a.bot_names || []).join('、')}」`;
       case 'zook_start_group_discussion': return `在群組「${a.group_name || ''}」發起討論`;
       case 'zook_feature': return `使用${a.feature || '特色功能'}`;

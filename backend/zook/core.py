@@ -735,9 +735,14 @@ UPDATE_WORDS = (('name', '名稱改為「%s」'), ('jobTitle', '職稱改為「%
                 ('effort', '思考強度改為 %s'), ('color', '顏色改為 %s'), ('persona', '改寫人格'), ('instructions', '改寫工作指示'))
 
 
-def update_bot_words(a):
-    """The 核准 card for zook_update_bot (#394): which Bot, and every field it would change."""
-    shown = lambda k, v: provider_label(v).split('（')[0] if k == 'provider' else str(v)[:40]
+def update_bot_words(args):
+    """The 核准 card for zook_update_bot (#394): a line for each Bot (#395), and every field it would change."""
+    items = [a for a in args.get('bots') or [] if isinstance(a, dict)] if isinstance(args.get('bots'), list) else []
+    return '\n'.join(map(update_one_words, items)) or '修改 Bot：沒有指定要改的 Bot'
+
+
+def update_one_words(a):
+    shown = lambda k, v: provider_label(v).split('（')[0] if k == 'provider' else v.strip()  # in full: every field is at most 100 characters
     given = lambda k: isinstance(a.get(k), str) and a[k].strip()
     parts = [w % shown(k, a[k]) if '%s' in w else w for k, w in UPDATE_WORDS if given(k)]
     if given('provider'): parts += [w for k, w in (('model', '型號改回預設'), ('account', '帳號改回預設帳號')) if not given(k)]  # what it does to them
