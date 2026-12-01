@@ -348,7 +348,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             except OSError: pass
             with self.store.lock:
                 job = self.store.find('jobs', job_id)
-                if job: stall_finish(self.store, job)  # a stalled part nobody took over: said in the group (stall.py)
+                if job: stall_finish(self.store, job); job.pop('fallbackNote', None)  # a stalled part nobody took over: said in the group (stall.py); fallbackNote only lives until the reply is done
                 if job and job.get('long') and job['status'] != 'running':  # nobody is expected to be watching a long task
                     body = '長任務完成：' + (first_sentence(job.get('content') or '') or '已完成。') if job['status'] == 'completed' else '長任務已停止。' if job['status'] == 'cancelled' else '長任務失敗：' + (job.get('error') or '')
                     self.notify(self.target_name('bot', job['botId']), body, 'bot', job['botId'], job.get('messageId'), always=True)
@@ -408,7 +408,10 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                     job.update(status='failed', error=backup_skip_error(store, bot, first, why, p, a, problem) if (p, a) != (first[0], first[2]) else '自動配的 %s 現在不能用（%s）。Zook 只用訂閱額度，請到「各模型使用量」確認，或在編輯 Bot 換模型。' % (auto_choice_name(p, (bot_account(bot, p) or {}).get('id', '')), problem), finishedAt=NOW())
                     store.finish_message(job, '', 'failed'); store.save(); return
             if job.get('compact') and not compacted: compacted = True; prompt = self.compact_chat(job_id, prompt, (p, m), run_bot, inventory)  # two long replies in a row: start this one from a summary
-            with store.lock: before = len(store.find('jobs', job_id).get('toolCalls') or [])
+            with store.lock:
+                before = len(store.find('jobs', job_id).get('toolCalls') or [])
+                # a backup's reply carries its note from the moment it shows as done, not a moment later (store.finish_message)
+                store.find('jobs', job_id)['fallbackNote'] = '這次改用 %s（%s %s）' % (auto_choice_name(p, a or ''), auto_choice_name(first[0], first[2] if first[2] is not None else (bot_account(bot, first[0]) or {}).get('id', '')), why or '無法回覆') if (p, a) != (first[0], first[2]) else None
             self._run_attempt(job_id, prompt, p, m, run_bot, inventory, final)
             if self.__dict__.get('no_starts'): return  # Zook is closing: no other model is tried, the reply is left as it is now
             with store.lock:
@@ -428,7 +431,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 job = store.find('jobs', job_id)
                 if not job: return
                 if job['status'] == 'completed' and (p, a) != (first[0], first[2]):
-                    note = '這次改用 %s（%s %s）' % (auto_choice_name(p, a or ''), auto_choice_name(first[0], first[2] if first[2] is not None else (bot_account(bot, first[0]) or {}).get('id', '')), why or '無法回覆')
+                    note = job.pop('fallbackNote', None) or '這次改用 %s（%s %s）' % (auto_choice_name(p, a or ''), auto_choice_name(first[0], first[2] if first[2] is not None else (bot_account(bot, first[0]) or {}).get('id', '')), why or '無法回覆')
                     job['fallback'] = dict(provider=p, original=provider, reason=why or '無法回覆')
                     owner = store.find('groups', job['groupId']) if job.get('groupId') else store.find('bots', job['botId'])
                     message = find_message(owner, job['messageId'])
