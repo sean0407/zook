@@ -123,9 +123,14 @@ class Reading(unittest.TestCase):
         self.assertEqual(run('gemini', g('run_shell_command', {'command': 'ls -la', 'dir_path': 'sub'})), (0, {'decision': 'allow'}))
         self.assertEqual(run('gemini', g('write_file', {'file_path': 'b.txt', 'content': 'hi'})), (0, {'decision': 'allow'}))
         self.assertEqual(run('gemini', g('replace', {'file_path': '/tmp/x/a.txt', 'old_string': 'a', 'new_string': 'b'})), (0, {'decision': 'allow'}))
-        self.assertEqual(run('gemini', g('read_many_files', {'include': ['**/*.md']})), (0, {'decision': 'allow'}))
+        work = tempfile.mkdtemp()  # in the Bot's own folder: an ordinary search, not asked
+        for event in (g('read_many_files', {'include': [work + '/**/*.md']}, work), g('glob', {'pattern': '**/*.py', 'dir_path': work}, work),
+                      g('grep_search', {'pattern': 'TODO', 'dir_path': work}, work), g('read_many_files', {'include': ['notes.txt']}, work)):
+            self.assertEqual(run('gemini', event), (0, {'decision': 'allow'}), event)
         for event in (g('run_shell_command', {'command': 'rm a.txt'}), g('read_file', {'file_path': ssh + '/id_rsa'}),
-                      g('read_many_files', {'include': [ssh + '/id_rsa']}), g('read_many_files', {'include': ['.gemini/*']}), g('read_many_files', {'include': ['.ssh/config']}), g('list_directory', {'dir_path': ssh}),
+                      g('read_many_files', {'include': [ssh + '/id_rsa']}), g('read_many_files', {'include': ['.gemini/*']}), g('read_many_files', {'include': ['.ssh/config']}), g('read_many_files', {'include': ['**/.ssh/id_*']}), g('read_many_files', {'include': ['**/*.md']}),
+                      g('read_many_files', {'include': [ssh + '/id_*']}), g('glob', {'pattern': '.ssh/*'}), g('glob', {'pattern': '**/*', 'dir_path': os.path.expanduser('~')}),
+                      g('grep_search', {'pattern': 'BEGIN'}), g('grep_search', {'pattern': 'x', 'dir_path': ssh}), g('read_many_files', {'include': ['/tmp/x/*.pem']}), g('list_directory', {'dir_path': ssh}),
                       g('list_directory', {'dir_path': '.ssh'}, os.path.expanduser('~')), g('glob', {'pattern': '*', 'dir_path': '.ssh'}, os.path.expanduser('~')),
                       g('write_file', {'file_path': os.path.expanduser('~/.gemini/settings.json'), 'content': '{}'})):
             code, out = run('gemini', event); self.assertEqual((code, out.get('decision')), (0, 'deny'), event)

@@ -14,7 +14,7 @@ Usage: cli_gate.py codex|grok|antigravity|gemini, with the event on stdin. Check
                 A hook that fails or times out lets the tool run, so the hook's command answers deny itself (gate.py, gemini_gate_file).
 Anything unexpected is a refusal: exit 2, which every one of them treats as "do not run it".
 """
-import fnmatch, json, os, re, shlex, sys
+import json, os, re, shlex, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import zook_gate  # noqa: E402  (next to this file)
 
@@ -25,6 +25,7 @@ NAMES = {'run_terminal_command': 'bash', 'run_shell_command': 'bash', 'run_comma
          'write_file': 'write', 'write_to_file': 'write', 'grep_search': 'grep', 'find_by_name': 'grep', 'list_directory': 'list_dir',
          'delete_file': 'delete', 'delete_directory': 'delete'}
 GEMINI_NEEDS = {'write_file': 'file_path', 'replace': 'file_path', 'read_file': 'file_path', 'read_many_files': 'include', 'list_directory': 'dir_path'}  # a call without it: refused
+GLOB = re.compile(r'[*?\[{]')
 PATCH_FILE = re.compile(r'^\*\*\* (Add|Update|Delete) File: (.+?)\s*$|^\*\*\* Move to: (.+?)\s*$', re.M)
 
 
@@ -44,19 +45,25 @@ def _agy_args(args):
     return data
 
 
-def _secret_matches(patterns, cwd):
-    """read_many_files takes globs, looked for in each of Gemini's folders (its workspace and the home folder): the key files and
-    folders a pattern could match, so the check sees them (zook_gate.py reads paths, not patterns)."""
-    found, home = [], os.path.expanduser('~')
+def _gemini_search(tool, data, cwd):
+    """Gemini's read_many_files, glob and grep_search, read as the search they are (zook_gate's rule for rg and find): each pattern's
+    fixed folder before its first wildcard, from dir_path, or from each of Gemini's folders (its workspace and the home folder, given
+    with --include-directories) when there is none. A folder that is or holds keys (the home folder, ~/.ssh) is asked as reading them."""
+    home = os.path.expanduser('~')
+    where = data.get('dir_path') if isinstance(data.get('dir_path'), str) and data['dir_path'] else ''
+    starts = [os.path.join(cwd or home, os.path.expanduser(where))] if where else [cwd or home, home]
+    patterns = data['include'] if tool == 'read_many_files' else [data.get('pattern') if tool == 'glob' else '']
+    paths = []
     for raw in patterns:
-        text = os.path.expanduser(str(raw))
-        for full in [text] if os.path.isabs(text) else [os.path.join(cwd or home, text), os.path.join(home, text)]:
-            if not re.search(r'[*?\[{]', full):
-                if full != text: found.append(full)  # a plain relative path: as found in each folder
-                continue
-            found += [t for t in zook_gate.SECRET_DIRS + zook_gate.CREDENTIALS if fnmatch.fnmatch(t, full) or fnmatch.fnmatch(t.rstrip('/') + '/x', full)]
-            if zook_gate.secret_name(re.sub(r'[*?]', 'x', full)): found.append(re.sub(r'[*?]', 'x', full))
-    return found
+        text = os.path.expanduser(str(raw or ''))
+        for full in [text] if os.path.isabs(text) else [os.path.join(s, text) for s in starts]:
+            if GLOB.search(full):
+                fixed = GLOB.split(full)[0]
+                paths.append((fixed if fixed.endswith('/') else os.path.dirname(fixed)) or '/')
+                if zook_gate.secret_name(re.sub(r'[*?]', 'x', full)): paths.append(re.sub(r'[*?]', 'x', full))  # *.pem, .env*
+            else: paths.append(full)
+    if not paths: raise ValueError('search')  # nothing to read where: refused
+    return {'paths': paths}
 
 
 def read_event(kind, event):
@@ -83,8 +90,8 @@ def read_event(kind, event):
             data.pop('_cwd', None)
             need = GEMINI_NEEDS.get(tool)
             if need and not (isinstance(data.get(need), list if need == 'include' else str) and data[need]): raise ValueError('path')
-            if isinstance(data.get('dir_path'), str) and 'path' not in data: data['path'] = data['dir_path']
-            if isinstance(data.get('include'), list): data['paths'] = list(data.get('paths') or []) + data['include'] + _secret_matches(data['include'], str(event.get('cwd') or ''))
+            if tool in ('read_many_files', 'glob', 'grep_search'): tool, data = 'grep_search', _gemini_search(tool, data, str(event.get('cwd') or ''))
+            elif isinstance(data.get('dir_path'), str) and 'path' not in data: data['path'] = data['dir_path']
     low = tool.lower()
     if low in ('apply_patch', 'applypatch'):  # Codex: the patch text names the files it adds, changes, moves and deletes
         text = next((data[k] for k in ('command', 'patch', 'input') if isinstance(data.get(k), str)), '')
