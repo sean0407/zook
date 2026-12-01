@@ -141,6 +141,8 @@ class AdminUpdateBotTest(unittest.TestCase):
                         {'bots': [{'bot_name': '文案', 'jobTitle': str(i)} for i in range(11)]}, {'bots': []}):  # more than a card shows
             with self.assertRaises(RuntimeError): handler(refused)
         self.assertEqual(self.store.find('bots', 'other')['name'], '業務')
+        many = {'bots': [{'bot_name': '文案', 'jobTitle': str(i)} for i in range(30)]}
+        with self.store.lock: self.assertEqual(len(m.update_bot_card(self.store, many, many).split('\n')), 12)  # 10 lines, how many more, and why nothing changes
         done = handler(args)
         self.assertEqual([x['bot'] for x in done['updated']], ['文案', '業務'])
         self.assertEqual((self.store.find('bots', self.writer['id'])['provider'], self.store.find('bots', 'other')['effort']), ('codex', 'deep'))

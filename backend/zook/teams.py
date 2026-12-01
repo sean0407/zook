@@ -272,6 +272,7 @@ def update_bots_plan(store, args):
 def update_bot_card(store, shown, args):
     """Lock held. The 核准 card: a line for each Bot with each field, and when its new model holds it in."""
     lines = update_bot_words(shown).split('\n')
+    if len(lines) > 10: lines = lines[:10] + ['…還有 %d 個 Bot' % (len(lines) - 10)]  # more than a card shows: refused below anyway
     try: plans = update_bots_plan(store, args)
     except RuntimeError as exc: return '%s\n（允許也不會修改：%s）' % ('\n'.join(lines), str(exc).replace('這次沒有修改。', '').rstrip('。'))  # refused when it runs
     return '\n'.join(line + ('；' + HELD_WORDS if a.get('localLimit') and not t.get('localLimit') else '') for line, (t, a, _) in zip(lines, plans))
