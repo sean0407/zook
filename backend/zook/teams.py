@@ -246,13 +246,35 @@ def update_bot_plan(store, target, args):
     return after, change
 
 
+UPDATE_KEYS = ('bot_name', 'name', 'jobTitle', 'persona', 'instructions', 'provider', 'model', 'account', 'effort', 'color')
+
+
+def update_bots_plan(store, args):
+    """Lock held. [(Bot, after, change)] for every Bot on one zook_update_bot card (#395), or RuntimeError: all of them or none.
+    As many as a card shows in full (zook_native_gate's 10); each by update_bot_plan, and no two Bots end under one name."""
+    items = args.get('bots')
+    if not isinstance(items, list) or not 1 <= len(items) <= 10: raise RuntimeError('一次改 1 到 10 個 Bot，更多請分次。')
+    plans = []
+    for item in items:
+        if not isinstance(item, dict) or any(k not in UPDATE_KEYS or not isinstance(v, str) for k, v in item.items()): raise RuntimeError('有一個 Bot 的欄位無效。')
+        target = next((b for b in store.data['bots'] if b['name'].strip().lower() == item.get('bot_name', '').strip().lower()), None)
+        if not target: raise RuntimeError('找不到名為「%s」的 Bot。' % item.get('bot_name', ''))
+        if any(t is target for t, _, _ in plans): raise RuntimeError('「%s」列了兩次。' % target['name'])
+        if len(item.get('model', '').strip()) > 100: raise RuntimeError('「%s」的型號太長。' % target['name'])
+        try: plans.append((target, *update_bot_plan(store, target, item)))
+        except RuntimeError as exc: raise RuntimeError('「%s」：%s' % (target['name'], exc))
+    after = {t['id']: a for t, a, _ in plans}
+    names = [after.get(b['id'], b)['name'].strip().lower() for b in store.data['bots']]
+    if len(set(names)) < len(names): raise RuntimeError('改完會有兩個 Bot 同名。')
+    return plans
+
+
 def update_bot_card(store, shown, args):
-    """Lock held. The 核准 card: the Bot, each field, and when the new model holds it in."""
-    text = update_bot_words(shown)
-    hit = [b for b in store.data['bots'] if b['name'].strip().lower() == str(args.get('bot_name') or '').strip().lower()]
-    try: after = update_bot_plan(store, hit[0], args)[0] if hit else {}
-    except RuntimeError as exc: return '%s（允許也不會修改：%s）' % (text, str(exc).replace('這次沒有修改。', '').rstrip('。'))  # refused when it runs
-    return text + ('；' + HELD_WORDS if after.get('localLimit') and not hit[0].get('localLimit') else '')
+    """Lock held. The 核准 card: a line for each Bot with each field, and when its new model holds it in."""
+    lines = update_bot_words(shown).split('\n')
+    try: plans = update_bots_plan(store, args)
+    except RuntimeError as exc: return '%s\n（允許也不會修改：%s）' % ('\n'.join(lines), str(exc).replace('這次沒有修改。', '').rstrip('。'))  # refused when it runs
+    return '\n'.join(line + ('；' + HELD_WORDS if a.get('localLimit') and not t.get('localLimit') else '') for line, (t, a, _) in zip(lines, plans))
 
 
 def team_role_model(store, raw, name):
