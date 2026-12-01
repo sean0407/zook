@@ -75,27 +75,19 @@ class NoDuplicates(unittest.TestCase):
         return re.findall(r'<option value="([^"]*)"[^>]*>([^<]*)</option>', html)
 
     def test_main_account_is_named(self):  # #281③ #333⑥: the CLI's own sign-in by name, not only 預設
-        labels = [x[1] for x in self.provider_choice('auto', '', [{'id': 'w', 'name': 'Waifdance'}], {'codex': 'sean', 'claude': 'amy'})]
-        self.assertEqual(labels[0], '預設（目前是 Codex・sean）')
-        self.assertIn('Codex（Waifdance）', labels)
-        labels = [x[1] for x in self.provider_choice('claude', '', [], {'codex': 'sean', 'claude': 'amy'})]
-        self.assertIn('Claude', labels)  # no extra account: the name alone, as before
+        got = self.provider_choice('', '', [{'id': 'w', 'name': 'Waifdance'}], {'codex': 'sean', 'claude': 'amy'})
+        self.assertEqual(got, [('', '預設帳號・sean'), ('::w', 'Waifdance')])  # #391: 帳號 only; the CLI is picked with its model
+        got = self.provider_choice('claude', '', [], {'codex': 'sean', 'claude': 'amy'})
+        self.assertEqual(got, [('claude', '預設帳號・amy')])
 
-    def test_model_and_account_default_not_twice(self):
-        got = self.provider_choice('auto', '', [{'id': 'w', 'name': 'Waifdance'}])
-        labels = [x[1] for x in got]
-        self.assertEqual(labels[0], '預設（目前是 Codex）')
-        self.assertFalse(any('預設帳號' in x for x in labels if x.startswith('Codex')), labels)
-        self.assertIn('Codex（Waifdance）', labels)
-        self.assertEqual(len(labels), len(set(labels)))
-        pinned = self.provider_choice('codex', '', [{'id': 'w', 'name': 'Waifdance'}])  # a Bot set to Codex itself keeps that choice
-        self.assertIn('codex', [x[0] for x in pinned])
-        self.assertEqual(len({x[1] for x in pinned}), len(pinned))
+    def test_accounts_of_the_chosen_cli(self):
+        got = self.provider_choice('codex', 'w', [{'id': 'w', 'name': 'Waifdance'}])
+        self.assertEqual([x[0] for x in got], ['codex', 'codex::w'])
+        self.assertEqual(len({x[1] for x in got}), len(got))
 
     def test_model_default_not_twice(self):
         code = JS['20-models.js']
-        self.assertIn("(named ? '預設（目前是 ' + named + '）' : '預設（這一家建議的型號）')", code)
+        self.assertIn("'預設（目前是 ' + providerShort(dp) + ' · '", code)  # #391: 預設 once, above the groups
         self.assertNotIn("+ '（預設）' : '各家建議的型號'", code)
-
 
 if __name__ == '__main__': unittest.main()
