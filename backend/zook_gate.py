@@ -609,6 +609,50 @@ def _search_roots(name, args, whole='', depth=0):
     return None
 
 
+SYSTEM_PROGRAMS = ('/bin/', '/sbin/', '/usr/', '/System/', '/opt/homebrew/', '/Library/Apple/')
+BINARY_MAGIC = (b'\x7fELF', b'\xcf\xfa\xed\xfe', b'\xce\xfa\xed\xfe', b'\xca\xfe\xba\xbe', b'\xfe\xed\xfa')
+
+
+def _script_file(name, word, args, whole, depth):
+    """A script file the command runs (bash x.sh, source x.sh, python3 x.py, ./x.sh): what it does is in the file, not the line, so
+    the file is read as the line would be. A file Zook cannot read, or one that is not there yet but named elsewhere in the line (it
+    may be written by this same line), is asked."""
+    shell, path = name in SHELLS or name in ('source', '.'), None
+    if name in SHELLS | INTERPRETERS | {'source', '.'} or re.fullmatch(r'python[23]?(\.\d+)?', name):
+        if any(a in INLINE_FLAGS or re.fullmatch(r'-[a-z]*c[a-z]*', a) and name in SHELLS for a in args) or '-m' in args: return []
+        skip = False
+        for a in args:
+            if skip: skip = False; continue
+            if a in ('-W', '-X', '-O', '--require', '-r') and name not in SHELLS: skip = a in ('-W', '-X', '--require', '-r'); continue
+            if a == '--': continue
+            if not a.startswith('-'): path = a; break
+        if path is None: return []
+    elif '/' in word and not _expand(word).startswith(SYSTEM_PROGRAMS): path = word  # ./x.sh, ~/bin/tool
+    else: return []
+    if set(path) & set('$`*?[]{}') or GLUED in path: return [_hit('unclear', '（要執行的腳本是變數）')]
+    full = _expand(path)
+    if os.path.isabs(full): places = [full]
+    else:
+        folders = _line_folders(whole)
+        if folders is None: return [_hit('unclear', '（看不出要執行哪個腳本：%s）' % _word(path))]
+        places = [os.path.join(f, full) for f in folders]
+    found = []
+    for place in dict.fromkeys(places):
+        try:
+            if os.path.getsize(place) > 512 * 1024: found.append(_hit('unclear', '（腳本 %s 太大，讀不完）' % _word(path))); continue
+            with open(place, 'rb') as f: data = f.read()
+        except OSError:
+            if os.path.isdir(place) or not os.path.lexists(place) and whole.count(os.path.basename(full)) < 2: continue  # not there: it fails
+            found.append(_hit('unclear', '（腳本 %s 現在讀不到，可能是同一行才寫出來的）' % _word(path))); continue
+        if data.startswith(BINARY_MAGIC) and not shell and name not in INTERPRETERS: continue  # a built program: not readable as a script
+        text = data.decode('utf-8', 'replace')
+        first = text.split('\n', 1)[0]
+        if shell or first.startswith('#!') and re.search(r'\b(?:ba|z|k|da|fi)?sh\b', first) and not re.search(r'python|node|perl|ruby|php|osascript', first):
+            found += command_boundaries(text, depth + 1)
+        elif CODE_HINTS.search(text): found.append(_hit('unclear', '（腳本 %s 的程式碼可能刪檔、對外送出或讀取金鑰）' % _word(path)))
+    return found
+
+
 def _argv_boundaries(argv, whole, depth):
     if not argv: return []
     word = argv[0]; name = os.path.basename(word); args = argv[1:]
@@ -630,6 +674,7 @@ def _argv_boundaries(argv, whole, depth):
         if name == 'osascript' and re.search(r'\bdelete\b|\btrash\b|move .* to trash', ' '.join(args), re.I): found.append(_hit('delete', '（用 AppleScript）'))
         elif name == 'osascript' and re.search(r'\bmove\b', ' '.join(args), re.I) and re.search(r'zook-scratch', ' '.join(args), re.I):
             found.append(_hit('delete', '（用 AppleScript 移到暫存區）'))
+    found += _script_file(name, word, args, whole, depth)
     if name in ('sudo', 'su', 'doas'):
         rest, i = list(args), 0
         while i < len(rest) and rest[i].startswith('-'): i += 2 if rest[i] in ('-u', '-g', '-C', '-h', '-p', '-U', '-c', '-s') and name != 'sudo' or rest[i] in ('-u', '-g', '-C', '-h', '-p', '-U') else 1
