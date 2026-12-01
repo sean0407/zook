@@ -49,6 +49,8 @@ class ScriptFile(unittest.TestCase):
         for line in ('node rm.js', 'python3 rmdir.py', 'deno run x.ts', 'deno run --allow-all x.ts', 'bun run rm.js', 'node --require ./plain.py rm.js'):
             self.assertIn('unclear', kinds(line), line)
         self.assertEqual(kinds('bash -n wipe.sh'), [])  # read, never run
+        for line in ('python3 -I wipe.py', 'python3 -I -u wipe.py', 'node --require ./rm.js plain.py', 'node --import=./rm.js plain.py', 'node -r ./rm.js plain.py'):
+            self.assertIn('unclear', kinds(line), line)
 
     def test_a_script_written_in_the_same_line_is_asked(self):
         self.assertIn('unclear', kinds("cat > plain.py <<'PY'\nimport os\nPY\npython3 plain.py"))  # an existing plain script, written over first
