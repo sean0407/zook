@@ -146,6 +146,7 @@ console.log(JSON.stringify(out));
 
 FAILURE = r"""
 const esc = s => String(s), state = {jobDetails: {}};
+const RealDate = Date; globalThis.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : ['2026-11-30T09:00:00'])); } };  // "today" is fixed, so the reset day is never today
 __CODE__
 console.log(JSON.stringify({when: failureWhen('2026-12-01T10:30:00')}));
 """
