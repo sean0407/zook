@@ -581,7 +581,10 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                     if provider == 'gemini' and cli_gate:  # #392: its BeforeTool hook, asking through a worker of its own
                         session = gemini_gate_worker(self, job_id, bot, workspace, inventory, env)
                         if not session: return
-                        gemini_gate_file(workspace, env['ZOOK_TOOL_WAIT'], env)
+                        try: gemini_gate_file(workspace, env['ZOOK_TOOL_WAIT'], env)
+                        except RuntimeError:
+                            with store.lock: job['mayHaveActed'] = True  # never handed to a backup CLI that has no gate
+                            raise
                     args, stdin_prompt = P.command_args(P.spec(store.data, provider), str(prompt_file), prompt, model, full=scope == 'full', binary=binary)
                     if provider == 'gemini' and cli_gate: args += ['--include-directories', str(root)]
             elif kind == 'antigravity':

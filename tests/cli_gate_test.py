@@ -125,7 +125,7 @@ class Reading(unittest.TestCase):
         self.assertEqual(run('gemini', g('replace', {'file_path': '/tmp/x/a.txt', 'old_string': 'a', 'new_string': 'b'})), (0, {'decision': 'allow'}))
         self.assertEqual(run('gemini', g('read_many_files', {'include': ['**/*.md']})), (0, {'decision': 'allow'}))
         for event in (g('run_shell_command', {'command': 'rm a.txt'}), g('read_file', {'file_path': ssh + '/id_rsa'}),
-                      g('read_many_files', {'include': [ssh + '/id_rsa']}), g('read_many_files', {'include': ['.gemini/*']}), g('list_directory', {'dir_path': ssh}),
+                      g('read_many_files', {'include': [ssh + '/id_rsa']}), g('read_many_files', {'include': ['.gemini/*']}), g('read_many_files', {'include': ['.ssh/config']}), g('list_directory', {'dir_path': ssh}),
                       g('list_directory', {'dir_path': '.ssh'}, os.path.expanduser('~')), g('glob', {'pattern': '*', 'dir_path': '.ssh'}, os.path.expanduser('~')),
                       g('write_file', {'file_path': os.path.expanduser('~/.gemini/settings.json'), 'content': '{}'})):
             code, out = run('gemini', event); self.assertEqual((code, out.get('decision')), (0, 'deny'), event)

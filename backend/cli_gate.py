@@ -51,7 +51,9 @@ def _secret_matches(patterns, cwd):
     for raw in patterns:
         text = os.path.expanduser(str(raw))
         for full in [text] if os.path.isabs(text) else [os.path.join(cwd or home, text), os.path.join(home, text)]:
-            if not re.search(r'[*?\[{]', full): continue
+            if not re.search(r'[*?\[{]', full):
+                if full != text: found.append(full)  # a plain relative path: as found in each folder
+                continue
             found += [t for t in zook_gate.SECRET_DIRS + zook_gate.CREDENTIALS if fnmatch.fnmatch(t, full) or fnmatch.fnmatch(t.rstrip('/') + '/x', full)]
             if zook_gate.secret_name(re.sub(r'[*?]', 'x', full)): found.append(re.sub(r'[*?]', 'x', full))
     return found
