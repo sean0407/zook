@@ -742,7 +742,7 @@ def update_bot_words(args):
 
 
 def update_one_words(a):
-    shown = lambda k, v: provider_label(v).split('（')[0] if k == 'provider' else str(v)[:40]
+    shown = lambda k, v: provider_label(v).split('（')[0] if k == 'provider' else v.strip()  # in full: every field is at most 100 characters
     given = lambda k: isinstance(a.get(k), str) and a[k].strip()
     parts = [w % shown(k, a[k]) if '%s' in w else w for k, w in UPDATE_WORDS if given(k)]
     if given('provider'): parts += [w for k, w in (('model', '型號改回預設'), ('account', '帳號改回預設帳號')) if not given(k)]  # what it does to them

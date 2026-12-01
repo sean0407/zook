@@ -120,6 +120,8 @@ class AdminUpdateBotTest(unittest.TestCase):
         self.assertEqual(self.store.find('bots', self.writer['id'])['name'], '文案二號')
 
         with self.assertRaises(RuntimeError): handler(one(bot_name='文案二號', model='x' * 101))  # never cut short behind the card
+        long = one(bot_name='文案二號', provider='codex', model='m' * 99 + 'z')
+        with self.store.lock: self.assertIn('m' * 99 + 'z', m.update_bot_card(self.store, long, long))  # the card shows the whole model
 
     def test_many_bots_on_one_card_all_or_none(self):
         """#395: 「幫所有 Bot 配模型」 is one card, a line for each Bot; allowed, every Bot changes; anything wrong, none does."""
