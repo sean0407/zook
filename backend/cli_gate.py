@@ -83,7 +83,8 @@ def _key_files(folder, most=20000):
     """The key files a search from this folder could reach (by name, or a link into a key folder), whatever its pattern says, so
     the check asks for them. A folder too big to look through is refused."""
     found, seen = [], 0
-    for top, dirs, files in os.walk(folder):  # links to folders are listed, not followed
+    def stop(error): raise error  # a folder that cannot be listed: refused, not skipped
+    for top, dirs, files in os.walk(folder, onerror=stop):  # links to folders are listed, not followed
         for name in dirs + files:
             seen += 1
             if seen > most: raise ValueError('too many files')

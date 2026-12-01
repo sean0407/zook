@@ -141,6 +141,9 @@ class Reading(unittest.TestCase):
                       g('list_directory', {'dir_path': '.ssh'}, os.path.expanduser('~')), g('glob', {'pattern': '*', 'dir_path': '.ssh'}, os.path.expanduser('~')),
                       g('write_file', {'file_path': os.path.expanduser('~/.gemini/settings.json'), 'content': '{}'})):
             code, out = run('gemini', event); self.assertEqual((code, out.get('decision')), (0, 'deny'), event)
+        shut = Path(tempfile.mkdtemp(), 'shut'); shut.mkdir(); shut.chmod(0)  # a folder it cannot look into: refused
+        try: self.assertEqual(run('gemini', g('glob', {'pattern': '**/*', 'dir_path': str(shut.parent)}, str(shut.parent)))[0], 2)
+        finally: shut.chmod(0o700)
         for event in (g('run_shell_command', {}), g('write_file', {}), g('read_many_files', {'include': []}), g('glob', {'pattern': '**/../../.ssh/id_*', 'dir_path': '/tmp'}), g('read_many_files', {'include': ['*/../.ssh/*']}), g('glob', {'pattern': '{../.ssh/id_*,safe}', 'dir_path': '/tmp'}), g('glob', {'pattern': '{/Users/x/.ssh/*,a}', 'dir_path': '/tmp'}), g('grep_search', {'pattern': 'x', 'dir_path': '/tmp', 'include_pattern': '../.ssh/*'}), g('read_many_files', {'include': ['/tmp/w/.env*']}), g('glob', {'pattern': '.env*', 'dir_path': '/tmp'}),
                       g('glob', {'pattern': '{.env,a}', 'dir_path': '/tmp'}), g('read_many_files', {'include': ['/tmp/x/*.pem']}), g('glob', {'pattern': '[.]env', 'dir_path': '/tmp'}), g('grep_search', {'pattern': 'x', 'dir_path': '/tmp', 'include_pattern': '.env*'}), dict(g('read_file', {'file_path': 'a'}), hook_event_name='SessionStart')):
             self.assertEqual(run('gemini', event)[0], 2, event)  # an event it cannot read: refused (and the hook's command then says deny)
