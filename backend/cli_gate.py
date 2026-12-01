@@ -53,7 +53,8 @@ def _gemini_search(tool, data, cwd):
     where = data.get('dir_path') if isinstance(data.get('dir_path'), str) and data['dir_path'] else ''
     starts = [os.path.join(cwd or home, os.path.expanduser(where))] if where else [cwd or home, home]
     patterns = data['include'] if tool == 'read_many_files' else [data.get('pattern') if tool == 'glob' else '']
-    paths = []
+    paths, extra = [], str(data.get('include_pattern') or '') if tool == 'grep_search' else ''  # the files a search looks at, a glob too
+    if '..' in extra or re.search(r'\{[^}]*/', extra): raise ValueError('pattern')
     for raw in patterns:
         text = os.path.expanduser(str(raw or ''))
         for full in [text] if os.path.isabs(text) else [os.path.join(s, text) for s in starts]:
