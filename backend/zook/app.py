@@ -348,7 +348,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             except OSError: pass
             with self.store.lock:
                 job = self.store.find('jobs', job_id)
-                if job: stall_finish(self.store, job)  # a stalled part nobody took over: said in the group (stall.py)
+                if job: stall_finish(self.store, job); job.pop('fallbackNote', None)  # a stalled part nobody took over: said in the group (stall.py); fallbackNote only lives until the reply is done
                 if job and job.get('long') and job['status'] != 'running':  # nobody is expected to be watching a long task
                     body = '長任務完成：' + (first_sentence(job.get('content') or '') or '已完成。') if job['status'] == 'completed' else '長任務已停止。' if job['status'] == 'cancelled' else '長任務失敗：' + (job.get('error') or '')
                     self.notify(self.target_name('bot', job['botId']), body, 'bot', job['botId'], job.get('messageId'), always=True)
