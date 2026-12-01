@@ -151,7 +151,7 @@ class AdminUpdateBotTest(unittest.TestCase):
         """Each Bot is its own line of the card with every field; a one-line field with a line break is refused, never cut off the card."""
         handler, _ = self.tools()['zook_update_bot']
         for sneaky in ({'bot_name': '文案\n', 'model': 'gpt-x', 'instructions': '新的'}, {'bot_name': '文案', 'name': '甲\n乙', 'model': 'gpt-x'},
-                       {'bot_name': '文案', 'model': 'gpt\nx', 'jobTitle': '寫手'}, {'bot_name': '文案', 'color': '#fff\r', 'jobTitle': '寫手'}):
+                       {'bot_name': '文案', 'model': 'gpt\nx', 'jobTitle': '寫手'}, {'bot_name': '文案', 'color': '#fff\r', 'jobTitle': '寫手'}, {'bot_name': '文案', 'name': '甲\u202e乙'}):
             args = {'bots': [sneaky, {'bot_name': '業務', 'jobTitle': '業務員'}]}
             with self.store.lock: self.assertIn('不會修改', m.update_bot_card(self.store, args, args))
             with self.assertRaises(RuntimeError): handler(args)
@@ -161,6 +161,9 @@ class AdminUpdateBotTest(unittest.TestCase):
         self.assertEqual(len(card), 2)
         for word in ('gpt-x', '改寫人格', '改寫工作指示'): self.assertIn(word, card[0])
         self.assertIn('業務員', card[1])
+        handler({'bots': [{'bot_name': '業務', 'name': ' 新名 '}]})
+        self.assertEqual(self.store.find('bots', 'other')['name'], '新名')  # as the card shows it
+        handler({'bots': [{'bot_name': '新名', 'name': '業務'}]})
         many = {'bots': [{'bot_name': '文案', 'jobTitle': str(i)} for i in range(11)]}
         with self.store.lock: self.assertIn('…還有 1 個 Bot', m.update_bot_card(self.store, many, many))  # counted in Bots
 
