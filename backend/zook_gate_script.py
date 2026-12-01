@@ -14,6 +14,8 @@ def _script_file(name, word, args, whole, depth):
     cannot read, or one too big, is asked."""
     shell = name in SHELLS or name in ('source', '.')
     if name in SHELLS | INTERPRETERS | {'source', '.'} or re.fullmatch(r'python[23]?(\.\d+)?', name):
+        after = args[args.index('--') + 1:] if '--' in args else []  # after --, every word is a name, even one starting with -
+        args = args[:args.index('--')] if '--' in args else args
         if not shell and (any(a in INLINE_FLAGS and (a != '-r' or name == 'php') for a in args) or '-m' in args): return []  # node -r loads a file
         if name in SHELLS and any(re.fullmatch(r'-[a-zA-Z]*c[a-zA-Z]*', a) for a in args): return []
         if name in SHELLS and any(re.fullmatch(r'-[a-zA-Z]*n[a-zA-Z]*', a) for a in args): return []  # bash -n: read, never run
@@ -25,6 +27,7 @@ def _script_file(name, word, args, whole, depth):
                 if a != '--' and not a.startswith(('-', '+')): words.append(a)
         else:  # every word that is a file: the script, and what --require, --import, -r … load and run with it (a data file is read too)
             words = [a.split('=', 1)[1] if a.startswith('-') else a for a in args if not a.startswith(('-', '+')) or a.startswith('-') and '=' in a]
+        words += after
     elif '/' in word and not _expand(word).startswith(SYSTEM_PROGRAMS): words = [word]  # ./x.sh, ~/bin/tool, /usr/local/bin/tool
     else: return []
     folders, found = _line_folders(whole), []

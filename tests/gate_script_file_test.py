@@ -49,6 +49,12 @@ class ScriptFile(unittest.TestCase):
         for line in ('node rm.js', 'python3 rmdir.py', 'deno run x.ts', 'deno run --allow-all x.ts', 'bun run rm.js', 'node --require ./plain.py rm.js'):
             self.assertIn('unclear', kinds(line), line)
         self.assertEqual(kinds('bash -n wipe.sh'), [])  # read, never run
+        self.write('-payload.js', "require('fs').rmSync('/Users/x/a')\n")
+        self.write('-wipe.sh', "rm -rf ~/Documents\n")
+        self.assertIn('unclear', kinds('node -- -payload.js'))
+        self.assertIn('delete', kinds('bash -- -wipe.sh'))
+        self.write('-n', "rm -rf ~/Documents\n"); self.write('-c', "rm -rf ~/Documents\n")
+        self.assertIn('delete', kinds('bash -- -n'))
         for line in ('python3 -I wipe.py', 'python3 -I -u wipe.py', 'node --require ./rm.js plain.py', 'node --import=./rm.js plain.py', 'node -r ./rm.js plain.py'):
             self.assertIn('unclear', kinds(line), line)
 
