@@ -256,6 +256,7 @@ class StoreBase:
         owner = self.find('groups', job['groupId']) if job.get('groupId') else self.find('bots', job['botId'])
         message = find_message(owner, job['messageId'])
         if message: message.update(content=content, status=status)
+        if message and status == 'completed' and job.get('fallbackNote'): message['note'] = job['fallbackNote']; message.pop('auto', None); message.pop('autoWhy', None)  # which model answered (app.py _run_job)
         previous = job.pop('redoOf', None)
         if previous and status != 'completed' and owner:
             for messages in [owner.get('messages') or []] + [c.get('messages') or [] for c in owner.get('chats') or []]:
