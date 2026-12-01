@@ -147,6 +147,23 @@ class AdminUpdateBotTest(unittest.TestCase):
         self.assertEqual([x['bot'] for x in done['updated']], ['文案', '業務'])
         self.assertEqual((self.store.find('bots', self.writer['id'])['provider'], self.store.find('bots', 'other')['effort']), ('codex', 'deep'))
 
+    def test_a_line_break_never_hides_a_change(self):
+        """Each Bot is its own line of the card with every field; a one-line field with a line break is refused, never cut off the card."""
+        handler, _ = self.tools()['zook_update_bot']
+        for sneaky in ({'bot_name': '文案\n', 'model': 'gpt-x', 'instructions': '新的'}, {'bot_name': '文案', 'name': '甲\n乙', 'model': 'gpt-x'},
+                       {'bot_name': '文案', 'model': 'gpt\nx', 'jobTitle': '寫手'}, {'bot_name': '文案', 'color': '#fff\r', 'jobTitle': '寫手'}):
+            args = {'bots': [sneaky, {'bot_name': '業務', 'jobTitle': '業務員'}]}
+            with self.store.lock: self.assertIn('不會修改', m.update_bot_card(self.store, args, args))
+            with self.assertRaises(RuntimeError): handler(args)
+        self.assertEqual((self.store.find('bots', self.writer['id']).get('model'), self.store.find('bots', 'other').get('jobTitle')), ('', self.writer_before.get('jobTitle')))
+        args = {'bots': [{'bot_name': '文案', 'model': 'gpt-x', 'persona': '第一行\n第二行', 'instructions': '甲\n乙'}, {'bot_name': '業務', 'jobTitle': '業務員'}]}
+        with self.store.lock: card = m.update_bot_card(self.store, args, args).split('\n')
+        self.assertEqual(len(card), 2)
+        for word in ('gpt-x', '改寫人格', '改寫工作指示'): self.assertIn(word, card[0])
+        self.assertIn('業務員', card[1])
+        many = {'bots': [{'bot_name': '文案', 'jobTitle': str(i)} for i in range(11)]}
+        with self.store.lock: self.assertIn('…還有 1 個 Bot', m.update_bot_card(self.store, many, many))  # counted in Bots
+
     def test_runtime_takes_a_list_of_bots(self):
         handler, need = self.tools()['zook_update_bot']
         schema = next(s for s, h, n in self.app.app_tools(self.admin, runtime) if s['name'] == 'zook_update_bot')

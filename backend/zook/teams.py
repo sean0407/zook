@@ -257,6 +257,7 @@ def update_bots_plan(store, args):
     plans = []
     for item in items:
         if not isinstance(item, dict) or any(k not in UPDATE_KEYS or not isinstance(v, str) for k, v in item.items()): raise RuntimeError('有一個 Bot 的欄位無效。')
+        if any(k not in ('persona', 'instructions') and re.search(r'[\x00-\x1f\x7f]', v) for k, v in item.items()): raise RuntimeError('名稱、型號這類欄位不能有換行。')  # a line of the card each
         target = next((b for b in store.data['bots'] if b['name'].strip().lower() == item.get('bot_name', '').strip().lower()), None)
         if not target: raise RuntimeError('找不到名為「%s」的 Bot。' % item.get('bot_name', ''))
         if any(t is target for t, _, _ in plans): raise RuntimeError('「%s」列了兩次。' % target['name'])
@@ -271,8 +272,9 @@ def update_bots_plan(store, args):
 
 def update_bot_card(store, shown, args):
     """Lock held. The 核准 card: a line for each Bot with each field, and when its new model holds it in."""
-    lines = update_bot_words(shown).split('\n')
-    if len(lines) > 10: lines = lines[:10] + ['…還有 %d 個 Bot' % (len(lines) - 10)]  # more than a card shows: refused below anyway
+    items = shown.get('bots') if isinstance(shown.get('bots'), list) else []
+    lines = [update_one_words(x) if isinstance(x, dict) else '修改 Bot：欄位無效' for x in items[:10]] or ['修改 Bot：沒有指定要改的 Bot']
+    if len(items) > 10: lines.append('…還有 %d 個 Bot' % (len(items) - 10))  # more than a card shows: refused below anyway
     try: plans = update_bots_plan(store, args)
     except RuntimeError as exc: return '%s\n（允許也不會修改：%s）' % ('\n'.join(lines), str(exc).replace('這次沒有修改。', '').rstrip('。'))  # refused when it runs
     return '\n'.join(line + ('；' + HELD_WORDS if a.get('localLimit') and not t.get('localLimit') else '') for line, (t, a, _) in zip(lines, plans))
