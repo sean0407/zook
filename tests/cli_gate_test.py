@@ -134,7 +134,7 @@ class Reading(unittest.TestCase):
                       g('list_directory', {'dir_path': '.ssh'}, os.path.expanduser('~')), g('glob', {'pattern': '*', 'dir_path': '.ssh'}, os.path.expanduser('~')),
                       g('write_file', {'file_path': os.path.expanduser('~/.gemini/settings.json'), 'content': '{}'})):
             code, out = run('gemini', event); self.assertEqual((code, out.get('decision')), (0, 'deny'), event)
-        for event in (g('run_shell_command', {}), g('write_file', {}), g('read_many_files', {'include': []}), g('glob', {'pattern': '**/../../.ssh/id_*', 'dir_path': '/tmp'}), g('read_many_files', {'include': ['*/../.ssh/*']}), dict(g('read_file', {'file_path': 'a'}), hook_event_name='SessionStart')):
+        for event in (g('run_shell_command', {}), g('write_file', {}), g('read_many_files', {'include': []}), g('glob', {'pattern': '**/../../.ssh/id_*', 'dir_path': '/tmp'}), g('read_many_files', {'include': ['*/../.ssh/*']}), g('glob', {'pattern': '{../.ssh/id_*,safe}', 'dir_path': '/tmp'}), g('glob', {'pattern': '{/Users/x/.ssh/*,a}', 'dir_path': '/tmp'}), dict(g('read_file', {'file_path': 'a'}), hook_event_name='SessionStart')):
             self.assertEqual(run('gemini', event)[0], 2, event)  # an event it cannot read: refused (and the hook's command then says deny)
 
     def test_anything_unexpected_refuses(self):

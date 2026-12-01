@@ -58,7 +58,8 @@ def _gemini_search(tool, data, cwd):
         text = os.path.expanduser(str(raw or ''))
         for full in [text] if os.path.isabs(text) else [os.path.join(s, text) for s in starts]:
             if GLOB.search(full):
-                if '..' in re.split(r'[/\\]', full): raise ValueError('..')  # a pattern can climb out of its folder with ..: refused
+                # .. (also inside {a,b}, which the glob expands) climbs out of the folder, and a {…} holding a / can start elsewhere: refused
+                if '..' in full or re.search(r'\{[^}]*/', full): raise ValueError('pattern')
                 fixed = GLOB.split(full)[0]
                 paths.append((fixed if fixed.endswith('/') else os.path.dirname(fixed)) or '/')
                 if zook_gate.secret_name(re.sub(r'[*?]', 'x', full)): paths.append(re.sub(r'[*?]', 'x', full))  # *.pem, .env*
