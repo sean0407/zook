@@ -37,7 +37,7 @@
       else if (typeof d.add === 'string') state.partials[job.messageId] = (state.partials[job.messageId] || '') + d.add;
       if (!state.partials[job.messageId]) {  // another model took over: back to "thinking"
         const bubble = document.querySelector(`.message[data-mid="${CSS.escape(job.messageId)}"] .bubble`);
-        if (bubble) { bubble.className = 'bubble'; bubble.textContent = '正在思考…'; }
+        if (bubble) { bubble.className = 'bubble'; bubble.textContent = runningWords({id: job.messageId}); }
         return;
       }
       paintPartial(job.messageId);

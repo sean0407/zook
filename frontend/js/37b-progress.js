@@ -1,4 +1,4 @@
-  // 等待時的進度 (#236): a line under 「正在思考…」 with how long the reply has run and what its CLI reported doing so far
+  // 等待時的進度 (#236): a line under the reply's bubble (the bubble's own words: 37f-rhythm.js) with how long the reply has run and what its CLI reported doing so far
   // (progress.py). Nothing here is made up from a timer: only the time is counted here, every step comes from the Mac.
   // Quiet for a long time: it says it may be stuck and that ■ stops it; it never stops anything itself. After ■, a reply whose
   // CLI has not ended is 「正在停止…」, and after a while it offers 強制停止.
@@ -43,7 +43,7 @@
     const d = stopping ? {stop: asked || j.stoppingAt || Date.now()} : {since: new Date(j.createdAt).getTime(), last: p?.lastAt || '', words: progressWords(p), step: browsingStep(j) || p?.step || '', hold: waitHeld(j) ? '1' : '', cli: p?.cli || '', long: j.long ? '1' : ''};
     const now = Date.now(), s = waitState(d, now);
     const attrs = Object.entries(d).filter(([, v]) => v !== '' && v != null).map(([k, v]) => `data-${k}="${esc(String(v))}"`).join(' ');
-    return `<div class="wait-line${s.stuck ? ' stuck' : ''}" role="status" ${attrs}><span class="wait-text">${esc(s.text)}</span>${stopping ? `<button type="button" class="link" data-action="force-stop" data-id="${esc(j.id)}"${s.late ? '' : ' hidden'}>強制停止</button>` : ''}</div>`;
+    return `<div class="wait-line${s.stuck ? ' stuck' : ''}" role="status" ${attrs}><span class="wait-text">${esc(s.text)}</span>${stopping ? `<button type="button" class="link" data-action="force-stop" data-id="${esc(j.id)}"${s.late ? '' : ' hidden'}>強制停止</button>` : recentList(j)}</div>`;
   }
   // The time goes on between polls: only the lines' words change, the page is not redrawn.
   setInterval(() => {
