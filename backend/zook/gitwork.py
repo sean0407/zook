@@ -129,14 +129,14 @@ def git_commit(folder, message, skip=()):
     return {'committed': True, 'commit': head, 'branch': branch, 'files': staged[:50], 'fileCount': len(staged)}
 
 
-def git_tools(store, bot, scope, root, runtime, kind=''):
+def git_tools(store, bot, scope, root, runtime, kind='', job_id=None):
     """提交到 git, for a Codex Bot that works in a chosen folder (or its own workspace) that is a git repository. With the whole Mac
     its CLI runs git itself. Asking first follows the Bot's 主動性, like any other change it makes."""
     if scope == 'full' or kind not in GIT_KINDS or not git_repo(root): return []
     workspace = os.path.realpath(str(store.dir / 'workspaces' / bot['id']))
     skip = ('attachments', 'group-files', '.zook', '.grok', '.agents') if os.path.realpath(str(root)) == workspace else ()  # Zook's own copies stay out of the history
     def commit(args):
-        with store.lock: now = store.find('bots', bot['id'])
+        with store.lock: still_running(store, job_id); now = store.find('bots', bot['id'])
         scope_now, root_now = bot_access(now, workspace) if now else ('full', None)
         if scope_now == 'full' or os.path.realpath(str(root_now)) != os.path.realpath(str(root)): raise RuntimeError('這個 Bot 的存取範圍已經改了，請重新傳一次訊息。')
         result = git_commit(root, args.get('message'), skip)

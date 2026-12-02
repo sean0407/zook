@@ -21,7 +21,7 @@ def chat_intake(handler, body):
         box = taking.get(key) if key else None  # the same message sent again while it is still being taken in: one of them
         fresh = box is None
         if fresh:
-            box = dict(done=threading.Event(), answer=None, told=False, body=body)
+            box = dict(done=threading.Event(), answer=None, told=False, body=body, stops=handler.stops)
             if key: taking[key] = box
     if fresh: threading.Thread(target=chat_take, args=(app, body, device, key, box), daemon=True).start()
     box['done'].wait(SEND_ANSWER_WAIT)
@@ -40,7 +40,7 @@ def chat_take(app, body, device, key, box):
         send_order_wait(app, body)  # #142: after the message the app sent just before it
         inventory = inventory_for(store, tokens=False)  # a message only checks its Bot's choices; the reply signs in to connectors itself
         with store.lock:
-            try: status, out = chat_take_locked(app, body, device, inventory, key)
+            try: status, out = (409, {'error': STOPPED_FIRST}) if box['stops'] != stop_count(app) else chat_take_locked(app, body, device, inventory, key)  # 全部停止 (stopall.py)
             except ValueError as exc: status, out = 400, {'error': str(exc)}
             except Exception: traceback.print_exc()
             done = chat_take_answer(app, key, box, status, out)  # a refusal is written before the next message can be taken in

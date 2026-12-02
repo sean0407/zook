@@ -42,7 +42,7 @@ def _progress_note(rec, what, text, at):
     """Remember one real step in the short rolling list (the same plain words as the step line; a command's content is never in it)."""
     if not text: return
     recent = rec.setdefault('recent', [])
-    recent.append(dict(w=what, text=str(text)[:200], at=at)); del recent[:-PROGRESS_RECENT]
+    recent.append(dict(w=what, text=str(text)[:200], at=at)); recent.sort(key=lambda r: r['at']); del recent[:-PROGRESS_RECENT]  # in the order they happened
 
 
 def _progress_add(rec, what, ref, where=''):
@@ -161,8 +161,24 @@ def progress_feeder(kind, job_id, inner=None):
     return feed
 
 
+def _progress_call(c):
+    """describe_call without what may be private: typed text, what a note or schedule says, and all of an address but its site."""
+    name = c.get('name'); fixed = {'zook_browser_type': '在網頁輸入文字', 'zook_remember': '記住一件事', 'zook_create_schedule': '建立排程', 'zook_forget': '忘掉一則記憶', 'zook_ask_user': '問你一個問題',
+             'zook_create_bot': '新增 Bot', 'zook_update_bot': '修改 Bot', 'zook_create_group': '建立群組', 'zook_start_group_discussion': '在群組發起討論', 'zook_feature': '使用特色功能'}
+    if name in fixed: return fixed[name]
+    if name == 'zook_browser_open':
+        host = urlsplit(str((c.get('arguments') or {}).get('url') or '')).hostname
+        return '用內建瀏覽器開啟 %s' % (host or '網頁')[:80]
+    return describe_call(c)
+
+
+def _progress_when(c):
+    """When a call finished; one kept by an older version only says when it was asked for."""
+    return c['doneAt'] if isinstance(c.get('doneAt'), (int, float)) else datetime.datetime.fromisoformat(str(c.get('createdAt'))).timestamp()
+
+
 def _progress_zook(job):
-    """Zook's own tools this reply used so far (done ones only), as (read, write, web, other, last step, when it started)."""
+    """Zook's own tools this reply used so far (done ones only), as (read, write, web, other, last step, when it finished)."""
     read = write = web = other = 0; step = ''; at = 0.0
     for c in job.get('toolCalls') or []:
         name = str(c.get('name') or '')
@@ -172,8 +188,9 @@ def _progress_zook(job):
         elif name == 'zook_workspace_write': write += 1
         elif name.startswith('zook_browser_'): web += 1
         else: other += 1
-        try: step, at = describe_call(c), datetime.datetime.fromisoformat(str(c.get('createdAt'))).timestamp()
-        except Exception: step, at = '', 0.0
+        try: text, when = _progress_call(c), _progress_when(c)
+        except Exception: text, when = '', 0.0
+        if when >= at: step, at = text, when  # the one that finished last
     return read, write, web, other, step, at
 
 
@@ -186,9 +203,11 @@ def _progress_zook_recent(job, rec):
         if cid is None or cid in seen or len(seen) >= 5000: continue
         seen.add(cid)
         what = 'read' if name in ('zook_workspace_read', 'zook_group_file_read', 'zook_read_skill_resource') else 'write' if name == 'zook_workspace_write' else 'web' if name.startswith('zook_browser_') else 'tool'
-        try: text = describe_call(c)
+        try: text = _progress_call(c)
         except Exception: text = ''
-        if text and not (rec['recent'] and rec['recent'][-1]['text'] == text): _progress_note(rec, what, text, time.time())
+        try: at = _progress_when(c)
+        except Exception: at = time.time()
+        if text: _progress_note(rec, what, text, at)
 
 
 def progress_view(job):
@@ -198,7 +217,7 @@ def progress_view(job):
     rec = PROGRESS.get(job.get('id'))
     if job.get('status') != 'running' or rec is None: return out
     read, write, web, other, zook_step, zook_at = _progress_zook(job)
-    if read + write + web + other > rec['zookDone']: rec['zookDone'], rec['zookAt'] = read + write + web + other, time.time()  # when it was seen done, not asked for
+    if read + write + web + other > rec['zookDone']: rec['zookDone'], rec['zookAt'] = read + write + web + other, zook_at  # when it finished, not when it was seen
     step = zook_step if zook_step and rec['zookAt'] >= rec['stepAt'] else rec['step'] or zook_step  # whichever was done last
     out['progress'] = dict(read=rec['read'] + read, write=rec['write'] + write, command=rec['command'], web=rec['web'] + web, tool=other, lastAt=int(rec['last'] * 1000), step=step, cli=rec.get('cli', ''))
     started = list(rec['asked'].values())  # a step the CLI began and has not finished: what it is doing right now

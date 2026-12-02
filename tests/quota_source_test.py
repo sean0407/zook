@@ -120,7 +120,7 @@ class QuotaSourceTest(unittest.TestCase):
         m = self.m; bot = dict(id='b', provider='claude')
         self.store.data['autoStatus'] = {'codex': dict(signedIn=True, billed=False, checkedAt=time.time() - 900, signIn=m.auth_fingerprint('codex'))}
         with mock.patch.object(m, 'auto_recheck') as asked:
-            m.auto_recheck_live(self.store, bot, 'codex', None); asked.assert_called_once_with(self.store, ['codex'])
+            m.auto_recheck_live(self.store, bot, 'codex', None); asked.assert_called_once_with(self.store, ['codex'], None)
             self.store.data['autoStatus']['codex']['checkedAt'] = time.time(); asked.reset_mock()
             m.auto_recheck_live(self.store, bot, 'codex', None); asked.assert_not_called()  # checked just now: not asked again
 

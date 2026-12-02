@@ -56,7 +56,7 @@ class Compacting:
         store = self.store
         with store.lock:
             job = store.find('jobs', job_id); live = store.find('bots', (job or {}).get('botId')); chat = chat_record(live or {}, (job or {}).get('chatId'))
-            if not job or not chat: return prompt
+            if not job or not chat or job['status'] != 'running': return prompt
             messages = chat_messages(live, chat['id'])
             ask = next((i for i, m in enumerate(messages) if m.get('id') == job.get('messageId')), len(messages)) - 1  # the user's message is just before the reply
             earlier = [m for m in messages[:max(0, ask)] if m.get('content')]

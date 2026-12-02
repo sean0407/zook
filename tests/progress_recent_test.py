@@ -57,10 +57,68 @@ class Recent(unittest.TestCase):
                  dict(id='c2', name='zook_workspace_write', arguments=dict(path='/w/b.txt'), status='denied'),
                  dict(id='c3', name='zook_native_gate', arguments=dict(title='刪除檔案'), status='completed'),
                  dict(id='c4', name='zook_remember', arguments=dict(content='x'), status='completed')]
-        p = view(m, calls); self.assertEqual([r['text'] for r in p['recent']], ['讀取檔案「a.txt」', '記住一件事：「x」'])
+        p = view(m, calls); self.assertEqual([r['text'] for r in p['recent']], ['讀取檔案「a.txt」', '記住一件事'])
         p = view(m, calls); self.assertEqual(len(p['recent']), 2)  # looked at again: not added again
         calls[1]['status'] = 'completed'
         p = view(m, calls); self.assertEqual([r['text'] for r in p['recent']][-1], '把內容存成檔案「b.txt」')
+
+    def test_zook_and_cli_steps_in_the_order_they_happened(self):
+        m = load(); m.progress_start('j', 'codex'); now = m.time.time()
+        stamp = lambda at: m.datetime.datetime.fromtimestamp(at, m.datetime.timezone.utc).isoformat()
+        self.feed(m, 'codex', [dict(type='item.completed', item=dict(id='i', type='file_change', changes=[dict(path='/w/a.xlsx')]))])
+        calls = [dict(id='c1', name='zook_workspace_read', arguments=dict(path='/w/a.txt'), status='completed', createdAt=stamp(now - 9), doneAt=now - 5)]
+        self.assertEqual([r['text'] for r in view(m, calls)['recent']], ['讀取檔案「a.txt」', '修改檔案「a.xlsx」'])  # looked at late, done first
+
+    def test_typed_text_addresses_and_notes_are_not_shown(self):
+        m = load(); m.progress_start('j')
+        calls = [dict(id='1', name='zook_browser_type', arguments=dict(text='hunter2'), status='completed'),
+                 dict(id='2', name='zook_remember', arguments=dict(content='hunter2'), status='completed'),
+                 dict(id='3', name='zook_create_schedule', arguments=dict(content='hunter2'), status='completed'),
+                 dict(id='4', name='zook_browser_open', arguments=dict(url='https://user:hunter2@a.example/hunter2?k=hunter2'), status='completed')]
+        for n in range(1, 5): self.assertNotIn('hunter2', json.dumps(view(m, calls[:n]), ensure_ascii=False))
+        self.assertEqual([r['text'] for r in view(m, calls)['recent']], ['在網頁輸入文字', '記住一件事', '建立排程', '用內建瀏覽器開啟 a.example'])
+
+    def test_forgotten_notes_and_questions_are_not_shown_and_repeats_are_kept(self):
+        m = load(); m.progress_start('j')
+        calls = [dict(id='1', name='zook_forget', arguments=dict(content='hunter2'), status='completed'),
+                 dict(id='2', name='zook_ask_user', arguments=dict(question='hunter2'), status='completed')]
+        p = view(m, calls); self.assertNotIn('hunter2', json.dumps(p, ensure_ascii=False))
+        self.assertEqual([r['text'] for r in p['recent']], ['忘掉一則記憶', '問你一個問題'])
+        calls += [dict(id=i, name='zook_workspace_read', arguments=dict(path='/w/a.txt'), status='completed') for i in '34']
+        self.assertEqual([r['text'] for r in view(m, calls)['recent']][-2:], ['讀取檔案「a.txt」'] * 2)
+
+    def test_a_slow_zook_step_is_placed_when_it_finished(self):
+        m = load(); m.progress_start('j', 'codex'); now = m.time.time()
+        self.feed(m, 'codex', [dict(type='item.completed', item=dict(id='i', type='file_change', changes=[dict(path='/w/a.xlsx')]))])
+        stamp = m.datetime.datetime.fromtimestamp(now - 60, m.datetime.timezone.utc).isoformat()
+        calls = [dict(id='c1', name='zook_workspace_read', arguments=dict(path='/w/a.txt'), status='completed', createdAt=stamp, doneAt=now + 5)]
+        self.assertEqual([r['text'] for r in view(m, calls)['recent']], ['修改檔案「a.xlsx」', '讀取檔案「a.txt」'])
+
+    def test_the_last_step_is_the_one_that_finished_last(self):
+        m = load(); m.progress_start('j', 'codex'); now = m.time.time()
+        calls = [dict(id='c1', name='zook_workspace_read', arguments=dict(path='/w/slow.txt'), status='completed', createdAt=m.NOW(), doneAt=now + 5),
+                 dict(id='c2', name='zook_workspace_read', arguments=dict(path='/w/fast.txt'), status='completed', createdAt=m.NOW(), doneAt=now + 1)]
+        self.assertEqual(view(m, calls)['step'], '讀取檔案「slow.txt」')
+
+    def test_a_step_finished_earlier_but_seen_late_is_not_the_last_one(self):
+        m = load(); m.progress_start('j', 'codex'); now = m.time.time()
+        self.feed(m, 'codex', [dict(type='item.completed', item=dict(id='i', type='file_change', changes=[dict(path='/w/a.xlsx')]))])
+        self.assertIn('a.xlsx', view(m, [dict(id='c1', name='zook_workspace_read', arguments=dict(path='/w/old.txt'), status='completed', createdAt=m.NOW(), doneAt=now - 30)])['step'])
+
+    def test_what_was_searched_for_is_not_shown(self):
+        m = load(); m.progress_start('j', 'codex')
+        v = view(m, [dict(id='w', name='web_search', arguments=dict(query='我的密碼 abc'), status='completed', createdAt=m.NOW())])
+        self.assertNotIn('密碼', str(v))
+
+    def test_names_a_bot_made_up_are_not_shown(self):
+        m = load(); m.progress_start('j')
+        calls = [dict(id='1', name='zook_create_bot', arguments=dict(name='hunter2'), status='completed'),
+                 dict(id='2', name='zook_update_bot', arguments=dict(bots=[dict(bot_name='hunter2', name='hunter2')]), status='completed'),
+                 dict(id='3', name='zook_create_group', arguments=dict(name='hunter2', bot_names=['hunter2']), status='completed'),
+                 dict(id='4', name='zook_start_group_discussion', arguments=dict(group_name='hunter2'), status='completed'),
+                 dict(id='5', name='zook_feature', arguments=dict(feature='hunter2'), status='completed')]
+        p = view(m, calls); self.assertNotIn('hunter2', json.dumps(p, ensure_ascii=False))
+        self.assertEqual([r['text'] for r in p['recent']], ['新增 Bot', '修改 Bot', '建立群組', '在群組發起討論', '使用特色功能'])
 
     def test_start_resets_and_nothing_when_empty(self):
         m = load(); m.progress_start('j')
@@ -85,6 +143,11 @@ class Page(unittest.TestCase):
         self.assertEqual(got[0], ['d', 'c', 'b'])  # up to 3, most recent first
         self.assertEqual(got[1], ['a']); self.assertEqual(got[2:5], [[], [], []])
         self.assertEqual(got[5], '<div class="wait-recent"><div>&lt;b&gt;x&lt;/b&gt;</div></div>')
+
+    def test_a_page_is_named_by_its_site_only(self):
+        text = (JSDIR / '37b-progress.js').read_text(encoding='utf-8'); at = text.index('function browsingStep'); src = text[at:text.index('function waitLine')]
+        out = subprocess.run([NODE, '-e', src + "\nconsole.log(browsingStep({browsing: {url: 'https://a.example/p?k=hunter2', title: 'https://a.example/p?k=hunter2'}}));"], capture_output=True, text=True, timeout=20)
+        self.assertEqual(out.stdout.strip(), '正在看網頁：a.example')
 
     def test_wait_line_uses_it_only_when_running(self):
         text = (JSDIR / '37b-progress.js').read_text(encoding='utf-8')

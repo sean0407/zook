@@ -690,6 +690,7 @@ class GroupRuns:
             if not group: return
             group.pop('compacting', None)
             summary = (helper.get('content') or '').strip() if helper.get('status') == 'completed' else ''
+            if not summary and group.get('runId') != run_id: store.save(); return  # the discussion was stopped meanwhile: not a failure
             if not summary:
                 group['compactFails'] = group.get('compactFails', 0) + 1
                 if group['compactFails'] >= 2:

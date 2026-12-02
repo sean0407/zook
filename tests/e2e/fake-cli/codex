@@ -7,7 +7,7 @@
 - Anything else: 「假回覆：收到」, plus the name of an attached .txt file when the prompt mentions one.
 Set FAKE_CLI_LOG to a file to keep every prompt it was given (for debugging a test).
 A test makes it fail by writing one word to $HOME/fake-codex (#372, the error journeys E01–E05):
-  auth: the reply fails as signed out; crash: it stops halfway; hang: it runs one command and then says nothing more; api: signed in with an API key."""
+  auth: the reply fails as signed out; crash: it stops halfway; hang: it runs one command and then says nothing more; steps: it changes three files and then says nothing more; api: signed in with an API key."""
 import os, re, sys, time
 
 mode = open(os.path.expanduser('~/fake-codex')).read().strip() if os.path.exists(os.path.expanduser('~/fake-codex')) else ''
@@ -24,6 +24,11 @@ if mode == 'auth':
     sys.stderr.write('Error: Not logged in. Please run codex login\n'); sys.exit(1)
 if mode == 'crash':
     print('{"type":"turn.started"}', flush=True); sys.stderr.write('Segmentation fault\n'); sys.exit(139)
+if mode == 'steps':  # three real steps, the last with a very long name, then nothing more
+    for n, name in enumerate(['a.md', 'b.md', 'x' * 120 + '.md']):
+        print('{"type":"item.completed","item":{"id":"%d","type":"file_change","status":"completed","changes":[{"path":"/w/%s","kind":"update"}]}}' % (n, name), flush=True)
+    while os.path.exists(os.path.expanduser('~/fake-codex')): time.sleep(0.2)
+    sys.exit(1)
 if mode == 'hang':
     print('{"type":"item.completed","item":{"id":"1","type":"command_execution","command":"ls","status":"completed"}}', flush=True)
     while os.path.exists(os.path.expanduser('~/fake-codex')): time.sleep(0.2)  # until the test is done with it (Zook leaves a CLI running when it stops)

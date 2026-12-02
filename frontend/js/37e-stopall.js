@@ -1,10 +1,10 @@
   // 全部停止: one button in the sidebar, shown only while a reply or a group discussion is running anywhere, and Cmd+. does the same.
   // It asks first (the app's own question, ask() in 21-ask.js), then the Mac stops everything at once (POST stop-all, stopall.py).
-  // A reply in a group is counted with its group, so only replies outside groups and the groups themselves are counted here.
+  // A reply in a group is counted with its group, unless that group already ended or was deleted.
   function stopAllCounts() {
-    const jobs = (state.data?.jobs || []).filter(j => j.status === 'running' && !j.groupId).length;
-    const groups = (state.data?.groups || []).filter(g => g.status === 'running').length;
-    return {replies: jobs, groups};
+    const groups = (state.data?.groups || []).filter(g => g.status === 'running').map(g => g.id);
+    const replies = (state.data?.jobs || []).filter(j => j.status === 'running' && !groups.includes(j.groupId)).length;
+    return {replies, groups: groups.length};
   }
   const stopAllText = c => [c.replies ? c.replies + ' 則回覆' : '', c.groups ? c.groups + ' 個群組討論' : ''].filter(Boolean).join('與 ');
   const stopAllBar = () => stopAllText(stopAllCounts()) ? '<div class="stop-all-bar"><button type="button" class="text-btn stop-all-btn" data-stop-all="1" title="停止所有進行中的回覆和群組討論（⌘.）">■ 全部停止</button></div>' : '';

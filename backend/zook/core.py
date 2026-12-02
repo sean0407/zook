@@ -812,7 +812,9 @@ def mobile_activity(jobs, names, groups, with_bot):
 def mobile_home(store):
     """The phone's first screen: Bots and groups with a one-line preview, without the conversations themselves."""
     data = store.data; names = {b['id']: b['name'] for b in data['bots']}
-    running = {j['botId'] for j in data['jobs'] if j.get('status') == 'running' and not j.get('groupId')}
+    ids = {g['id'] for g in data.get('groups', [])}; live = [j for j in data['jobs'] if j.get('status') == 'running']
+    running = {j['botId'] for j in live if j.get('groupId') not in ids}  # its group may have been deleted
+    busy = {j.get('groupId') for j in live}
     pending = mobile_approvals(store, data['jobs'], names)
     def last(messages):
         m = next((x for x in reversed(messages or []) if x.get('content') and x.get('role') != 'system'), None)
@@ -827,7 +829,7 @@ def mobile_home(store):
     groups = []
     for g in data.get('groups', []):
         preview, at = last(g.get('messages'))
-        groups.append(dict(id=g['id'], name=g['name'], botIds=g['botIds'], running=g.get('status') == 'running', preview=preview, lastAt=at,
+        groups.append(dict(id=g['id'], name=g['name'], botIds=g['botIds'], running=g.get('status') == 'running' or g['id'] in busy, preview=preview, lastAt=at,
                            pending=sum(1 for a in pending if job_group.get(a['jobId']) == g['id'])))
     return dict(bots=bots, groups=groups, sections=data['settings'].get('sections') or [], pending=len(pending))
 

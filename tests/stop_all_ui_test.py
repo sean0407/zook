@@ -53,9 +53,14 @@ class Behaviour(unittest.TestCase):
         if out.returncode: raise AssertionError(out.stderr)
         return json.loads(out.stdout)
 
+    def test_a_reply_left_in_a_group_that_ended_is_counted(self):
+        st = dict(data=dict(jobs=[dict(status='running', groupId='idle'), dict(status='running', groupId='gone'), dict(status='running', groupId='g')],
+                            groups=[dict(id='idle', status='idle'), dict(id='g', status='running')]))
+        self.assertEqual(self.run_js(st, 'console.log(JSON.stringify(stopAllCounts()));'), dict(replies=2, groups=1))
+
     def test_counts_and_wording(self):
         st = dict(data=dict(jobs=[dict(status='running'), dict(status='running'), dict(status='running', groupId='g'), dict(status='done')],
-                            groups=[dict(status='running'), dict(status='idle')]))
+                            groups=[dict(id='g', status='running'), dict(id='h', status='idle')]))
         got = self.run_js(st, 'console.log(JSON.stringify([stopAllCounts(), stopAllText(stopAllCounts())]));')
         self.assertEqual(got, [dict(replies=2, groups=1), '2 則回覆與 1 個群組討論'])
 

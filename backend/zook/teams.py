@@ -298,11 +298,12 @@ def team_role_model(store, raw, name):
 
 class Teams:
     """Mixed into App."""
-    def draft_team(self, goal, inventory):
+    def draft_team(self, goal, inventory, stops=None):
         """One model call, read-only and without tools. Nothing is created yet."""
         store = self.store
         if not isinstance(goal, str) or not goal.strip() or len(goal) > 2000: raise ValueError('請用一句話描述要做的事（最多 2000 字）。')
         with store.lock:
+            if stops is not None and stops != stop_count(self): raise Busy(STOPPED_FIRST)  # asked for before 全部停止 (stopall.py)
             carrier = next((b for b in store.data['bots'] if b.get('isAdmin')), None) or next(iter(store.data['bots']), None)
             if not carrier: raise ValueError('請先新增一個 Bot，再建立團隊。')
             existing = [b['name'] for b in store.data['bots']]

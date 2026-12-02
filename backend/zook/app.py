@@ -280,6 +280,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 log_activity(self.store, 'tool', '未詢問即執行：%s（%s）' % (describe_call(dict(item, **event)), self.target_name('bot', job['botId'])), by='Zook')
             for key in ('name', 'source', 'status', 'arguments', 'resultSummary', 'error', 'label', 'sourceLabel', 'category', 'autoApproved'):
                 if key in event: item[key] = event[key]
+            if item.get('status') == 'completed': item.setdefault('doneAt', time.time())  # its place among the reply's latest steps
             self.store.save()
 
     def approve(self, job_id, call_id, name, arguments, source):
@@ -391,15 +392,16 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 job.update(status='failed', error='這個月的用量預算已用完。可到「各模型使用量」調整上限。', finishedAt=NOW())
                 store.finish_message(job, '', 'failed'); store.save(); return
             billing_keys = auto_billing_keys(store, bot, [x for x in chain if fixed or not job.get('reattach') and (x != first or job.get('resumedBackup'))]); stale = auto_billing_stale(store, billing_keys)  # #132: no backup and no 自動配 model runs on API billing
-        if stale: auto_recheck(store, [k for k in billing_keys if auto_billing_stale(store, [k]) and not auto_unwatched(k)])  # watched sign-ins, checked now
+        if stale: auto_recheck(store, [k for k in billing_keys if auto_billing_stale(store, [k]) and not auto_unwatched(k)], job_id)  # watched sign-ins, checked now
         why, compacted, reattach = skipped.get(first), bool(job.get('reattach')), bool(job.get('reattach'))
         for index, (p, m, a, check) in enumerate(chain):
             final = index == len(chain) - 1
             run_bot = bot if a is None else dict(bot, account=a); backup = not fixed and not reattach and (p, a) != (first[0], first[2]); guard = fixed or backup or not reattach and bool(job.get('resumedBackup'))
             with store.lock:  # #386: resolved once, so every check and the run use the same account; ran says it at once, so it cannot be removed meanwhile
                 run_bot = pin_attempt(store, job_id, run_bot, p, m)
-            guard and auto_recheck_live(store, run_bot, p, a)  # asked of the CLI now when Zook cannot watch it
+            guard and auto_recheck_live(store, run_bot, p, a, job_id)  # asked of the CLI now when Zook cannot watch it
             with store.lock:
+                if (store.find('jobs', job_id) or {}).get('status') != 'running': return  # stopped while the sign-in was being asked: no other is asked, and it stays stopped
                 problem = run_problem(store, run_bot, p, a) if guard else ''  # #132: a 自動配 model and every backup, checked lately to be a subscription (quotasource.py)
                 if problem:
                     if (p, a) == (first[0], first[2]): why = problem
@@ -505,7 +507,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 with store.lock: skill_ids = shared_skill_ids(store, inventory); mcp_ids = shared_mcp_ids(store, inventory)
                 session = runtime.RuntimeSession(skill_ids, mcp_ids, bot['allowCommands'], root if scope == 'folder' else workspace,
                     lambda *a: self.approve(job_id, *a), lambda event: self.record_event(job_id, event), inventory=inventory,
-                    extra_tools=(plan_safe if planning else list)(self.app_tools(bot, runtime, job.get('groupId'), job.get('origin') or 'user') + git_tools(store, bot, scope, root, runtime, kind) + ([] if job.get('groupId') or job.get('internal') else question_tools(self, job_id, runtime, job.get('origin') or 'user')) + browser_tools(self, job_id, bot, kind, job.get('origin') or 'user', runtime) + task_tools(self, job_id, runtime) + scratch_tools(store, bot, runtime, scratch)), permission_mode=lambda bot_id=bot['id']: self.live_permission(bot_id, job_id))
+                    extra_tools=(plan_safe if planning else list)(self.app_tools(bot, runtime, job.get('groupId'), job.get('origin') or 'user', job_id) + git_tools(store, bot, scope, root, runtime, kind, job_id) + ([] if job.get('groupId') or job.get('internal') else question_tools(self, job_id, runtime, job.get('origin') or 'user')) + browser_tools(self, job_id, bot, kind, job.get('origin') or 'user', runtime) + task_tools(self, job_id, runtime) + scratch_tools(store, bot, runtime, scratch)), permission_mode=lambda bot_id=bot['id']: self.live_permission(bot_id, job_id))
                 session.read_only = planning; session.attachment_files = (job.get('attachments') or []) + ([str(group_copy_folder(store, bot['id']))] if job.get('groupFiles') else [])  # this reply's own
                 with store.lock:
                     job = store.find('jobs', job_id)
@@ -782,7 +784,10 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 elif mine: (mine / ('.zook-prompt-%s.txt' % job_id)).unlink(missing_ok=True)  # another reply still uses it (#385)
         if again: self._run_attempt(job_id, first_prompt, provider, model, first_bot, inventory, final)
 
-    def app_tools(self, bot, runtime, group_id=None, origin='user'):
+    def app_tools(self, bot, runtime, group_id=None, origin='user', job_id=None):
+        return stop_guard(self.store, job_id, self.own_tools(bot, runtime, group_id, origin))
+
+    def own_tools(self, bot, runtime, group_id, origin):
         """Tools backed by Zook's own data, offered through the runtime broker.
         The third item says whether a call needs approval: False (never), True (depends on 主動性), 'always'."""
         store, bot_id = self.store, bot['id']
@@ -823,7 +828,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 hold_in(new)  # made by a Bot, not by the user: never the whole Mac
                 auto_on_create(store, new); new.update({} if new.get('autoAssigned') else dict(syncedModel=True)); ensure_chats(new); store.data['bots'].append(new); store.save()  # 自動配, once; a model another Bot named is held to a subscription as one set elsewhere (#132)
                 held_tell(store, [new['name']], '管理員 Bot「%s」建立了新 Bot' % bot['name'])
-            self.want_intro(new['id'])  # its greeting, from the persona just written
+                self.want_intro(new['id'])  # its greeting, from the persona just written
             done = dict(provider=new.get('provider') or AUTO, model=new.get('model') or '', account=(find_account(new.get('account')) or {}).get('name') or '預設帳號', effort=new.get('effort') or '預設')
             return dict({'created': new['name'], 'id': new['id'], 'applied': done}, **({'notApplied': notes} if notes else {}))  # say only what is in 'applied'
         pinned = {}  # the Bots each card named, fixed when the card is shown: a Bot made later under that name is not it
@@ -963,7 +968,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
         if job['status'] == 'running':
             job.update(status='cancelled', finishedAt=NOW()); self.store.finish_message(job, partial_kept(job['id']).strip(), 'cancelled'); self.store.save()  # #264: what was already on screen stays
             worker = self.expire_job(job['id']); self.store.save()
-            if worker: threading.Thread(target=worker['session'].close, daemon=True).start()
+            if worker: worker['session'].closed = True; threading.Thread(target=worker['session'].close, daemon=True).start()
             proc = self.processes.get(job['id'])
             if proc: progress_stop(job['id'], proc); terminate_tree(proc)
             elif job.get('reattach'): bg_stop(self, job)  # taken up after a restart, not reached yet (background.py)

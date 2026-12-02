@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
@@ -196,6 +197,24 @@ class RuntimeTests(unittest.TestCase):
         self.assertTrue(session.call('zook_run_skill_helper', {'skill_id': 'skill:test', 'argv': [sys.executable, '-c', 'print(1)']})['isError'])
         disabled, _ = self.session(skills=['skill:test'])
         self.assertTrue(disabled.call('zook_run_skill_helper', args)['isError'])
+
+    def test_an_approved_write_is_not_made_once_its_reply_is_stopped(self):
+        session, _ = self.session(mcp=['builtin:workspace'])
+        def event(e):
+            if e.get('status') == 'running': session.closed = True  # 全部停止, right after the approval
+        session.event_callback = event
+        self.assertTrue(session.call('zook_workspace_write', {'path': 'late.txt', 'content': 'x'})['isError'])
+        self.assertFalse((session.workspace / 'late.txt').exists())
+
+    def test_a_running_helper_ends_when_its_reply_is_stopped(self):
+        (self.skill / 'slow.py').write_text('import time\nfrom pathlib import Path\nPath("started").write_text("x")\ntime.sleep(3)\nPath("late").write_text("x")')
+        session, _ = self.session(skills=['skill:test'], commands=True); out = []
+        t = threading.Thread(target=lambda: out.append(session.call('zook_run_skill_helper', {'skill_id': 'skill:test', 'argv': [sys.executable, 'slow.py']}))); t.start()
+        end = time.monotonic() + 10
+        while time.monotonic() < end and not (session.workspace / 'started').exists(): time.sleep(.02)
+        self.assertTrue((session.workspace / 'started').exists())
+        session.close(); t.join(2); self.assertFalse(t.is_alive()); self.assertTrue(out[0]['isError'])
+        time.sleep(3.2); self.assertFalse((session.workspace / 'late').exists())
 
     def test_legacy_sse_is_actionable(self):
         with self.assertRaisesRegex(RuntimeError, 'SSE'):
