@@ -453,8 +453,10 @@ def billing_still_ok(store, job_id, bot, provider, account, fixed):
             stale = auto_billing_stale(store, auto_billing_keys(store, bot, [(provider, '', account, False)]))
         else: return True
     if stale:  # a watched sign-in not checked recently: checked now
-        auto_recheck(store, auto_billing_keys(store, bot, [(provider, '', account, False)]))
-        with store.lock: problem = auto_billing_problem(store, provider, key_account)
+        auto_recheck(store, auto_billing_keys(store, bot, [(provider, '', account, False)]), job_id)
+        with store.lock:
+            if stopped(): return False
+            problem = auto_billing_problem(store, provider, key_account)
         if not problem: return True
     with store.lock:
         job = store.find('jobs', job_id) or {}

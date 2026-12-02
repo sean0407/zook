@@ -314,6 +314,13 @@ class StopAllTest(unittest.TestCase):
             self.app._run_job('j1', '你好', 'claude', '', None, {})
         run.assert_not_called(); self.assertEqual(len(asked), 1); self.assertEqual(job['status'], 'cancelled')
 
+    def test_no_further_sign_in_is_checked_after_the_stop(self):
+        with self.store.lock: self.reply('b1', 'j1')
+        asked = []
+        def check(key, ask): asked.append(key); self.stop(); return dict(signedIn=True)
+        with mock.patch.object(m, 'sign_in_checked', side_effect=check): m.auto_recheck(self.store, ['codex', 'grok'], 'j1')
+        self.assertEqual(asked, ['codex'])
+
     def test_a_schedule_run_by_hand_before_the_stop_does_not_start(self):
         with self.store.lock: self.store.data['schedules'] = [dict(id='s1', botId='b1', content='早報', time='09:00', repeat='daily', on=True)]
         self.serve(); inside, release = self.slow_inventory(); out = []

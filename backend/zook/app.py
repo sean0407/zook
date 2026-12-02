@@ -392,7 +392,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 job.update(status='failed', error='這個月的用量預算已用完。可到「各模型使用量」調整上限。', finishedAt=NOW())
                 store.finish_message(job, '', 'failed'); store.save(); return
             billing_keys = auto_billing_keys(store, bot, [x for x in chain if fixed or not job.get('reattach') and (x != first or job.get('resumedBackup'))]); stale = auto_billing_stale(store, billing_keys)  # #132: no backup and no 自動配 model runs on API billing
-        if stale: auto_recheck(store, [k for k in billing_keys if auto_billing_stale(store, [k]) and not auto_unwatched(k)])  # watched sign-ins, checked now
+        if stale: auto_recheck(store, [k for k in billing_keys if auto_billing_stale(store, [k]) and not auto_unwatched(k)], job_id)  # watched sign-ins, checked now
         why, compacted, reattach = skipped.get(first), bool(job.get('reattach')), bool(job.get('reattach'))
         for index, (p, m, a, check) in enumerate(chain):
             final = index == len(chain) - 1

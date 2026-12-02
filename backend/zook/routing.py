@@ -252,12 +252,14 @@ def auto_status_forget(store, provider):
             if (key == provider or key.startswith(provider + '@')) and isinstance(state, dict): state.pop('checkedAt', None)
 
 
-def auto_recheck(store, keys):
+def auto_recheck(store, keys, job_id=None):
     """Ask each CLI now which sign-in (and so which billing) these keys use. Runs the CLIs: never with the lock held. A key whose CLI
-    cannot say is left unchecked, so it is not used."""
+    cannot say is left unchecked, so it is not used. Asked for a reply (job_id): no further one once it was stopped."""
     for key in dict.fromkeys(keys):
         provider, _, account_id = key.partition('@')
-        with store.lock: account = dict(find_account(account_id, provider) or {}) if account_id else None
+        with store.lock:
+            if job_id and (store.find('jobs', job_id) or {}).get('status', 'running') != 'running': return
+            account = dict(find_account(account_id, provider) or {}) if account_id else None
         state = sign_in_checked(key, lambda: auto_account_status(account) if account else auto_status(provider) if not account_id else dict(signedIn=None, billed=True))
         with store.lock:
             status = store.data.setdefault('autoStatus', {})
