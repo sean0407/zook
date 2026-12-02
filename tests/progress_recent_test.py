@@ -100,6 +100,11 @@ class Recent(unittest.TestCase):
                  dict(id='c2', name='zook_workspace_read', arguments=dict(path='/w/fast.txt'), status='completed', createdAt=m.NOW(), doneAt=now + 1)]
         self.assertEqual(view(m, calls)['step'], '讀取檔案「slow.txt」')
 
+    def test_a_step_finished_earlier_but_seen_late_is_not_the_last_one(self):
+        m = load(); m.progress_start('j', 'codex'); now = m.time.time()
+        self.feed(m, 'codex', [dict(type='item.completed', item=dict(id='i', type='file_change', changes=[dict(path='/w/a.xlsx')]))])
+        self.assertIn('a.xlsx', view(m, [dict(id='c1', name='zook_workspace_read', arguments=dict(path='/w/old.txt'), status='completed', createdAt=m.NOW(), doneAt=now - 30)])['step'])
+
     def test_what_was_searched_for_is_not_shown(self):
         m = load(); m.progress_start('j', 'codex')
         v = view(m, [dict(id='w', name='web_search', arguments=dict(query='我的密碼 abc'), status='completed', createdAt=m.NOW())])

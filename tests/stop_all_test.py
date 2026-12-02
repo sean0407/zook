@@ -290,6 +290,20 @@ class StopAllTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, '已經停止'): tools[0][1]({'message': 'x'})
         commit.assert_not_called()
 
+    def test_a_stopped_reply_does_not_start_a_summary(self):
+        with self.store.lock:
+            job, _ = self.reply('b1', 'j1'); m.ensure_chats(self.store.data['bots'][0]); bot = self.store.data['bots'][0]; job['chatId'] = bot['chats'][0]['id']
+            talk = [dict(id='x%d' % i, role='user', content='話') for i in range(8)] + [dict(id='m-j1', role='assistant', content='')]
+        self.stop()
+        with mock.patch.object(m, 'chat_messages', return_value=talk), mock.patch.object(self.app, '_run_attempt') as run:
+            self.assertEqual(self.app.compact_chat('j1', '原本的', ('codex', ''), bot, {}), '原本的')
+        run.assert_not_called()
+
+    def test_a_stopped_reply_can_call_no_tool_from_the_moment_of_the_stop(self):
+        with self.store.lock: self.reply('b1', 'j1')
+        session = mock.Mock(closed=False); self.app.workers['j1'] = dict(session=session); go = threading.Event(); self.addCleanup(go.set); session.close.side_effect = lambda: go.wait(5)
+        self.stop(); self.assertIs(session.closed, True)  # not only once the closing thread gets to it
+
     def test_a_schedule_run_by_hand_before_the_stop_does_not_start(self):
         with self.store.lock: self.store.data['schedules'] = [dict(id='s1', botId='b1', content='早報', time='09:00', repeat='daily', on=True)]
         self.serve(); inside, release = self.slow_inventory(); out = []

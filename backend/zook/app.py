@@ -967,7 +967,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
         if job['status'] == 'running':
             job.update(status='cancelled', finishedAt=NOW()); self.store.finish_message(job, partial_kept(job['id']).strip(), 'cancelled'); self.store.save()  # #264: what was already on screen stays
             worker = self.expire_job(job['id']); self.store.save()
-            if worker: threading.Thread(target=worker['session'].close, daemon=True).start()
+            if worker: worker['session'].closed = True; threading.Thread(target=worker['session'].close, daemon=True).start()
             proc = self.processes.get(job['id'])
             if proc: progress_stop(job['id'], proc); terminate_tree(proc)
             elif job.get('reattach'): bg_stop(self, job)  # taken up after a restart, not reached yet (background.py)

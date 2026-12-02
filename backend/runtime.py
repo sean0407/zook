@@ -820,6 +820,7 @@ class RuntimeSession:
                     self._event(call_id, name, source, 'denied', frozen, error='Tool execution was denied or cancelled.')
                     return dict(_content('Tool execution was denied or cancelled.'), isError=True)
                 self._event(call_id, name, source, 'running', frozen)
+            if self.closed: raise RuntimeError('這則回覆已經停止，沒有執行這個動作。')  # stopped since it was asked for or approved
             if name in self.routes:
                 ident, original = self.routes[name]
                 result = self.clients[ident].request('tools/call', {'name': original, 'arguments': frozen})

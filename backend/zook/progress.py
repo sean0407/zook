@@ -217,7 +217,7 @@ def progress_view(job):
     rec = PROGRESS.get(job.get('id'))
     if job.get('status') != 'running' or rec is None: return out
     read, write, web, other, zook_step, zook_at = _progress_zook(job)
-    if read + write + web + other > rec['zookDone']: rec['zookDone'], rec['zookAt'] = read + write + web + other, time.time()  # when it was seen done, not asked for
+    if read + write + web + other > rec['zookDone']: rec['zookDone'], rec['zookAt'] = read + write + web + other, zook_at  # when it finished, not when it was seen
     step = zook_step if zook_step and rec['zookAt'] >= rec['stepAt'] else rec['step'] or zook_step  # whichever was done last
     out['progress'] = dict(read=rec['read'] + read, write=rec['write'] + write, command=rec['command'], web=rec['web'] + web, tool=other, lastAt=int(rec['last'] * 1000), step=step, cli=rec.get('cli', ''))
     started = list(rec['asked'].values())  # a step the CLI began and has not finished: what it is doing right now

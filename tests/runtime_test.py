@@ -198,6 +198,14 @@ class RuntimeTests(unittest.TestCase):
         disabled, _ = self.session(skills=['skill:test'])
         self.assertTrue(disabled.call('zook_run_skill_helper', args)['isError'])
 
+    def test_an_approved_write_is_not_made_once_its_reply_is_stopped(self):
+        session, _ = self.session(mcp=['builtin:workspace'])
+        def event(e):
+            if e.get('status') == 'running': session.closed = True  # 全部停止, right after the approval
+        session.event_callback = event
+        self.assertTrue(session.call('zook_workspace_write', {'path': 'late.txt', 'content': 'x'})['isError'])
+        self.assertFalse((session.workspace / 'late.txt').exists())
+
     def test_a_running_helper_ends_when_its_reply_is_stopped(self):
         (self.skill / 'slow.py').write_text('import time\nfrom pathlib import Path\nPath("started").write_text("x")\ntime.sleep(3)\nPath("late").write_text("x")')
         session, _ = self.session(skills=['skill:test'], commands=True); out = []
