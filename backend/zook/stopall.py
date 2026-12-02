@@ -1,0 +1,32 @@
+# 全部停止: one call that stops every reply and group discussion that is running and drops the messages waiting in line.
+# Loaded by backend/server.py into one shared namespace, after backupplus.py (it reuses backup_stop_busy from there).
+
+
+def stopall_text(replies, groups, queued):
+    parts = []
+    if replies: parts.append('%d 則回覆' % replies)
+    if groups: parts.append('%d 個群組討論' % groups)
+    if parts: return '已停止 %s%s。' % ('與 '.join(parts), '，並清掉 %d 則排隊的訊息' % queued if queued else '')
+    return '已清掉 %d 則排隊的訊息。' % queued if queued else '目前沒有進行中的工作。'
+
+
+def stop_all(app, store):
+    """Lock held. Stops every running group discussion and reply (backup_stop_busy), after taking out what waits in line so nothing
+    starts behind a stopped reply. A reply still running outside what that finds (in a group that already ended) is stopped too."""
+    queued = 0
+    for bot in store.data['bots']:
+        line = bot.get('queue') or []
+        if line: queued += len(line); bot['queue'] = []
+    items = backup_stop_busy(app, store)
+    for job in [j for j in store.data['jobs'] if j.get('status') == 'running']:
+        bot = store.find('bots', job.get('botId'))
+        items.append(dict(type='bot', id=job['id'], name=str((bot or {}).get('name') or '已刪除的 Bot'), group=str((store.find('groups', job.get('groupId')) or {}).get('name') or '')))
+        app.cancel_job(job)
+    groups = sum(1 for x in items if x['type'] == 'group')
+    store.save()
+    return dict(ok=True, stopped=dict(replies=len(items) - groups, groups=groups, queued=queued), items=items, text=stopall_text(len(items) - groups, groups, queued))
+
+
+def stopall_route(handler, store):
+    """POST /api/stop-all. Only this Mac (the route is not in DEVICE_ALLOWED, so a paired phone is refused before it gets here)."""
+    return handler.respond(200, stop_all(handler.server, store))

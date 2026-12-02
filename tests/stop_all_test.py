@@ -1,0 +1,149 @@
+# -*- coding: utf-8 -*-
+"""全部停止: POST /api/stop-all stops every running reply and group discussion, ends their CLI processes and drops queued messages."""
+import http.client, importlib.util, json, os, subprocess, sys, tempfile, threading, time, unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+SERVER = ROOT / 'backend/server.py'
+spec = importlib.util.spec_from_file_location('zook_server_for_stop_all', SERVER); m = importlib.util.module_from_spec(spec)
+sys.path.insert(0, str(SERVER.parent)); spec.loader.exec_module(m)
+
+
+class StopAllTest(unittest.TestCase):
+    def setUp(self):
+        env = mock.patch.dict(os.environ, {'ZOOK_NO_INTRO': '1'}); env.start(); self.addCleanup(env.stop)
+        self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.store = m.Store(Path(self.temp.name) / 'data')
+        self.app = m.App(('127.0.0.1', 0), self.store, self.temp.name, 'local-token'); self.addCleanup(self.app.server_close)
+        self.procs = []; self.addCleanup(self.reap)
+        with self.store.lock:
+            self.store.data['bots'] = [dict(id='b1', name='文案', messages=[], chats=[]), dict(id='b2', name='業務', messages=[], chats=[])]
+            self.store.data['groups'] = []; self.store.data['jobs'] = []
+
+    def reap(self):
+        for p in self.procs:
+            if p.poll() is None: p.kill()
+            p.wait()
+
+    def reply(self, bot_id, job_id, group=None):
+        """A running reply with a long-running stand-in CLI (its own process group, like a real one)."""
+        proc = subprocess.Popen(['/bin/sleep', '60'], start_new_session=True); self.procs.append(proc)
+        owner = group or self.store.find('bots', bot_id)
+        msg_id = 'm-' + job_id
+        owner['messages'].append(dict(id=msg_id, role='assistant', content='', status='running', createdAt=m.NOW()))
+        job = dict(id=job_id, botId=bot_id, messageId=msg_id, status='running')
+        if group: job['groupId'] = group['id']
+        self.store.data['jobs'].append(job); self.app.processes[job_id] = proc
+        return job, proc
+
+    def group(self, gid='g1', name='專案群'):
+        g = dict(id=gid, name=name, botIds=['b1', 'b2'], messages=[], status='running', runId='r', activeJobId=None, activeJobIds=[])
+        self.store.data['groups'].append(g); return g
+
+    def stop(self):
+        with self.store.lock: return m.stop_all(self.app, self.store)
+
+    def dead(self, proc):
+        try: proc.wait(timeout=5)
+        except subprocess.TimeoutExpired: return False
+        return True
+
+    def test_nothing_running(self):
+        r = self.stop()
+        self.assertEqual((r['ok'], r['stopped'], r['items'], r['text']), (True, dict(replies=0, groups=0, queued=0), [], '目前沒有進行中的工作。'))
+
+    def test_one_reply(self):
+        with self.store.lock: job, proc = self.reply('b1', 'j1')
+        r = self.stop()
+        self.assertEqual(r['stopped'], dict(replies=1, groups=0, queued=0)); self.assertEqual(r['items'], [dict(type='bot', id='j1', name='文案', group='')])
+        self.assertEqual(r['text'], '已停止 1 則回覆。')
+        self.assertEqual(job['status'], 'cancelled'); self.assertTrue(self.dead(proc))
+        self.assertEqual(self.store.data['bots'][0]['messages'][0]['status'], 'cancelled')
+
+    def test_two_replies_in_different_bots(self):
+        with self.store.lock: (j1, p1), (j2, p2) = self.reply('b1', 'j1'), self.reply('b2', 'j2')
+        r = self.stop()
+        self.assertEqual(r['stopped']['replies'], 2); self.assertEqual({x['name'] for x in r['items']}, {'文案', '業務'})
+        self.assertEqual(r['text'], '已停止 2 則回覆。')
+        self.assertTrue(self.dead(p1) and self.dead(p2)); self.assertEqual((j1['status'], j2['status']), ('cancelled', 'cancelled'))
+
+    def test_a_running_group_discussion(self):
+        with self.store.lock:
+            g = self.group(); job, proc = self.reply('b1', 'j1', g); g['activeJobIds'] = ['j1']; g['activeJobId'] = 'j1'
+        r = self.stop()
+        self.assertEqual(r['stopped'], dict(replies=0, groups=1, queued=0)); self.assertEqual(r['items'], [dict(type='group', id='g1', name='專案群')])
+        self.assertEqual(r['text'], '已停止 1 個群組討論。')
+        self.assertEqual((g['status'], g['activeJobIds'], job['status']), ('idle', [], 'cancelled')); self.assertTrue(self.dead(proc))
+
+    def test_mix_of_replies_and_group(self):
+        with self.store.lock:
+            g = self.group(); gjob, gproc = self.reply('b1', 'jg', g); g['activeJobIds'] = ['jg']
+            job, proc = self.reply('b2', 'j2')
+        r = self.stop()
+        self.assertEqual(r['stopped'], dict(replies=1, groups=1, queued=0))  # the group's own reply is part of the group
+        self.assertEqual(r['text'], '已停止 1 則回覆與 1 個群組討論。')
+        self.assertTrue(self.dead(gproc) and self.dead(proc))
+        self.assertEqual([j['status'] for j in self.store.data['jobs']], ['cancelled', 'cancelled'])
+
+    def test_a_reply_of_an_idle_group_is_stopped_too(self):
+        with self.store.lock: g = self.group(); g['status'] = 'idle'; job, proc = self.reply('b1', 'jg', g)
+        r = self.stop()
+        self.assertEqual(r['stopped'], dict(replies=1, groups=0, queued=0)); self.assertTrue(self.dead(proc)); self.assertEqual(job['status'], 'cancelled')
+
+    def test_a_reattached_reply_is_ended_through_bg_stop(self):
+        with self.store.lock:
+            job, proc = self.reply('b1', 'j1'); self.app.processes.pop('j1'); job['reattach'] = True
+        with mock.patch.object(m, 'bg_stop', return_value=True) as stopped: r = self.stop()
+        self.assertEqual(r['stopped']['replies'], 1); stopped.assert_called_once_with(self.app, job)
+
+    def test_queued_messages_are_dropped(self):
+        with self.store.lock:
+            job, proc = self.reply('b1', 'j1')
+            self.store.data['bots'][0]['queue'] = [dict(id='q1', content='a'), dict(id='q2', content='b')]
+            self.store.data['bots'][1]['queue'] = [dict(id='q3', content='c')]
+        r = self.stop()
+        self.assertEqual(r['stopped'], dict(replies=1, groups=0, queued=3)); self.assertEqual(r['text'], '已停止 1 則回覆，並清掉 3 則排隊的訊息。')
+        self.assertEqual([b.get('queue') for b in self.store.data['bots']], [[], []])
+        with mock.patch.object(self.app, 'queue_drain') as drain: self.app.queue_drain_all()
+        drain.assert_not_called()  # nothing starts right after the stop
+
+    def test_only_a_queue(self):
+        with self.store.lock: self.store.data['bots'][0]['queue'] = [dict(id='q1', content='a')]
+        r = self.stop()
+        self.assertEqual((r['stopped'], r['text']), (dict(replies=0, groups=0, queued=1), '已清掉 1 則排隊的訊息。'))
+
+    def test_second_call_is_idempotent(self):
+        with self.store.lock: self.reply('b1', 'j1'); g = self.group(); g['activeJobIds'] = []
+        first = self.stop(); second = self.stop()
+        self.assertEqual(first['stopped'], dict(replies=1, groups=1, queued=0))
+        self.assertEqual((second['ok'], second['stopped'], second['items'], second['text']), (True, dict(replies=0, groups=0, queued=0), [], '目前沒有進行中的工作。'))
+
+    def test_task_run_of_the_group_stops(self):
+        with self.store.lock:
+            g = self.group(); g['taskRun'] = dict(status='running', tasks=[dict(id='t', status='running')])
+        self.stop()
+        self.assertEqual(g['taskRun']['status'], 'stopped'); self.assertEqual(g['taskRun']['tasks'][0]['status'], 'cancelled')
+
+    def test_route(self):
+        with self.store.lock: job, proc = self.reply('b1', 'j1')
+        threading.Thread(target=self.app.serve_forever, daemon=True).start(); self.addCleanup(self.app.shutdown)
+        port = self.app.server_address[1]
+
+        def post(headers):
+            c = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
+            c.request('POST', '/api/stop-all', body='{}', headers=dict({'Content-Type': 'application/json'}, **headers))
+            r = c.getresponse(); out = r.status, json.loads(r.read() or b'{}'); c.close(); return out
+        self.assertEqual(post({})[0], 403)  # no sign-in
+        self.assertEqual(post({'Authorization': 'Bearer local-token', 'Origin': 'http://evil.example'})[0], 403)
+        self.assertEqual(job['status'], 'running')
+        status, body = post({'Authorization': 'Bearer local-token'})
+        self.assertEqual(status, 200); self.assertEqual((body['ok'], body['stopped']['replies'], body['text']), (True, 1, '已停止 1 則回覆。'))
+        self.assertEqual(job['status'], 'cancelled'); self.assertTrue(self.dead(proc))
+        self.assertEqual(post({'Authorization': 'Bearer local-token'})[1]['stopped'], dict(replies=0, groups=0, queued=0))
+
+    def test_a_phone_is_not_allowed(self):
+        self.assertFalse(any(method == 'POST' and __import__('re').fullmatch(rx, '/api/stop-all') for method, rx in m.DEVICE_ALLOWED))
+
+
+if __name__ == '__main__': unittest.main()
