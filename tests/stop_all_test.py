@@ -148,5 +148,79 @@ class StopAllTest(unittest.TestCase):
                              ('POST', '/api/bots'), ('POST', '/api/choose-folder'), ('POST', '/api/schedules')):
             self.assertFalse(m.device_may(method, path), (method, path))
 
+    # ---- A message Zook had already accepted when 全部停止 was pressed must not start afterwards (#397).
+    def serve(self):
+        threading.Thread(target=self.app.serve_forever, daemon=True).start(); self.addCleanup(self.app.shutdown)
+
+    def post(self, path, body):
+        c = http.client.HTTPConnection('127.0.0.1', self.app.server_address[1], timeout=15)
+        c.request('POST', path, body=json.dumps(body), headers={'Content-Type': 'application/json', 'Authorization': 'Bearer local-token'})
+        r = c.getresponse(); out = r.status, json.loads(r.read() or b'{}'); c.close(); return out
+
+    def slow_inventory(self):
+        """inventory_for waits here until released: the moment between accepting a message and starting its reply."""
+        inside, release = threading.Event(), threading.Event(); self.addCleanup(release.set)
+
+        def wait(*a, **k): inside.set(); release.wait(10); return {}
+        patch = mock.patch.object(m, 'inventory_for', wait); patch.start(); self.addCleanup(patch.stop)
+        return inside, release
+
+    def until(self, check):
+        end = time.monotonic() + 5
+        while time.monotonic() < end and not check(): time.sleep(.02)
+        self.assertTrue(check())
+
+    def test_an_accepted_message_does_not_start_after_the_stop(self):
+        self.serve(); inside, release = self.slow_inventory()
+        with mock.patch.object(self.app, 'send_to_bot', return_value={'id': 'new'}) as send:
+            self.assertEqual(self.post('/api/chat', {'botId': 'b1', 'content': '你好', 'clientId': 'client-0001'}), (202, {'accepted': True}))
+            self.assertTrue(inside.is_set()); self.stop(); release.set()
+            self.until(lambda: self.store.data['bots'][0]['messages'])
+            send.assert_not_called()
+        last = self.store.data['bots'][0]['messages'][-1]
+        self.assertEqual(last['status'], 'failed'); self.assertIn('這則訊息沒有送出', last['note']); self.assertIn('全部停止', last['note'])
+
+    def test_an_accepted_message_does_not_get_in_line_after_the_stop(self):
+        with self.store.lock: self.store.data['bots'][0]['preparing'] = True
+        self.serve(); inside, release = self.slow_inventory()
+        self.post('/api/chat', {'botId': 'b1', 'content': '你好', 'clientId': 'client-0002'}); self.stop(); release.set()
+        self.until(lambda: self.store.data['bots'][0]['messages'])
+        self.assertFalse(self.store.data['bots'][0].get('queue'))
+
+    def test_a_message_sent_after_the_stop_starts(self):
+        self.serve(); self.stop()
+        with mock.patch.object(m, 'inventory_for', return_value={}), mock.patch.object(self.app, 'send_to_bot', return_value={'id': 'new'}) as send:
+            self.assertEqual(self.post('/api/chat', {'botId': 'b1', 'content': '你好', 'clientId': 'client-0003'}), (202, {'jobId': 'new'}))
+        send.assert_called_once()
+
+    def held_request(self, path, body):
+        """The request arrives while the lock is held; 全部停止 goes first, and then it gets the lock."""
+        self.serve(); out = []; seen = threading.Event(); real = m.stop_count
+        with mock.patch.object(m, 'stop_count', side_effect=lambda app: (real(app), seen.set())[0]):
+            with self.store.lock:
+                t = threading.Thread(target=lambda: out.append(self.post(path, body))); t.start()
+                self.assertTrue(seen.wait(5)); m.stop_all(self.app, self.store)
+            t.join(10)
+        return out[0]
+
+    def test_a_group_message_waiting_for_the_lock_does_not_start(self):
+        with self.store.lock: self.group()['status'] = 'idle'
+        with mock.patch.object(self.app, 'user_group_message', return_value={'runId': 'r'}) as send:
+            status, body = self.held_request('/api/groups/g1/messages', {'content': '大家好'})
+        send.assert_not_called(); self.assertEqual(status, 409); self.assertIn('全部停止', body['error'])
+
+    def test_group_continue_waiting_for_the_lock_does_not_start(self):
+        with self.store.lock: self.group()['status'] = 'idle'
+        with mock.patch.object(self.app, 'continue_group', return_value='r') as go: status, _ = self.held_request('/api/groups/g1/continue', {})
+        go.assert_not_called(); self.assertEqual(status, 409)
+
+    def test_redo_in_flight_does_not_start(self):
+        with self.store.lock: self.store.data['bots'][0]['messages'] = [dict(id='u', role='user', content='問題', createdAt=m.NOW())]
+        self.serve(); inside, release = self.slow_inventory(); out = []
+        with mock.patch.object(self.app, 'send_to_bot', return_value={'id': 'new'}) as send:
+            t = threading.Thread(target=lambda: out.append(self.post('/api/chat/redo', {'botId': 'b1', 'mode': 'again'}))); t.start()
+            self.assertTrue(inside.wait(5)); self.stop(); release.set(); t.join(10)
+        send.assert_not_called(); self.assertEqual(out[0][0], 409); self.assertEqual(len(self.store.data['bots'][0]['messages']), 1)
+
 
 if __name__ == '__main__': unittest.main()

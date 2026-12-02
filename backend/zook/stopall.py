@@ -10,9 +10,24 @@ def stopall_text(replies, groups, queued):
     return '已清掉 %d 則排隊的訊息。' % queued if queued else '目前沒有進行中的工作。'
 
 
+STOPPED_FIRST = '你按了全部停止。'
+
+
+def stop_count(app):
+    """How many times 全部停止 has been pressed. Read when a message arrives; a different number once it has the lock means it came before the stop."""
+    return app.__dict__.get('stop_alls', 0)
+
+
+def stop_missed(app, parts, stops):
+    """Lock held. A request that would start a reply, and that arrived before 全部停止 was pressed."""
+    if stops == stop_count(app): return False
+    return parts in (['api', 'chat', 'redo'], ['api', 'chat', 'resume']) or (len(parts) >= 4 and parts[:2] == ['api', 'groups'] and parts[3] in ('messages', 'continue', 'tasks', 'gates'))
+
+
 def stop_all(app, store):
     """Lock held. Stops every running group discussion and reply (backup_stop_busy), after taking out what waits in line so nothing
     starts behind a stopped reply. A reply still running outside what that finds (in a group that already ended) is stopped too."""
+    app.stop_alls = stop_count(app) + 1  # messages still being taken in see that they came before it
     queued = 0
     for bot in store.data['bots']:
         line = bot.get('queue') or []

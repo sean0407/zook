@@ -292,6 +292,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         parts = [unquote(p) for p in path.strip('/').split('/')]
         store = self.server.store
+        self.stops = stop_count(self.server)  # before the first wait for the lock (stopall.py)
         if self.command != 'GET' and len(parts) >= 3 and parts[1] in ('bots', 'groups', 'mobile'): store.chat_touch(parts[3] if parts[1] == 'mobile' and len(parts) >= 4 else parts[2])  # its conversations are looked at when this request saves
         self.device = None
         self.hint = activity_hint(store, parts) if self.command in ('PATCH', 'DELETE', 'POST') else ''
@@ -646,6 +647,7 @@ class Handler(BaseHTTPRequestHandler):
             if (path in ('/api/chat/redo', '/api/chat/resume') and self.command == 'POST') or (parts[:2] == ['api', 'bots'] and self.command in ('POST', 'PATCH')) or (len(parts) == 4 and parts[:2] == ['api', 'schedules']):
                 inventory = inventory_for(store, tokens=path not in ('/api/chat/redo', '/api/chat/resume'))  # a message only checks its Bot's choices; the reply signs in to connectors itself
             with store.lock:
+                if self.command == 'POST' and stop_missed(self.server, parts, self.stops): return self.error(409, STOPPED_FIRST)
                 if self.command == 'GET' and path == '/api/state':
                     for b in store.data['bots']: ensure_chats(b)  # Bots added by an import, too
                     if (parse_qs(urlsplit(self.path).query).get('since') or [''])[0] == str(store.rev): return self.respond(200, {'unchanged': True, 'rev': store.rev})
