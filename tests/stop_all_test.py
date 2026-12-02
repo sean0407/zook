@@ -350,6 +350,13 @@ class StopAllTest(unittest.TestCase):
         r = self.stop()
         self.assertEqual((r['stopped']['replies'], r['text'], len(r['items'])), (1, '已停止 1 則回覆。', 1)); self.assertEqual(helper['status'], 'cancelled'); self.assertTrue(self.dead(proc))
 
+    def test_a_stopped_group_summary_is_not_a_failed_one(self):
+        with self.store.lock:
+            g = self.group(); g['messages'] = [dict(id='x%d' % i, role='user', content='話') for i in range(m.GROUP_COMPACT_AT + 5)]
+        with mock.patch.object(m, 'billing_still_ok', return_value=True), mock.patch.object(self.app, '_run_attempt', side_effect=lambda *a, **k: self.stop()) as run:
+            self.app.compact_group('g1', 'r')
+        run.assert_called_once(); self.assertEqual((g.get('compactFails', 0), g.get('compactOff'), g.get('compacting')), (0, None, None))
+
     def test_a_schedule_run_by_hand_before_the_stop_does_not_start(self):
         with self.store.lock: self.store.data['schedules'] = [dict(id='s1', botId='b1', content='早報', time='09:00', repeat='daily', on=True)]
         self.serve(); inside, release = self.slow_inventory(); out = []
