@@ -87,6 +87,16 @@ class Recent(unittest.TestCase):
         calls += [dict(id=i, name='zook_workspace_read', arguments=dict(path='/w/a.txt'), status='completed') for i in '34']
         self.assertEqual([r['text'] for r in view(m, calls)['recent']][-2:], ['讀取檔案「a.txt」'] * 2)
 
+    def test_names_a_bot_made_up_are_not_shown(self):
+        m = load(); m.progress_start('j')
+        calls = [dict(id='1', name='zook_create_bot', arguments=dict(name='hunter2'), status='completed'),
+                 dict(id='2', name='zook_update_bot', arguments=dict(bots=[dict(bot_name='hunter2', name='hunter2')]), status='completed'),
+                 dict(id='3', name='zook_create_group', arguments=dict(name='hunter2', bot_names=['hunter2']), status='completed'),
+                 dict(id='4', name='zook_start_group_discussion', arguments=dict(group_name='hunter2'), status='completed'),
+                 dict(id='5', name='zook_feature', arguments=dict(feature='hunter2'), status='completed')]
+        p = view(m, calls); self.assertNotIn('hunter2', json.dumps(p, ensure_ascii=False))
+        self.assertEqual([r['text'] for r in p['recent']], ['新增 Bot', '修改 Bot', '建立群組', '在群組發起討論', '使用特色功能'])
+
     def test_start_resets_and_nothing_when_empty(self):
         m = load(); m.progress_start('j')
         self.assertNotIn('recent', view(m))
