@@ -9,6 +9,8 @@ struct HomeView: View {
     @State private var showSettings = false
     @State private var showNewBot = false
     @State private var query = ""
+    @State private var confirmStopAll = false
+    @State private var problem: String?
     @FocusState private var searching: Bool
 
     private var collapsed: Set<String> { Set(collapsedList.split(separator: "\n").map(String.init)) }
@@ -34,11 +36,31 @@ struct HomeView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button { showSettings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("設定") }
+                ToolbarItem(placement: .topBarTrailing) {
+                    if anyRunning { Button("全部停止", role: .destructive) { confirmStopAll = true }.font(.subheadline).disabled(model.state != .online) }
+                }
                 ToolbarItem(placement: .topBarTrailing) { Button { showNewBot = true } label: { Image(systemName: "plus") }.accessibilityLabel("新增 Bot").disabled(model.state != .online) }
             }
             .safeAreaInset(edge: .bottom) { searchBar }
             .sheet(isPresented: $showSettings) { SettingsView() }
             .sheet(isPresented: $showNewBot) { NewBotView() }
+            .confirmationDialog("停止所有進行中的回覆與群組討論，並清掉排隊的訊息？", isPresented: $confirmStopAll, titleVisibility: .visible) {
+                Button("全部停止", role: .destructive) { stopAll() }
+                Button("取消", role: .cancel) {}
+            }
+            .alert("沒有成功", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+                Button("好") { problem = nil }
+            } message: { Text(problem ?? "") }
+        }
+    }
+
+    private var anyRunning: Bool { (model.home?.bots.contains { $0.running } ?? false) || (model.home?.groups.contains { $0.running } ?? false) }
+
+    private func stopAll() {
+        guard let api = model.api else { return }
+        Task {
+            do { try await api.stopAll() } catch { problem = error.localizedDescription }
+            await model.refreshHome()
         }
     }
 
