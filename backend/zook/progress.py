@@ -172,8 +172,13 @@ def _progress_call(c):
     return describe_call(c)
 
 
+def _progress_when(c):
+    """When a call finished; one kept by an older version only says when it was asked for."""
+    return c['doneAt'] if isinstance(c.get('doneAt'), (int, float)) else datetime.datetime.fromisoformat(str(c.get('createdAt'))).timestamp()
+
+
 def _progress_zook(job):
-    """Zook's own tools this reply used so far (done ones only), as (read, write, web, other, last step, when it started)."""
+    """Zook's own tools this reply used so far (done ones only), as (read, write, web, other, last step, when it finished)."""
     read = write = web = other = 0; step = ''; at = 0.0
     for c in job.get('toolCalls') or []:
         name = str(c.get('name') or '')
@@ -183,8 +188,9 @@ def _progress_zook(job):
         elif name == 'zook_workspace_write': write += 1
         elif name.startswith('zook_browser_'): web += 1
         else: other += 1
-        try: step, at = _progress_call(c), datetime.datetime.fromisoformat(str(c.get('createdAt'))).timestamp()
-        except Exception: step, at = '', 0.0
+        try: text, when = _progress_call(c), _progress_when(c)
+        except Exception: text, when = '', 0.0
+        if when >= at: step, at = text, when  # the one that finished last
     return read, write, web, other, step, at
 
 
@@ -199,10 +205,8 @@ def _progress_zook_recent(job, rec):
         what = 'read' if name in ('zook_workspace_read', 'zook_group_file_read', 'zook_read_skill_resource') else 'write' if name == 'zook_workspace_write' else 'web' if name.startswith('zook_browser_') else 'tool'
         try: text = _progress_call(c)
         except Exception: text = ''
-        at = c.get('doneAt')  # when it finished; it is looked at later than that
-        if not isinstance(at, (int, float)):
-            try: at = datetime.datetime.fromisoformat(str(c.get('createdAt'))).timestamp()
-            except Exception: at = time.time()
+        try: at = _progress_when(c)
+        except Exception: at = time.time()
         if text: _progress_note(rec, what, text, at)
 
 
