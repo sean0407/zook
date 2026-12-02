@@ -399,7 +399,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             run_bot = bot if a is None else dict(bot, account=a); backup = not fixed and not reattach and (p, a) != (first[0], first[2]); guard = fixed or backup or not reattach and bool(job.get('resumedBackup'))
             with store.lock:  # #386: resolved once, so every check and the run use the same account; ran says it at once, so it cannot be removed meanwhile
                 run_bot = pin_attempt(store, job_id, run_bot, p, m)
-            guard and auto_recheck_live(store, run_bot, p, a)  # asked of the CLI now when Zook cannot watch it
+            guard and auto_recheck_live(store, run_bot, p, a, job_id)  # asked of the CLI now when Zook cannot watch it
             with store.lock:
                 if (store.find('jobs', job_id) or {}).get('status') != 'running': return  # stopped while the sign-in was being asked: no other is asked, and it stays stopped
                 problem = run_problem(store, run_bot, p, a) if guard else ''  # #132: a 自動配 model and every backup, checked lately to be a subscription (quotasource.py)

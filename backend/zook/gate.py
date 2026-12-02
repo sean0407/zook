@@ -444,7 +444,7 @@ def billing_still_ok(store, job_id, bot, provider, account, fixed):
     stopped = lambda: (store.find('jobs', job_id) or {}).get('status', 'running') != 'running'
     with store.lock:
         if stopped(): return False  # no sign-in is asked for a stopped reply
-    auto_recheck_live(store, bot, provider, account)
+    auto_recheck_live(store, bot, provider, account, job_id)
     with store.lock:
         if stopped(): return False
         key_account = account if account is not None else (bot_account(bot, provider) or {}).get('id', '')

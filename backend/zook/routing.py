@@ -293,11 +293,11 @@ AUTO_LIVE = 10
 def auto_unwatched(key): return provider_kind(str(key).partition('@')[0]) in UNWATCHED
 
 
-def auto_recheck_live(store, bot, provider, account):
+def auto_recheck_live(store, bot, provider, account, job_id=None):
     """Right before a request of a Bot whose model must not run on API billing: ask a CLI Zook cannot watch which sign-in it uses now,
     and any other whose check is old (a backup taking over 15 minutes into a reply, #132), instead of skipping it as unconfirmed."""
     with store.lock: key = auto_billing_keys(store, bot, [(provider, '', account, False)])[0]; stale = auto_billing_stale(store, [key])
-    if auto_unwatched(key) or stale: auto_recheck(store, [key])
+    if auto_unwatched(key) or stale: auto_recheck(store, [key], job_id)
 
 
 def sign_in_checked(key, ask, tries=3):

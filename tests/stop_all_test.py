@@ -321,6 +321,15 @@ class StopAllTest(unittest.TestCase):
         with mock.patch.object(m, 'sign_in_checked', side_effect=check): m.auto_recheck(self.store, ['codex', 'grok'], 'j1')
         self.assertEqual(asked, ['codex'])
 
+    def test_a_stop_just_before_a_backup_is_checked_asks_no_sign_in(self):
+        with self.store.lock: job, _ = self.reply('b1', 'j1'); job['autoChain'] = [['claude', '', '']]; self.store.data['bots'][0]['autoAssigned'] = True
+        real = m.pin_attempt
+        def pin(*a): out = real(*a); self.stop(); return out
+        with mock.patch.object(m, 'find_cli', return_value='/bin/true'), mock.patch.object(m, 'auto_billing_stale', return_value=False), mock.patch.object(m, 'pin_attempt', side_effect=pin), \
+                mock.patch.object(m, 'sign_in_checked', return_value=dict(signedIn=True)) as ask, mock.patch.object(self.app, '_run_attempt') as run:
+            self.app._run_job('j1', '你好', 'claude', '', None, {})
+        ask.assert_not_called(); run.assert_not_called(); self.assertEqual(job['status'], 'cancelled')
+
     def test_a_schedule_run_by_hand_before_the_stop_does_not_start(self):
         with self.store.lock: self.store.data['schedules'] = [dict(id='s1', botId='b1', content='早報', time='09:00', repeat='daily', on=True)]
         self.serve(); inside, release = self.slow_inventory(); out = []
