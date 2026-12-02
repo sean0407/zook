@@ -505,7 +505,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 with store.lock: skill_ids = shared_skill_ids(store, inventory); mcp_ids = shared_mcp_ids(store, inventory)
                 session = runtime.RuntimeSession(skill_ids, mcp_ids, bot['allowCommands'], root if scope == 'folder' else workspace,
                     lambda *a: self.approve(job_id, *a), lambda event: self.record_event(job_id, event), inventory=inventory,
-                    extra_tools=(plan_safe if planning else list)(self.app_tools(bot, runtime, job.get('groupId'), job.get('origin') or 'user') + git_tools(store, bot, scope, root, runtime, kind) + ([] if job.get('groupId') or job.get('internal') else question_tools(self, job_id, runtime, job.get('origin') or 'user')) + browser_tools(self, job_id, bot, kind, job.get('origin') or 'user', runtime) + task_tools(self, job_id, runtime) + scratch_tools(store, bot, runtime, scratch)), permission_mode=lambda bot_id=bot['id']: self.live_permission(bot_id, job_id))
+                    extra_tools=(plan_safe if planning else list)(self.app_tools(bot, runtime, job.get('groupId'), job.get('origin') or 'user', job_id) + git_tools(store, bot, scope, root, runtime, kind) + ([] if job.get('groupId') or job.get('internal') else question_tools(self, job_id, runtime, job.get('origin') or 'user')) + browser_tools(self, job_id, bot, kind, job.get('origin') or 'user', runtime) + task_tools(self, job_id, runtime) + scratch_tools(store, bot, runtime, scratch)), permission_mode=lambda bot_id=bot['id']: self.live_permission(bot_id, job_id))
                 session.read_only = planning; session.attachment_files = (job.get('attachments') or []) + ([str(group_copy_folder(store, bot['id']))] if job.get('groupFiles') else [])  # this reply's own
                 with store.lock:
                     job = store.find('jobs', job_id)
@@ -782,7 +782,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 elif mine: (mine / ('.zook-prompt-%s.txt' % job_id)).unlink(missing_ok=True)  # another reply still uses it (#385)
         if again: self._run_attempt(job_id, first_prompt, provider, model, first_bot, inventory, final)
 
-    def app_tools(self, bot, runtime, group_id=None, origin='user'):
+    def app_tools(self, bot, runtime, group_id=None, origin='user', job_id=None):
         """Tools backed by Zook's own data, offered through the runtime broker.
         The third item says whether a call needs approval: False (never), True (depends on 主動性), 'always'."""
         store, bot_id = self.store, bot['id']
@@ -857,6 +857,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             return {'created': group['name'], 'members': args['bot_names']}
         def start_group(args):
             with store.lock:
+                if job_id and (store.find('jobs', job_id) or {}).get('status') != 'running': raise RuntimeError('這則回覆已經停止，沒有發起討論。')  # approved, then stopped while it waited for the lock
                 group = next((g for g in store.data['groups'] if g['name'].strip().lower() == args['group_name'].strip().lower()), None)
                 if not group: raise RuntimeError('找不到名為「%s」的群組。' % args['group_name'])
                 self.post_group_message(group, args['message'], author=bot['name']); store.save()

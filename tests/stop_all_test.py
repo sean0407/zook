@@ -222,5 +222,32 @@ class StopAllTest(unittest.TestCase):
             self.assertTrue(inside.wait(5)); self.stop(); release.set(); t.join(10)
         send.assert_not_called(); self.assertEqual(out[0][0], 409); self.assertEqual(len(self.store.data['bots'][0]['messages']), 1)
 
+    def test_discarding_a_paused_discussion_is_not_refused(self):
+        with self.store.lock: g = self.group(); g['status'] = 'idle'; g['paused'] = {'x': 1}
+        status, _ = self.held_request('/api/groups/g1/continue', {'discard': True})  # it starts nothing
+        self.assertEqual(status, 200); self.assertNotIn('paused', g)
+
+    def test_an_approved_tool_of_a_stopped_reply_does_not_start_a_group(self):
+        with self.store.lock:
+            self.store.data['bots'][0]['isAdmin'] = True; g = self.group(); g['status'] = 'idle'; self.reply('b1', 'j1')
+        tools = {t[0]['name']: t[1] for t in self.app.app_tools(self.store.data['bots'][0], m.runtime_module(), job_id='j1')}
+        self.stop()
+        with mock.patch.object(self.app, 'post_group_message') as post:
+            with self.assertRaises(RuntimeError): tools['zook_start_group_discussion']({'group_name': '專案群', 'message': '開始'})
+        post.assert_not_called()
+
+    def test_what_was_cut_off_is_not_carried_on_after_the_stop(self):
+        """全部停止 while Zook is still getting ready to carry on what its last close cut short."""
+        with self.store.lock:
+            old = dict(id='old', botId='b1', chatId='c', messageId='m', status='failed', interrupted=m.NOW()); self.store.data['jobs'] = [old]
+            g = self.group(); g['status'] = 'idle'; g['taskRun'] = dict(status='stopped', interrupted=m.NOW(), tasks=[])
+        message = dict(id='m', status='failed')
+        with mock.patch.object(m, 'inventory_for', side_effect=lambda *a, **k: (self.stop(), {})[1]), mock.patch.object(self.app, 'continue_job') as go, \
+                mock.patch.object(self.app, 'task_pickup') as pick, mock.patch.object(self.app, 'resume_place', return_value=([], {}, message, 0)):
+            self.app.resume_interrupted()
+        go.assert_not_called(); pick.assert_not_called()
+        self.assertTrue(old['resumeSeen']); self.assertTrue(g['taskRun']['resumeSeen'])  # nor at the next start
+        self.assertTrue(message['resumable'])  # the user can still press 接著做
+
 
 if __name__ == '__main__': unittest.main()

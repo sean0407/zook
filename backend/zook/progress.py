@@ -161,6 +161,16 @@ def progress_feeder(kind, job_id, inner=None):
     return feed
 
 
+def _progress_call(c):
+    """describe_call without what may be private: typed text, what a note or schedule says, and all of an address but its site."""
+    name = c.get('name'); fixed = {'zook_browser_type': '在網頁輸入文字', 'zook_remember': '記住一件事', 'zook_create_schedule': '建立排程'}
+    if name in fixed: return fixed[name]
+    if name == 'zook_browser_open':
+        host = urlsplit(str((c.get('arguments') or {}).get('url') or '')).hostname
+        return '用內建瀏覽器開啟 %s' % (host or '網頁')[:80]
+    return describe_call(c)
+
+
 def _progress_zook(job):
     """Zook's own tools this reply used so far (done ones only), as (read, write, web, other, last step, when it started)."""
     read = write = web = other = 0; step = ''; at = 0.0
@@ -172,7 +182,7 @@ def _progress_zook(job):
         elif name == 'zook_workspace_write': write += 1
         elif name.startswith('zook_browser_'): web += 1
         else: other += 1
-        try: step, at = describe_call(c), datetime.datetime.fromisoformat(str(c.get('createdAt'))).timestamp()
+        try: step, at = _progress_call(c), datetime.datetime.fromisoformat(str(c.get('createdAt'))).timestamp()
         except Exception: step, at = '', 0.0
     return read, write, web, other, step, at
 
@@ -186,7 +196,7 @@ def _progress_zook_recent(job, rec):
         if cid is None or cid in seen or len(seen) >= 5000: continue
         seen.add(cid)
         what = 'read' if name in ('zook_workspace_read', 'zook_group_file_read', 'zook_read_skill_resource') else 'write' if name == 'zook_workspace_write' else 'web' if name.startswith('zook_browser_') else 'tool'
-        try: text = describe_call(c)
+        try: text = _progress_call(c)
         except Exception: text = ''
         try: at = datetime.datetime.fromisoformat(str(c.get('createdAt'))).timestamp()  # looked at later than it happened
         except Exception: at = time.time()

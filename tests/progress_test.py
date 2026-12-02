@@ -54,7 +54,7 @@ class FeederTest(unittest.TestCase):
         calls = [dict(name='zook_workspace_read', arguments=dict(path='/w/a.txt'), status='completed', createdAt='2099-01-01T00:00:00+00:00'),
                  dict(name='zook_native_gate', arguments=dict(title='刪除檔案'), status='completed'), dict(name='zook_workspace_write', status='denied'), dict(name='zook_remember', arguments=dict(content='x'), status='completed', createdAt='2099-01-01T00:00:00+00:00')]
         p = m.progress_view(dict(id='j', status='running', toolCalls=calls))['progress']
-        self.assertEqual((p['read'], p['write'], p['tool'], p['step']), (1, 0, 1, '記住一件事：「x」'))
+        self.assertEqual((p['read'], p['write'], p['tool'], p['step']), (1, 0, 1, '記住一件事'))
         self.assertEqual(m.progress_view(dict(id='j', status='completed')), {})  # nothing once it ended
         self.assertNotIn('progress', m.job_view(dict(id='nope', status='running')))
         self.assertIn('progress', m.job_view(dict(id='j', status='running')))

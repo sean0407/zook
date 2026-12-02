@@ -57,7 +57,7 @@ class Recent(unittest.TestCase):
                  dict(id='c2', name='zook_workspace_write', arguments=dict(path='/w/b.txt'), status='denied'),
                  dict(id='c3', name='zook_native_gate', arguments=dict(title='刪除檔案'), status='completed'),
                  dict(id='c4', name='zook_remember', arguments=dict(content='x'), status='completed')]
-        p = view(m, calls); self.assertEqual([r['text'] for r in p['recent']], ['讀取檔案「a.txt」', '記住一件事：「x」'])
+        p = view(m, calls); self.assertEqual([r['text'] for r in p['recent']], ['讀取檔案「a.txt」', '記住一件事'])
         p = view(m, calls); self.assertEqual(len(p['recent']), 2)  # looked at again: not added again
         calls[1]['status'] = 'completed'
         p = view(m, calls); self.assertEqual([r['text'] for r in p['recent']][-1], '把內容存成檔案「b.txt」')
@@ -68,6 +68,15 @@ class Recent(unittest.TestCase):
         self.feed(m, 'codex', [dict(type='item.completed', item=dict(id='i', type='file_change', changes=[dict(path='/w/a.xlsx')]))])
         calls = [dict(id='c1', name='zook_workspace_read', arguments=dict(path='/w/a.txt'), status='completed', createdAt=stamp(now - 5))]
         self.assertEqual([r['text'] for r in view(m, calls)['recent']], ['讀取檔案「a.txt」', '修改檔案「a.xlsx」'])  # looked at late, done first
+
+    def test_typed_text_addresses_and_notes_are_not_shown(self):
+        m = load(); m.progress_start('j')
+        calls = [dict(id='1', name='zook_browser_type', arguments=dict(text='hunter2'), status='completed'),
+                 dict(id='2', name='zook_remember', arguments=dict(content='hunter2'), status='completed'),
+                 dict(id='3', name='zook_create_schedule', arguments=dict(content='hunter2'), status='completed'),
+                 dict(id='4', name='zook_browser_open', arguments=dict(url='https://user:hunter2@a.example/hunter2?k=hunter2'), status='completed')]
+        for n in range(1, 5): self.assertNotIn('hunter2', json.dumps(view(m, calls[:n]), ensure_ascii=False))
+        self.assertEqual([r['text'] for r in view(m, calls)['recent']], ['在網頁輸入文字', '記住一件事', '建立排程', '用內建瀏覽器開啟 a.example'])
 
     def test_start_resets_and_nothing_when_empty(self):
         m = load(); m.progress_start('j')

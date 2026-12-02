@@ -255,10 +255,10 @@ class Resuming:
             for record in left: stop_left_behind(record)  # before anything starts again; it may wait a few seconds
             try: inventory = inventory_for(store)
             except Exception: inventory = None
-            with store.lock: self._resume_all(inventory)
+            with store.lock: self._resume_all(inventory, bool(stop_count(self)))
         finally: self.resuming = False
 
-    def _resume_all(self, inventory):
+    def _resume_all(self, inventory, stopped=False):
         store = self.store
         for old in [j for j in store.data['jobs'] if j.get('interrupted') and j.get('resumedBy') and not store.find('jobs', j['resumedBy'])]:
             old.pop('resumedBy'); old.pop('resumeSeen', None)  # its new reply never reached the main file: the claim is void
@@ -272,6 +272,7 @@ class Resuming:
             place = self.resume_place(bot, old) if bot else None
             if not place: continue
             message = place[2]
+            if stopped: message.update(resumable=True, note=STOPPED_FIRST + '這則沒有自動接著做。'); continue  # 全部停止 came first (stopall.py)
             why = resume_blocked(old)  # #285: it may have run a command or sent something: doing it again could do it twice
             if why: message.update(resumable=True, note=why); continue
             if not resume_age_ok(old['interrupted']):
@@ -282,6 +283,7 @@ class Resuming:
             run = group.get('taskRun')
             if isinstance(run, dict) and run.get('interrupted') and not run.get('resumeSeen'):
                 run['resumeSeen'] = True
+                if stopped: continue
                 try: self.task_pickup(group)
                 except Exception: pass
         store.save()
