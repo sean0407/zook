@@ -82,6 +82,15 @@ class ScriptHandler(BaseHTTPRequestHandler):
     def do_POST(self): self.handle_request_safely('POST')
 
 
+def stop_serving(server):
+    """server.shutdown() without its wait of up to half a second: a connection wakes the loop, which then sees it should end."""
+    ending = threading.Thread(target=server.shutdown, daemon=True); ending.start()
+    while ending.is_alive():
+        try: socket.create_connection(server.server_address[:2], timeout=.2).close()
+        except OSError: pass
+        ending.join(.05)
+
+
 class ScriptApi:
     def __init__(self, app):
         self.app, self.token, self.sent, self.gate = app, secrets.token_urlsafe(32), {}, threading.BoundedSemaphore(SCRIPT_CONNECTIONS)
@@ -95,7 +104,7 @@ class ScriptApi:
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def close(self):
-        self.server.shutdown(); self.server.server_close()
+        stop_serving(self.server); self.server.server_close()
         for name in ('url', 'headers'):
             try: os.unlink(str(self.app.store.dir / 'automation' / name))
             except OSError: pass

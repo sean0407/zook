@@ -112,6 +112,7 @@ class CheckAfterDone(unittest.TestCase):
         self.assertGreaterEqual(check['began'], work['ended'])  # #145: never at the same time as the work it checks
         self.assertIn('報價單.xlsx', check['sees'])
         self.assertTrue(check['readonly']); self.assertFalse(check['saves'])  # #170: it only reads, so it cannot save a second copy
+        self.assertIn('read-only', check['args']); self.assertNotIn('read-only', self.runs()[0]['args'])  # the check runs read-only where the CLI can; the plan (Codex too) does not
 
     def test_missing_file_goes_back_before_the_check(self):
         self.flag('claim'); self.flag('resave')
@@ -136,11 +137,6 @@ class CheckAfterDone(unittest.TestCase):
         found = self.say(self.group())
         self.assertEqual(self.order(), [('Alpha', 'split_plan'), ('專員', 'split_work'), ('查核員', 'split_check'), ('Alpha', 'split_merge'), ('Alpha', 'split_remerge')])  # the redo failed (it logs nothing): no check of the old version
         self.assertTrue(any('還沒交出成果' in x for x in self.said(found)), self.said(found))
-
-    def test_the_check_runs_read_only_where_the_cli_can(self):
-        self.say(self.group())
-        check = next(r for r in self.runs() if r['role'] == 'split_check'); plan = next(r for r in self.runs() if r['role'] == 'split_plan')  # both Codex
-        self.assertIn('read-only', check['args']); self.assertNotIn('read-only', plan['args'])
 
     def test_one_member_not_handing_in_holds_the_whole_check(self):
         self.flag('designfail'); self.bots['設計'] = self.req('POST', '/api/bots', {'name': '設計', 'provider': 'codex'})[1]
