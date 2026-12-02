@@ -66,7 +66,7 @@ class Recent(unittest.TestCase):
         m = load(); m.progress_start('j', 'codex'); now = m.time.time()
         stamp = lambda at: m.datetime.datetime.fromtimestamp(at, m.datetime.timezone.utc).isoformat()
         self.feed(m, 'codex', [dict(type='item.completed', item=dict(id='i', type='file_change', changes=[dict(path='/w/a.xlsx')]))])
-        calls = [dict(id='c1', name='zook_workspace_read', arguments=dict(path='/w/a.txt'), status='completed', createdAt=stamp(now - 5))]
+        calls = [dict(id='c1', name='zook_workspace_read', arguments=dict(path='/w/a.txt'), status='completed', createdAt=stamp(now - 9), doneAt=now - 5)]
         self.assertEqual([r['text'] for r in view(m, calls)['recent']], ['讀取檔案「a.txt」', '修改檔案「a.xlsx」'])  # looked at late, done first
 
     def test_typed_text_addresses_and_notes_are_not_shown(self):
@@ -86,6 +86,13 @@ class Recent(unittest.TestCase):
         self.assertEqual([r['text'] for r in p['recent']], ['忘掉一則記憶', '問你一個問題'])
         calls += [dict(id=i, name='zook_workspace_read', arguments=dict(path='/w/a.txt'), status='completed') for i in '34']
         self.assertEqual([r['text'] for r in view(m, calls)['recent']][-2:], ['讀取檔案「a.txt」'] * 2)
+
+    def test_a_slow_zook_step_is_placed_when_it_finished(self):
+        m = load(); m.progress_start('j', 'codex'); now = m.time.time()
+        self.feed(m, 'codex', [dict(type='item.completed', item=dict(id='i', type='file_change', changes=[dict(path='/w/a.xlsx')]))])
+        stamp = m.datetime.datetime.fromtimestamp(now - 60, m.datetime.timezone.utc).isoformat()
+        calls = [dict(id='c1', name='zook_workspace_read', arguments=dict(path='/w/a.txt'), status='completed', createdAt=stamp, doneAt=now + 5)]
+        self.assertEqual([r['text'] for r in view(m, calls)['recent']], ['修改檔案「a.xlsx」', '讀取檔案「a.txt」'])
 
     def test_names_a_bot_made_up_are_not_shown(self):
         m = load(); m.progress_start('j')

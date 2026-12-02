@@ -64,6 +64,7 @@ class ScriptHandler(BaseHTTPRequestHandler):
         return given.startswith('Bearer ') and secrets.compare_digest(given[7:].encode(), api.token.encode())
 
     def handle_request_safely(self, method):
+        self.stops = stop_count(self.server.api.app)  # before anything can wait: a 全部停止 pressed from here on refuses this request
         try:
             if not self.allowed(): return self.reply(403, {'error': 'forbidden'})
             parts = [unquote(p) for p in urlsplit(self.path).path.strip('/').split('/')]
@@ -117,9 +118,9 @@ class ScriptApi:
             if body.get('id') is not None and (not isinstance(body['id'], str) or not SEND_ID.fullmatch(body['id'])):
                 return handler.reply(400, {'error': 'id 要是 8 到 64 個英數字、底線或連字號。'})  # refused out loud: a key that is silently ignored would start a second reply
             once = send_key('script:' + bot['id'], dict(clientId=body.get('id'), content=content))
-            stops = stop_count(self.app); inventory = inventory_for(store)
+            inventory = inventory_for(store)
             with store.lock:
-                if stops != stop_count(self.app): return handler.reply(409, {'error': STOPPED_FIRST})
+                if handler.stops != stop_count(self.app): return handler.reply(409, {'error': STOPPED_FIRST})
                 bot = script_find(store, bot['id'])
                 if not bot: return handler.reply(404, {'error': '找不到這個 Bot，或它沒有開啟「允許本機腳本」。'})
                 seen = send_seen(self.app, once)

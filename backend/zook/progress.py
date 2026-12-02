@@ -199,8 +199,10 @@ def _progress_zook_recent(job, rec):
         what = 'read' if name in ('zook_workspace_read', 'zook_group_file_read', 'zook_read_skill_resource') else 'write' if name == 'zook_workspace_write' else 'web' if name.startswith('zook_browser_') else 'tool'
         try: text = _progress_call(c)
         except Exception: text = ''
-        try: at = datetime.datetime.fromisoformat(str(c.get('createdAt'))).timestamp()  # looked at later than it happened
-        except Exception: at = time.time()
+        at = c.get('doneAt')  # when it finished; it is looked at later than that
+        if not isinstance(at, (int, float)):
+            try: at = datetime.datetime.fromisoformat(str(c.get('createdAt'))).timestamp()
+            except Exception: at = time.time()
         if text: _progress_note(rec, what, text, at)
 
 

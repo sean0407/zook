@@ -280,6 +280,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 log_activity(self.store, 'tool', '未詢問即執行：%s（%s）' % (describe_call(dict(item, **event)), self.target_name('bot', job['botId'])), by='Zook')
             for key in ('name', 'source', 'status', 'arguments', 'resultSummary', 'error', 'label', 'sourceLabel', 'category', 'autoApproved'):
                 if key in event: item[key] = event[key]
+            if item.get('status') == 'completed': item.setdefault('doneAt', time.time())  # its place among the reply's latest steps
             self.store.save()
 
     def approve(self, job_id, call_id, name, arguments, source):

@@ -222,6 +222,28 @@ class StopAllTest(unittest.TestCase):
             self.assertTrue(inside.wait(5)); self.stop(); release.set(); t.join(10)
         send.assert_not_called(); self.assertEqual(out[0][0], 409); self.assertEqual(len(self.store.data['bots'][0]['messages']), 1)
 
+    def test_the_phone_sees_a_reply_left_in_a_group_that_ended(self):
+        with self.store.lock:
+            g = self.group(); g['status'] = 'idle'; self.reply('b1', 'j1', g)
+            home = m.mobile_home(self.store); self.assertTrue(home['groups'][0]['running'])
+            self.store.data['groups'] = []; home = m.mobile_home(self.store)
+        self.assertEqual([b['running'] for b in home['bots']], [True, False])  # its group is gone
+
+    def test_a_script_message_waiting_for_the_lock_does_not_start(self):
+        with self.store.lock: self.store.data['bots'][0]['scripts'] = True
+        api = m.ScriptApi(self.app); self.addCleanup(api.close); out = []; seen = threading.Event(); real = m.stop_count
+
+        def post():
+            c = http.client.HTTPConnection('127.0.0.1', api.server.server_address[1], timeout=15)
+            c.request('POST', '/v1/agents/b1/messages', body=json.dumps({'content': '你好'}), headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + api.token})
+            out.append(c.getresponse().status); c.close()
+        with mock.patch.object(m, 'inventory_for', return_value={}), mock.patch.object(self.app, 'send_to_bot', return_value={'id': 'new'}) as send, \
+                mock.patch.object(m, 'stop_count', side_effect=lambda app: (real(app), seen.set())[0]):
+            with self.store.lock:
+                t = threading.Thread(target=post); t.start(); self.assertTrue(seen.wait(5)); m.stop_all(self.app, self.store)
+            t.join(10)
+        send.assert_not_called(); self.assertEqual(out, [409])
+
     def test_discarding_a_paused_discussion_is_not_refused(self):
         with self.store.lock: g = self.group(); g['status'] = 'idle'; g['paused'] = {'x': 1}
         status, _ = self.held_request('/api/groups/g1/continue', {'discard': True})  # it starts nothing
