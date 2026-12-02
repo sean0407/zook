@@ -1,4 +1,4 @@
-  // 等待時的進度 (#236): a line under 「正在思考…」 with how long the reply has run and what its CLI reported doing so far
+  // 等待時的進度 (#236): a line under the reply's bubble (the bubble's own words: 37f-rhythm.js) with how long the reply has run and what its CLI reported doing so far
   // (progress.py). Nothing here is made up from a timer: only the time is counted here, every step comes from the Mac.
   // Quiet for a long time: it says it may be stuck and that ■ stops it; it never stops anything itself. After ■, a reply whose
   // CLI has not ended is 「正在停止…」, and after a while it offers 強制停止.

@@ -1,4 +1,4 @@
-# 等待時的進度 (#236): what a reply has really done so far, for the line under 「正在思考…」. Loaded by backend/server.py into
+# 等待時的進度 (#236): what a reply has really done so far, for the line under the reply's bubble and the bubble's own words (37f-rhythm.js). Loaded by backend/server.py into
 # one shared namespace.
 #
 # - Only what the CLI itself reports counts: the tool events in its output as it arrives (a file read or changed, a command, a
