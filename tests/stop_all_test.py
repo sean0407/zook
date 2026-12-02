@@ -244,6 +244,15 @@ class StopAllTest(unittest.TestCase):
             with self.assertRaises(RuntimeError): tools['zook_create_bot']({'name': '新人'})
         intro.assert_not_called(); self.assertNotIn('新人', [b['name'] for b in self.store.data['bots']])
 
+    def test_the_stop_is_remembered_when_zook_closes_before_it_looks_at_what_was_cut_off(self):
+        with self.store.lock:
+            old = dict(id='old', botId='b1', chatId='c', messageId='m', status='failed', interrupted=m.NOW()); self.store.data['jobs'] = [old]
+            g = self.group(); g['status'] = 'idle'; g['taskRun'] = dict(status='stopped', interrupted=m.NOW(), tasks=[])
+        message = dict(id='m', status='failed')
+        with mock.patch.object(self.app, 'resume_place', return_value=([], {}, message, 0)): self.stop()
+        saved = json.loads((Path(self.temp.name) / 'data/swarmr.json').read_text())
+        self.assertTrue(saved['jobs'][0]['resumeSeen']); self.assertTrue(saved['groups'][0]['taskRun']['resumeSeen']); self.assertTrue(message['resumable'])
+
     def test_what_was_cut_off_is_not_carried_on_after_the_stop(self):
         """全部停止 while Zook is still getting ready to carry on what its last close cut short."""
         with self.store.lock:

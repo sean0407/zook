@@ -29,6 +29,7 @@ def stop_all(app, store):
     """Lock held. Stops every running group discussion and reply (backup_stop_busy), after taking out what waits in line so nothing
     starts behind a stopped reply. A reply still running outside what that finds (in a group that already ended) is stopped too."""
     app.stop_alls = stop_count(app) + 1  # messages still being taken in see that they came before it
+    app._resume_all(None, True)  # what the last close cut short and is not carried on yet: not now, and not after a restart (resume.py)
     queued = 0
     for bot in store.data['bots']:
         line = bot.get('queue') or []
