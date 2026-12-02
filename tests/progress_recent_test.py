@@ -78,6 +78,15 @@ class Recent(unittest.TestCase):
         for n in range(1, 5): self.assertNotIn('hunter2', json.dumps(view(m, calls[:n]), ensure_ascii=False))
         self.assertEqual([r['text'] for r in view(m, calls)['recent']], ['在網頁輸入文字', '記住一件事', '建立排程', '用內建瀏覽器開啟 a.example'])
 
+    def test_forgotten_notes_and_questions_are_not_shown_and_repeats_are_kept(self):
+        m = load(); m.progress_start('j')
+        calls = [dict(id='1', name='zook_forget', arguments=dict(content='hunter2'), status='completed'),
+                 dict(id='2', name='zook_ask_user', arguments=dict(question='hunter2'), status='completed')]
+        p = view(m, calls); self.assertNotIn('hunter2', json.dumps(p, ensure_ascii=False))
+        self.assertEqual([r['text'] for r in p['recent']], ['忘掉一則記憶', '問你一個問題'])
+        calls += [dict(id=i, name='zook_workspace_read', arguments=dict(path='/w/a.txt'), status='completed') for i in '34']
+        self.assertEqual([r['text'] for r in view(m, calls)['recent']][-2:], ['讀取檔案「a.txt」'] * 2)
+
     def test_start_resets_and_nothing_when_empty(self):
         m = load(); m.progress_start('j')
         self.assertNotIn('recent', view(m))

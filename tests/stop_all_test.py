@@ -236,6 +236,14 @@ class StopAllTest(unittest.TestCase):
             with self.assertRaises(RuntimeError): tools['zook_start_group_discussion']({'group_name': '專案群', 'message': '開始'})
         post.assert_not_called()
 
+    def test_an_approved_tool_of_a_stopped_reply_does_not_make_a_bot(self):
+        with self.store.lock: self.store.data['bots'][0]['isAdmin'] = True; self.reply('b1', 'j1')
+        tools = {t[0]['name']: t[1] for t in self.app.app_tools(self.store.data['bots'][0], m.runtime_module(), job_id='j1')}
+        self.stop()
+        with mock.patch.object(self.app, 'want_intro') as intro:
+            with self.assertRaises(RuntimeError): tools['zook_create_bot']({'name': '新人'})
+        intro.assert_not_called(); self.assertNotIn('新人', [b['name'] for b in self.store.data['bots']])
+
     def test_what_was_cut_off_is_not_carried_on_after_the_stop(self):
         """全部停止 while Zook is still getting ready to carry on what its last close cut short."""
         with self.store.lock:

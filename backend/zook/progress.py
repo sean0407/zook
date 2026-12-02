@@ -163,7 +163,7 @@ def progress_feeder(kind, job_id, inner=None):
 
 def _progress_call(c):
     """describe_call without what may be private: typed text, what a note or schedule says, and all of an address but its site."""
-    name = c.get('name'); fixed = {'zook_browser_type': '在網頁輸入文字', 'zook_remember': '記住一件事', 'zook_create_schedule': '建立排程'}
+    name = c.get('name'); fixed = {'zook_browser_type': '在網頁輸入文字', 'zook_remember': '記住一件事', 'zook_create_schedule': '建立排程', 'zook_forget': '忘掉一則記憶', 'zook_ask_user': '問你一個問題'}
     if name in fixed: return fixed[name]
     if name == 'zook_browser_open':
         host = urlsplit(str((c.get('arguments') or {}).get('url') or '')).hostname
@@ -200,7 +200,7 @@ def _progress_zook_recent(job, rec):
         except Exception: text = ''
         try: at = datetime.datetime.fromisoformat(str(c.get('createdAt'))).timestamp()  # looked at later than it happened
         except Exception: at = time.time()
-        if text and not (rec['recent'] and rec['recent'][-1]['text'] == text): _progress_note(rec, what, text, at)
+        if text: _progress_note(rec, what, text, at)
 
 
 def progress_view(job):

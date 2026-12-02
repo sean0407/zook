@@ -813,9 +813,12 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             with store.lock:
                 return {'bots': [dict(name=b['name'], role=(b.get('instructions') or '')[:200], provider=b.get('provider') or store.data['settings'].get('provider', ''), model=b.get('model') or '', chiefOfStaff=bool(b.get('isAdmin'))) for b in store.data['bots']],
                         'groups': [dict(name=g['name'], members=[(store.find('bots', x) or {}).get('name', '?') for x in g['botIds']], status=g['status']) for g in store.data['groups']]}
+        def still(what):  # approved, then stopped while it waited for the lock (stopall.py). Lock held.
+            if job_id and (store.find('jobs', job_id) or {}).get('status') != 'running': raise RuntimeError('這則回覆已經停止，沒有%s。' % what)
         def create_bot(args):
             name = args['name'].strip()
             with store.lock:
+                still('新增 Bot')
                 if any(b['name'].strip().lower() == name.lower() for b in store.data['bots']): raise RuntimeError('已經有名為「%s」的 Bot。' % name)
                 new = dict(id=ID(), name=name, color=args.get('color') or colors_for(len(store.data['bots'])), shape=str(len(store.data['bots']) % 13), instructions='', persona='', provider=AUTO, model='', pinned=False, section='團隊', messages=[], enabledSkills=[], enabledMcp=[], allowCommands=True, isAdmin=False)
                 chosen, notes = tool_bot_fields(store, args)  # the account by name and the thinking level too; what cannot be set is said
@@ -823,7 +826,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 hold_in(new)  # made by a Bot, not by the user: never the whole Mac
                 auto_on_create(store, new); new.update({} if new.get('autoAssigned') else dict(syncedModel=True)); ensure_chats(new); store.data['bots'].append(new); store.save()  # 自動配, once; a model another Bot named is held to a subscription as one set elsewhere (#132)
                 held_tell(store, [new['name']], '管理員 Bot「%s」建立了新 Bot' % bot['name'])
-            self.want_intro(new['id'])  # its greeting, from the persona just written
+                self.want_intro(new['id'])  # its greeting, from the persona just written
             done = dict(provider=new.get('provider') or AUTO, model=new.get('model') or '', account=(find_account(new.get('account')) or {}).get('name') or '預設帳號', effort=new.get('effort') or '預設')
             return dict({'created': new['name'], 'id': new['id'], 'applied': done}, **({'notApplied': notes} if notes else {}))  # say only what is in 'applied'
         pinned = {}  # the Bots each card named, fixed when the card is shown: a Bot made later under that name is not it
@@ -857,7 +860,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             return {'created': group['name'], 'members': args['bot_names']}
         def start_group(args):
             with store.lock:
-                if job_id and (store.find('jobs', job_id) or {}).get('status') != 'running': raise RuntimeError('這則回覆已經停止，沒有發起討論。')  # approved, then stopped while it waited for the lock
+                still('發起討論')
                 group = next((g for g in store.data['groups'] if g['name'].strip().lower() == args['group_name'].strip().lower()), None)
                 if not group: raise RuntimeError('找不到名為「%s」的群組。' % args['group_name'])
                 self.post_group_message(group, args['message'], author=bot['name']); store.save()
