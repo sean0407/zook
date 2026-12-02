@@ -330,6 +330,21 @@ class StopAllTest(unittest.TestCase):
             self.app._run_job('j1', '你好', 'claude', '', None, {})
         ask.assert_not_called(); run.assert_not_called(); self.assertEqual(job['status'], 'cancelled')
 
+    def test_a_team_asked_for_before_the_stop_is_not_drafted(self):
+        self.serve(); inside, release = self.slow_inventory(); out = []
+        with mock.patch.object(self.app, '_run_attempt') as run:
+            t = threading.Thread(target=lambda: out.append(self.post('/api/team/draft', {'goal': '新品上市'}))); t.start()
+            self.assertTrue(inside.wait(5)); self.stop(); release.set(); t.join(10)
+        run.assert_not_called(); self.assertEqual(out[0][0], 409); self.assertIn('全部停止', out[0][1]['error']); self.assertEqual(self.store.data['jobs'], [])
+
+    def test_a_team_made_before_the_stop_does_not_start(self):
+        self.serve(); inside, release, out = threading.Event(), threading.Event(), []; self.addCleanup(release.set)
+        def wait(*a, **k): inside.set(); release.wait(10); return False
+        with mock.patch.object(m, 'match_stale', side_effect=wait), mock.patch.object(self.app, 'create_team', return_value={}) as make:
+            t = threading.Thread(target=lambda: out.append(self.post('/api/team', {'kickoff': True}))); t.start()
+            self.assertTrue(inside.wait(5)); self.stop(); release.set(); t.join(10)
+        make.assert_not_called(); self.assertEqual(out[0][0], 409)
+
     def test_a_schedule_run_by_hand_before_the_stop_does_not_start(self):
         with self.store.lock: self.store.data['schedules'] = [dict(id='s1', botId='b1', content='早報', time='09:00', repeat='daily', on=True)]
         self.serve(); inside, release = self.slow_inventory(); out = []

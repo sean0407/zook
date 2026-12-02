@@ -37,7 +37,7 @@ def stop_missed(app, parts, stops, body):
     """Lock held. A request that would start a reply, and that arrived before 全部停止 was pressed."""
     if stops == stop_count(app): return False
     if len(parts) == 4 and parts[3] == 'continue' and body().get('discard') is True: return False  # it only forgets
-    return parts in (['api', 'chat', 'redo'], ['api', 'chat', 'resume']) or (len(parts) == 4 and parts[:2] == ['api', 'schedules'] and parts[3] == 'run') or (len(parts) >= 4 and parts[:2] == ['api', 'groups'] and parts[3] in ('messages', 'continue', 'tasks', 'gates'))
+    return parts in (['api', 'chat', 'redo'], ['api', 'chat', 'resume'], ['api', 'team']) or (len(parts) == 4 and parts[:2] == ['api', 'schedules'] and parts[3] == 'run') or (len(parts) >= 4 and parts[:2] == ['api', 'groups'] and parts[3] in ('messages', 'continue', 'tasks', 'gates'))
 
 
 def stop_all(app, store):

@@ -634,12 +634,15 @@ class Handler(BaseHTTPRequestHandler):
                 kind = IMAGE_TYPES.get(pathlib.Path(meta['name']).suffix.lower())
                 return self.respond(200, data, kind or 'application/octet-stream')
             if path == '/api/team/draft' and self.command == 'POST' and not self.device:  # one model call; never under the store lock
-                try: return self.respond(200, self.server.draft_team(self.body().get('goal'), inventory_for(store)))
+                try: return self.respond(200, self.server.draft_team(self.body().get('goal'), inventory_for(store), self.stops))
+                except Busy as exc: return self.error(409, str(exc))
                 except RuntimeError as exc: return self.error(502, str(exc))
             if path in ('/api/bots', '/api/team') and self.command == 'POST' and (path == '/api/team' or self.body().get('provider') == AUTO) and match_stale(store): refresh_auto_status(store, wait=True)  # 自動配 needs the sign-ins: checked once, never under the lock
             if path == '/api/team' and self.command == 'POST' and not self.device:
                 body = self.body()
-                with store.lock: return self.respond(201, self.server.create_team(body))
+                with store.lock:
+                    if stop_missed(self.server, parts, self.stops, self.body): return self.error(409, STOPPED_FIRST)
+                    return self.respond(201, self.server.create_team(body))
             if parts[:2] == ['api', 'backups'] and backup_unlocked(self, store, parts): return  # the folder chooser waits on the user: never under the lock
             if path == '/api/privacy-settings' and self.command == 'POST': return privacy_route(self)  # macOS's own privacy page, for a failed reply (errors.py)
             if path == '/api/chat' and self.command == 'POST': return chat_intake(self, self.body())  # answered at once, taken in beside it (intake.py, #289)
