@@ -304,6 +304,16 @@ class StopAllTest(unittest.TestCase):
         session = mock.Mock(closed=False); self.app.workers['j1'] = dict(session=session); go = threading.Event(); self.addCleanup(go.set); session.close.side_effect = lambda: go.wait(5)
         self.stop(); self.assertIs(session.closed, True)  # not only once the closing thread gets to it
 
+    def test_a_stop_while_a_backup_is_checked_stays_stopped(self):
+        with self.store.lock:
+            job, _ = self.reply('b1', 'j1'); job['autoChain'] = [['claude', '', ''], ['codex', '', ''], ['grok', '', '']]; self.store.data['bots'][0]['autoAssigned'] = True
+        asked = []
+        def recheck(*a, **k): asked.append(a[2]); len(asked) == 1 and self.stop()
+        with mock.patch.object(m, 'find_cli', return_value='/bin/true'), mock.patch.object(m, 'auto_billing_stale', return_value=False), mock.patch.object(m, 'auto_recheck_live', side_effect=recheck), \
+                mock.patch.object(m, 'run_problem', return_value='要檢查'), mock.patch.object(self.app, '_run_attempt') as run:
+            self.app._run_job('j1', '你好', 'claude', '', None, {})
+        run.assert_not_called(); self.assertEqual(len(asked), 1); self.assertEqual(job['status'], 'cancelled')
+
     def test_a_schedule_run_by_hand_before_the_stop_does_not_start(self):
         with self.store.lock: self.store.data['schedules'] = [dict(id='s1', botId='b1', content='早報', time='09:00', repeat='daily', on=True)]
         self.serve(); inside, release = self.slow_inventory(); out = []

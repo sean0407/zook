@@ -441,8 +441,12 @@ def billing_still_ok(store, job_id, bot, provider, account, fixed):
     """Before a reply is sent again (its conversation could not be continued, or it was too long): a Bot whose model must not run on API
     billing has its sign-in asked again, as before the first try. False, and the reply stops, when it is no longer a subscription."""
     if not fixed: return True
+    stopped = lambda: (store.find('jobs', job_id) or {}).get('status', 'running') != 'running'
+    with store.lock:
+        if stopped(): return False  # no sign-in is asked for a stopped reply
     auto_recheck_live(store, bot, provider, account)
     with store.lock:
+        if stopped(): return False
         key_account = account if account is not None else (bot_account(bot, provider) or {}).get('id', '')
         problem = auto_billing_problem(store, provider, key_account)
         if problem:

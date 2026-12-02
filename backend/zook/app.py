@@ -401,6 +401,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 run_bot = pin_attempt(store, job_id, run_bot, p, m)
             guard and auto_recheck_live(store, run_bot, p, a)  # asked of the CLI now when Zook cannot watch it
             with store.lock:
+                if (store.find('jobs', job_id) or {}).get('status') != 'running': return  # stopped while the sign-in was being asked: no other is asked, and it stays stopped
                 problem = run_problem(store, run_bot, p, a) if guard else ''  # #132: a 自動配 model and every backup, checked lately to be a subscription (quotasource.py)
                 if problem:
                     if (p, a) == (first[0], first[2]): why = problem
