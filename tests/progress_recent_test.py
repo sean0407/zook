@@ -94,6 +94,11 @@ class Recent(unittest.TestCase):
         calls = [dict(id='c1', name='zook_workspace_read', arguments=dict(path='/w/a.txt'), status='completed', createdAt=stamp, doneAt=now + 5)]
         self.assertEqual([r['text'] for r in view(m, calls)['recent']], ['修改檔案「a.xlsx」', '讀取檔案「a.txt」'])
 
+    def test_what_was_searched_for_is_not_shown(self):
+        m = load(); m.progress_start('j', 'codex')
+        v = view(m, [dict(id='w', name='web_search', arguments=dict(query='我的密碼 abc'), status='completed', createdAt=m.NOW())])
+        self.assertNotIn('密碼', str(v))
+
     def test_names_a_bot_made_up_are_not_shown(self):
         m = load(); m.progress_start('j')
         calls = [dict(id='1', name='zook_create_bot', arguments=dict(name='hunter2'), status='completed'),

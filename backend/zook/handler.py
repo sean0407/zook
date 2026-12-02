@@ -260,6 +260,7 @@ class Handler(BaseHTTPRequestHandler):
             return obj
         except (ValueError, UnicodeError): raise ValueError('無效或過大的 JSON。')
     def dispatch(self):
+        self.stops = stop_count(self.server)  # first of all, before anything can wait (stopall.py)
         self.body_read = None; path = urlsplit(self.path).path
         parts = [unquote(p) for p in path.strip('/').split('/')]
         if len(parts) == 3 and parts[:2] == ['api', 'worker']:
@@ -292,7 +293,6 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         parts = [unquote(p) for p in path.strip('/').split('/')]
         store = self.server.store
-        self.stops = stop_count(self.server)  # before the first wait for the lock (stopall.py)
         if self.command != 'GET' and len(parts) >= 3 and parts[1] in ('bots', 'groups', 'mobile'): store.chat_touch(parts[3] if parts[1] == 'mobile' and len(parts) >= 4 else parts[2])  # its conversations are looked at when this request saves
         self.device = None
         self.hint = activity_hint(store, parts) if self.command in ('PATCH', 'DELETE', 'POST') else ''
