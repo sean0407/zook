@@ -28,5 +28,5 @@ def stop_all(app, store):
 
 
 def stopall_route(handler, store):
-    """POST /api/stop-all. Only this Mac (the route is not in DEVICE_ALLOWED, so a paired phone is refused before it gets here)."""
+    """POST /api/stop-all. This Mac and a paired phone (it is in DEVICE_ALLOWED); the phone asks for a confirmation first. Stopping only ends work, it never starts or grants anything."""
     return handler.respond(200, stop_all(handler.server, store))

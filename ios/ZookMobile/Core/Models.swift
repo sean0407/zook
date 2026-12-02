@@ -120,4 +120,6 @@ struct ZookAPI {
     func settings() async throws -> MacSettings { try await get("/api/mobile/settings") }
     func stop(job id: String) async throws { try await post("/api/jobs/" + id + "/cancel", [:]) }
     func stop(group id: String) async throws { try await post("/api/groups/" + id + "/stop", [:]) }
+    /// 全部停止: every running reply and group discussion on the Mac, and the messages waiting in line.
+    func stopAll() async throws { try await post("/api/stop-all", [:]) }
 }

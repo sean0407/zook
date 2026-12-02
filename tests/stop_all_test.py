@@ -142,8 +142,11 @@ class StopAllTest(unittest.TestCase):
         self.assertEqual(job['status'], 'cancelled'); self.assertTrue(self.dead(proc))
         self.assertEqual(post({'Authorization': 'Bearer local-token'})[1]['stopped'], dict(replies=0, groups=0, queued=0))
 
-    def test_a_phone_is_not_allowed(self):
-        self.assertFalse(any(method == 'POST' and __import__('re').fullmatch(rx, '/api/stop-all') for method, rx in m.DEVICE_ALLOWED))
+    def test_a_paired_phone_is_allowed_only_this_route(self):
+        self.assertTrue(m.device_may('POST', '/api/stop-all'))
+        for method, path in (('GET', '/api/stop-all'), ('DELETE', '/api/stop-all'), ('PATCH', '/api/stop-all'), ('POST', '/api/stop-all/x'), ('POST', '/api/stop-allx'),
+                             ('POST', '/api/bots'), ('POST', '/api/choose-folder'), ('POST', '/api/schedules')):
+            self.assertFalse(m.device_may(method, path), (method, path))
 
 
 if __name__ == '__main__': unittest.main()
