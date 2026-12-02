@@ -894,7 +894,7 @@ def main():
     app = App(('127.0.0.1', args.port), Store(args.data_dir), args.assets, token)
     print(json.dumps(dict(port=app.server_address[1], token=token)), flush=True)
     def stop_server(signum, frame):
-        threading.Thread(target=app.shutdown, daemon=True).start()
+        threading.Thread(target=stop_serving, args=(app,), daemon=True).start()
     signal.signal(signal.SIGTERM, stop_server)
     prep_leftovers(app.store); auto_migrate(app.store)  # before anything can reply: Bots left on 自動選擇 get a fixed model, old switches and unfingerprinted checks dropped (routing.py)
     threading.Thread(target=app.sync_remote, daemon=True).start()

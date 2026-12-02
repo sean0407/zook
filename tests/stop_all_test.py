@@ -249,36 +249,21 @@ class StopAllTest(unittest.TestCase):
         status, _ = self.held_request('/api/groups/g1/continue', {'discard': True})  # it starts nothing
         self.assertEqual(status, 200); self.assertNotIn('paused', g)
 
-    def test_an_approved_tool_of_a_stopped_reply_does_not_start_a_group(self):
-        with self.store.lock:
-            self.store.data['bots'][0]['isAdmin'] = True; g = self.group(); g['status'] = 'idle'; self.reply('b1', 'j1')
-        tools = {t[0]['name']: t[1] for t in self.app.app_tools(self.store.data['bots'][0], m.runtime_module(), job_id='j1')}
-        self.stop()
-        with mock.patch.object(self.app, 'post_group_message') as post:
-            with self.assertRaises(RuntimeError): tools['zook_start_group_discussion']({'group_name': '專案群', 'message': '開始'})
-        post.assert_not_called()
-
-    def test_an_approved_tool_of_a_stopped_reply_does_not_make_a_bot(self):
-        with self.store.lock: self.store.data['bots'][0]['isAdmin'] = True; self.reply('b1', 'j1')
-        tools = {t[0]['name']: t[1] for t in self.app.app_tools(self.store.data['bots'][0], m.runtime_module(), job_id='j1')}
-        self.stop()
-        with mock.patch.object(self.app, 'want_intro') as intro:
-            with self.assertRaises(RuntimeError): tools['zook_create_bot']({'name': '新人'})
-        intro.assert_not_called(); self.assertNotIn('新人', [b['name'] for b in self.store.data['bots']])
-
     def test_no_tool_of_a_stopped_reply_changes_anything(self):
         with self.store.lock:
-            self.store.data['bots'][0]['isAdmin'] = True; self.reply('b1', 'j1')
+            self.store.data['bots'][0]['isAdmin'] = True; self.group()['status'] = 'idle'; self.reply('b1', 'j1')
             self.store.data['memories'] = [dict(id='m1', botId='', content='喜歡藍色', createdAt=m.NOW())]
             self.store.data['schedules'] = [dict(id='s1', botId='b1', content='早報', time='09:00', repeat='daily', on=True)]
         names = [b['name'] for b in self.store.data['bots']]
         tools = {t[0]['name']: t[1] for t in self.app.app_tools(self.store.data['bots'][0], m.runtime_module(), job_id='j1')}
         self.stop(); before = {k: copy.deepcopy(self.store.data.get(k)) for k in ('bots', 'groups', 'memories', 'schedules')}
-        calls = dict(zook_update_bot={'bots': [{'bot_name': names[1], 'jobTitle': '新職稱'}]}, zook_create_group={'bot_names': names[:2], 'name': '新群組'},
+        calls = dict(zook_create_bot={'name': '新人'}, zook_start_group_discussion={'group_name': '專案群', 'message': '開始'}, zook_update_bot={'bots': [{'bot_name': names[1], 'jobTitle': '新職稱'}]}, zook_create_group={'bot_names': names[:2], 'name': '新群組'},
                      zook_remember={'content': '新的記憶'}, zook_forget={'content': '喜歡藍色'}, zook_create_schedule={'content': '晚報', 'repeat': 'daily', 'time': '18:00'},
                      zook_update_schedule={'schedule_id': 's1', 'enabled': 'off'}, zook_delete_schedule={'schedule_id': 's1'})
-        for name, args in calls.items():
-            with self.subTest(name), self.assertRaisesRegex(RuntimeError, '已經停止'): tools[name](args)
+        with mock.patch.object(self.app, 'post_group_message') as post, mock.patch.object(self.app, 'want_intro') as intro:
+            for name, args in calls.items():
+                with self.subTest(name), self.assertRaisesRegex(RuntimeError, '已經停止'): tools[name](args)
+        post.assert_not_called(); intro.assert_not_called()
         self.assertEqual({k: self.store.data.get(k) for k in before}, before)
 
     def test_a_stopped_reply_does_not_commit_to_git(self):
