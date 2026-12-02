@@ -111,6 +111,11 @@ class Page(unittest.TestCase):
         self.assertEqual(got[1], ['a']); self.assertEqual(got[2:5], [[], [], []])
         self.assertEqual(got[5], '<div class="wait-recent"><div>&lt;b&gt;x&lt;/b&gt;</div></div>')
 
+    def test_a_page_is_named_by_its_site_only(self):
+        text = (JSDIR / '37b-progress.js').read_text(encoding='utf-8'); at = text.index('function browsingStep'); src = text[at:text.index('function waitLine')]
+        out = subprocess.run([NODE, '-e', src + "\nconsole.log(browsingStep({browsing: {url: 'https://a.example/p?k=hunter2', title: 'https://a.example/p?k=hunter2'}}));"], capture_output=True, text=True, timeout=20)
+        self.assertEqual(out.stdout.strip(), '正在看網頁：a.example')
+
     def test_wait_line_uses_it_only_when_running(self):
         text = (JSDIR / '37b-progress.js').read_text(encoding='utf-8')
         self.assertIn('stopping ? `<button', text); self.assertIn(': recentList(j)', text)

@@ -27,7 +27,7 @@
   }
   // #380: the page a Bot has open in Zook's browser is part of this line (no card of its own).
   function browsingStep(j) {
-    try { const u = new URL(j.browsing?.url || ''); return /^https?:$/.test(u.protocol) ? '正在看網頁：' + (j.browsing.title || u.host) : ''; } catch (_) { return ''; }
+    try { const u = new URL(j.browsing?.url || ''); return /^https?:$/.test(u.protocol) ? '正在看網頁：' + u.host : ''; } catch (_) { return ''; }
   }
   function waitLine(m) {
     if (!m || m.role === 'user') return '';
