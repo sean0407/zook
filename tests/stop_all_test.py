@@ -345,6 +345,11 @@ class StopAllTest(unittest.TestCase):
             self.assertTrue(inside.wait(5)); self.stop(); release.set(); t.join(10)
         make.assert_not_called(); self.assertEqual(out[0][0], 409)
 
+    def test_a_summary_made_for_a_reply_is_stopped_but_not_counted(self):
+        with self.store.lock: self.reply('b1', 'j1'); helper, proc = self.reply('b1', 'j2'); helper['internal'] = 'summary'
+        r = self.stop()
+        self.assertEqual((r['stopped']['replies'], r['text'], len(r['items'])), (1, '已停止 1 則回覆。', 1)); self.assertEqual(helper['status'], 'cancelled'); self.assertTrue(self.dead(proc))
+
     def test_a_schedule_run_by_hand_before_the_stop_does_not_start(self):
         with self.store.lock: self.store.data['schedules'] = [dict(id='s1', botId='b1', content='早報', time='09:00', repeat='daily', on=True)]
         self.serve(); inside, release = self.slow_inventory(); out = []

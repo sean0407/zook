@@ -54,6 +54,7 @@ def stop_all(app, store):
         bot = store.find('bots', job.get('botId'))
         items.append(dict(type='bot', id=job['id'], name=str((bot or {}).get('name') or '已刪除的 Bot'), group=str((store.find('groups', job.get('groupId')) or {}).get('name') or '')))
         app.cancel_job(job)
+    hidden = {j['id'] for j in store.data['jobs'] if j.get('internal')}; items = [x for x in items if x['id'] not in hidden]  # Zook's own helpers are never shown as replies
     groups = sum(1 for x in items if x['type'] == 'group')
     store.save()
     return dict(ok=True, stopped=dict(replies=len(items) - groups, groups=groups, queued=queued), items=items, text=stopall_text(len(items) - groups, groups, queued))
