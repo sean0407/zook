@@ -18,11 +18,26 @@ def stop_count(app):
     return app.__dict__.get('stop_alls', 0)
 
 
+def still_running(store, job_id):
+    """Lock held. A tool that was approved, then waited for the lock while its reply was stopped, does nothing."""
+    if job_id and (store.find('jobs', job_id) or {}).get('status') != 'running': raise RuntimeError('這則回覆已經停止，沒有執行這個動作。')
+
+
+def stop_guard(store, job_id, tools):
+    """Zook's own tools that change its data: the check and the change under one hold of the (re-entrant) lock. Those that only read are left as they are."""
+    def guarded(run):
+        def call(args):
+            with store.lock: still_running(store, job_id); return run(args)
+        return call
+    reads = ('zook_list_team', 'zook_list_schedules', 'zook_group_file_read')
+    return [(schema, run if schema['name'] in reads else guarded(run), ask) for schema, run, ask in tools]
+
+
 def stop_missed(app, parts, stops, body):
     """Lock held. A request that would start a reply, and that arrived before 全部停止 was pressed."""
     if stops == stop_count(app): return False
     if len(parts) == 4 and parts[3] == 'continue' and body().get('discard') is True: return False  # it only forgets
-    return parts in (['api', 'chat', 'redo'], ['api', 'chat', 'resume']) or (len(parts) >= 4 and parts[:2] == ['api', 'groups'] and parts[3] in ('messages', 'continue', 'tasks', 'gates'))
+    return parts in (['api', 'chat', 'redo'], ['api', 'chat', 'resume']) or (len(parts) == 4 and parts[:2] == ['api', 'schedules'] and parts[3] == 'run') or (len(parts) >= 4 and parts[:2] == ['api', 'groups'] and parts[3] in ('messages', 'continue', 'tasks', 'gates'))
 
 
 def stop_all(app, store):

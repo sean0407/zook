@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """全部停止: POST /api/stop-all stops every running reply and group discussion, ends their CLI processes and drops queued messages."""
-import http.client, importlib.util, json, os, subprocess, sys, tempfile, threading, time, unittest
+import copy, http.client, importlib.util, json, os, subprocess, sys, tempfile, threading, time, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -265,6 +265,38 @@ class StopAllTest(unittest.TestCase):
         with mock.patch.object(self.app, 'want_intro') as intro:
             with self.assertRaises(RuntimeError): tools['zook_create_bot']({'name': '新人'})
         intro.assert_not_called(); self.assertNotIn('新人', [b['name'] for b in self.store.data['bots']])
+
+    def test_no_tool_of_a_stopped_reply_changes_anything(self):
+        with self.store.lock:
+            self.store.data['bots'][0]['isAdmin'] = True; self.reply('b1', 'j1')
+            self.store.data['memories'] = [dict(id='m1', botId='', content='喜歡藍色', createdAt=m.NOW())]
+            self.store.data['schedules'] = [dict(id='s1', botId='b1', content='早報', time='09:00', repeat='daily', on=True)]
+        names = [b['name'] for b in self.store.data['bots']]
+        tools = {t[0]['name']: t[1] for t in self.app.app_tools(self.store.data['bots'][0], m.runtime_module(), job_id='j1')}
+        self.stop(); before = {k: copy.deepcopy(self.store.data.get(k)) for k in ('bots', 'groups', 'memories', 'schedules')}
+        calls = dict(zook_update_bot={'bots': [{'bot_name': names[1], 'jobTitle': '新職稱'}]}, zook_create_group={'bot_names': names[:2], 'name': '新群組'},
+                     zook_remember={'content': '新的記憶'}, zook_forget={'content': '喜歡藍色'}, zook_create_schedule={'content': '晚報', 'repeat': 'daily', 'time': '18:00'},
+                     zook_update_schedule={'schedule_id': 's1', 'enabled': 'off'}, zook_delete_schedule={'schedule_id': 's1'})
+        for name, args in calls.items():
+            with self.subTest(name), self.assertRaisesRegex(RuntimeError, '已經停止'): tools[name](args)
+        self.assertEqual({k: self.store.data.get(k) for k in before}, before)
+
+    def test_a_stopped_reply_does_not_commit_to_git(self):
+        with self.store.lock: self.reply('b1', 'j1')
+        repo = Path(self.temp.name) / 'repo'; subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+        with mock.patch.object(m, 'GIT_KINDS', ('codex',)), mock.patch.object(m, 'git_repo', return_value=True), mock.patch.object(m, 'bot_access', return_value=('folder', str(repo))), mock.patch.object(m, 'git_commit', return_value={}) as commit:
+            tools = m.git_tools(self.store, self.store.data['bots'][0], 'folder', str(repo), m.runtime_module(), 'codex', 'j1')
+            self.stop()
+            with self.assertRaisesRegex(RuntimeError, '已經停止'): tools[0][1]({'message': 'x'})
+        commit.assert_not_called()
+
+    def test_a_schedule_run_by_hand_before_the_stop_does_not_start(self):
+        with self.store.lock: self.store.data['schedules'] = [dict(id='s1', botId='b1', content='早報', time='09:00', repeat='daily', on=True)]
+        self.serve(); inside, release = self.slow_inventory(); out = []
+        with mock.patch.object(self.app, 'run_schedule', return_value='') as run:
+            t = threading.Thread(target=lambda: out.append(self.post('/api/schedules/s1/run', {}))); t.start()
+            self.assertTrue(inside.wait(5)); self.stop(); release.set(); t.join(10)
+        run.assert_not_called(); self.assertEqual(out[0][0], 409)
 
     def test_the_stop_is_remembered_when_zook_closes_before_it_looks_at_what_was_cut_off(self):
         with self.store.lock:
