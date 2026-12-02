@@ -2024,6 +2024,8 @@ html.zoomed .modal { max-height:calc((100vh - 80px) / var(--zoom, 1)); }
 .message > .wait-line { flex-basis:100%; margin-left:44px; }
 .wait-line.stuck { color:#b26b00; }
 .wait-line .link { margin-left:8px; font-size:12px; }
+.wait-recent { font-size:11px; color:var(--muted, #8b8b8b); opacity:.85; line-height:1.4; margin-top:2px; }
+.wait-recent > div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 
 /* #175: the page's own yes/no question, above any open window */
 .ask-overlay { z-index: 105; }  /* above #modal-root (100), below #toast (110) */

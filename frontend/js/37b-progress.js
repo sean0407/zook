@@ -43,7 +43,7 @@
     const d = stopping ? {stop: asked || j.stoppingAt || Date.now()} : {since: new Date(j.createdAt).getTime(), last: p?.lastAt || '', words: progressWords(p), step: browsingStep(j) || p?.step || '', hold: waitHeld(j) ? '1' : '', cli: p?.cli || '', long: j.long ? '1' : ''};
     const now = Date.now(), s = waitState(d, now);
     const attrs = Object.entries(d).filter(([, v]) => v !== '' && v != null).map(([k, v]) => `data-${k}="${esc(String(v))}"`).join(' ');
-    return `<div class="wait-line${s.stuck ? ' stuck' : ''}" role="status" ${attrs}><span class="wait-text">${esc(s.text)}</span>${stopping ? `<button type="button" class="link" data-action="force-stop" data-id="${esc(j.id)}"${s.late ? '' : ' hidden'}>強制停止</button>` : ''}</div>`;
+    return `<div class="wait-line${s.stuck ? ' stuck' : ''}" role="status" ${attrs}><span class="wait-text">${esc(s.text)}</span>${stopping ? `<button type="button" class="link" data-action="force-stop" data-id="${esc(j.id)}"${s.late ? '' : ' hidden'}>強制停止</button>` : recentList(j)}</div>`;
   }
   // The time goes on between polls: only the lines' words change, the page is not redrawn.
   setInterval(() => {
