@@ -42,7 +42,7 @@ def _progress_note(rec, what, text, at):
     """Remember one real step in the short rolling list (the same plain words as the step line; a command's content is never in it)."""
     if not text: return
     recent = rec.setdefault('recent', [])
-    recent.append(dict(w=what, text=str(text)[:200], at=at)); del recent[:-PROGRESS_RECENT]
+    recent.append(dict(w=what, text=str(text)[:200], at=at)); recent.sort(key=lambda r: r['at']); del recent[:-PROGRESS_RECENT]  # in the order they happened
 
 
 def _progress_add(rec, what, ref, where=''):
@@ -188,7 +188,9 @@ def _progress_zook_recent(job, rec):
         what = 'read' if name in ('zook_workspace_read', 'zook_group_file_read', 'zook_read_skill_resource') else 'write' if name == 'zook_workspace_write' else 'web' if name.startswith('zook_browser_') else 'tool'
         try: text = describe_call(c)
         except Exception: text = ''
-        if text and not (rec['recent'] and rec['recent'][-1]['text'] == text): _progress_note(rec, what, text, time.time())
+        try: at = datetime.datetime.fromisoformat(str(c.get('createdAt'))).timestamp()  # looked at later than it happened
+        except Exception: at = time.time()
+        if text and not (rec['recent'] and rec['recent'][-1]['text'] == text): _progress_note(rec, what, text, at)
 
 
 def progress_view(job):

@@ -62,6 +62,13 @@ class Recent(unittest.TestCase):
         calls[1]['status'] = 'completed'
         p = view(m, calls); self.assertEqual([r['text'] for r in p['recent']][-1], '把內容存成檔案「b.txt」')
 
+    def test_zook_and_cli_steps_in_the_order_they_happened(self):
+        m = load(); m.progress_start('j', 'codex'); now = m.time.time()
+        stamp = lambda at: m.datetime.datetime.fromtimestamp(at, m.datetime.timezone.utc).isoformat()
+        self.feed(m, 'codex', [dict(type='item.completed', item=dict(id='i', type='file_change', changes=[dict(path='/w/a.xlsx')]))])
+        calls = [dict(id='c1', name='zook_workspace_read', arguments=dict(path='/w/a.txt'), status='completed', createdAt=stamp(now - 5))]
+        self.assertEqual([r['text'] for r in view(m, calls)['recent']], ['讀取檔案「a.txt」', '修改檔案「a.xlsx」'])  # looked at late, done first
+
     def test_start_resets_and_nothing_when_empty(self):
         m = load(); m.progress_start('j')
         self.assertNotIn('recent', view(m))

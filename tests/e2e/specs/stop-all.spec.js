@@ -7,7 +7,7 @@ const question = page => page.locator('#ask-root');
 async function twoRunning(page, zook) {
   await expect(button(page)).toHaveCount(0);  // nothing is running
   fakeMode(zook, 'codex', 'hang');
-  for (const bot of ['工程師', '研究助手']) { await botButton(page, bot).click(); await send(page, '整理資料'); }
+  for (const bot of ['工程師', '研究助手']) { await botButton(page, bot).click(); await send(page, '整理資料'); await expect(page.getByRole('button', { name: '停止回覆' })).toBeVisible(); }
   await expect(button(page)).toBeVisible();
 }
 
