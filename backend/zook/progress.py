@@ -1,4 +1,4 @@
-# 等待時的進度 (#236): what a reply has really done so far, for the line under 「正在思考…」. Loaded by backend/server.py into
+# 等待時的進度 (#236): what a reply has really done so far, for the line under the reply's bubble and the bubble's own words (37f-rhythm.js). Loaded by backend/server.py into
 # one shared namespace.
 #
 # - Only what the CLI itself reports counts: the tool events in its output as it arrives (a file read or changed, a command, a
@@ -18,7 +18,7 @@ PROGRESS_STEP = 15  # seconds: lastAt moves in steps, so a busy reply does not r
 def progress_start(job_id, kind=''):
     """A CLI starts for this reply (also a backup model, or the same reply taken up after a restart): counted from here. kind: which
     CLI, so the window waits as long as that one usually stays quiet before saying it may be stuck (#237, 37b-progress.js)."""
-    PROGRESS[job_id] = dict(read=0, write=0, command=0, web=0, last=time.time(), step='', stepAt=0.0, seen=set(), asked={}, zookDone=0, zookAt=0.0, files=[], cli=str(kind or ''))
+    PROGRESS[job_id] = dict(read=0, write=0, command=0, web=0, last=time.time(), step='', stepAt=0.0, seen=set(), asked={}, zookDone=0, zookAt=0.0, files=[], cli=str(kind or ''), recent=[], zookSeen=set())
 
 
 def progress_end(job_id):
@@ -35,6 +35,16 @@ def _progress_base(path):
     return str(path or '').rstrip('/').split('/')[-1][:80]
 
 
+PROGRESS_RECENT = 5  # how many of the latest real steps are kept (rec['recent'], newest last; memory only)
+
+
+def _progress_note(rec, what, text, at):
+    """Remember one real step in the short rolling list (the same plain words as the step line; a command's content is never in it)."""
+    if not text: return
+    recent = rec.setdefault('recent', [])
+    recent.append(dict(w=what, text=str(text)[:200], at=at)); del recent[:-PROGRESS_RECENT]
+
+
 def _progress_add(rec, what, ref, where=''):
     """One step the CLI reported. The same step reported twice (started, then done) is counted once."""
     if ref is not None:
@@ -44,6 +54,7 @@ def _progress_add(rec, what, ref, where=''):
         rec['paths'].append(where)  # before the count, so 產出 read for the new count finds it (#53, outputs.py)
     rec[what] += 1; rec['stepAt'] = time.time()
     rec['step'] = _progress_words(what, where)
+    _progress_note(rec, what, rec['step'], rec['stepAt'])
     name = _progress_base(where)
     if what in ('read', 'write') and name:  # the last few files it read or changed, by name only (#307: a member's own page)
         rec['files'] = [f for f in rec['files'] if f['name'] != name][-5:] + [dict(w=what, name=name)]
@@ -166,6 +177,20 @@ def _progress_zook(job):
     return read, write, web, other, step, at
 
 
+def _progress_zook_recent(job, rec):
+    """Zook's own tools done since last looked at go into the rolling list once each (by call id), same filter as _progress_zook."""
+    seen = rec.setdefault('zookSeen', set())
+    for c in job.get('toolCalls') or []:
+        name = str(c.get('name') or ''); cid = c.get('id')
+        if name == 'zook_native_gate' or name.startswith('native_') or name.startswith('web_') or c.get('status') != 'completed': continue
+        if cid is None or cid in seen or len(seen) >= 5000: continue
+        seen.add(cid)
+        what = 'read' if name in ('zook_workspace_read', 'zook_group_file_read', 'zook_read_skill_resource') else 'write' if name == 'zook_workspace_write' else 'web' if name.startswith('zook_browser_') else 'tool'
+        try: text = describe_call(c)
+        except Exception: text = ''
+        if text and not (rec['recent'] and rec['recent'][-1]['text'] == text): _progress_note(rec, what, text, time.time())
+
+
 def progress_view(job):
     """What the window and the phone get about a running reply's progress, or None."""
     out = {}
@@ -179,6 +204,8 @@ def progress_view(job):
     started = list(rec['asked'].values())  # a step the CLI began and has not finished: what it is doing right now
     if started: out['progress']['now'] = _progress_words(*started[-1])
     if rec['files']: out['progress']['files'] = list(rec['files'])
+    _progress_zook_recent(job, rec)
+    if rec.get('recent'): out['progress']['recent'] = [dict(text=r['text'], at=int(r['at'] * 1000)) for r in rec['recent']]
     return out
 
 
