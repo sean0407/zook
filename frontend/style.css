@@ -2331,3 +2331,7 @@ label.attach-btn { display: inline-flex; align-items: center; justify-content: c
 .settings-adv[open] > summary h3::before { content: '▾ '; }
 .usage-more .usage-block > h2 { display: block; }
 .skill-templates { margin-top: 14px; }
+/* 全部停止 (37e-stopall.js): a small text button above the footer, only while something is running */
+.stop-all-bar { padding: 6px 2px 0; border-top: 1px solid #e8e8e8; }
+.stop-all-bar .stop-all-btn { width: 100%; justify-content: center; font-size: 13px; color: var(--muted); }
+.stop-all-bar .stop-all-btn:hover { color: #c0392b; }

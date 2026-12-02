@@ -1,0 +1,27 @@
+  // 全部停止: one button in the sidebar, shown only while a reply or a group discussion is running anywhere, and Cmd+. does the same.
+  // It asks first (the app's own question, ask() in 21-ask.js), then the Mac stops everything at once (POST stop-all, stopall.py).
+  // A reply in a group is counted with its group, so only replies outside groups and the groups themselves are counted here.
+  function stopAllCounts() {
+    const jobs = (state.data?.jobs || []).filter(j => j.status === 'running' && !j.groupId).length;
+    const groups = (state.data?.groups || []).filter(g => g.status === 'running').length;
+    return {replies: jobs, groups};
+  }
+  const stopAllText = c => [c.replies ? c.replies + ' 則回覆' : '', c.groups ? c.groups + ' 個群組討論' : ''].filter(Boolean).join('與 ');
+  const stopAllBar = () => stopAllText(stopAllCounts()) ? '<div class="stop-all-bar"><button type="button" class="text-btn stop-all-btn" data-stop-all="1" title="停止所有進行中的回覆和群組討論（⌘.）">■ 全部停止</button></div>' : '';
+  let stopAllAsking = false;
+  async function stopAllAsk() {
+    const counts = stopAllCounts(), what = stopAllText(counts);
+    if (!what || stopAllAsking || state.modal || document.querySelector('#ask-root, .modal-overlay')) return;
+    stopAllAsking = true;
+    try {
+      await ask({title: '全部停止？', lines: ['要停止 ' + what + '嗎？', '排隊中的訊息也會清掉。已經完成的內容會保留。'], ok: '全部停止', keep: '取消',
+                 run: async () => { const r = await post('stop-all'); toast(r.text || '已停止。'); }});
+      await refresh();  // CLIs still ending show 正在停止…
+    } finally { stopAllAsking = false; }
+  }
+  document.addEventListener('click', e => { if (e.target.closest?.('[data-stop-all]')) stopAllAsk(); });
+  document.addEventListener('keydown', e => {
+    if (e.key !== '.' || !e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.isComposing || e.defaultPrevented) return;
+    if (!stopAllText(stopAllCounts())) return;  // nothing is running: the key does nothing
+    e.preventDefault(); stopAllAsk();
+  });
