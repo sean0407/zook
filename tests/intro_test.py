@@ -144,6 +144,12 @@ class IntroParseTest(unittest.TestCase):
         self.assertEqual(self.m.parse_intro('notes\n<<<開場白>>>\n你好\n<<<開場白>>>\n')['greeting'], '你好')  # used as a closing mark too
         self.assertEqual(self.m.parse_intro('notes<<<開場白>>>你好<<<開場白>>>補充內部筆記')['greeting'], '你好')
         self.assertEqual(self.m.parse_intro('I write <<<開場白>>> first.\n<<<開場白>>>\n你好\n【選項】\n- 甲\n- 乙\n<<<開場白>>>\nnotes'), dict(greeting='你好', options=['甲', '乙']))
+        M = '<<<開場白>>>'
+        for text in ('n\n' + M + '\n你好\n' + M + '\n不要用【選項】',  # the word alone is not an option block
+                     'I will write ' + M + ' now.\n' + M + '\n你好', 'n\n' + M + '\n \n' + M + '\n你好',
+                     'n\n** ' + M + ' **\n你好', 'n\n```\n' + M + '\n```\n你好', 'n\n```' + M + '```\n你好', 'n\n*' + M + '*\n你好', 'n\n***' + M + '***\n你好'):
+            self.assertEqual(self.m.parse_intro(text)['greeting'], '你好', text)
+        self.assertEqual(self.m.parse_intro('**notes**\n' + M + '\n**你好**')['greeting'], '**你好**')
         named = '你好，我是【訊息】小幫手，負責整理通知。'  # the Bot's own words stay
         self.assertEqual(self.m.parse_intro('notes\n<<<開場白>>>\n' + named)['greeting'], named)
         self.assertEqual(self.m.parse_intro('要先做哪個？\n【選項】\n- 整理【訊息】\n- 乙'), dict(greeting='要先做哪個？', options=['整理【訊息】', '乙']))

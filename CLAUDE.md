@@ -117,7 +117,7 @@ Zook 是 macOS App（Swift 視窗 + Python 後端 + 純 JS 介面）加 iPhone A
 
 - **版本切小**：一版只做一件事，審查和測試都小而快，出問題也好找。
 - **先寫驗收範例再動手**：動手前用幾句白話和使用者確認「做完長什麼樣子」（例如「選單裡會有 Codex（Waifdance），選了之後可以選模型」），避免做完才發現方向不對。
-- **Codex 審查分級**：只有改到核准、權限、沙盒、金鑰、計費的版本跑 astra；文字與排版的小版合併到下一版再審。
+- **審查分級**：用哪個模型照「每個項目的流程」第 6 步；文字與排版的小版合併到下一版再審。
 - **真實 CLI 驗收**（`scripts/acceptance.py`）：只有改到回覆流程（CLI 的呼叫、輸出解讀、排隊、來源、壓縮）的版本每版跑；其他交給每天的體驗巡檢。
 - **巡檢→開發→發佈循環**（2026-11-22 啟動）：規則與接力檔案在 `/Users/sean/Documents/Claude code/Zook/loop/`（README、`queue.md` 待辦、`decisions.md` 要使用者決定的事、題庫、分數）。
   - 排程 `zook-daily-inspection` 每 2 小時扮成各行業員工在 Zook 交辦工作（單一 Bot 與群組、交出的檔案也驗收），評分後把打磨類問題寫進 `queue.md` 並通知「ZOOK開發」；功能的新增、移除、保留寫進 `decisions.md` 讓使用者決定。08:00 那次與嚴重問題才推手機。只用訂閱額度（每次約 20 次模型回覆，低於 20% 跳過要用模型的項目）。
@@ -131,10 +131,8 @@ Zook 是 macOS App（Swift 視窗 + Python 後端 + 純 JS 介面）加 iPhone A
 3. 先寫測試，確認它失敗。
 4. 實作。
 5. 三層驗證。
-6. 用 Codex 審查（和開發者不同家的模型）：使用共用的 `codex-review` Skill（`~/.claude/skills/codex-review`，帳號輪流、20% 下限、不用付費點數、自動取最新模型都在它的 SKILL.md）。在 repo 根目錄執行：
-   `python3 scripts/codex_review.py --family luna --effort medium|xhigh --brief <審查說明> --out <結果檔>`（這個檔案只是轉給共用 Skill，參數相同）。Zook 自己的規定：
-   - 審查一律用 luna（2026-11-25 使用者決定）。每一版的例行審查用中度（`--effort medium`）：找錯誤、漏掉的測試、和這份規則衝突的地方。
-   - 比較複雜的版本、交辦標「找獨立審查」的版本，以及改到核准、權限、沙盒、金鑰的版本，用超高（`--effort xhigh`）：冒名回報、繞過核准、派工失控、權限與金鑰這類安全問題。
+6. 交叉審查（使用者 2026-12-04 決定，不分一般或安全版本）：先用 Antigravity 的 Neon，不能用時用 Hydrogen High，還不行才用 Codex luna 超高（`python3 scripts/codex_review.py --family luna --effort xhigh --brief <審查說明> --out <結果檔>`，帳號輪流與 20% 下限見 `codex-review` Skill）。**不管用哪一個，每次另派 Sonnet 子代理獨立審查。**
+   - 找錯誤、漏掉的測試、和這份規則衝突的地方；改到核准、權限、沙盒、金鑰、計費時，也找冒名回報、繞過核准、派工失控、權限與金鑰這類安全問題。
    - 審查範圍只限這一版的改動（diff）；只改文字或文件的小版本，併到下一版一起審。
    - 結果檔放在 repo 外面；進度檔記下它印出的帳號、模型和 token，以及每個發現怎麼處理。
    - 另外請 Claude 子代理審查時，兩邊互相看不到結果；兩邊都找到的先修，只有一邊找到的先重現再決定，理由寫進進度檔，報告分開列出。
