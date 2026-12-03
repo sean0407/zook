@@ -134,7 +134,7 @@ Zook 是 macOS App（Swift 視窗 + Python 後端 + 純 JS 介面）加 iPhone A
 6. 交叉審查（使用者 2026-12-04 決定，不分一般或安全版本）：先用 Antigravity 的 Neon，不能用時用 Hydrogen High，還不行才用 Codex luna 超高（`python3 scripts/codex_review.py --family luna --effort xhigh --brief <審查說明> --out <結果檔>`，帳號輪流與 20% 下限見 `codex-review` Skill）。**不管用哪一個，每次另派 Sonnet 子代理獨立審查。**
    - 找錯誤、漏掉的測試、和這份規則衝突的地方；改到核准、權限、沙盒、金鑰、計費時，也找冒名回報、繞過核准、派工失控、權限與金鑰這類安全問題。
    - 審查範圍只限這一版的改動（diff）；只改文字或文件的小版本，併到下一版一起審。
-   - 結果檔放在 repo 外面；進度檔記下它印出的帳號、模型和 token，以及每個發現怎麼處理。
+   - 結果檔放在 repo 外面；進度檔記下用了哪個模型（Codex 另記它印出的帳號和 token），以及每個發現怎麼處理。
    - 另外請 Claude 子代理審查時，兩邊互相看不到結果；兩邊都找到的先修，只有一邊找到的先重現再決定，理由寫進進度檔，報告分開列出。
 7. 驗收報告：每條驗收條件寫「通過／未通過／未驗證」和證據，寫在進度檔。
 8. 更新 ROADMAP 的狀態，推送分支，用 sean0407 開 PR（`gh pr create --repo sean0407/zook --base main`，說明列出驗收結果、審查結果和要發佈的版本號），交給「ZOOK發佈」。

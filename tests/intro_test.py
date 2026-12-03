@@ -150,8 +150,9 @@ class IntroParseTest(unittest.TestCase):
                      'n\n** ' + M + ' **\n你好', 'n\n```\n' + M + '\n```\n你好', 'n\n```' + M + '```\n你好', 'n\n*' + M + '*\n你好', 'n\n***' + M + '***\n你好'):
             self.assertEqual(self.m.parse_intro(text)['greeting'], '你好', text)
         self.assertEqual(self.m.parse_intro('**notes**\n' + M + '\n**你好**')['greeting'], '**你好**')
+        self.assertEqual(self.m.parse_intro('notes. ' + M + '\n你好\n' + M + '\n以上是開場白。')['greeting'], '你好')
         named = '你好，我是【訊息】小幫手，負責整理通知。'  # the Bot's own words stay
-        self.assertEqual(self.m.parse_intro('notes\n<<<開場白>>>\n' + named)['greeting'], named)
+        for text in (named, 'notes\n<<<開場白>>>\n' + named): self.assertEqual(self.m.parse_intro(text)['greeting'], named)
         self.assertEqual(self.m.parse_intro('要先做哪個？\n【選項】\n- 整理【訊息】\n- 乙'), dict(greeting='要先做哪個？', options=['整理【訊息】', '乙']))
 
     def test_memory_that_has_nothing_to_do_with_the_bot_is_not_to_be_used(self):

@@ -65,10 +65,9 @@ def after_mark(text):
     found = list(re.finditer(r'(?:(\*{1,3}|_{1,3})[ \t]{0,9}' + mark + r'[ \t]{0,9}\1|(`{1,3})\s{0,9}' + mark + r'\s{0,9}\2|' + mark + r')[ \t]*[:：]?', text))
     if not found: return text
     ends = [m.start() for m in found[1:]] + [len(text)]
-    parts = [(text[m.end():end], not text[:m.start()].rpartition('\n')[2].strip(' \t#>') and not text[m.end():].partition('\n')[0].strip())
-             for m, end in zip(found, ends) if text[m.end():end].strip()]
-    chosen = [part for part, _ in parts if split_choices(part[:20000].strip())[1]] or [part for part, alone in parts if alone] or [part for part, _ in parts]
-    return chosen[0] if chosen else ''  # marked more than once: the part with options, else after a mark alone on its line, else the first
+    parts = [(text[m.end():end], not text[m.end():].partition('\n')[0].strip()) for m, end in zip(found, ends) if text[m.end():end].strip()]
+    chosen = [part for part, _ in parts if split_choices(part[:20000].strip())[1]] or [part for part, ends_line in parts if ends_line] or [part for part, _ in parts]
+    return chosen[0] if chosen else ''  # marked more than once: the part with options, else after a mark that ends its line, else the first
 
 
 def parse_intro(text):
