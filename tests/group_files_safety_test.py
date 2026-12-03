@@ -98,8 +98,18 @@ class GroupFileSafety(unittest.TestCase):
     def test_everyone_is_not_a_member_name(self):
         self.assertFalse(server.group_everyone('@全部門助理 看一下', [dict(name='全部門助理')])); self.assertTrue(server.group_everyone('@全部 看一下', [dict(name='全部門助理')]))
 
+    def test_everyone_first_asks_the_whole_group(self):  # #146: 繼續做, also when an item has a member's name or an email in it
+        members = [dict(id='a', name='Alpha'), dict(id='b', name='Beta')]; text = '@所有人 請把還沒做完的項目做完：\n- @Beta 的附件\n- 寄給 x@beta.com'
+        self.assertEqual(server.group_mentions(text, members), ['a', 'b']); self.assertTrue(server.group_everyone(text, members))
+
     def test_card_keeps_the_text_before_the_summary(self):
         self.assertEqual(server.group_card('完整成果\n【結論】甲')['body'], '完整成果')
+
+    def test_card_says_what_is_not_done(self):  # #146
+        left = lambda text: server.group_card('【結論】甲\n【未解問題】無\n【沒做完】' + text)['undone']
+        self.assertEqual(left('\n- 給客戶的信\n- 附件'), '- 給客戶的信\n- 附件')
+        for none in ('無', '無。', '- 無', '\n（無）', '沒有。', '全部已完成。', '全部完成', '都完成了', '已全部完成', '全部都完成了。', '都已經做完'): self.assertEqual(left(none), '', none)
+        self.assertEqual(left('- 無線鍵盤報價'), '- 無線鍵盤報價'); self.assertEqual(left('- 還沒全部完成'), '- 還沒全部完成'); self.assertEqual(left('- 信還沒寫，其他都完成了'), '- 信還沒寫，其他都完成了'); self.assertIn('【沒做完】', server.GROUP_SUMMARY_FORMAT)
 
 
     def test_reported_files_are_looked_for_as_zook_saved_them(self):  # #245

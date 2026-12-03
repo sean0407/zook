@@ -182,6 +182,12 @@
         }
         case 'group-continue': { const g = activeGroup(); await post('groups/' + encodeURIComponent(g.id) + '/continue'); await refresh(); pollGroup(g.id); break; }
         case 'group-discard': { const g = activeGroup(); await post('groups/' + encodeURIComponent(g.id) + '/continue', {discard: true}); await refresh(); break; }
+        case 'group-undone': {
+          const g = activeGroup(), items = undoneOpen(g, groupMsgs(g).find(x => x.id === id) || {});
+          if (!items.length) break;
+          const sending = sendingAdd(g.id, 'groups/' + encodeURIComponent(g.id) + '/messages', {content: undoneAsk(items), attachments: [], effort: pickedEffort()}, g.id);
+          render(true); await sendingSend(sending); break;
+        }
         case 'card-copy': { const m = groupMsgs(activeGroup()).find(x => x.id === id); await navigator.clipboard.writeText(cardText(m.card)); toast('已複製結論'); break; }
         case 'group-file-pick': $('#group-file-input').click(); break;
         case 'group-file-delete': { const g = activeGroup(); if (!(await ask({title: `刪除「${id}」？`, lines: ['這個檔案會從群組檔案刪除，無法復原。'], run: () => api('groups/' + encodeURIComponent(g.id) + '/files/' + encodeURIComponent(id), {method: 'DELETE'})}))) break; await loadGroupFiles(g); toast('已刪除檔案'); break; }
