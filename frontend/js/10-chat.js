@@ -88,16 +88,20 @@
         out.push(`<blockquote>${markdown(body.join('\n'))}</blockquote>`); continue;
       }
       if ((m = line.match(/^\s*([-*+]|\d+[.)])\s+/))) {
-        const ordered = /\d/.test(m[1]), items = [];
+        const ordered = /\d/.test(m[1]), items = [], first = ordered ? Number(m[1].slice(0, -1).slice(0, 9)) : 1;
         const re = ordered ? /^\s*\d+[.)]\s+(.*)$/ : /^\s*[-*+]\s+(.*)$/;
         while (i < lines.length) {
           const item = lines[i].match(re);
           if (item) { items.push(item[1]); i++; }
+          else if (ordered && !lines[i].trim()) {  // #310: blank lines between numbered items do not start the numbers again
+            let next = i; while (next < lines.length && !lines[next].trim()) next++;
+            if (next < lines.length && re.test(lines[next])) i = next; else break;
+          }
           else if (lines[i].trim() && /^\s{2,}\S/.test(lines[i]) && items.length) { items[items.length - 1] += '\n' + lines[i].trim(); i++; }
           else break;
         }
         const tag = ordered ? 'ol' : 'ul';
-        out.push(`<${tag}>${items.map(t => `<li>${mdInline(t).replace(/\n/g, '<br>')}</li>`).join('')}</${tag}>`); continue;
+        out.push(`<${tag}${first !== 1 ? ` start="${first}"` : ''}>${items.map(t => `<li>${mdInline(t).replace(/\n/g, '<br>')}</li>`).join('')}</${tag}>`); continue;
       }
       const para = [];
       while (i < lines.length && lines[i].trim() && !/^\s*(```|#{1,6}\s|>|[-*+]\s|\d+[.)]\s)/.test(lines[i]) && !(lines[i].includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1]))) para.push(lines[i++]);

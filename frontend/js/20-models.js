@@ -78,7 +78,8 @@
     if (!raw || known) return known || '';
     const words = raw.split(/[-_\s]+/).filter(Boolean);
     while (words.length > 1 && /^(minimal|low|medium|high|xhigh|max)$/i.test(words.at(-1))) words.pop();
-    return words.map(w => /^(gpt|ai|xai)$/i.test(w) ? w.toUpperCase() : /^[a-z]/.test(w) ? w[0].toUpperCase() + w.slice(1) : w).join(' ');
+    const joined = words.reduce((out, w) => { if (/^\d{1,2}$/.test(w) && /^\d{1,2}$/.test(out.at(-1))) out[out.length - 1] += '.' + w; else out.push(w); return out; }, []);  // #310: 5-5 is version 5.5
+    return joined.map(w => /^(gpt|ai|xai)$/i.test(w) ? w.toUpperCase() : /^[a-z]/.test(w) ? w[0].toUpperCase() + w.slice(1) : w).join(' ');
   }
   // Shared controls: every choice in the UI is a dropdown (with optional descriptions) or an on/off switch.
   function dropdown(name, value, options, attrs = '') {

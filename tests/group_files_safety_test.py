@@ -101,6 +101,12 @@ class GroupFileSafety(unittest.TestCase):
     def test_card_keeps_the_text_before_the_summary(self):
         self.assertEqual(server.group_card('完整成果\n【結論】甲')['body'], '完整成果')
 
+    def test_card_says_what_is_not_done(self):  # #146
+        left = lambda text: server.group_card('【結論】甲\n【未解問題】無\n【沒做完】' + text)['undone']
+        self.assertEqual(left('\n- 給客戶的信\n- 附件'), '- 給客戶的信\n- 附件')
+        for none in ('無', '無。', '- 無', '\n（無）', '沒有。', '全部已完成。'): self.assertEqual(left(none), '', none)
+        self.assertEqual(left('- 無線鍵盤報價'), '- 無線鍵盤報價'); self.assertIn('【沒做完】', server.GROUP_SUMMARY_FORMAT)
+
 
     def test_reported_files_are_looked_for_as_zook_saved_them(self):  # #245
         (self.shared / 'ab.xlsx').write_text('x'); (self.shared / '報價單（甲）.xlsx').write_text('x'); (self.shared / '報價單（舊版）.pdf').write_text('x')

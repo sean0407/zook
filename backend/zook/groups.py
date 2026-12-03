@@ -7,12 +7,13 @@ except ValueError: GROUP_COMPACT_AT = 40
 GROUP_SUMMARY_ASK = ('把下面這段群組討論整理成一份摘要，給之後接著討論的成員看。保留：使用者的目標與要求、各成員的主要觀點與分歧、已經決定的事、'
                      '分工與待辦、重要的事實、數字、名稱與檔案路徑、還沒解決的問題。標明是誰說的。不要加入討論裡沒有的內容，不要使用任何工具，'
                      '只輸出摘要本身，不超過一千字。\n\n討論：\n')
-GROUP_SUMMARY_FORMAT = ('用四個小標整理：\n【結論】目前最站得住的判斷與依據\n【待你決定】需要使用者拍板的選項，各自的利弊\n'
-                        '【行動項目】負責的成員和下一步（例如「幣圈情報員：每日追蹤 ETF 流向」）\n【未解問題】還缺什麼資料、還有哪些分歧')
+GROUP_SUMMARY_FORMAT = ('用五個小標整理：\n【結論】目前最站得住的判斷與依據\n【待你決定】需要使用者拍板的選項，各自的利弊\n'
+                        '【行動項目】負責的成員和下一步（例如「幣圈情報員：每日追蹤 ETF 流向」）\n【未解問題】還缺什麼資料、還有哪些分歧\n'
+                        '【沒做完】使用者這次要求做、但成員還沒交出的東西，每項一行，用「- 」開頭；全部交了就只寫「無」。之後的建議、要使用者自己做的事不算')  # #146
 _ONLY_SAID = '只整理成員在這段討論裡說過的內容，不要加入新的事實或數字。'
 _NO_MENTION = '不要 @ 任何人。'
 _ONLY_ASKED = '分派時只寫使用者要求的事；使用者沒說的條件、規格或做法（例如分頁方式、格式、版面）不要自己加上，缺的資訊請成員標【待確認】，不要放進成品。'  # #140③
-_ASK_FIRST = '資訊不夠、要先問使用者才能開工時，第一行寫「【先問你】」，接著只寫要問的問題，不要分工；Zook 會等使用者回答後再請成員開工。'  # #335
+_ASK_FIRST = '資訊不夠、要先問使用者才能開工時，第一行寫「【先問你】」，接著只寫要問的問題，不要分工；Zook 會等使用者回答後再請成員開工。缺的只是不影響開工的小資料（例如收件人姓名）時不要停：先請成員做出草稿，那一格留空，並在回覆裡寫要補什麼。'  # #335
 MODERATOR_RULES = {
     'kickoff': ['你是這個群組的主持人。第一行寫「本次目標與產出：」，用一句話說清楚這次要做出的判斷或交付物，以及怎樣算完成。',
                 '接著把任務拆成具體分工，每位成員一行，用「@成員名稱：要做的事」分派給最適合的成員。成員會同時、各自獨立作答。',
@@ -53,7 +54,7 @@ GROUP_GONE_ROLES = ('turn', 'verify', 'check_final')  # #379: 輪流 and 請其�
 try: GROUP_BUSY_WAIT = max(1, int(os.environ.get('ZOOK_GROUP_BUSY_WAIT') or 1200))  # 分工 (#71): how long a busy member's share waits for it, in seconds
 except ValueError: GROUP_BUSY_WAIT = 1200
 GROUP_SEND_BACK = 1  # times a 分工 host's check sends work back by itself before it is the user's call (not decided by the user yet: the careful choice)
-_CARD_PARTS = dict(結論='conclusion', 待你決定='decisions', 行動項目='actions', 未解問題='questions')
+_CARD_PARTS = dict(結論='conclusion', 待你決定='decisions', 行動項目='actions', 未解問題='questions', 沒做完='undone')
 _LENGTH = '使用者指定了長度或數量（例如「各說兩句」）就照做。'
 _DATES = '寫出星期幾之前，先用這台 Mac 的日曆核對（例如執行 cal），年份沒寫明時寫出是哪一年。'
 
@@ -73,6 +74,7 @@ def group_card(content):
     pieces = re.split(r'【(%s)】' % '|'.join(_CARD_PARTS), str(content or ''))
     card = {_CARD_PARTS[pieces[i]]: pieces[i + 1].strip(' \n*#：:') for i in range(1, len(pieces) - 1, 2)}
     if not card.get('conclusion'): return None
+    if re.fullmatch(r'[\s（(\-*]*(?:無|沒有|暫無|(?:已|都已|全部已)(?:經)?(?:完成|做完|交出))[\s。.）)*]*', card.get('undone') or ''): card['undone'] = ''
     return dict({k: ('' if v in ('無', '沒有', '暫無') else v) for k, v in card.items()}, body=pieces[0].strip(' \n*#'))
 
 

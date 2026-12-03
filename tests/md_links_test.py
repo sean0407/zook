@@ -31,6 +31,12 @@ console.log(JSON.stringify({md: cases.md.map(markdown), linked: cases.linked.map
 
 @unittest.skipUnless(NODE, 'needs node to run the page code')
 class MarkdownLinks(unittest.TestCase):
+    def test_numbers_go_on_across_blank_lines_and_notes(self):  # #310
+        out = self.run_js(md=['1. a\n\n2. b\n\n\n3. c\n\n尾', '1. a\n- x\n2. b', '1. a\n\n尾'])['md']
+        self.assertEqual(out[0], '<ol><li>a</li><li>b</li><li>c</li></ol><p>尾</p>')
+        self.assertEqual(out[1], '<ol><li>a</li></ol><ul><li>x</li></ul><ol start="2"><li>b</li></ol>')
+        self.assertEqual(out[2], '<ol><li>a</li></ol><p>尾</p>')
+
     def run_js(self, md=(), linked=()):
         code = HARNESS.replace('__CHAT__', block(CHAT, 'const esc =', 'const icons =')).replace('__OUTPUTS__', block(OUTPUTS, '  const samePath', '  // A link to a file on this Mac opens') + block(OUTPUTS, '  function linkOutputs', '\n  }\n') + '\n  }\n')
         with tempfile.TemporaryDirectory() as d:

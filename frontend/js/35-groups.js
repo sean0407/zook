@@ -109,10 +109,19 @@
     return `<div class="group-bar"><span>這次詢問已達 ${esc(String(g.turnLimit || 4))} 回合上限，討論還沒結束。按「繼續」再進行 ${esc(String(g.turnLimit || 4))} 回合。</span><button type="button" class="secondary small-btn" data-action="group-discard">結束</button><button type="button" class="primary small-btn" data-action="group-continue">繼續</button></div>`;
   }
 
-  const CARD_PARTS = [['conclusion', '結論'], ['decisions', '需要你決定'], ['actions', '待辦'], ['questions', '仍有疑問']];
+  const CARD_PARTS = [['conclusion', '結論'], ['decisions', '需要你決定'], ['actions', '待辦'], ['questions', '仍有疑問'], ['undone', '還沒做完']];
+  // #146: what the closing said is not done yet, one a line (a line set in under another belongs to it)
+  const undoneItems = m => String(m.card?.undone || '').split('\n').filter(x => /^\S/.test(x)).map(x => x.replace(/^(?:[-*+•]|\d+[.)、])\s*/, '').trim()).filter(Boolean);
+  function undoneOpen(g, m) {  // only the last summary, with nothing asked after it and nothing running
+    if (!g || g.status === 'running' || g.paused || g.taskRun?.status === 'running' || (state.sending || []).some(s => s.where === g.id)) return [];
+    const all = groupMsgs(g), at = all.findIndex(x => x.id === m.id);
+    return at < 0 || all.slice(at + 1).some(x => x.role === 'user' || x.card) ? [] : undoneItems(m);
+  }
+  const undoneAsk = items => '請把還沒做完的項目做完：\n' + items.map(x => '- ' + x.replace(/@/g, '')).join('\n');  // no @: the whole group takes it, by its 討論方式
   const cardText = card => [card.body, ...CARD_PARTS.filter(([k]) => card[k]).map(([k, name]) => `【${name}】\n${card[k]}`)].filter(Boolean).join('\n\n');
   function groupCardView(m) {
-    return `<div class="group-card">${m.card.body ? `<section><div class="md">${markdown(m.card.body)}</div></section>` : ''}${CARD_PARTS.filter(([k]) => m.card[k]).map(([k, name]) => `<section><h4>${name}</h4><div class="md">${markdown(m.card[k])}</div></section>`).join('')}<div class="group-card-actions"><button type="button" class="link" data-action="card-copy" data-id="${esc(m.id)}">複製</button></div></div>`;
+    const left = undoneOpen(activeGroup(), m);
+    return `<div class="group-card">${m.card.body ? `<section><div class="md">${markdown(m.card.body)}</div></section>` : ''}${CARD_PARTS.filter(([k]) => m.card[k]).map(([k, name]) => `<section><h4>${name}</h4><div class="md">${markdown(m.card[k])}</div></section>`).join('')}${left.length ? `<div class="group-bar"><span>還有 ${left.length} 項沒做完。</span><button type="button" class="primary small-btn" data-action="group-undone" data-id="${esc(m.id)}">繼續做</button></div>` : ''}<div class="group-card-actions"><button type="button" class="link" data-action="card-copy" data-id="${esc(m.id)}">複製</button></div></div>`;
   }
   // A running discussion is read again every few seconds, even if its own polling stopped early (a dropped request).
   const groupNeedsPoll = g => g.status === 'running';
