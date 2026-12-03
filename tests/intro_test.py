@@ -142,6 +142,8 @@ class IntroParseTest(unittest.TestCase):
         for notes in ('General assistant; memory has no user name.', "Don't use memories. "):  # #403: the mark at the end of the notes' line
             for gap in ('\n', '\n\n', ''): self.assertEqual(self.m.parse_intro(notes + '<<<開場白>>>' + gap + '你好')['greeting'], '你好')
         self.assertEqual(self.m.parse_intro('notes\n<<<開場白>>>\n你好\n<<<開場白>>>\n')['greeting'], '你好')  # used as a closing mark too
+        self.assertEqual(self.m.parse_intro('notes<<<開場白>>>你好<<<開場白>>>補充內部筆記')['greeting'], '你好')
+        self.assertEqual(self.m.parse_intro('I write <<<開場白>>> first.\n<<<開場白>>>\n你好\n【選項】\n- 甲\n- 乙\n<<<開場白>>>\nnotes'), dict(greeting='你好', options=['甲', '乙']))
         named = '你好，我是【訊息】小幫手，負責整理通知。'  # the Bot's own words stay
         self.assertEqual(self.m.parse_intro('notes\n<<<開場白>>>\n' + named)['greeting'], named)
         self.assertEqual(self.m.parse_intro('要先做哪個？\n【選項】\n- 整理【訊息】\n- 乙'), dict(greeting='要先做哪個？', options=['整理【訊息】', '乙']))

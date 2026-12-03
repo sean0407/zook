@@ -60,12 +60,13 @@ def _intro_line(value, size):
 
 
 def after_mark(text):
-    """The message itself: after the last mark, wherever the model put it (#403: at the end of its notes too), in bold or with a colon."""
+    """The message itself: after the mark, wherever the model put it (#403: at the end of its notes too), in bold or with a colon."""
     found = list(re.finditer(r'(\*\*|__|`|)' + re.escape(INTRO_MARK) + r'[:：]?\1[ \t]*[:：]?', text))
     if not found: return text
     ends = [m.start() for m in found[1:]] + [len(text)]
     parts = [text[m.end():end] for m, end in zip(found, ends)]
-    return next((part for part in reversed(parts) if part.strip()), '')  # a mark that closes the message has nothing after it
+    parts = [part for part in parts if part.strip()]
+    return next((part for part in parts if CHOICE_MARK in part), parts[0] if parts else '')  # marked twice: the part with the options, else the first
 
 
 def parse_intro(text):
