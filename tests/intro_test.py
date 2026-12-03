@@ -131,17 +131,28 @@ class IntroParseTest(unittest.TestCase):
         self.assertLessEqual(len(self.m.parse_intro('嗨' * 900)['greeting']), 401)
 
     def test_the_models_own_notes_above_the_message_are_not_shown(self):
-        made = self.m.parse_intro('General assistant; memory has no user name/稱呼. So no name greeting.\n\n【訊息】\n你好，我是小香。要先看哪一款？\n【選項】\n- 體香膏\n- 香水')
+        made = self.m.parse_intro('General assistant; memory has no user name/稱呼. So no name greeting.\n\n<<<開場白>>>\n你好，我是小香。要先看哪一款？\n【選項】\n- 體香膏\n- 香水')
         self.assertEqual(made, dict(greeting='你好，我是小香。要先看哪一款？', options=['體香膏', '香水']))  # #401
-        self.assertIsNone(self.m.parse_intro('notes only\n【訊息】\n'))
-        self.assertEqual(self.m.parse_intro('note ' * 5000 + '\n【訊息】\n你好')['greeting'], '你好')  # however long the notes are
-        self.assertEqual(self.m.parse_intro('notes\n【訊息】你好')['greeting'], '你好')
-        for mark in ('**【訊息】**', '## 【訊息】', '【訊息】：', '**【訊息】：**', '**【訊息】**:', '`【訊息】`', '> 【訊息】'):
+        self.assertIsNone(self.m.parse_intro('notes only\n<<<開場白>>>\n'))
+        self.assertEqual(self.m.parse_intro('note ' * 5000 + '\n<<<開場白>>>\n你好')['greeting'], '你好')  # however long the notes are
+        self.assertEqual(self.m.parse_intro('notes\n<<<開場白>>>你好')['greeting'], '你好')
+        for mark in ('**<<<開場白>>>**', '## <<<開場白>>>', '<<<開場白>>>：', '**<<<開場白>>>：**', '**<<<開場白>>>**:', '`<<<開場白>>>`', '> <<<開場白>>>'):
             for gap in ('\n', '\r\n', ''): self.assertEqual(self.m.parse_intro('notes\n' + mark + gap + '你好')['greeting'], '你好', mark)
-        for gap in ('\n', ''): self.assertEqual(self.m.parse_intro('notes\n【訊息】' + gap + '**你好**')['greeting'], '**你好**')  # the message's own bold stays
-        named = '你好，我是【訊息】小幫手，負責整理通知。'  # the same words in a name or an option are the Bot's own
-        for text in (named, '【訊息】\n' + named, 'notes\n【訊息】' + named): self.assertEqual(self.m.parse_intro(text)['greeting'], named)
-        self.assertEqual(self.m.parse_intro('【訊息】\n【訊息】小幫手在此')['greeting'], '【訊息】小幫手在此')
+        for gap in ('\n', ''): self.assertEqual(self.m.parse_intro('notes\n<<<開場白>>>' + gap + '**你好**')['greeting'], '**你好**')  # the message's own bold stays
+        for notes in ('General assistant; memory has no user name.', "Don't use memories. "):  # #403: the mark at the end of the notes' line
+            for gap in ('\n', '\n\n', ''): self.assertEqual(self.m.parse_intro(notes + '<<<開場白>>>' + gap + '你好')['greeting'], '你好')
+        self.assertEqual(self.m.parse_intro('notes\n<<<開場白>>>\n你好\n<<<開場白>>>\n')['greeting'], '你好')  # used as a closing mark too
+        self.assertEqual(self.m.parse_intro('notes<<<開場白>>>你好<<<開場白>>>補充內部筆記')['greeting'], '你好')
+        self.assertEqual(self.m.parse_intro('I write <<<開場白>>> first.\n<<<開場白>>>\n你好\n【選項】\n- 甲\n- 乙\n<<<開場白>>>\nnotes'), dict(greeting='你好', options=['甲', '乙']))
+        M = '<<<開場白>>>'
+        for text in ('n\n' + M + '\n你好\n' + M + '\n不要用【選項】',  # the word alone is not an option block
+                     'I will write ' + M + ' now.\n' + M + '\n你好', 'n\n' + M + '\n \n' + M + '\n你好',
+                     'n\n** ' + M + ' **\n你好', 'n\n```\n' + M + '\n```\n你好', 'n\n```' + M + '```\n你好', 'n\n*' + M + '*\n你好', 'n\n***' + M + '***\n你好'):
+            self.assertEqual(self.m.parse_intro(text)['greeting'], '你好', text)
+        self.assertEqual(self.m.parse_intro('**notes**\n' + M + '\n**你好**')['greeting'], '**你好**')
+        self.assertEqual(self.m.parse_intro('notes. ' + M + '\n你好\n' + M + '\n以上是開場白。')['greeting'], '你好')
+        named = '你好，我是【訊息】小幫手，負責整理通知。'  # the Bot's own words stay
+        for text in (named, 'notes\n<<<開場白>>>\n' + named): self.assertEqual(self.m.parse_intro(text)['greeting'], named)
         self.assertEqual(self.m.parse_intro('要先做哪個？\n【選項】\n- 整理【訊息】\n- 乙'), dict(greeting='要先做哪個？', options=['整理【訊息】', '乙']))
 
     def test_memory_that_has_nothing_to_do_with_the_bot_is_not_to_be_used(self):
@@ -150,7 +161,7 @@ class IntroParseTest(unittest.TestCase):
         store.data['memories'] = [dict(id='1', content='每天 10:00 收到郵件總覽')]
         for prompt in (self.m.intro_prompt(dict(name='測-甲'), store), self.m.prep_prompt(store, dict(name='測-甲'))):  # #400
             self.assertIn('直接有關的', prompt); self.assertIn('一般助理', prompt); self.assertIn('無關的不要用', prompt)
-        self.assertIn('【訊息】', self.m.intro_prompt(dict(name='測-甲'), store))
+        self.assertIn('<<<開場白>>>', self.m.intro_prompt(dict(name='測-甲'), store))
 
     def test_the_users_own_memory_is_given_as_reference(self):
         temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
