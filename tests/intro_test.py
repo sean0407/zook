@@ -134,6 +134,7 @@ class IntroParseTest(unittest.TestCase):
         made = self.m.parse_intro('General assistant; memory has no user name/稱呼. So no name greeting.\n\n【訊息】\n你好，我是小香。要先看哪一款？\n【選項】\n- 體香膏\n- 香水')
         self.assertEqual(made, dict(greeting='你好，我是小香。要先看哪一款？', options=['體香膏', '香水']))  # #401
         self.assertIsNone(self.m.parse_intro('notes only\n【訊息】\n'))
+        self.assertEqual(self.m.parse_intro('note ' * 5000 + '\n【訊息】\n你好')['greeting'], '你好')  # however long the notes are
 
     def test_memory_that_has_nothing_to_do_with_the_bot_is_not_to_be_used(self):
         temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)

@@ -61,7 +61,7 @@ def _intro_line(value, size):
 
 def parse_intro(text):
     """{greeting, options} from the model's reply, or None. Options that are not exactly as asked are left out, never an error."""
-    greeting, options = split_choices(str(text or '')[:20000].split(INTRO_MARK)[-1].strip())
+    greeting, options = split_choices(str(text or '').split(INTRO_MARK)[-1][:20000].strip())
     if options is None and CHOICE_MARK in greeting: greeting = greeting[:greeting.rfind(CHOICE_MARK)]
     lines = [_intro_line(line, 400) for line in greeting.split('\n')]
     greeting = '\n'.join(line for line in lines if line)
