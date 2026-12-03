@@ -27,6 +27,12 @@ class Undone(unittest.TestCase):
         self.assertEqual(out['ask'], '@所有人 請把還沒做完的項目做完：\n- 給客戶的信\n- @Beta 的附件')
         self.assertIn('還有 2 項沒做完', out['html']); self.assertIn('data-action="group-undone"', out['html'])
 
+    def test_offered_again_when_its_replies_all_failed(self):
+        asked = {'id': 'u2', 'role': 'user', 'content': '@所有人 請把還沒做完的項目做完：\n- 給客戶的信\n- @Beta 的附件'}
+        failed = {'id': 'f', 'role': 'assistant', 'status': 'failed', 'content': ''}
+        self.assertEqual(len(self.run_js([self.ASK, self.CARD, asked, failed])['items']), 2)
+        self.assertEqual(self.run_js([self.ASK, self.CARD, asked, failed, {'id': 'a', 'role': 'assistant', 'status': 'completed', 'content': '補上了'}])['items'], [])
+
     def test_not_offered_when_it_no_longer_fits(self):
         later = [self.ASK, self.CARD, {'id': 'u2', 'role': 'user', 'content': '算了'}]
         newer = [self.ASK, self.CARD, {'id': 'c2', 'role': 'assistant', 'card': {'conclusion': '好'}}]

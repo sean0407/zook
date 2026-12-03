@@ -115,7 +115,9 @@
   function undoneOpen(g, m) {  // only the last summary, with no message after it (Zook's own notes aside) and nothing running
     if (!g || g.status === 'running' || g.paused || g.taskRun?.status === 'running' || (state.sending || []).some(s => s.where === g.id)) return [];
     const all = groupMsgs(g), at = all.findIndex(x => x.id === m.id);
-    return at < 0 || all.slice(at + 1).some(x => x.role !== 'system') ? [] : undoneItems(m);
+    const items = undoneItems(m), ask = undoneAsk(items);  // a 繼續做 whose replies all failed can be pressed again
+    const tried = x => x.role === 'system' || (x.role === 'user' ? x.content === ask : x.status === 'failed' && !x.content);
+    return at < 0 || !all.slice(at + 1).every(tried) ? [] : items;
   }
   const undoneAsk = items => '@所有人 請把還沒做完的項目做完：\n' + items.map(x => '- ' + x).join('\n');  // the whole group takes it by its 討論方式, also when an item names a member
   const cardText = card => [card.body, ...CARD_PARTS.filter(([k]) => card[k]).map(([k, name]) => `【${name}】\n${card[k]}`)].filter(Boolean).join('\n\n');
