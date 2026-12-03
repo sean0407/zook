@@ -61,9 +61,9 @@ def _intro_line(value, size):
 
 def after_mark(text):
     """The message itself: after the last mark alone on its line, else the first one that starts a line. A mark inside a sentence is the Bot's own words."""
-    mark = re.escape(INTRO_MARK)
-    alone = list(re.finditer(r'(?m)^[ \t]*' + mark + r'[ \t\r]*$', text))
-    found = alone[-1] if alone else re.search(r'(?m)^[ \t]*' + mark, text)
+    mark = r'(?m)^[ \t#>]*(\*\*|__|`|)' + re.escape(INTRO_MARK) + r'[:：]?\1[ \t]*[:：]?[ \t]*'  # in bold, as a heading or with a colon too
+    alone = list(re.finditer(mark + r'\r?$', text))
+    found = alone[-1] if alone else re.search(mark, text)
     return text[found.end():] if found else text
 
 

@@ -136,6 +136,9 @@ class IntroParseTest(unittest.TestCase):
         self.assertIsNone(self.m.parse_intro('notes only\n【訊息】\n'))
         self.assertEqual(self.m.parse_intro('note ' * 5000 + '\n【訊息】\n你好')['greeting'], '你好')  # however long the notes are
         self.assertEqual(self.m.parse_intro('notes\n【訊息】你好')['greeting'], '你好')
+        for mark in ('**【訊息】**', '## 【訊息】', '【訊息】：', '**【訊息】：**', '**【訊息】**:', '`【訊息】`', '> 【訊息】'):
+            for gap in ('\n', '\r\n', ''): self.assertEqual(self.m.parse_intro('notes\n' + mark + gap + '你好')['greeting'], '你好', mark)
+        for gap in ('\n', ''): self.assertEqual(self.m.parse_intro('notes\n【訊息】' + gap + '**你好**')['greeting'], '**你好**')  # the message's own bold stays
         named = '你好，我是【訊息】小幫手，負責整理通知。'  # the same words in a name or an option are the Bot's own
         for text in (named, '【訊息】\n' + named, 'notes\n【訊息】' + named): self.assertEqual(self.m.parse_intro(text)['greeting'], named)
         self.assertEqual(self.m.parse_intro('【訊息】\n【訊息】小幫手在此')['greeting'], '【訊息】小幫手在此')
