@@ -112,10 +112,10 @@
   const CARD_PARTS = [['conclusion', '結論'], ['decisions', '需要你決定'], ['actions', '待辦'], ['questions', '仍有疑問'], ['undone', '還沒做完']];
   // #146: what the closing said is not done yet, one a line (a line set in under another belongs to it)
   const undoneItems = m => String(m.card?.undone || '').split('\n').filter(x => /^\S/.test(x)).map(x => x.replace(/^(?:[-*+•]|\d+[.)、])\s*/, '').trim()).filter(Boolean);
-  function undoneOpen(g, m) {  // only the last summary, with nothing asked after it and nothing running
+  function undoneOpen(g, m) {  // only the last summary, with no message after it (Zook's own notes aside) and nothing running
     if (!g || g.status === 'running' || g.paused || g.taskRun?.status === 'running' || (state.sending || []).some(s => s.where === g.id)) return [];
     const all = groupMsgs(g), at = all.findIndex(x => x.id === m.id);
-    return at < 0 || all.slice(at + 1).some(x => x.role === 'user' || x.card) ? [] : undoneItems(m);
+    return at < 0 || all.slice(at + 1).some(x => x.role !== 'system') ? [] : undoneItems(m);
   }
   const undoneAsk = items => '請把還沒做完的項目做完：\n' + items.map(x => '- ' + x.replace(/@/g, '')).join('\n');  // no @: the whole group takes it, by its 討論方式
   const cardText = card => [card.body, ...CARD_PARTS.filter(([k]) => card[k]).map(([k, name]) => `【${name}】\n${card[k]}`)].filter(Boolean).join('\n\n');

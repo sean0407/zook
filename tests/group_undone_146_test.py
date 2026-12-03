@@ -30,8 +30,9 @@ class Undone(unittest.TestCase):
     def test_not_offered_when_it_no_longer_fits(self):
         later = [self.ASK, self.CARD, {'id': 'u2', 'role': 'user', 'content': '算了'}]
         newer = [self.ASK, self.CARD, {'id': 'c2', 'role': 'assistant', 'card': {'conclusion': '好'}}]
+        reply = [self.ASK, self.CARD, {'id': 'a', 'role': 'assistant', 'content': '補上了'}]
         clean = [self.ASK, {'id': 'c', 'role': 'assistant', 'card': {'conclusion': '好', 'undone': ''}}]
-        for messages, sending, group in ((later, (), {}), (newer, (), {}), (clean, (), {}), ([self.CARD], (), {'status': 'running'}), ([self.CARD], (), {'paused': {'kind': 'free'}}),
+        for messages, sending, group in ((later, (), {}), (reply, (), {}), (newer, (), {}), (clean, (), {}), ([self.CARD], (), {'status': 'running'}), ([self.CARD], (), {'paused': {'kind': 'free'}}),
                                          ([self.CARD], ({'where': 'g'},), {})):
             out = self.run_js(messages, sending, **group)
             self.assertEqual(out['items'], []); self.assertNotIn('group-undone', out['html'])
