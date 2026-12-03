@@ -113,7 +113,7 @@
   // #146: what the closing said is not done yet, one a line (a line set in under another belongs to it)
   const undoneItems = m => String(m.card?.undone || '').split('\n').filter(x => /^\S/.test(x)).map(x => x.replace(/^(?:[-*+•]|\d+[.)、])\s*/, '').trim()).filter(Boolean);
   function undoneOpen(g, m) {  // only the last summary, with no message after it (Zook's own notes aside) and nothing running
-    if (!g || g.status === 'running' || g.paused || g.taskRun?.status === 'running' || (state.sending || []).some(s => s.where === g.id)) return [];
+    if (!g || groupMembers(g).length < 2 || g.status === 'running' || g.paused || g.taskRun?.status === 'running' || (state.sending || []).some(s => s.where === g.id)) return [];
     const all = groupMsgs(g), at = all.findIndex(x => x.id === m.id);
     const items = undoneItems(m), ask = undoneAsk(items);  // a 繼續做 whose replies all failed can be pressed again
     const tried = x => x.role === 'system' || (x.role === 'user' ? x.content === ask : x.status === 'failed' && !x.content);

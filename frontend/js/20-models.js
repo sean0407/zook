@@ -76,9 +76,9 @@
   function modelWords(id, provider) {
     const raw = String(id || '').trim(), known = state.modelNames[provider]?.[raw];
     if (!raw || known) return known || '';
-    const words = raw.split(/[-_\s]+/).filter(Boolean);
+    const words = raw.replace(/(\d{4})-(\d{2})-(\d{2})(?!\d)/g, '$1/$2/$3').split(/[-_\s]+/).filter(Boolean).map(w => w.replace(/^(\d{4})\/(\d{2})\/(\d{2})$/, '$1-$2-$3'));
     while (words.length > 1 && /^(minimal|low|medium|high|xhigh|max)$/i.test(words.at(-1))) words.pop();
-    const joined = words.reduce((out, w) => { if (/^\d{1,2}$/.test(w) && /^\d{1,2}$/.test(out.at(-1))) out[out.length - 1] += '.' + w; else out.push(w); return out; }, []);  // #310: 5-5 is version 5.5
+    const joined = words.reduce((out, w) => { if (/^\d{1,2}$/.test(w) && /^\d{1,2}$/.test(out.at(-1))) out[out.length - 1] += '.' + w; else out.push(w); return out; }, []);  // #310: 5-5 is version 5.5; 2024-08-06 stays a date
     return joined.map(w => /^(gpt|ai|xai)$/i.test(w) ? w.toUpperCase() : /^[a-z]/.test(w) ? w[0].toUpperCase() + w.slice(1) : w).join(' ');
   }
   // Shared controls: every choice in the UI is a dropdown (with optional descriptions) or an on/off switch.

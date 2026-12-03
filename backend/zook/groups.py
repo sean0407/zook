@@ -74,7 +74,7 @@ def group_card(content):
     pieces = re.split(r'【(%s)】' % '|'.join(_CARD_PARTS), str(content or ''))
     card = {_CARD_PARTS[pieces[i]]: pieces[i + 1].strip(' \n*#：:') for i in range(1, len(pieces) - 1, 2)}
     if not card.get('conclusion'): return None
-    if re.fullmatch(r'[\s（(\-*]*(?:無|沒有|暫無|(?:已|都已|全部已)(?:經)?(?:完成|做完|交出))[\s。.）)*]*', card.get('undone') or ''): card['undone'] = ''
+    if re.fullmatch(r'[\s（(\-*]*(?:無|沒有|暫無|(?:這次|使用者)?(?:要求的?)?(?:項目|東西|工作)?(?:已經|已|都|全部|皆|均)+(?:完成|做完|交出|交齊|交了)(?:了)?)[\s。.）)*]*', card.get('undone') or ''): card['undone'] = ''
     return dict({k: ('' if v in ('無', '沒有', '暫無') else v) for k, v in card.items()}, body=pieces[0].strip(' \n*#'))
 
 

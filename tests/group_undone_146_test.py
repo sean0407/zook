@@ -11,7 +11,7 @@ NODE = shutil.which('node') or next((p for p in [os.path.expanduser('~/.local/bi
 class Undone(unittest.TestCase):
     def run_js(self, messages, sending=(), **group):
         code = GROUPS[GROUPS.index('  const CARD_PARTS'):GROUPS.index('  // A running discussion is read again')]
-        stub = 'const groupMsgs = g => g.messages, esc = s => String(s), markdown = s => s; const state = {sending: %s}; const G = %s; const activeGroup = () => G;\n' % (
+        stub = 'const groupMsgs = g => g.messages, groupMembers = g => g.members || [1, 2], esc = s => String(s), markdown = s => s; const state = {sending: %s}; const G = %s; const activeGroup = () => G;\n' % (
             json.dumps(list(sending)), json.dumps(dict({'id': 'g', 'status': 'idle', 'messages': messages}, **group), ensure_ascii=False))
         ask = 'const m = G.messages.find(x => x.id === "c"); console.log(JSON.stringify({items: undoneOpen(G, m), ask: undoneAsk(undoneOpen(G, m)), html: groupCardView(m)}));'
         done = subprocess.run([NODE, '-e', stub + code + ask], capture_output=True, text=True, timeout=30)
@@ -38,7 +38,7 @@ class Undone(unittest.TestCase):
         newer = [self.ASK, self.CARD, {'id': 'c2', 'role': 'assistant', 'card': {'conclusion': '好'}}]
         reply = [self.ASK, self.CARD, {'id': 'a', 'role': 'assistant', 'content': '補上了'}]
         clean = [self.ASK, {'id': 'c', 'role': 'assistant', 'card': {'conclusion': '好', 'undone': ''}}]
-        for messages, sending, group in ((later, (), {}), (reply, (), {}), (newer, (), {}), (clean, (), {}), ([self.CARD], (), {'status': 'running'}), ([self.CARD], (), {'paused': {'kind': 'free'}}),
+        for messages, sending, group in ((later, (), {}), (reply, (), {}), (newer, (), {}), (clean, (), {}), ([self.CARD], (), {'status': 'running'}), ([self.CARD], (), {'paused': {'kind': 'free'}}), ([self.CARD], (), {'members': [1]}),
                                          ([self.CARD], ({'where': 'g'},), {})):
             out = self.run_js(messages, sending, **group)
             self.assertEqual(out['items'], []); self.assertNotIn('group-undone', out['html'])

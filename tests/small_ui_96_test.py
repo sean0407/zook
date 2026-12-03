@@ -108,6 +108,8 @@ class ModelLine(unittest.TestCase):
     def test_a_version_in_two_numbers_is_read_as_one(self):  # #310
         self.assertEqual(self.line({'id': 'b', 'provider': 'claude', 'model': 'claude-sonnet-5-5'}).split(' · ')[1], 'Claude Sonnet 5.5')
         self.assertEqual(self.line({'id': 'b', 'provider': 'claude', 'model': 'claude-opus-4-20250514'}).split(' · ')[1], 'Claude Opus 4 20250514')
+        self.assertEqual(self.line({'id': 'b', 'provider': 'codex', 'model': 'gpt-4o-2024-08-06'}).split(' · ')[1], 'GPT 4o 2024-08-06')
+        self.assertEqual(self.line({'id': 'b', 'provider': 'claude', 'model': 'claude-sonnet-5-5-2026-01-02'}).split(' · ')[1], 'Claude Sonnet 5.5 2026-01-02')
 
     def test_used_in_details_and_member_list(self):
         self.assertIn('botModelLine(b)', block('20-models.js', '  function detail(b)', '\n  }\n'))

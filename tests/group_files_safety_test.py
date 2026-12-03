@@ -108,8 +108,8 @@ class GroupFileSafety(unittest.TestCase):
     def test_card_says_what_is_not_done(self):  # #146
         left = lambda text: server.group_card('【結論】甲\n【未解問題】無\n【沒做完】' + text)['undone']
         self.assertEqual(left('\n- 給客戶的信\n- 附件'), '- 給客戶的信\n- 附件')
-        for none in ('無', '無。', '- 無', '\n（無）', '沒有。', '全部已完成。'): self.assertEqual(left(none), '', none)
-        self.assertEqual(left('- 無線鍵盤報價'), '- 無線鍵盤報價'); self.assertIn('【沒做完】', server.GROUP_SUMMARY_FORMAT)
+        for none in ('無', '無。', '- 無', '\n（無）', '沒有。', '全部已完成。', '全部完成', '都完成了', '已全部完成', '全部都完成了。', '都已經做完'): self.assertEqual(left(none), '', none)
+        self.assertEqual(left('- 無線鍵盤報價'), '- 無線鍵盤報價'); self.assertEqual(left('- 還沒全部完成'), '- 還沒全部完成'); self.assertEqual(left('- 信還沒寫，其他都完成了'), '- 信還沒寫，其他都完成了'); self.assertIn('【沒做完】', server.GROUP_SUMMARY_FORMAT)
 
 
     def test_reported_files_are_looked_for_as_zook_saved_them(self):  # #245
