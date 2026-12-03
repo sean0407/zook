@@ -24,7 +24,7 @@ class Undone(unittest.TestCase):
     def test_counts_the_items_and_asks_the_whole_group(self):
         out = self.run_js([self.ASK, self.CARD, {'id': 's', 'role': 'system', 'content': '存了檔案'}])
         self.assertEqual(out['items'], ['給客戶的信', '@Beta 的附件'])
-        self.assertEqual(out['ask'], '請把還沒做完的項目做完：\n- 給客戶的信\n- Beta 的附件')
+        self.assertEqual(out['ask'], '@所有人 請把還沒做完的項目做完：\n- 給客戶的信\n- @Beta 的附件')
         self.assertIn('還有 2 項沒做完', out['html']); self.assertIn('data-action="group-undone"', out['html'])
 
     def test_not_offered_when_it_no_longer_fits(self):

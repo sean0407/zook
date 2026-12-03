@@ -98,6 +98,10 @@ class GroupFileSafety(unittest.TestCase):
     def test_everyone_is_not_a_member_name(self):
         self.assertFalse(server.group_everyone('@全部門助理 看一下', [dict(name='全部門助理')])); self.assertTrue(server.group_everyone('@全部 看一下', [dict(name='全部門助理')]))
 
+    def test_everyone_first_asks_the_whole_group(self):  # #146: 繼續做, also when an item has a member's name or an email in it
+        members = [dict(id='a', name='Alpha'), dict(id='b', name='Beta')]; text = '@所有人 請把還沒做完的項目做完：\n- @Beta 的附件\n- 寄給 x@beta.com'
+        self.assertEqual(server.group_mentions(text, members), ['a', 'b']); self.assertTrue(server.group_everyone(text, members))
+
     def test_card_keeps_the_text_before_the_summary(self):
         self.assertEqual(server.group_card('完整成果\n【結論】甲')['body'], '完整成果')
 

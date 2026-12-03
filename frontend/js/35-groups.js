@@ -117,7 +117,7 @@
     const all = groupMsgs(g), at = all.findIndex(x => x.id === m.id);
     return at < 0 || all.slice(at + 1).some(x => x.role !== 'system') ? [] : undoneItems(m);
   }
-  const undoneAsk = items => '請把還沒做完的項目做完：\n' + items.map(x => '- ' + x.replace(/@/g, '')).join('\n');  // no @: the whole group takes it, by its 討論方式
+  const undoneAsk = items => '@所有人 請把還沒做完的項目做完：\n' + items.map(x => '- ' + x).join('\n');  // the whole group takes it by its 討論方式, also when an item names a member
   const cardText = card => [card.body, ...CARD_PARTS.filter(([k]) => card[k]).map(([k, name]) => `【${name}】\n${card[k]}`)].filter(Boolean).join('\n\n');
   function groupCardView(m) {
     const left = undoneOpen(activeGroup(), m);
