@@ -135,6 +135,11 @@ class IntroParseTest(unittest.TestCase):
         self.assertEqual(made, dict(greeting='你好，我是小香。要先看哪一款？', options=['體香膏', '香水']))  # #401
         self.assertIsNone(self.m.parse_intro('notes only\n【訊息】\n'))
         self.assertEqual(self.m.parse_intro('note ' * 5000 + '\n【訊息】\n你好')['greeting'], '你好')  # however long the notes are
+        self.assertEqual(self.m.parse_intro('notes\n【訊息】你好')['greeting'], '你好')
+        named = '你好，我是【訊息】小幫手，負責整理通知。'  # the same words in a name or an option are the Bot's own
+        for text in (named, '【訊息】\n' + named, 'notes\n【訊息】' + named): self.assertEqual(self.m.parse_intro(text)['greeting'], named)
+        self.assertEqual(self.m.parse_intro('【訊息】\n【訊息】小幫手在此')['greeting'], '【訊息】小幫手在此')
+        self.assertEqual(self.m.parse_intro('要先做哪個？\n【選項】\n- 整理【訊息】\n- 乙'), dict(greeting='要先做哪個？', options=['整理【訊息】', '乙']))
 
     def test_memory_that_has_nothing_to_do_with_the_bot_is_not_to_be_used(self):
         temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)

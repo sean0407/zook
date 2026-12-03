@@ -59,9 +59,17 @@ def _intro_line(value, size):
     return flat if len(flat) <= size else flat[:size] + '…'
 
 
+def after_mark(text):
+    """The message itself: after the last mark alone on its line, else the first one that starts a line. A mark inside a sentence is the Bot's own words."""
+    mark = re.escape(INTRO_MARK)
+    alone = list(re.finditer(r'(?m)^[ \t]*' + mark + r'[ \t\r]*$', text))
+    found = alone[-1] if alone else re.search(r'(?m)^[ \t]*' + mark, text)
+    return text[found.end():] if found else text
+
+
 def parse_intro(text):
     """{greeting, options} from the model's reply, or None. Options that are not exactly as asked are left out, never an error."""
-    greeting, options = split_choices(str(text or '').split(INTRO_MARK)[-1][:20000].strip())
+    greeting, options = split_choices(after_mark(str(text or ''))[:20000].strip())
     if options is None and CHOICE_MARK in greeting: greeting = greeting[:greeting.rfind(CHOICE_MARK)]
     lines = [_intro_line(line, 400) for line in greeting.split('\n')]
     greeting = '\n'.join(line for line in lines if line)
