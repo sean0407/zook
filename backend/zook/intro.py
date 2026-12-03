@@ -12,7 +12,7 @@ import unicodedata as _unicodedata
 
 INTRO_FIELDS = ('name', 'jobTitle', 'persona', 'instructions')
 INTRO_KINDS = ('codex', 'claude')  # the CLIs whose tools Zook can switch off completely
-INTRO_MARK = '【訊息】'  # what a model wrote above it is its own notes, never shown (#401)
+INTRO_MARK = '<<<開場白>>>'  # what a model wrote above it is its own notes, never shown (#401)
 INTRO_ASK = ('你是下面這個 Bot，第一次見到使用者。用它自己的口吻、繁體中文寫第一則訊息（最多 150 字）：\n'
              '1. 用名字自我介紹一兩句，說明你能幫什麼；記憶裡有使用者的稱呼就用它打招呼。\n'
              '2. 接著問一個開始工作最關鍵的問題。\n'
@@ -60,11 +60,12 @@ def _intro_line(value, size):
 
 
 def after_mark(text):
-    """The message itself: after the last mark alone on its line, else the first one that starts a line. A mark inside a sentence is the Bot's own words."""
-    mark = r'(?m)^[ \t#>]*(\*\*|__|`|)' + re.escape(INTRO_MARK) + r'[:：]?\1[ \t]*[:：]?[ \t]*'  # in bold, as a heading or with a colon too
-    alone = list(re.finditer(mark + r'\r?$', text))
-    found = alone[-1] if alone else re.search(mark, text)
-    return text[found.end():] if found else text
+    """The message itself: after the last mark, wherever the model put it (#403: at the end of its notes too), in bold or with a colon."""
+    found = list(re.finditer(r'(\*\*|__|`|)' + re.escape(INTRO_MARK) + r'[:：]?\1[ \t]*[:：]?', text))
+    if not found: return text
+    ends = [m.start() for m in found[1:]] + [len(text)]
+    parts = [text[m.end():end] for m, end in zip(found, ends)]
+    return next((part for part in reversed(parts) if part.strip()), '')  # a mark that closes the message has nothing after it
 
 
 def parse_intro(text):
