@@ -459,6 +459,7 @@
               if (!/已結束/.test(e.message)) throw e;
               toast('這張核准卡已經結束：可能已在別處決定，或 Bot 不再等它。'); break;  // the next refresh shows what really happened
             }
+            if (Object.values(state.jobDetails).some(j => (j.approvals || []).some(a => a.id === id && a.kept))) { await refresh(); break; }  // Zook has made the change and said so (latecard.py)
             for (const j of Object.values(state.jobDetails)) for (const a of j.approvals || []) if (a.id === id) Object.assign(a, {status: action === 'approve' ? 'approved' : 'denied', decidedAt: new Date().toISOString(), callsAt: (j.toolCalls || []).length});
             render(true);
           } finally { delete state.deciding[id]; if (el.isConnected) el.disabled = false; }

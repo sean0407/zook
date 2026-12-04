@@ -44,7 +44,7 @@ class AdminUpdateBotTest(unittest.TestCase):
     def test_changes_the_model_after_an_approval_card_that_names_bot_and_fields(self):
         handler, need = self.tools()['zook_update_bot']
         args = one(bot_name='文案', provider='codex', effort='deep')
-        self.assertEqual(need(args), 'always')  # asked in every 主動性
+        self.assertEqual(need, 'always')  # asked in every 主動性
         with self.store.lock: card = m.update_bot_card(self.store, args, args)
         for word in ('文案', 'Codex', '思考強度', '型號改回預設', '帳號改回預設帳號', m.HELD_WORDS): self.assertIn(word, card)  # leaving Claude's gate holds it in
         done = handler(args)
@@ -88,18 +88,15 @@ class AdminUpdateBotTest(unittest.TestCase):
         self.assertEqual(m.bot_scope(moved, 'codex'), ('workspace', ''))
 
     def test_card_is_all_or_nothing_and_for_the_bot_it_named(self):
-        handler, need = self.tools()['zook_update_bot']
+        handler, _ = self.tools()['zook_update_bot']
         with self.assertRaises(RuntimeError): handler(one(bot_name='文案', jobTitle='寫手', provider='nope'))  # one part cannot be done
         self.assertNotEqual(self.store.find('bots', self.writer['id']).get('jobTitle'), '寫手')
         args = one(bot_name='業務', jobTitle='業務員')
-        need(args)  # the card is shown for this 業務
-        with self.store.lock:  # meanwhile it is deleted and another 業務 made
+        with self.store.lock:  # its card is up for this 業務; meanwhile it is deleted and another 業務 made
             self.store.data['bots'] = [b for b in self.store.data['bots'] if b['id'] != 'other']
             self.store.data['bots'].append(dict(self.writer_before, id='new', name='業務', messages=[], chats=[]))
-        with self.assertRaises(RuntimeError): handler(args)
+        with self.assertRaises(RuntimeError): m.update_bots_apply(self.store, args, ['other'], '管理員')
         self.assertNotEqual(self.store.find('bots', 'new').get('jobTitle'), '業務員')
-        need(args)  # a second card alike, now for the new 業務: neither card runs
-        with self.assertRaises(RuntimeError): handler(args)
         done = handler(one(bot_name='業務', provider='codex', model=' '))  # blank model: the default, as the card says
         self.assertEqual(self.store.find('bots', 'new')['model'], ''); self.assertEqual(done['updated'][0]['applied']['model'], '預設')
 
@@ -127,7 +124,7 @@ class AdminUpdateBotTest(unittest.TestCase):
         """#395: 「幫所有 Bot 配模型」 is one card, a line for each Bot; allowed, every Bot changes; anything wrong, none does."""
         handler, need = self.tools()['zook_update_bot']
         args = {'bots': [{'bot_name': '文案', 'provider': 'codex'}, {'bot_name': '業務', 'provider': 'claude', 'effort': 'deep'}]}
-        self.assertEqual(need(args), 'always')
+        self.assertEqual(need, 'always')
         with self.store.lock: card = m.update_bot_card(self.store, args, args)
         first, second = card.split('\n')
         self.assertIn('文案', first); self.assertIn('Codex', first); self.assertIn(m.HELD_WORDS, first)
@@ -138,11 +135,11 @@ class AdminUpdateBotTest(unittest.TestCase):
         self.assertNotEqual(self.store.find('bots', self.writer['id']).get('jobTitle'), '寫手')  # the first was not changed either
         for refused in ({'bots': [{'bot_name': '文案', 'name': '甲'}, {'bot_name': '業務', 'name': '甲'}]},  # two Bots under one name
                         {'bots': [{'bot_name': '文案', 'jobTitle': 'a'}, {'bot_name': ' 文案', 'jobTitle': 'b'}]},  # one Bot twice
-                        {'bots': [{'bot_name': '文案', 'jobTitle': str(i)} for i in range(11)]}, {'bots': []}):  # more than a card shows
+                        {'bots': [{'bot_name': '文案', 'jobTitle': str(i)} for i in range(31)]}, {'bots': []}):  # more than a card shows
             with self.assertRaises(RuntimeError): handler(refused)
         self.assertEqual(self.store.find('bots', 'other')['name'], '業務')
-        many = {'bots': [{'bot_name': '文案', 'jobTitle': str(i)} for i in range(30)]}
-        with self.store.lock: self.assertEqual(len(m.update_bot_card(self.store, many, many).split('\n')), 12)  # 10 lines, how many more, and why nothing changes
+        many = {'bots': [{'bot_name': '文案', 'jobTitle': str(i)} for i in range(40)]}
+        with self.store.lock: self.assertEqual(len(m.update_bot_card(self.store, many, many).split('\n')), 32)  # 30 lines, how many more, and why nothing changes
         done = handler(args)
         self.assertEqual([x['bot'] for x in done['updated']], ['文案', '業務'])
         self.assertEqual((self.store.find('bots', self.writer['id'])['provider'], self.store.find('bots', 'other')['effort']), ('codex', 'deep'))
@@ -164,7 +161,7 @@ class AdminUpdateBotTest(unittest.TestCase):
         handler({'bots': [{'bot_name': '業務', 'name': ' 新名 '}]})
         self.assertEqual(self.store.find('bots', 'other')['name'], '新名')  # as the card shows it
         handler({'bots': [{'bot_name': '新名', 'name': '業務'}]})
-        many = {'bots': [{'bot_name': '文案', 'jobTitle': str(i)} for i in range(11)]}
+        many = {'bots': [{'bot_name': '文案', 'jobTitle': str(i)} for i in range(31)]}
         with self.store.lock: self.assertIn('…還有 1 個 Bot', m.update_bot_card(self.store, many, many))  # counted in Bots
 
     def test_runtime_takes_a_list_of_bots(self):

@@ -497,7 +497,7 @@ def bg_closing(app):
     for job_id in spare:
         job = store.find('jobs', job_id); job['detachedAt'] = NOW()
         for item, events in [(a, app.approval_events) for a in job.get('approvals') or []] + [(q, app.__dict__.get('question_events', {})) for q in job.get('questions') or []]:
-            if item.get('status') != 'pending': continue
+            if item.get('status') != 'pending' or item.get('kept'): continue
             item.update(status='expired', withdrawn=True, detached=True); event = events.get(item['id'])
             if event: event.set(); released += 1
     app.bg_released = released

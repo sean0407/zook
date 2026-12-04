@@ -257,8 +257,9 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
         job = self.store.find('jobs', job_id)
         if job:
             for approval in job.get('approvals', []):
-                if approval['status'] == 'pending':
+                if approval['status'] == 'pending' and not (approval.get('kept') and job['status'] != 'cancelled'):
                     approval['status'] = 'expired'
+                    if approval.get('kept'): kept_call(job, approval, 'denied')
                     event = self.approval_events.get(approval['id'])
                     if event: event.set()
             expire_questions(self, job)
@@ -305,6 +306,13 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             elif name == 'zook_native_gate': approval['text'] = '\n'.join(str(x.get('title') or '') for x in approval['arguments'].get('actions') or [] if isinstance(x, dict)) or str(approval['arguments'].get('title') or '')[:200]
             elif describe_send(approval['label'], approval['arguments']) or describe_write(approval['label'], approval['arguments']):
                 approval['text'] = describe_send(approval['label'], approval['arguments']) or describe_write(approval['label'], approval['arguments'])
+            if name == 'zook_update_bot':  # its card outlives this reply (latecard.py)
+                before = len(job.get('approvals') or []); keep_card(self, job, approval, arguments)
+                if len(job.get('approvals') or []) > before:
+                    phone_notify_job(self, 'approval', job); run = self.schedule_run_for(job)
+                    if run: self.notify_run(run, '需要你核准：' + approval['text'])
+                    self.store.save()
+                return 'later'
             if bg_hold(self, job_id, approval): job.setdefault('approvals', []).append(approval); self.store.save(); return False  # Zook is closing for this reply (background.py)
             job.setdefault('approvals', []).append(approval); self.approval_events[approval_id] = event
             phone_notify_job(self, 'approval', job)  # the phone is told only that one waits, not what (phonenotice.py)
@@ -528,7 +536,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 env['ZOOK_WORKER_URL'] = 'http://127.0.0.1:%d/api/worker/%s' % (self.server_address[1], job_id)
                 descriptions = ['- %s（%s）：%s' % (x['name'], x['id'], (x.get('description') or '')[:150].replace('\n', ' ')) for x in inventory['skills'] if x['id'] in skill_ids]
                 if descriptions: prompt += '\n共用 Skills 的選用：%s。' % SKILL_PICK_NOTE if resume else '\n共用 Skills（%s）：\n' % SKILL_PICK_NOTE + '\n'.join(descriptions)  # a continued conversation may have older rules
-                if bot.get('isAdmin') and not resume: prompt += '\n你是團隊總管：可以用 zook_list_team 查看所有 Bot 和群組，用 zook_create_bot 新增 Bot，用 zook_update_bot 修改既有 Bot（名稱、工作、模型、帳號、思考強度；要改的 Bot 放在同一次呼叫，合成一張核准卡），用 zook_create_group 把 Bot 拉成群組，用 zook_start_group_discussion 在群組發起討論。新增前先確認沒有重複的 Bot。'
+                if bot.get('isAdmin') and not resume: prompt += '\n你是團隊總管：可以用 zook_list_team 查看所有 Bot 和群組，用 zook_create_bot 新增 Bot，用 zook_update_bot 修改既有 Bot（名稱、工作、模型、帳號、思考強度；要改的 Bot 放在同一次呼叫，合成一張核准卡；送出卡片就結束回覆，使用者按允許後 Zook 會自己改），用 zook_create_group 把 Bot 拉成群組，用 zook_start_group_discussion 在群組發起討論。新增前先確認沒有重複的 Bot。'
                 if not resume: prompt += feature_note(features, kind)
                 if not planning and not resume: prompt += schedule_instructions()
                 if not planning and not resume: prompt += '\n記憶：使用者告訴你值得長期記住的偏好、事實或決定時，用 zook_remember 記下（scope=bot 只給你自己，scope=shared 給所有 Bot）；使用者要你忘掉某則記憶時，用 zook_forget。不要記錄密碼、金鑰或一次性的內容。'
@@ -665,7 +673,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                     began = time.monotonic()
                     if pipes.wait(min(2, max(0.05, quiet_limit / 4))): break
                     with store.lock:
-                        waiting_on = store.find('jobs', job_id) or {}; asking = any(a.get('status') == 'pending' for a in waiting_on.get('approvals', []) + (waiting_on.get('questions') or []))
+                        waiting_on = store.find('jobs', job_id) or {}; asking = any(a.get('status') == 'pending' and not a.get('kept') for a in waiting_on.get('approvals', []) + (waiting_on.get('questions') or []))
                     now = time.monotonic()
                     if pipes.last >= began: progress_touch(job_id)  # stderr counts as a sign of life too
                     if kind == 'antigravity' and any(c.get('status') == 'running' for c in waiting_on.get('toolCalls') or []): active[job_id] = now  # agy is silent while a Zook tool works
@@ -831,28 +839,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 self.want_intro(new['id'])  # its greeting, from the persona just written
             done = dict(provider=new.get('provider') or AUTO, model=new.get('model') or '', account=(find_account(new.get('account')) or {}).get('name') or '預設帳號', effort=new.get('effort') or '預設')
             return dict({'created': new['name'], 'id': new['id'], 'applied': done}, **({'notApplied': notes} if notes else {}))  # say only what is in 'applied'
-        pinned = {}  # the Bots each card named, fixed when the card is shown: a Bot made later under that name is not it
-        pin_key = lambda a: json.dumps(a, sort_keys=True, ensure_ascii=False)
-        def update_needs(args):
-            items = args.get('bots') if isinstance(args.get('bots'), list) else []
-            with store.lock: now = [next((b['id'] for b in store.data['bots'] if isinstance(x, dict) and b['name'].strip().lower() == str(x.get('bot_name') or '').strip().lower()), None) for x in items]
-            key = pin_key(args); pinned[key] = now if pinned.get(key, now) == now else '!'  # two cards alike for different Bots: neither is run
-            return 'always'
-        def update_bot(args):
-            """#394/#395: only their name, work and model; never 存取範圍, permissions, 管理員, Skills or connectors. Every Bot the one card says, or none."""
-            with store.lock:
-                plans = update_bots_plan(store, args); ids = [t['id'] for t, _, _ in plans]
-                if pinned.get(pin_key(args), ids) != ids: raise RuntimeError('有 Bot 在等你核准時換成了另一個同名的 Bot，這次都沒有修改。')
-                before = [copy.deepcopy(t) for t, _, _ in plans]
-                for t, after, _ in plans: t.clear(); t.update(after)
-                try: store.save()
-                except Exception:
-                    for (t, _, _), old in zip(plans, before): t.clear(); t.update(old)
-                    raise
-                held = [a['name'] for (_, a, _), old in zip(plans, before) if a.get('localLimit') and not old.get('localLimit')]
-                if held: held_tell(store, held, '管理員 Bot「%s」換了這個 Bot 的模型' % bot['name'])
-            def shown(after, k): return (find_account(after.get('account')) or {}).get('name') or '預設帳號' if k == 'account' else '已更新' if k in ('persona', 'instructions') else after.get(k) or '預設'
-            return {'updated': [dict(bot=a['name'], applied=dict({k: shown(a, k) for k in change}, **({'access': HELD_WORDS} if a['name'] in held else {}))) for _, a, change in plans]}
+        def update_bot(args): return {'updated': update_bots_apply(store, args, None, bot['name'])}  # #394/#395; from its card: kept_decide (latecard.py)
         def create_group(args):
             with store.lock:
                 ids = [find_bot(n)['id'] for n in args['bot_names']]
@@ -871,9 +858,9 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             (runtime._schema('zook_list_team', 'List all Zook Bots (name, role, model) and groups.', {}), list_team, False),
             (runtime._schema('zook_create_bot', 'Create a new Zook Bot after user approval.',
                              {'name': S('Bot name'), 'jobTitle': S('Job title, at most 12 characters, e.g. 行銷企劃'), 'persona': S('Persona: personality, tone, values and how it talks (Traditional Chinese)'), 'instructions': S('Work instructions: role and responsibilities'), 'provider': S('Provider id (e.g. codex, claude); empty = pick automatically for each message'), 'model': S('Model ID; empty = default'), 'account': S('Name of one of that provider\'s extra accounts (e.g. Waifdance); needs provider; empty = its own sign-in'), 'effort': S('Thinking level: fast, medium, standard (the model\'s own default) or deep (low/high also accepted); empty = default'), 'color': S('Hex color like #2585f6, optional')}, ['name', 'persona', 'instructions'], False), create_bot, True),
-            (runtime._schema('zook_update_bot', 'Change existing Zook Bots (found by name) after one user approval for all of them: put every Bot to change in one call (1–10). Only the fields given change; access, permissions, admin, Skills and connectors cannot be changed.',
-                             {'bots': {'type': 'array', 'description': 'The Bots to change, 1–10', 'minItems': 1, 'maxItems': 10, 'items': {'type': 'object', 'required': ['bot_name'], 'additionalProperties': False, 'properties': {
-                                 'bot_name': S('Exact name of the Bot to change'), 'name': S('New name, optional'), 'jobTitle': S('Job title, at most 12 characters'), 'persona': S('New persona'), 'instructions': S('New work instructions'), 'provider': S('Provider id (e.g. codex, claude)'), 'model': S('Model ID; empty = default'), 'account': S('Name of one of that provider\'s extra accounts; empty = keep, or its default when provider is given'), 'effort': S('Thinking level: fast, medium, standard or deep'), 'color': S('Hex color like #2585f6')}}}}, ['bots'], False), update_bot, update_needs),
+            (runtime._schema('zook_update_bot', 'Change existing Zook Bots (found by name) after one user approval for all of them: put every Bot to change in one call (1–30). It only puts up the card and returns at once; Zook makes the change when the user allows it, so end your reply instead of waiting. Only the fields given change; access, permissions, admin, Skills and connectors cannot be changed.',
+                             {'bots': {'type': 'array', 'description': 'The Bots to change, 1–30', 'minItems': 1, 'maxItems': 30, 'items': {'type': 'object', 'required': ['bot_name'], 'additionalProperties': False, 'properties': {
+                                 'bot_name': S('Exact name of the Bot to change'), 'name': S('New name, optional'), 'jobTitle': S('Job title, at most 12 characters'), 'persona': S('New persona'), 'instructions': S('New work instructions'), 'provider': S('Provider id (e.g. codex, claude)'), 'model': S('Model ID; empty = default'), 'account': S('Name of one of that provider\'s extra accounts; empty = keep, or its default when provider is given'), 'effort': S('Thinking level: fast, medium, standard or deep'), 'color': S('Hex color like #2585f6')}}}}, ['bots'], False), update_bot, 'always'),
             (runtime._schema('zook_create_group', 'Create a group chat of 2–10 existing Bots (by name) after user approval.',
                              {'name': S('Group name, optional'), 'bot_names': A('Exact Bot names, 2–10')}, ['bot_names'], False), create_group, True),
             (runtime._schema('zook_start_group_discussion', 'Post a kickoff message into a group so its Bots start working, after user approval. Use @Bot names to assign owners.',
