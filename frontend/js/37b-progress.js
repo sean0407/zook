@@ -14,7 +14,7 @@
     return [p.read && `讀了 ${p.read} 個檔`, p.write && `寫了 ${p.write} 個檔`, p.command && `執行 ${p.command} 個指令`, p.web && `查了 ${p.web} 次網路`, p.tool && `用了 ${p.tool} 次工具`].filter(Boolean).join('、');
   }
   // Waiting on you (a card), or one of Zook's tools still at work: not stuck.
-  const waitHeld = j => (j.approvals || []).some(a => a.status === 'pending') || (j.questions || []).some(q => q.status === 'pending') || (j.toolCalls || []).some(c => c.status === 'running' || c.status === 'pending' || c.status === 'waiting_approval');
+  const waitHeld = j => (j.approvals || []).some(a => a.status === 'pending' && !a.kept) || (j.questions || []).some(q => q.status === 'pending') || (j.toolCalls || []).some(c => c.status === 'running' || c.status === 'pending' || (c.status === 'waiting_approval' && c.name !== 'zook_update_bot'));
   // d: the line's data (strings or numbers, as in the element's dataset). {text, stuck, late}
   function waitState(d, now) {
     if (d.stop) {

@@ -37,10 +37,9 @@ def activity_waiting(store):
     """Approvals a Bot is waiting for right now, newest first, in the words the record uses once they are answered. Lock held."""
     out = []
     for job in store.data.get('jobs') or []:
-        if not isinstance(job, dict) or job.get('status') != 'running': continue
+        if not isinstance(job, dict): continue
         bot = store.find('bots', job.get('botId')) or {}
-        for approval in job.get('approvals') or []:
-            if not isinstance(approval, dict) or approval.get('status') != 'pending': continue
+        for approval in open_approvals(job):
             what = approval.get('text') or describe_call(dict(approval, name=approval.get('name')))  # core.py, as the 核准 line
             where = bot.get('name') or 'Bot'
             out.append(dict(id='wait-' + str(approval.get('id') or ''), at=approval.get('createdAt') or job.get('startedAt') or job.get('createdAt') or '',

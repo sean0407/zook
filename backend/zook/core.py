@@ -229,7 +229,9 @@ class StoreBase:
         for job in self.data.get('jobs', []):
             job.setdefault('toolCalls', []); job.setdefault('approvals', [])
             for approval in job['approvals'] + (job.get('questions') or []):
-                if approval['status'] == 'pending': approval.update(status='expired', **({'expiredWhy': 'restart', 'expiredAt': NOW()} if 'question' in approval else {}))  # #248
+                if approval['status'] == 'pending' and (not approval.get('kept') or job['status'] == 'cancelled'): approval.update(status='expired', **({'expiredWhy': 'restart', 'expiredAt': NOW()} if 'question' in approval else {}))  # #248
+            if job['status'] == 'cancelled':
+                for approval in job['approvals']: kept_call(job, approval, 'denied') if approval.get('kept') and approval['status'] == 'expired' else None
             if job['status'] == 'running' and finished_before_stop(self, job): continue  # its answer was saved, only the job record was not
             if job['status'] == 'running' and job.get('runner') and bg_alive(self, job): job['reattach'] = True; continue  # went on under its runner (background.py)
             if job['status'] == 'running':
@@ -776,7 +778,7 @@ def describe_call(call):
 
 def call_state(call, job_running):
     status = call.get('status')
-    if status == 'waiting_approval': return 'waiting' if job_running else 'failed'
+    if status == 'waiting_approval': return 'waiting' if job_running or call.get('name') == 'zook_update_bot' else 'failed'
     if status in ('running', 'pending'): return 'running' if job_running else 'failed'
     return 'failed' if status in ('denied', 'error', 'failed') else 'done'
 
@@ -795,8 +797,8 @@ def mobile_message(m, names):
 
 def mobile_approvals(store, jobs, names):
     return [dict(id=a['id'], jobId=j['id'], botId=j['botId'], botName=names.get(j['botId'], 'Bot'), category=a.get('category') or '',
-                 text='%s 想要%s' % (names.get(j['botId'], 'Bot'), a.get('text') or describe_call(dict(a, arguments=a.get('arguments')))))
-            for j in jobs if j.get('status') == 'running' for a in j.get('approvals', []) if a.get('status') == 'pending']
+                 text='%s 想要%s' % (names.get(j['botId'], 'Bot'), a.get('text') or describe_call(dict(a, arguments=a.get('arguments')))) + kept_more(a))
+            for j in jobs for a in open_approvals(j)]
 
 
 def mobile_activity(jobs, names, groups, with_bot):

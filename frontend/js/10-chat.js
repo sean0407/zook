@@ -376,7 +376,7 @@
       const gone = (j.approvals || []).filter(a => a.status === 'expired' && a.withdrawn && !state.seenApprovals[a.id]).map(a =>
         `<section class="approval-card stale" role="status"><strong>${esc(who)} 已不再等這個核准：${esc(what(a))}</strong><small class="approval-reason">它可能改用別的做法，或已經停下。這張卡已失效，不會執行。</small><div class="actions"><button class="secondary" data-action="dismiss-approval" data-id="${esc(a.id)}">知道了</button></div></section>`).join('');
       const moved = a => (j.toolCalls || []).length > (a.callsAt ?? Infinity);  // it has done something since: no longer waiting on this
-      const last = (j.approvals || []).some(a => a.status === 'pending') ? null : (j.approvals || []).filter(a => a.status === 'approved' && a.decidedAt).sort((x, y) => String(x.decidedAt).localeCompare(String(y.decidedAt))).slice(-1).filter(a => !moved(a))[0];
+      const last = (j.approvals || []).some(a => a.status === 'pending' && !a.kept) ? null : (j.approvals || []).filter(a => a.status === 'approved' && a.decidedAt && !a.kept).sort((x, y) => String(x.decidedAt).localeCompare(String(y.decidedAt))).slice(-1).filter(a => !moved(a))[0];
       const mins = last ? Math.floor((now - new Date(last.decidedAt).getTime()) / 60000) : 0;
       const after = last ? `<div class="approval-after" role="status">已允許「${esc(what(last))}」，等 ${esc(who)} 繼續${mins >= 1 ? `（已過 ${mins} 分鐘）` : '…'}${mins >= 3 ? '。如果一直沒有進展，可以按 ■ 停止後再試一次。' : ''}</div>` : '';
       return gone + after;

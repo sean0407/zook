@@ -246,14 +246,15 @@ def update_bot_plan(store, target, args):
     return after, change
 
 
+UPDATE_MAX = 30
 UPDATE_KEYS = ('bot_name', 'name', 'jobTitle', 'persona', 'instructions', 'provider', 'model', 'account', 'effort', 'color')
 
 
 def update_bots_plan(store, args):
     """Lock held. [(Bot, after, change)] for every Bot on one zook_update_bot card (#395), or RuntimeError: all of them or none.
-    As many as a card shows in full (zook_native_gate's 10); each by update_bot_plan, and no two Bots end under one name."""
+    As many as a card shows in full (UPDATE_MAX); each by update_bot_plan, and no two Bots end under one name."""
     items = args.get('bots')
-    if not isinstance(items, list) or not 1 <= len(items) <= 10: raise RuntimeError('一次改 1 到 10 個 Bot，更多請分次。')
+    if not isinstance(items, list) or not 1 <= len(items) <= UPDATE_MAX: raise RuntimeError('一次改 1 到 30 個 Bot，更多請分次。')
     plans = []
     for item in items:
         if not isinstance(item, dict) or any(k not in UPDATE_KEYS or not isinstance(v, str) for k, v in item.items()): raise RuntimeError('有一個 Bot 的欄位無效。')
@@ -274,8 +275,8 @@ def update_bots_plan(store, args):
 def update_bot_card(store, shown, args):
     """Lock held. The 核准 card: a line for each Bot with each field, and when its new model holds it in."""
     items = shown.get('bots') if isinstance(shown.get('bots'), list) else []
-    lines = [update_one_words(x) if isinstance(x, dict) else '修改 Bot：欄位無效' for x in items[:10]] or ['修改 Bot：沒有指定要改的 Bot']
-    if len(items) > 10: lines.append('…還有 %d 個 Bot' % (len(items) - 10))  # more than a card shows: refused below anyway
+    lines = [update_one_words(x) if isinstance(x, dict) else '修改 Bot：欄位無效' for x in items[:UPDATE_MAX]] or ['修改 Bot：沒有指定要改的 Bot']
+    if len(items) > UPDATE_MAX: lines.append('…還有 %d 個 Bot' % (len(items) - UPDATE_MAX))  # more than a card shows: refused below anyway
     try: plans = update_bots_plan(store, args)
     except RuntimeError as exc: return '%s\n（允許也不會修改：%s）' % ('\n'.join(lines), str(exc).replace('這次沒有修改。', '').rstrip('。'))  # refused when it runs
     return '\n'.join(line + ('；' + HELD_WORDS if a.get('localLimit') and not t.get('localLimit') else '') for line, (t, a, _) in zip(lines, plans))

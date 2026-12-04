@@ -67,6 +67,7 @@ _plugin_dirs = _discovery._plugin_dirs
 _plugin_expand = _discovery._plugin_expand
 _inside = _discovery._inside
 _plugin_servers = _discovery._plugin_servers
+KEPT_WORDS = '核准卡已經放在使用者的對話裡，還沒有修改任何 Bot。使用者按「允許這次」後 Zook 會自己改好並在對話裡說明；請不要等待或再送一次，直接結束回覆，告訴使用者按卡片。'
 
 
 class Redactor:
@@ -816,6 +817,8 @@ class RuntimeSession:
                         **({'autoApproved': True} if not approval and category != 'read' else {}))
             if approval:
                 approved = self.approval_callback and self.approval_callback(call_id, name, copy.deepcopy(frozen), source)
+                if approved == 'later':  # its card outlives this reply (latecard.py): nothing is done yet
+                    return _content(KEPT_WORDS)
                 if not approved or self.closed:
                     self._event(call_id, name, source, 'denied', frozen, error='Tool execution was denied or cancelled.')
                     return dict(_content('Tool execution was denied or cancelled.'), isError=True)

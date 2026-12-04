@@ -671,11 +671,13 @@ class Handler(BaseHTTPRequestHandler):
                     for job in store.data['jobs']:
                         approval = next ( (x for x in job.get('approvals', []) if x['id'] == parts[2]), None)
                         if approval:
-                            if job['status'] != 'running' or approval['status'] != 'pending': return self.error(409, '此審批已結束。')
+                            if approval not in open_approvals(job): return self.error(409, '此審批已結束。')
                             if self.device and decision == 'approve' and str(approval.get('name') or '').endswith(('zook_create_schedule', 'zook_update_schedule')):
                                 return self.error(403, '建立或修改排程要在 Mac 上核准。')  # work that starts by itself later
-                            approval['status'] = 'approved' if decision == 'approve' else 'denied'; approval.update(decidedAt=NOW(), callsAt=len(job.get('toolCalls') or [])); store.save()  # #235: the wait line goes once the Bot does something new
-                            log_activity(store, 'approval', ('核准：' if decision == 'approve' else '拒絕：') + (approval.get('text') or describe_call(dict(approval, name=approval.get('name')))) + '（%s）' % self.server.target_name('bot', job['botId']),
+                            problem = kept_decide(self.server, job, approval, decision == 'approve') if approval.get('kept') else ''
+                            if not approval.get('kept'): approval['status'] = 'approved' if decision == 'approve' else 'denied'
+                            approval.update(decidedAt=NOW(), callsAt=len(job.get('toolCalls') or [])); store.save()  # #235: the wait line goes once the Bot does something new
+                            log_activity(store, 'approval', ('核准但沒有修改：' if problem else '核准：' if decision == 'approve' else '拒絕：') + (approval.get('text') or describe_call(dict(approval, name=approval.get('name')))) + '（%s）' % self.server.target_name('bot', job['botId']),
                                          by=('手機：' + str(self.device.get('name') or '已配對裝置')) if self.device else '')
                             event = self.server.approval_events.get(approval['id'])
                             if event: event.set()
@@ -763,7 +765,7 @@ class Handler(BaseHTTPRequestHandler):
                         store.save(); return self.respond(200, page_group(group))
                     if len(parts) == 3 and self.command == 'DELETE':
                         if group['status'] == 'running': return self.error(409, '群組討論進行中，請先停止。')
-                        store.data['groups'].remove(group)
+                        store.data['groups'].remove(group); kept_forget(store, group_id=group['id'])
                         drop_group_files(store, self.server, group)  # with Zook's copies in the members' workspaces (#213)
                         store.data['schedules'] = [x for x in store.data['schedules'] if x.get('groupId') != group['id']]
                         store.save(); return self.respond(200, {'ok': True})
@@ -839,7 +841,7 @@ class Handler(BaseHTTPRequestHandler):
                     if len(parts) == 5 and self.command == 'DELETE':
                         if any(j['botId'] == bot['id'] and j['status'] == 'running' and j.get('chatId', bot['chatId']) == chat['id'] for j in store.data['jobs']):
                             return self.error(409, '這個對話還在回覆中，請等回覆完成或先停止。')
-                        queue_forget_chat(bot, chat['id'])
+                        queue_forget_chat(bot, chat['id']); kept_forget(store, bot_id=bot['id'], chat_id=chat['id'])
                         if chat['id'] == bot['chatId']:
                             rest = sorted((c for c in bot['chats'] if c['id'] != chat['id']), key=lambda c: c.get('updatedAt') or '', reverse=True)
                             if rest: open_chat(bot, rest[0]['id'])
@@ -862,7 +864,7 @@ class Handler(BaseHTTPRequestHandler):
                     if any(j['botId'] == bot['id'] and j['status'] == 'running' for j in store.data['jobs']): return self.error(409, '此機器人已有執行中的工作。')
                     if any(item.get('botId') == bot['id'] for item in store.data['knowledge']): return self.error(409, '這個 Bot 還有只給它用的知識庫項目，請先把「給誰用」改成所有 Bot 或其他 Bot。')
                     if any(g['status'] == 'running' and bot['id'] in g['botIds'] for g in store.data['groups']): return self.error(409, '此機器人正在群組討論中。')
-                    bot_leaves_groups(store, bot)
+                    bot_leaves_groups(store, bot); kept_forget(store, bot_id=bot['id'])
                     store.data['schedules'][:] = [x for x in store.data['schedules'] if x.get('botId') != bot['id']]
                     trash_bot(store, bot)  # kept aside, so it can be brought back
                     store.data['bots'].remove(bot); store.save(); return self.respond(200, {'ok': True})

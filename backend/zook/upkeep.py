@@ -481,7 +481,7 @@ def trim_jobs(store):
     talking = {g['id'] for g in store.data.get('groups') or [] if g.get('status') == 'running'}  # a discussion still reads its own earlier replies
     alive = {b['id'] for b in store.data['bots']}
     for job in reversed(jobs):
-        if job.get('status') == 'running' or job.get('slim') or job['id'] in waiting or job.get('groupId') in talking: continue
+        if job.get('status') == 'running' or (job['botId'] in alive and open_approvals(job)) or job.get('slim') or job['id'] in waiting or job.get('groupId') in talking: continue
         seen[job['botId']] = seen.get(job['botId'], 0) + 1
         if seen[job['botId']] > JOBS_WITH_ANSWER and job.get('content'):
             said = job.pop('content'); named = [] if job.get('plan') else named_paths(said)
