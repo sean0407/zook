@@ -58,62 +58,31 @@ def _script_file(name, word, args, whole, depth):
     return found
 
 
+import ast, collections  # noqa: E401  (#411: read as Python)
+
 # ---- #411 (the user's choice, 2026-12-06): a program the Bot wrote itself during this reply, in its own workspace, is not asked
-# about for its words alone. What it plainly does outside the workspace still is: deleting or moving files there (a path written
-# out, from the home folder or the environment, or relative to a folder outside it), sending out, keys and passwords, and running
-# other programs. A program whose names are hard to read off its text (built, loaded, or taken from its own place or from data) is
-# read as before. Not a sandbox: a list of words, as the rest of this gate.
-OWN_RUN = re.compile(r'\b(?:os\.(?:system|popen|exec\w*|spawn\w*|fork\w*|posix_spawn\w*|startfile)|subprocess|child_process|execSync|spawnSync|IO\.popen|do shell script|pty|Popen|pexpect|plumbum|NSTask)\b|'
-                     r'\b(?:system|exec\w*|eval|popen|spawn\w*|fork)\s*\(|shell\s*=\s*True|Deno\.(?:run|Command)|Bun\.(?:spawn|\$)|Runtime\.getRuntime|ProcessBuilder|%x\s*[({\[]|\bqx\s*[({\[/|]', re.I)
-OWN_SEND = re.compile(r'\b(?:requests|httpx|aiohttp|urllib\d?|urlopen|http\.client|http\.server|smtplib|ftplib|imaplib|poplib|telnetlib|xmlrpc|paramiko|socket\w*|ssl|'
-                      r'XMLHttpRequest|websocket\w*|axios|curl|webbrowser|sendBeacon|grpc|boto\w*|dgram|open_connection|create_connection)\b|'
-                      r'require\s*\(\s*[\'"](?:node:)?(?:https?2?|net|tls|dgram|dns)[\'"]|\bfrom\s+[\'"](?:node:)?(?:https?2?|net|tls|dgram|dns)[\'"]|\bimport\s+(?:ssl|socket)\b|'
-                      r'\bfetch\s*\(|Net::|LWP|URLSession|NSURL|\w+://', re.I)
-OWN_SECRET = re.compile(r'keyring|Keychain|\.ssh\b|\.aws\b|\.env\b|\.netrc|\.config\b|id_rsa|id_ed25519|password|passwd|security\s+find|\.gnupg|\.docker|'
-                        r'\.npmrc|\.pypirc|\.kube|\.codex|\.claude|\.grok|\.gemini|\.cursor|cookies|login data|_history|accounts\.json|credential|token|secret|'
-                        r'Library/Application Support', re.I)
-# places the program does not write out: the home folder, the environment, the arguments and input it is given, what it reads
-OWN_WIDE = re.compile(r'expanduser|Path\.home|homedir|os\.environ|getenv|process\.env|ENV\[|\$HOME|chdir|\bglob\b|\bcwd\b|NSHomeDirectory|'
-                      r'\bargv\b|\bARGV\b|\$ARGV|stdin|STDIN|\binput\s*\(|readline|fileinput|\.read(?:lines?)?\s*\(|read_text|readFile|<STDIN>|'
-                      r'os\.sep\b|\.anchor\b|symlink|readlink|\bln\s+-s', re.I)
-# what makes a program's names and calls hard to read off its text (built names, loaded code, paths from its own place or data):
-# such a program is read as before #411, by its words
-OWN_OBSCURE = re.compile(r'__import__|importlib|runpy|getattr|setattr|globals\s*\(|locals\s*\(|vars\s*\(|__builtins__|__dict__|\bcompile\s*\(|ctypes|cffi|'
-                         r'marshal|pickle|shelve|\bchr\s*\(|\bord\s*\(|\bbytes\s*\(|bytearray|fromhex|unhexlify|\bb64|base64|codecs|rot13|\.decode\s*\(|'
-                         r'fromCharCode|Buffer\.from|\batob\b|\bbtoa\b|\\x[0-9a-f]{2}|\\u[0-9a-f]{4}|\\[0-7]{3}|\[\s*::\s*-1\s*\]|reversed\s*\(|reverse\s*\(|'
-                         r'__file__|__dirname|__filename|import\.meta|dirname|\.parents?\b|getcwd|pardir|abspath|realpath|resolve\s*\(|\bjson\b|yaml|toml|'
-                         r'\bcsv\b|sqlite|\.loads?\s*\(|require\s*\(\s*[^\'"\s)]|\bimport\s*\(|\bFunction\s*\(|\bvm\b|worker_threads|'
-                         r'from\s+(?:os|shutil)\s+import', re.I)  # from os import system as s: the call no longer says what it is
-# the only modules an own program may use: files, office documents, numbers and text. Any other (a network or browser library, a
-# shell helper, a local module, an attachment) makes it read as before.
-OWN_PY_MODULES = {'os', 'shutil', 'pathlib', 'openpyxl', 'xlsxwriter', 'docx', 'pptx', 'reportlab', 'PIL', 'pandas', 'numpy', 'datetime',
-                  'time', 'calendar', 'math', 'decimal', 'fractions', 'statistics', 'random', 're', 'string', 'textwrap', 'collections',
-                  'itertools', 'functools', 'operator', 'typing', 'dataclasses', 'enum', 'uuid', 'copy', 'pprint', 'unicodedata', 'zoneinfo',
-                  '__future__'}
-OWN_JS_MODULES = {'fs', 'path', 'fs/promises', 'exceljs', 'xlsx', 'docx', 'pptxgenjs', 'pdfkit', 'pdf-lib'}
-OWN_PY_IMPORT = re.compile(r'(?:^|[;:])\s*(?:import\s+([\w., ]+)|from\s+([\w.]+)\s+import\b)', re.M)
-OWN_JS_IMPORT = re.compile(r"""\brequire\s*\(\s*['"`]([^'"`]*)['"`]|\bfrom\s+['"]([^'"]*)['"]|\bimport\s+['"]([^'"]*)['"]""")
-OWN_MORE = re.compile(r'path\.sep|\bsep\b|curdir|pardir|getuid|getpw|pw_dir|expandvars|tempfile|tmpdir|gettempdir|\bsys\b|breakpoint|'
-                      r'%c|\{[^{}]*:c\}|[\'"]\s*\[|(?<!path)(?<!os)\.(?:replace|strip|lstrip|rstrip|removeprefix|removesuffix|split|rsplit|partition|'
-                      r'rpartition|translate|format|join|center|ljust|rjust|zfill|expandtabs|swapcase|casefold|upper|lower|title|capitalize)\s*\(|'
-                      r'\beval\b|\bFunction\b|globalThis|\bmodule\b|require\.|process\.(?!exit\b|stdout\b|stderr\b)|\bos\.kill', re.I)
-
-
-def _own_modules(text, name):
-    """Whether the program is Python or Node and uses only the modules above."""
-    if re.fullmatch(r'python[23]?(\.\d+)?', name):
-        for m in OWN_PY_IMPORT.finditer(text):
-            names = [m.group(2)] if m.group(2) else [w.split()[0] for w in m.group(1).split(',') if w.strip()]
-            if any(n.split('.')[0] not in OWN_PY_MODULES for n in names): return False
-        return True
-    if name in ('node', 'nodejs'):
-        found = [next(g for g in m.groups() if g is not None) for m in OWN_JS_IMPORT.finditer(text)]
-        return all(re.sub(r'^node:', '', n) in OWN_JS_MODULES for n in found)
-    return False
-
-
-OWN_TICKS = ('perl', 'ruby', 'php')  # where `…` runs a command; in Python and JavaScript it is only text
-OWN_LITERAL = re.compile(r'"((?:\\.|[^"\\\n])*)"|\'((?:\\.|[^\'\\\n])*)\'|`([^`]*)`')
+# about for its words alone. Only a Python program, read as Python (ast), and only when what it does to files can be read off it:
+# it uses only file, office and number modules (none that reach the network or run programs), no dynamic code, and every file it
+# deletes, moves or writes is named by written-out strings (joined, added, or held in a name set once) that land in the workspace.
+# Anything else (another language, another module, a name built in other ways) is asked as before #411. Still asked: running other
+# programs, key and password places, files outside the workspace.
+OWN_MODULES = {'os', 'shutil', 'pathlib', 'openpyxl', 'xlsxwriter', 'docx', 'pptx', 'PIL', 'datetime', 'time', 'calendar', 'math',
+               'decimal', 'fractions', 'statistics', 'random', 're', 'textwrap', 'collections', 'itertools', 'functools', 'operator',
+               'typing', 'dataclasses', 'enum', 'uuid', 'copy', 'zoneinfo', '__future__'}
+OWN_NO_FROM = {'os', 'shutil', 'os.path'}  # from os import remove as r: the call no longer says what it is
+OWN_BANNED = {'exec', 'eval', 'compile', '__import__', 'getattr', 'setattr', 'delattr', 'globals', 'locals', 'vars', 'breakpoint',
+              'input', 'memoryview', 'help', '__builtins__', '__file__', '__loader__', '__spec__'}
+OWN_RUN_ATTR = re.compile(r'(?:exec|spawn|fork|posix_spawn)\w*|system|popen|kill|killpg|startfile|abort|_exit|plock|show')
+OWN_TOUCH = {'remove', 'unlink', 'rmdir', 'removedirs', 'rename', 'renames', 'replace', 'rmtree', 'move', 'copy', 'copy2', 'copyfile',
+             'copytree', 'copymode', 'copystat', 'write_text', 'write_bytes', 'touch', 'mkdir', 'makedirs', 'symlink', 'symlink_to',
+             'hardlink_to', 'link', 'link_to', 'chmod', 'lchmod', 'chown', 'lchown', 'utime', 'truncate', 'chdir', 'mkfifo', 'mknod',
+             'setxattr', 'removexattr', 'unpack_archive', 'make_archive', 'open', 'save', 'to_excel', 'to_csv'}
+OWN_RECEIVER_IS_PATH = {'unlink', 'rmdir', 'rename', 'replace', 'write_text', 'write_bytes', 'touch', 'mkdir', 'symlink_to',
+                        'hardlink_to', 'link_to', 'chmod', 'lchmod', 'open'}
+OWN_PATH_MODULES = {'os', 'shutil', 'os.path', 'pathlib'}
+OWN_SECRET = re.compile(r'keyring|Keychain|\.ssh\b|\.aws\b|\.env\b|\.netrc|\.config\b|id_rsa|id_ed25519|password|passwd|\.gnupg|\.docker|'
+                        r'\.npmrc|\.pypirc|\.kube|\.codex|\.claude|\.grok|\.gemini|\.cursor|cookies|login data|_history|accounts\.json|'
+                        r'credential|token|secret|Library/Application Support', re.I)
 
 
 def _own_workspace():
@@ -158,54 +127,128 @@ def _copy_of_attachment(real, info, ws):
 
 
 def _own_line(whole):
-    """Whether the line runs the program as written: no PATH, PYTHONPATH, NODE_OPTIONS and the like set for it, and no option that
-    loads other code (python -X, node -r / --require / --import / --loader)."""
+    """Whether the line runs the program as written: no PATH, PYTHONPATH and the like set for it, and no option that loads other code."""
     if re.search(r'(?:^|[\s;&|(])(?:export\s+|env\s+(?:-\S+\s+)*)?(?:PATH|PYTHON\w*|NODE_\w+|LD_\w+|DYLD_\w+|PERL\w*|RUBY\w*|BASH_ENV|ENV|DENO_\w+|BUN_\w+)=', whole): return False
     return not re.search(r'(?:^|\s)(?:-X|-r|--require|--import|--loader|--experimental-loader|-I\S*|-M\S*)(?=\s|=|$)', whole)
 
 
 def _own_code(text, name, whole, what):
-    """The boundaries of the Bot's own program: only what it plainly does outside its workspace."""
+    """The boundaries of the Bot's own program: what it plainly does outside its workspace; or, when that cannot be read off it,
+    the words as before #411."""
+    before = [_hit('unclear', '（%s 的程式碼可能刪檔、對外送出或讀取金鑰）' % what)] if CODE_HINTS.search(text) else []
     ws, _ = _own_workspace()
-    code, text = text, text.replace(ws, '/WS').replace(os.path.dirname(os.environ.get('ZOOK_SCRATCH', '')) or ws, '/WS') if ws else text  # its folder's name is no word
-    if not _own_modules(text, name) or OWN_OBSCURE.search(text) or OWN_MORE.search(text) or \
-            any(re.fullmatch(r'[./]+', g) or '..' in g for m in OWN_LITERAL.finditer(text) for g in m.groups() if g is not None):
-        return [_hit('unclear', '（%s 可能刪檔、對外送出或讀取金鑰）' % what)] if CODE_HINTS.search(text) else []  # as before #411
-    found = []
-    if OWN_RUN.search(text) or name in OWN_TICKS and '`' in text: found.append(_hit('unclear', '（%s 會執行其他程式）' % what))
-    if OWN_SEND.search(text): found.append(_hit('send', '（%s 的程式碼會連網或寄信）' % what))
-    if OWN_SECRET.search(text): found.append(_hit('secret', '（%s 的程式碼提到金鑰或密碼）' % what))
-    if CODE_HINTS.search(text) and not found and not _own_inside(code, whole, ws):
-        found.append(_hit('delete', '（%s 可能刪除或搬動工作資料夾以外的檔案）' % what))
-    return found
-
-
-OWN_CHDIR = re.compile(r'\b(?:os\.chdir|process\.chdir|Dir\.chdir)\s*\(\s*(?:"([^"\\\n]*)"|\'([^\'\\\n]*)\')\s*\)')
-
-
-def _own_chdir(text, folder, ws):
-    """The folder a program first goes into, when that is the first thing it does to files: os.chdir("<a folder in the workspace>")
-    written out, before any word that deletes or moves, and the only chdir in it; else ''."""
-    m = OWN_CHDIR.search(text); hint = CODE_HINTS.search(text)
-    if not m or len(re.findall(r'chdir', text)) != 1 or hint and hint.start() < m.start(): return ''
-    place = os.path.realpath(os.path.join(folder, _expand(m.group(1) if m.group(1) is not None else m.group(2))))
-    return place if _within(place, ws) else ''
-
-
-def _own_inside(text, whole, ws):
-    """Whether every place the program names is in the workspace: the folders the line runs in (relative names land there), and
-    each written-out path; nothing taken from the home folder or the environment."""
     folders = _line_folders(whole)
-    if not ws or folders is None: return False
-    moved = _own_chdir(text, folders[0], ws)
-    if moved: folders, text = [moved], OWN_CHDIR.sub('', text, count=1)  # it first goes into its workspace: names are from there
-    if not all(_within(os.path.realpath(_expand(f)), ws) for f in folders): return False
-    if OWN_WIDE.search(text): return False
-    for m in OWN_LITERAL.finditer(text):  # each written-out name, resolved as the program would (a link in the workspace may lead out)
-        s = next(g for g in m.groups() if g is not None)
-        if not s or '\0' in s or len(s) > 1024: continue
-        if s.startswith('$') or not _within(os.path.realpath(_expand(s if os.path.isabs(_expand(s)) else os.path.join(folders[0], s))), ws): return False
-    return True
+    if not ws or folders is None or not re.fullmatch(r'python3?(\.\d+)?', name): return before
+    try: tree = ast.parse(text)
+    except (SyntaxError, ValueError): return before
+    found = _OwnPython(tree, folders, ws).hits(what)
+    return before if found is None else found
+
+
+class _OwnPython:
+    """Reads one Python program: None when it is not plain enough to read (see above), else its boundaries."""
+
+    def __init__(self, tree, folders, ws):
+        self.tree, self.folders, self.ws, self.out = tree, folders, ws, []
+        stores = collections.Counter(n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load))
+        stores.update(a.arg for a in ast.walk(tree) if isinstance(a, ast.arg))
+        stores.update(n for s in ast.walk(tree) if isinstance(s, (ast.Global, ast.Nonlocal)) for n in s.names)
+        self.once = {}
+        for s in tree.body:  # a name set once, at the top: its value can be read
+            if isinstance(s, ast.Assign) and len(s.targets) == 1 and isinstance(s.targets[0], ast.Name) and stores[s.targets[0].id] == 1:
+                self.once[s.targets[0].id] = s.value
+        self.modules, self.imported = set(), set()
+
+    def hits(self, what):
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.Import):
+                for a in node.names:
+                    if a.name.split('.')[0] not in OWN_MODULES: return None
+                    self.modules.add(a.asname or a.name.split('.')[0]); self.imported.add(a.asname or a.name.split('.')[0])
+            elif isinstance(node, ast.ImportFrom):
+                if node.level or not node.module or node.module.split('.')[0] not in OWN_MODULES or node.module in OWN_NO_FROM: return None
+                if any(a.name == '*' or a.name in OWN_TOUCH or OWN_RUN_ATTR.fullmatch(a.name) or (a.asname or a.name) in OWN_TOUCH for a in node.names): return None
+                if node.module == 'pathlib': self.modules.update(a.asname or a.name for a in node.names)
+                else: self.imported.update(a.asname or a.name for a in node.names)
+            elif isinstance(node, ast.Name) and (node.id in OWN_BANNED or node.id.startswith('__') and node.id != '__name__'): return None
+            elif isinstance(node, ast.Attribute) and node.attr.startswith('_'): return None
+        base = self.base()
+        if base is None: return None
+        run = secret = outside = False
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.Attribute) and OWN_RUN_ATTR.fullmatch(node.attr): run = True
+            if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
+                s = node.value.decode('utf-8', 'replace') if isinstance(node.value, bytes) else node.value
+                if OWN_SECRET.search(s.replace(self.ws, '')): secret = True
+            name = node.attr if isinstance(node, ast.Attribute) else node.id if isinstance(node, ast.Name) else None
+            if name in OWN_TOUCH and not self.touches_inside(node, base): outside = True
+        found = []
+        if run: found.append(_hit('unclear', '（%s 會執行其他程式）' % what))
+        if secret: found.append(_hit('secret', '（%s 的程式碼提到金鑰或密碼）' % what))
+        if outside: found.append(_hit('delete', '（%s 可能刪除、搬動或寫入工作資料夾以外的檔案）' % what))
+        return found
+
+    def base(self):
+        """The folder relative names are from: the folders the line runs in, all in the workspace; or a first os.chdir("<a folder in
+        the workspace>") before anything else; None when neither."""
+        first = next((s for s in self.tree.body if not isinstance(s, (ast.Import, ast.ImportFrom))), None)
+        call = first.value if isinstance(first, ast.Expr) and isinstance(first.value, ast.Call) else None
+        if call and isinstance(call.func, ast.Attribute) and call.func.attr == 'chdir' and len(call.args) == 1 and not call.keywords:
+            place = self.value(call.args[0])
+            place = place and os.path.realpath(os.path.join(self.folders[0], place))
+            if place and _within(place, self.ws): self.first_chdir = call; return place
+        return self.folders[0] if all(_within(os.path.realpath(_expand(f)), self.ws) for f in self.folders) else None
+
+    def touches_inside(self, node, base):
+        """A name that deletes, moves or writes: only called, by a path module or on a path, with paths that land in the workspace."""
+        call = next((c for c in ast.walk(self.tree) if isinstance(c, ast.Call) and c.func is node), None)
+        if call is None: return False  # the function passed around: what it is called with cannot be read
+        if call is getattr(self, 'first_chdir', None): return True
+        attr = node.attr if isinstance(node, ast.Attribute) else node.id
+        if attr == 'chdir': return False  # a second chdir: names after it are from elsewhere
+        if attr == 'open':  # open(name), open(name, 'r…'), Path(name).open() and Image.open(name) only read
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in self.imported - self.modules: return True
+            at = 1 if isinstance(node, ast.Name) else 0
+            mode = call.args[at] if len(call.args) > at else next((k.value for k in call.keywords if k.arg == 'mode'), None)
+            mode = 'r' if mode is None else self.value(mode)
+            if mode is not None and not set(mode) & set('wax+'): return True
+        paths = [a for a in call.args] + [k.value for k in call.keywords if k.arg not in ('exist_ok', 'parents', 'ignore_errors', 'missing_ok', 'mode', 'encoding', 'newline', 'index', 'sheet_name', 'follow_symlinks', 'dirs_exist_ok', 'errors', 'buffering')]
+        if isinstance(node, ast.Attribute) and attr in OWN_RECEIVER_IS_PATH:
+            receiver = node.value
+            if not (isinstance(receiver, ast.Name) and receiver.id in self.modules | OWN_PATH_MODULES or
+                    isinstance(receiver, ast.Attribute) and isinstance(receiver.value, ast.Name) and receiver.value.id == 'os' and receiver.attr == 'path'):
+                paths.append(receiver)
+        for p in paths:
+            if isinstance(p, ast.Constant) and not isinstance(p.value, str): continue  # a number, True, None
+            if isinstance(p, ast.Starred): return False
+            v = self.value(p)
+            if v is None or '\0' in v or not _within(os.path.realpath(v if os.path.isabs(v) else os.path.join(base, v)), self.ws): return False
+        return True
+
+    def value(self, node, depth=0):
+        """The string a path expression makes from written-out strings only, or None."""
+        if depth > 20: return None
+        v = lambda n: self.value(n, depth + 1)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str): return node.value
+        if isinstance(node, ast.Name): return v(self.once[node.id]) if node.id in self.once else None
+        if isinstance(node, ast.JoinedStr):
+            parts = [v(p.value) if isinstance(p, ast.FormattedValue) and p.conversion == -1 and p.format_spec is None else v(p) for p in node.values]
+            return None if None in parts else ''.join(parts)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Div)):
+            a, b = v(node.left), v(node.right)
+            return None if a is None or b is None else a + b if isinstance(node.op, ast.Add) else os.path.join(a, b)
+        if isinstance(node, ast.Call) and not node.keywords:
+            f = node.func
+            fname = f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else None
+            through = fname in ('Path', 'PurePath', 'PurePosixPath', 'str') or fname in ('join', 'normpath') and isinstance(f, ast.Attribute) and \
+                isinstance(f.value, ast.Attribute) and f.value.attr == 'path' and isinstance(f.value.value, ast.Name) and f.value.value.id == 'os'
+            if fname in ('Path', 'PurePath', 'PurePosixPath') and isinstance(f, ast.Attribute) and not (isinstance(f.value, ast.Name) and f.value.id == 'pathlib'): through = False
+            if through:
+                parts = [v(a) for a in node.args]
+                if None in parts: return None
+                if not parts: return '.'
+                return os.path.normpath(os.path.join(*parts)) if fname == 'normpath' else os.path.join(*parts)
+        return None
 
 
 OWN_FEED = re.compile(r"""^(?P<head>(?:.*?(?:&&|\|\||;)\s*)?)(?P<prog>[\w./-]+)(?P<opts>(?:\s+-[\w-]*)*)\s+<<[ \t]*(?:'(?P<q>[A-Za-z_][\w-]*)'|"(?P<d>[A-Za-z_][\w-]*)")\s*$""")
@@ -238,7 +281,7 @@ def _own_heredocs(command):
     while i < len(lines):
         m = OWN_FEED.match(lines[i])
         name = os.path.basename(m.group('prog')) if m else ''
-        if m and (name in ('node', 'nodejs') or re.fullmatch(r'python[23]?(\.\d+)?', name)) and _own_prog(m.group('prog')) \
+        if m and re.fullmatch(r'python3?(\.\d+)?', name) and _own_prog(m.group('prog')) \
                 and _plain_prefix('\n'.join(lines[start:i] + [m.group('head')])):
             marker = m.group('q') or m.group('d')
             end = next((k for k in range(i + 1, len(lines)) if lines[k] == marker), None)

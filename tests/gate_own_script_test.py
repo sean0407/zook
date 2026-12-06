@@ -48,7 +48,7 @@ class OwnScript(unittest.TestCase):
         self.assertEqual(kinds('python3 %s/.zook-scratch/build.py' % self.ws), [])
         self.assertEqual(kinds('cd %s && python3 .zook-scratch/build.py' % self.ws), [])
         self.write('.zook-scratch/x.js', "const o = {a: 1}; delete o.a; console.log(`done ${o}`)\n")
-        self.assertEqual(kinds('node .zook-scratch/x.js'), [])
+        self.assertEqual(kinds('node .zook-scratch/x.js'), ['unclear'])  # only Python is read as a program; other languages as before
 
     def test_own_inline_program_is_not_asked(self):
         self.assertEqual(kinds("python3 - <<'PY'\nimport os\nos.remove('%s/old.xlsx')\nprint('`ok`')\nPY" % self.ws), [])
@@ -76,7 +76,7 @@ class OwnScript(unittest.TestCase):
     def test_delete_from_a_folder_outside_the_workspace_is_asked(self):
         self.write('.zook-scratch/build.py', self.EXCEL)
         gate._CWD[0] = os.path.dirname(self.temp.name)  # relative names would land outside the workspace
-        self.assertIn('delete', kinds('python3 %s/.zook-scratch/build.py' % self.ws))
+        self.assertNotEqual(kinds('python3 %s/.zook-scratch/build.py' % self.ws), [])
 
     def test_not_own_is_asked_as_before(self):
         self.write('attachments/build.py', self.EXCEL)  # an attachment Zook copied in: not the Bot's own
@@ -103,10 +103,10 @@ class OwnScript(unittest.TestCase):
         self.assertIn('unclear', kinds('python3 .zook-scratch/build.py'))
 
     def test_here_documents(self):
-        ok = ["python3 - <<'PY'\nx = 'a$b'\nprint(`1`)\nPY",
+        ok = ["python3 - <<'PY'\nx = 'a$b'\nprint('`1`')\nPY",
               "cd %s && python3 - <<'PY'\nimport os\nos.replace('a.tmp', 'a.xlsx')\nPY" % self.ws,
               'python3 <<"PY"\nprint("$(ls) is text here")\nPY',
-              "node <<'JS'\nconst o = {a: 1}; delete o.a\nJS\necho done"]
+              "python3 <<'PY'\nimport os\nos.remove('a.tmp')\nPY\necho done"]
         for line in ok: self.assertEqual(kinds(line), [], line)
         asked = {"python3 - <<PY\n$(rm -rf ~/Documents)\nPY": 'delete',          # not quoted: the shell runs $( … ) first
                  "python3 - <<'PY'\nimport os\nos.system('rm -rf ~')\nPY": 'unclear',
@@ -153,7 +153,7 @@ class OwnScript(unittest.TestCase):
         os.symlink(outside, os.path.join(self.ws, 'escape'))
         self.write('.zook-scratch/del.py', "import os\nos.remove('escape/victim.txt')\n")
         self.assertIn('delete', kinds('python3 .zook-scratch/del.py'))
-        self.write('.zook-scratch/mk.py', "import os\nos.symlink('a', 'b')\nos.remove('b/x')\n")
+        self.write('.zook-scratch/mk.py', "import os\nos.symlink('/Users/x', 'b')\nos.remove('b/x')\n")
         self.assertIn('delete', kinds('python3 .zook-scratch/mk.py'))
 
     def test_program_that_first_goes_into_its_workspace(self):
@@ -218,8 +218,34 @@ class OwnScript(unittest.TestCase):
         for line in ("python3() { bash; }\npython3 <<'PY'\nimport os\nos.remove('a')\nPY", "alias python3=bash\npython3 <<'PY'\nrm -rf ~/x\nPY",
                      "ruby <<'RB'\nFile.delete('a')\nRB"):
             self.assertNotEqual(kinds(line), [], line)
-        self.assertEqual(kinds("cd %s && mkdir -p out && python3 - <<'PY'\nimport os\nfrom pathlib import Path\nimport pandas as pd\n"
-                               "pd.DataFrame({'a': [1]}).to_excel('out/b.xlsx.tmp')\nos.replace('out/b.xlsx.tmp', 'out/b.xlsx')\nPY" % self.ws), [])
+        self.assertEqual(kinds("cd %s && mkdir -p out && python3 - <<'PY'\nimport os\nfrom pathlib import Path\nfrom openpyxl import Workbook\n"
+                               "tmp = Path('out') / 'b.xlsx.tmp'\nwb = Workbook()\nwb.save(tmp)\nos.replace(tmp, f'{Path(\"out\")}/b.xlsx')\nPY" % self.ws), [])
+
+    def test_read_as_python(self):
+        """Fourth review of #411: a Python program is read as Python; every file it deletes, moves or writes must be named by
+        written-out strings that land in the workspace."""
+        asked = ["import os, unicodedata\nos.remove(unicodedata.lookup('SOLIDUS') + 'Users/x/a.txt')\n",
+                 "import os\nos.remove('\\N{SOLIDUS}Users/x/a.txt')\n",
+                 "import os, datetime\nos.remove(datetime.date.today().strftime('%D')[2] + 'Users/x')\n",
+                 "import os\nfor f in os.listdir('.'): os.remove(f)\n",
+                 "import os\nlist(map(os.remove, ['a']))\n",
+                 "import os\nr = os.remove\nr('/Users/x')\n",
+                 "import os\np = 'a'\np = '/Users/x'\nos.remove(p)\n",
+                 "import os\nos.chdir('sub')\nos.chdir('/')\nos.remove('x')\n",
+                 "import os\nwith open(os.environ['X'], 'w') as f: f.write('x')\n",
+                 "import os\nos.environ['HOME']\nos.system('ls')\n",
+                 "import os\nos.remove('a')\nos.__dict__['sys' + 'tem']('ls')\n",
+                 "import shutil\nshutil.copy('/Users/x/.ssh/id_rsa', 'k')\n"]
+        for i, text in enumerate(asked):
+            self.write('.zook-scratch/r%d.py' % i, text)
+            self.assertNotEqual(kinds('python3 .zook-scratch/r%d.py' % i), [], text)
+        fine = ["from PIL import Image\nimport os\nim = Image.open('attachments/a.png')\nim.save('out.png')\nos.remove('a.tmp')\n",
+                "from pathlib import Path\nout = Path('out')\nout.mkdir(exist_ok=True)\n(out / 'a.txt').write_text('x')\nPath('old.tmp').unlink(missing_ok=True)\n",
+                "import os, shutil\nos.makedirs('out', exist_ok=True)\nshutil.move('a.xlsx', os.path.join('out', 'a.xlsx'))\nshutil.rmtree('build', ignore_errors=True)\n",
+                "with open('notes.txt') as f: text = f.read()\nwith open('out.txt', 'w') as f: f.write(text)  # `delete` nothing\n"]
+        for i, text in enumerate(fine):
+            self.write('.zook-scratch/f%d.py' % i, text)
+            self.assertEqual(kinds('python3 .zook-scratch/f%d.py' % i), [], text)
 
     def test_ordinary_words_are_not_sending(self):
         self.write('.zook-scratch/net.py', "import os\n# net total per vendor, `tls` column\nos.replace('a.tmp', 'a.xlsx')\n")
