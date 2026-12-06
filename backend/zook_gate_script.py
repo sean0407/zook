@@ -34,7 +34,8 @@ def _script_file(name, word, args, whole, depth):
     for path in words:
         if set(path) & set('$`*?[]{}') or GLUED in path: return [_hit('unclear', '（要執行的腳本是變數）')]
         full = _expand(path)
-        if whole.count(os.path.basename(full)) > 1: return [_hit('unclear', '（腳本 %s 在同一行裡可能先被寫過）' % _word(path))]
+        if whole.count(os.path.basename(full)) > 1 and not (_own_workspace()[0] and _named_after(whole, os.path.basename(full), name)):
+            return [_hit('unclear', '（腳本 %s 在同一行裡可能先被寫過）' % _word(path))]
         if os.path.isabs(full): places = [full]
         elif folders is None: return [_hit('unclear', '（看不出要執行哪個腳本：%s）' % _word(path))]
         else: places = list(dict.fromkeys(os.path.join(f, full) for f in folders))
@@ -52,7 +53,8 @@ def _script_file(name, word, args, whole, depth):
             first = text.split('\n', 1)[0]
             if shell or first.startswith('#!') and re.search(r'\b(?:ba|z|k|da|fi)?sh\b', first) and not re.search(r'python|node|perl|ruby|php|osascript|deno|bun', first):
                 found += command_boundaries(text, depth + 1)
-            elif _own_file(place) and _own_line(whole): found += _own_code(text, name, whole, '腳本 %s' % _word(path), place)  # #411: the Bot's own, just written
+            elif _own_file(place) and _own_line(whole):  # it runs where the file is: elsewhere the name finds nothing (named once, see above)
+                found += _own_code(text, name, whole, '腳本 %s' % _word(path), place, None if os.path.isabs(full) or len(there) != 1 else [place[:-len(full)].rstrip('/') or '/'])  # #411: the Bot's own, just written
             elif CODE_HINTS.search(text): found.append(_hit('unclear', '（腳本 %s 的程式碼可能刪檔、對外送出或讀取金鑰）' % _word(path)))
         if shell or '/' in word and name not in INTERPRETERS: return found  # a shell runs the first file; the rest are its arguments
     return found
@@ -136,18 +138,30 @@ def _copy_of_attachment(real, info, ws):
     return False
 
 
+def _named_after(whole, base, name):
+    """#411: the script is first named where the interpreter runs it, and every other mention comes after that command has ended
+    (after ;, && or ||: no pipe, redirection, background, substitution, loop or function that could change it first)."""
+    shell = re.sub(r"'[^']*'|\"(?:\\.|[^\"\\])*\"", "''", whole)  # the shell's own words, not what is quoted
+    if re.search(r'\$\(|`|<\(|>\(', whole) or re.search(r'\b(?:for|while|until|select|function|coproc)\b|\(\s*\)', shell): return False
+    i = whole.find(base)
+    start = max([whole.rfind(sep, 0, i) + len(sep) for sep in ('&&', '||', ';', '\n')] + [0])
+    if not re.fullmatch(r'\s*(?:\S*/)?%s(?:\s+-\w+)*\s+(?:\S*/)?' % re.escape(name), whole[start:i]): return False
+    end = re.search(r'&&|\|\||;|\n', whole[i:])
+    return bool(end) and whole.find(base, i + len(base)) >= i + end.start() and not re.search(r'[|&<>]', whole[i:i + end.start()])
+
+
 def _own_line(whole):
     """Whether the line runs the program as written: no PATH, PYTHONPATH and the like set for it, and no option that loads other code."""
     if re.search(r'(?:^|[\s;&|(])(?:export\s+|env\s+(?:-\S+\s+)*)?(?:PATH|PYTHON\w*|NODE_\w+|LD_\w+|DYLD_\w+|PERL\w*|RUBY\w*|BASH_ENV|ENV|DENO_\w+|BUN_\w+)=', whole): return False
     return not re.search(r'(?:^|\s)(?:-X|-r|--require|--import|--loader|--experimental-loader|-I\S*|-M\S*)(?=\s|=|$)', whole)
 
 
-def _own_code(text, name, whole, what, place=None):
+def _own_code(text, name, whole, what, place=None, here=None):
     """The boundaries of the Bot's own program: what it plainly does outside its workspace; or, when that cannot be read off it,
     the words as before #411."""
     before = [_hit('unclear', '（%s 的程式碼可能刪檔、對外送出或讀取金鑰）' % what)] if CODE_HINTS.search(text) else []
     ws, _ = _own_workspace()
-    folders = _line_folders(whole)
+    folders = here or _line_folders(whole)
     if not ws or folders is None or not re.fullmatch(r'python3?(\.\d+)?', name): return before
     if re.search(r'^[ \t\f]*#.*?coding[:=]', '\n'.join(text.split('\n')[:2]), re.M) or text.startswith('\ufeff'): return before  # read in another encoding
     try: tree = ast.parse(text)
@@ -314,9 +328,9 @@ def _plain_prefix(text):
     if re.search(r'[#`\\$(){}<>|]|<<', text): return False
     try: shlex.split(text)
     except ValueError: return False
-    for part in re.split(r'&&|;|\n', text):  # cd, mkdir, ls, pwd, echo and printf only: nothing that can change what python3 means
+    for part in re.split(r'&&|;|\n', text):  # a few plain commands only: nothing that can change what python3 means
         words = shlex.split(part)
-        if words and words[0] not in ('cd', 'mkdir', 'ls', 'pwd', 'echo', 'printf', 'true'): return False
+        if words and not (words[0] in ('cd', 'mkdir', 'ls', 'pwd', 'echo', 'printf', 'true', 'head', 'cat', 'wc') or re.fullmatch(r'python3?(\.\d+)?', words[0])): return False
     return True
 
 

@@ -268,6 +268,26 @@ class OwnScript(unittest.TestCase):
         self.write('.zook-scratch/w.py', "import os, random\nos.remove('a')\n")
         self.assertNotEqual(kinds('python3 .zook-scratch/w.py'), [])
 
+    def test_run_then_read_in_one_line(self):
+        """Live run of #411: Claude starts in the home folder and runs cd <workspace> && python3 build.py && head -1 build.py."""
+        self.write('build.py', "import os\nfrom openpyxl import Workbook\n# `build` the $sheet\nWorkbook().save('t.tmp')\nos.replace('t.tmp', 't.xlsx')\n")
+        gate._CWD[0] = os.path.dirname(self.temp.name)
+        self.assertEqual(kinds('cd %s && python3 build.py && head -1 build.py && python3 -c "print([c for c in \'ab\'])"' % self.ws), [])
+        for line in ('cd %s && python3 build.py | tee build.py', 'cd %s && cp x build.py; python3 build.py',
+                     'cd %s && python3 build.py > build.py', 'cd %s && python3 build.py $(cp x build.py)',
+                     'cd %s && for i in 1 2; do python3 build.py; cp x build.py; done', 'cd %s && python3 build.py & cp x build.py'):
+            self.assertNotEqual(kinds(line % self.ws), [], line)
+        with open(os.path.join(os.path.dirname(self.temp.name), 'build.py'), 'w') as f: f.write('x = 1\n')  # the same name in the other folder
+        try: self.assertNotEqual(kinds('cd %s && python3 build.py' % self.ws), [])
+        finally: os.remove(os.path.join(os.path.dirname(self.temp.name), 'build.py'))
+
+    def test_two_here_documents_around_a_run(self):
+        """Live run of #411 (Grok): write build.py with one here-document, run it, then check with another."""
+        line = ("cd \"%s\" && python3 - <<'PY'\nwith open('build.py', 'w', encoding='utf-8') as f:\n    f.write('import os\\nos.replace(\"a.tmp\", \"a\")\\n')\nPY\n"
+                "python3 build.py && python3 - <<'PY'\nimport os\nprint(open(os.path.join(%r, 'build.py')).readline().rstrip('\\n'))\nPY") % (self.ws, self.ws)
+        self.write('build.py', 'import os\nos.replace("a.tmp", "a")\n')
+        self.assertEqual(kinds(line), [])
+
     def test_ordinary_words_are_not_sending(self):
         self.write('.zook-scratch/net.py', "import os\n# net total per vendor, `tls` column\nos.replace('a.tmp', 'a.xlsx')\n")
         self.assertEqual(kinds('python3 .zook-scratch/net.py'), [])
