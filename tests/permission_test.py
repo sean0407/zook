@@ -49,7 +49,7 @@ class PermissionTest(unittest.TestCase):
 
     def test_which_categories_ask_in_each_mode(self):
         ask = runtime.ASK_IN_MODE
-        self.assertEqual(ask['manual'], {'internal', 'external_read', 'code', 'external_write', 'danger'})
+        self.assertEqual(ask['manual'], {'internal', 'external_read', 'code', 'quiet_write', 'external_write', 'danger'})
         self.assertEqual(ask['auto'], {'code', 'external_write', 'danger'})
         self.assertEqual(ask['bypass'], {'danger'})
         self.assertTrue(all('read' not in v for v in ask.values()))
