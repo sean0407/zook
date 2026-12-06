@@ -46,11 +46,13 @@ class AdminUpdateBotTest(unittest.TestCase):
         args = one(bot_name='文案', provider='codex', effort='deep')
         self.assertEqual(need, 'always')  # asked in every 主動性
         with self.store.lock: card = m.update_bot_card(self.store, args, args)
-        for word in ('文案', 'Codex', '思考強度', '型號改回預設', '帳號改回預設帳號', m.HELD_WORDS): self.assertIn(word, card)  # leaving Claude's gate holds it in
+        for word in ('文案', 'Codex', '思考強度', '型號改回預設', '帳號改回預設帳號'): self.assertIn(word, card)
+        self.assertNotIn(m.HELD_WORDS, card)  # #405: the user approves it, and it keeps the whole Mac it had
         done = handler(args)
         bot = self.store.find('bots', self.writer['id'])
         self.assertEqual((bot['provider'], bot['effort'], done['updated'][0]['bot']), ('codex', 'deep', '文案'))
-        self.assertEqual(set(done['updated'][0]['applied']), {'provider', 'model', 'account', 'effort', 'access'})
+        self.assertEqual(set(done['updated'][0]['applied']), {'provider', 'model', 'account', 'effort'})
+        self.assertNotIn('localLimit', bot); self.assertEqual(m.bot_scope(bot, 'codex'), ('full', ''))
         self.assertTrue(bot['syncedModel'])  # a model another Bot named: only on a subscription (#132)
 
     def test_denied_card_changes_nothing(self):
@@ -82,10 +84,17 @@ class AdminUpdateBotTest(unittest.TestCase):
         handler(one(bot_name='業務', provider='claude'))  # held in: stays held in on Claude too
         held = self.store.find('bots', 'other')
         self.assertTrue(held['localLimit']); self.assertNotIn('gateFull', held)
-        handler(one(bot_name='文案', provider='codex'))  # its whole-Mac gate is never carried to another CLI
+        handler(one(bot_name='文案', provider='codex'))  # #405: the whole Mac it had, as Codex; the gate itself is never carried to another CLI
         moved = self.store.find('bots', self.writer['id'])
-        self.assertNotIn('gateFull', moved); self.assertTrue(moved['localLimit'])
-        self.assertEqual(m.bot_scope(moved, 'codex'), ('workspace', ''))
+        self.assertNotIn('gateFull', moved); self.assertNotIn('localLimit', moved)
+        self.assertEqual((m.bot_scope(moved, 'codex'), m.permission_mode(self.store, moved, 'codex')), (('full', ''), 'bypass'))
+        handler(one(bot_name='文案', provider='claude'))  # and back to Claude: behind the gate again, not bypass
+        back = self.store.find('bots', self.writer['id'])
+        self.assertTrue(back['gateFull']); self.assertNotIn('localLimit', back)
+        self.assertEqual(m.permission_mode(self.store, back, 'claude'), 'auto')
+        self.assertFalse(back.get('isAdmin')); self.assertFalse(back.get('scripts'))  # 管理員 and local scripts are never given by the card
+        handler(one(bot_name='業務', provider='codex'))  # held in: stays held in on another CLI too
+        self.assertTrue(self.store.find('bots', 'other')['localLimit'])
 
     def test_card_is_all_or_nothing_and_for_the_bot_it_named(self):
         handler, _ = self.tools()['zook_update_bot']
@@ -127,7 +136,7 @@ class AdminUpdateBotTest(unittest.TestCase):
         self.assertEqual(need, 'always')
         with self.store.lock: card = m.update_bot_card(self.store, args, args)
         first, second = card.split('\n')
-        self.assertIn('文案', first); self.assertIn('Codex', first); self.assertIn(m.HELD_WORDS, first)
+        self.assertIn('文案', first); self.assertIn('Codex', first); self.assertNotIn(m.HELD_WORDS, first)  # #405
         self.assertIn('業務', second); self.assertIn('Claude', second); self.assertIn('思考強度', second)
         bad = {'bots': [{'bot_name': '文案', 'jobTitle': '寫手'}, {'bot_name': '業務', 'provider': 'nope'}]}
         with self.store.lock: self.assertIn('不會修改', m.update_bot_card(self.store, bad, bad))

@@ -47,8 +47,8 @@ class HeldNoticeTest(unittest.TestCase):
         self.assertEqual(len(lines), 1, lines); self.assertEqual(len(notes), 1, notes)
         for name in names: self.assertIn('「%s」' % name, lines[0]); self.assertIn('「%s」' % name, notes[0]['body'])
         self.assertIn(why, lines[0]); self.assertIn(why, notes[0]['body'])
-        self.assertIn('編輯設定', lines[0]); self.assertIn('存取範圍', lines[0])  # where to widen it
-        self.assertIn('編輯設定', notes[0]['body'])
+        self.assertIn('Mac 的 Zook 視窗', lines[0]); self.assertIn('恢復整台 Mac', lines[0])  # where to widen it (#405)
+        self.assertIn('恢復整台 Mac', notes[0]['body'])
         self.assertEqual((notes[0]['kind'], notes[0]['targetId']), ('page', 'activity'))  # the notification opens the activity record
         self.assertIn('收緊', notes[0]['title'])
         return lines[0], notes[0]

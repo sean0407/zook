@@ -469,6 +469,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.body()
                 with store.lock: bot = restore_bot(store, parts[2]); store.save()
                 return self.respond(200, bot)
+            if path == '/api/bots/release-held' and self.command == 'POST':  # #405: only the user in this Mac's window widens
+                if self.device is not None or self.via_bridge: return self.error(403, '只能在 Mac 的 Zook 視窗恢復。')
+                ids = self.body().get('ids')
+                if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids): return self.error(400, '請指定要恢復的 Bot。')
+                with store.lock: names = release_held(store, ids); names and store.save()
+                if names: log_activity(store, 'bot', '恢復整台 Mac：%s' % '、'.join(names), by='這台 Mac')
+                return self.respond(200, {'ok': True, 'names': names})
             if path == '/api/skill-templates' and self.command == 'GET': return self.respond(200, dict(items=template_view(store)))
             if path == '/api/skills/template' and self.command == 'POST' and not self.device: return self.respond(201, template_add(store, self.body().get('id')))
             if parts[:2] == ['api', 'skills'] and ((len(parts) == 2 and self.command == 'POST') or (len(parts) == 3 and self.command in ('GET', 'PATCH'))) and not self.device: return self.respond(*custom_skill_route(store, self.command, parts[2:], self.body() if self.command != 'GET' else {}))

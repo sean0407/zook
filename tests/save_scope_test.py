@@ -37,7 +37,7 @@ class RefusalSaysWhyTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, self.held(tmp, 'workspace'):
             allowed, why = zook_gate.decide('Write', {'file_path': '/tmp/hr/報表.xlsx', 'content': 'x'}, home=tmp)
             self.assertFalse(allowed)
-            for word in ('只限 Bot 工作區', '編輯 Bot', '存取範圍', '使用者決定'):
+            for word in ('只限 Bot 工作區', '恢復整台 Mac', '存取範圍', '使用者決定'):
                 self.assertIn(word, why)
         with tempfile.TemporaryDirectory() as tmp, self.held(tmp, 'folder'):
             why = zook_gate.decide('Read', {'file_path': os.path.expanduser('~/Desktop/a.xlsx')}, home=tmp)[1]
@@ -100,7 +100,7 @@ class SameBotSameRoomTest(unittest.TestCase):
     def test_the_prompt_says_where_to_save_and_what_the_user_can_do(self):
         m = self.m
         note = m.scope_save_note('workspace', Path('/w'), '/w/chat-files/c1', dict(chatId='c1'), 'claude')
-        for word in ('/w/chat-files/c1', '編輯 Bot', '存取範圍', '使用者決定', 'mktemp'):
+        for word in ('/w/chat-files/c1', '恢復整台 Mac', '存取範圍', '使用者決定', 'mktemp'):
             self.assertIn(word, note)
         probe = m.scope_save_note('workspace', Path('/w'), '/w/chat-files/c1', dict(chatId='c1', gateProbe=True), 'claude')
         self.assertIn('下一則', probe); self.assertNotIn('編輯 Bot', probe)
