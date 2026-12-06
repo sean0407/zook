@@ -90,8 +90,9 @@ def mail_message(args):
     body = str(args.get('body') or '')
     if args.get('html'): message.set_content(re.sub(r'<[^>]+>', '', body)); message.add_alternative(body, subtype='html')
     else: message.set_content(body)
-    total = 0
-    for path in args.get('attachments') or []:
+    total = 0; files = args.get('attachments') or []
+    if not isinstance(files, list) or not all(isinstance(f, str) for f in files): raise GoogleError('附件要是一串完整路徑。')
+    for path in files:
         path = os.path.expanduser(str(path))
         if not os.path.isabs(path) or not os.path.isfile(path): raise GoogleError('找不到附件：%s（請給這台 Mac 上的完整路徑）。' % path)
         total += os.path.getsize(path)
@@ -165,9 +166,10 @@ def sheets_write(args):
     tabs = [x['properties']['title'] for x in get(SHEETS + '/v4/spreadsheets/' + sid, {'fields': 'sheets.properties.title'}).get('sheets') or []]
     same = next((t for t in tabs if t.lower() == tab.lower()), None)  # Google keeps tab names apart without regard to case
     if same is None: call(SHEETS + '/v4/spreadsheets/%s:batchUpdate' % sid, body={'requests': [{'addSheet': {'properties': {'title': tab}}}]})
-    formulas = bool(args.get('formulas'))
+    formulas = bool(args.get('formulas')); start = str(args.get('start') or 'A1').upper()
+    if not re.fullmatch(r'[A-Z]{1,3}[0-9]{1,7}', start): raise GoogleError('起始儲存格要像 A1 這樣。')
     rows = [[('' if v is None else v) if formulas else cell(v) for v in row] for row in values]
-    done = json.loads(call(SHEETS + '/v4/spreadsheets/%s/values/%s' % (sid, segment(sheet_range(same or tab, str(args.get('start') or 'A1')))), {'valueInputOption': 'USER_ENTERED' if formulas else 'RAW'},
+    done = json.loads(call(SHEETS + '/v4/spreadsheets/%s/values/%s' % (sid, segment(sheet_range(same or tab, start))), {'valueInputOption': 'USER_ENTERED' if formulas else 'RAW'},
                            body={'values': rows}, method='PUT'))
     return {'tab': same or tab, 'new_tab': same is None, 'range': done.get('updatedRange'), 'cells': done.get('updatedCells')}
 

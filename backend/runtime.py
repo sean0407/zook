@@ -42,8 +42,9 @@ def secret_name(path, original=None):
 
 
 def quiet_google(args):  # drafts and Sheet writes the user chose not to be asked about, except what could lose their writing or carry a file away
-    args = args if isinstance(args, dict) else {}; files = args.get('attachments') if isinstance(args.get('attachments'), list) else []
-    if args.get('overwrite') or args.get('shared_ok') or any(secret_name(os.path.expanduser(str(f))) for f in files): return 'danger'
+    args = args if isinstance(args, dict) else {}; files = args.get('attachments') or []
+    if not isinstance(files, list) or not all(isinstance(f, str) for f in files): return 'danger'  # refused when it runs; never judged as no file
+    if args.get('overwrite') or args.get('shared_ok') or any(_GATE._secret_path(os.path.expanduser(f)) for f in files): return 'danger'
     return 'external_write' if files or args.get('formulas') else 'internal'
 
 
