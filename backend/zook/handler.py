@@ -496,12 +496,14 @@ class Handler(BaseHTTPRequestHandler):
                 if len(parts) == 4 and parts[3] == 'update' and self.command == 'POST':
                     self.body()
                     if not record.get('originPath') or not os.path.isfile(os.path.join(record['originPath'], 'SKILL.md')): return self.error(409, '找不到原本的來源，無法更新。')
-                    try: skill_copy(record['originPath'], store.dir / 'skills' / record['folder'])
+                    stamp = skill_stamp(record['originPath'])  # taken first: a change made while copying still shows the button
+                    if not stamp: return self.error(409, '讀不到原本來源的檔案。')
+                    try: made = skill_copy(record['originPath'], store.dir / 'skills' / record['folder'], still=(store.lock, lambda: any(x['id'] == record['id'] and x['folder'] == record['folder'] for x in store.data['skills'])))
                     except ValueError as exc: return self.error(400, str(exc))
                     except OSError: return self.error(409, '讀不到原本來源的檔案。')
                     with store.lock:
                         for x in store.data['skills']:
-                            if x['id'] == record['id']: x['stamp'] = skill_stamp(record['originPath'])
+                            if x['id'] == record['id']: x.update(stamp=stamp, copyStamp=made)
                         store.save()
                     return self.respond(200, {'ok': True})
                 return self.error(404, '找不到資源。')

@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -110,6 +111,40 @@ class ZookLayerTest(unittest.TestCase):
         self.assertEqual(self.req(self.one, 'DELETE', '/api/skills/' + report['id'].split(':')[1])[0], 200)
         self.assertFalse(next(s for s in self.skills() if s['name'] == 'weekly-report' and s['source'] == 'claude').get('imported'))
 
+
+    def test_imported_skill_follows_a_moved_source(self):  # #407
+        before = self.skills()
+        self.req(self.one, 'POST', '/api/skills/import', {'ids': [s['id'] for s in before if s['name'] == 'weekly-report']})
+        home = self.root / 'one/home'; data = self.root / 'one/data'
+        (home / '.claude/skills/new').mkdir(); (home / '.claude/skills/report').rename(home / '.claude/skills/new/report')
+        (home / '.claude/skills/new/report/SKILL.md').write_text('---\nname: weekly-report\ndescription: moved and newer\n---\nx\n')
+        self.req(self.one, 'PATCH', '/api/settings', {})  # any change in Zook looks again at once, in the background
+        mine = self.settled(lambda m: m['description'] == 'moved and newer')
+        self.assertEqual((mine['description'], mine.get('canUpdate')), ('moved and newer', False))  # the Claude one, not the Codex one of the same name
+        record = json.loads((data / 'swarmr.json').read_text())['skills'][0]
+        self.assertEqual(Path(record['originPath']).resolve(), (home / '.claude/skills/new/report').resolve())
+        self.assertIn('依來源更新 Skill：weekly-report', (data / 'activity.jsonl').read_text())
+
+        # A copy changed inside Zook is not overwritten; the button is offered instead.
+        copy = data / 'skills' / record['folder'] / 'SKILL.md'; copy.write_text(copy.read_text() + 'mine\n')
+        (home / '.claude/skills/new/report/SKILL.md').write_text('---\nname: weekly-report\ndescription: third\n---\nx\n')
+        self.req(self.one, 'PATCH', '/api/settings', {})
+        mine = self.settled(lambda m: m.get('canUpdate'))
+        self.assertEqual((mine['description'], mine['canUpdate']), ('moved and newer', True))
+
+        # A source gone with a same-named Skill only in another tool is not taken.
+        (home / '.claude/skills/new/report/SKILL.md').unlink()
+        self.req(self.one, 'PATCH', '/api/settings', {}); self.skills(); time.sleep(1)
+        record = json.loads((data / 'swarmr.json').read_text())['skills'][0]
+        self.assertEqual(Path(record['originPath']).resolve(), (home / '.claude/skills/new/report').resolve())
+
+    def settled(self, ok):
+        for _ in range(50):
+            self.req(self.one, 'PATCH', '/api/settings', {}) if _ % 10 == 9 else None
+            mine = next(s for s in self.skills() if s['source'] == 'zook')
+            if ok(mine): return mine
+            time.sleep(0.1)
+        return mine
 
 if __name__ == '__main__':
     unittest.main()
