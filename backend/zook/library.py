@@ -35,7 +35,7 @@ _skill_copy_lock = threading.Lock()  # one copy at a time: an update by hand and
 
 
 def skill_copy(source, target, expect=None):
-    """expect: the copy's stamp it must still have, or it is left alone (changed in the meantime)."""
+    """expect: the copy's stamp it must still have, or it is left alone (changed in the meantime). Returns the new copy's stamp."""
     files = skill_files(source)
     if not any(relative == 'SKILL.md' for relative, _ in files): raise ValueError('這個資料夾裡沒有 SKILL.md。')
     with _skill_copy_lock:
@@ -45,12 +45,14 @@ def skill_copy(source, target, expect=None):
             for relative, path in files:
                 out = temp / relative; out.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(str(path), str(out))
+            made = skill_stamp(temp)
             if target.exists(): old = target.with_name('.old-' + ID()); os.replace(str(target), str(old))  # moved aside, not deleted first: the Skill is gone only for an instant
             os.replace(str(temp), str(target))
         except BaseException:
             if old and not target.exists(): os.replace(str(old), str(target))  # otherwise the old one stays aside rather than being lost
             shutil.rmtree(str(temp), ignore_errors=True); raise
         if old: shutil.rmtree(str(old), ignore_errors=True)
+        return made
 
 
 _followed, _following = {}, threading.Lock()  # data folder -> when imported Skills were last checked against their source
@@ -62,11 +64,13 @@ def skills_follow(store, data):
     if time.monotonic() - _followed.get(key, -DISCOVER_KEEP) < DISCOVER_KEEP or not _following.acquire(blocking=False): return
     _followed[key] = time.monotonic()
     found = {}  # taken now: the list is changed further once this returns
-    with store.lock: off = set(store.data['settings'].get('disabledPlugins') or [])
-    for item in data['skills']:
-        root = data['_private']['skills'].get(item['id'], {}).get('root')
-        if root and item.get('source') not in ('zook', 'builtin') and item.get('plugin') not in off:
-            found.setdefault((item.get('plugin') or item['source'], same_name(item['name'])), []).append(root)
+    try:
+        with store.lock: off = set(store.data['settings'].get('disabledPlugins') or [])
+        for item in data['skills']:
+            root = data['_private']['skills'].get(item['id'], {}).get('root')
+            if root and item.get('source') not in ('zook', 'builtin') and item.get('plugin') not in off:
+                found.setdefault((item.get('plugin') or item['source'], same_name(item['name'])), []).append(root)
+    except Exception: _following.release(); return
     def run():
         try: skills_follow_now(store, found)
         except Exception as exc: print('Skill 依來源更新失敗：%s' % type(exc).__name__, file=sys.stderr)
@@ -93,9 +97,9 @@ def skills_follow_now(store, found):
         if stamp != record['stamp'] and skill_stamp(target) == expect:
             with store.lock: alive = any(x['id'] == record['id'] and x.get('folder') == record['folder'] for x in store.data['skills'])
             if not alive: continue
-            try: skill_copy(origin, target, expect)
+            try: made = skill_copy(origin, target, expect)
             except (ValueError, OSError): continue
-            change.update(stamp=stamp, copyStamp=skill_stamp(target))
+            change.update(stamp=stamp, copyStamp=made)
         elif origin == record['originPath']: continue
         with store.lock:
             hit = next((x for x in store.data['skills'] if x['id'] == record['id'] and x.get('folder') == record['folder']), None)
