@@ -166,6 +166,14 @@ class GoogleTools(unittest.TestCase):
         self.assertEqual(asked({'formulas': True, 'values': [['=IMPORTHTML("u","table",1)']]}, 'sheets_write'), {'manual', 'auto', 'bypass'})
         import task_engine_test
         self.assertEqual(task_engine_test.load().task_outward_kind({'toolCalls': [{'name': 'gmail_draft', 'category': 'quiet_write', 'status': 'completed'}]}), 'tool')  # not done again by itself
+        with tempfile.TemporaryDirectory() as ws, tempfile.TemporaryDirectory() as out:
+            box = Path(ws) / 'attachments'; box.mkdir(); (box / 'mine.pdf').write_text('a'); (box / 'other.pdf').write_text('b'); (Path(out) / 'x.pdf').write_text('c')
+            session.workspace = Path(ws).resolve(); session.attachment_files = [str(box / 'mine.pdf')]
+            session._google_files({'attachments': [str(box / 'mine.pdf'), str(Path(out) / 'x.pdf')]})  # the whole Mac: anything but another conversation's attachment
+            with self.assertRaises(RuntimeError): session._google_files({'attachments': [str(box / 'other.pdf')]})
+            session.file_roots = [ws]
+            session._google_files({'attachments': [str(box / 'mine.pdf')]})
+            with self.assertRaises(RuntimeError): session._google_files({'attachments': [str(Path(out) / 'x.pdf')]})  # a Bot held in its folder
         session.routes = {k: ('other-connector', v[1]) for k, v in session.routes.items()}
         self.assertEqual(session.classify('gmail_draft', {}), 'external_write')  # the quiet mark counts only on Zook's own connector
         self.assertIn('danger', rt.APPROVAL['bypass'] if hasattr(rt, 'APPROVAL') else {'danger'})

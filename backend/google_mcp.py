@@ -156,10 +156,11 @@ def sheets_read(args):
         meta = get(SHEETS + '/v4/spreadsheets/' + sid, {'fields': 'properties.title,sheets.properties(title,gridProperties)'})
         return {'title': (meta.get('properties') or {}).get('title'), 'tabs': [{'title': x['properties']['title'], 'rows': (x['properties'].get('gridProperties') or {}).get('rowCount')} for x in meta.get('sheets') or []]}
     got = get(SHEETS + '/v4/spreadsheets/%s/values/%s' % (sid, segment(args['range'])), {'valueRenderOption': 'FORMATTED_VALUE'})
-    rows = (got.get('values') or [])[:2000]; size = 0
+    whole = got.get('values') or []; rows = whole[:2000]; size = 0
     for i, row in enumerate(rows):
         size += len(json.dumps(row, ensure_ascii=False))
-        if size > MAX_TEXT: return {'range': got.get('range'), 'values': rows[:i], 'truncated': '只回傳前 %d 列（超過 128 KB），請讀較小的範圍。' % i}
+        if size > MAX_TEXT: return {'range': got.get('range'), 'values': rows[:i], 'truncated': '只回傳前 %d 列（超過 128 KB），請從範圍內第 %d 列起再讀。' % (i, i + 1)}
+    if len(whole) > len(rows): return {'range': got.get('range'), 'values': rows, 'truncated': '只回傳前 2000 列，請從範圍內第 2001 列起再讀。'}
     return {'range': got.get('range'), 'values': rows}
 
 

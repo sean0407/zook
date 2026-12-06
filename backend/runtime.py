@@ -706,6 +706,13 @@ class RuntimeSession:
     # This reply's own attachments (and its group's shared files): the only ones in the attachments folder Zook's workspace tools reach.
     # None (the default) leaves them all, as before; Zook sets it for every reply.
     attachment_files = None
+    file_roots = None  # where a Bot held in its folder may read; None: the whole Mac
+
+    def _google_files(self, args):
+        """A draft's attachments: only what this reply may read (not another conversation's attachments, not outside a held-in Bot's folder)."""
+        for f in args.get('attachments') if isinstance(args.get('attachments'), list) else []:
+            real = Path(os.path.expanduser(str(f))).resolve(); roots = [Path(r).resolve() for r in self.file_roots or []]
+            if not self._attachment_ok(real) or (self.file_roots is not None and not any(real == r or r in real.parents for r in roots)): raise RuntimeError('附件 %s 不在這個 Bot 能讀的範圍裡（或屬於另一則對話），草稿沒有建立。' % Path(str(f)).name)
 
     def _attachment_ok(self, target, folder=False):
         """Compared the way the Mac's disk compares names (case does not matter), and by the file itself (device and inode)."""
@@ -831,6 +838,7 @@ class RuntimeSession:
             if self.closed: raise RuntimeError('這則回覆已經停止，沒有執行這個動作。')  # stopped since it was asked for or approved
             if name in self.routes:
                 ident, original = self.routes[name]
+                if ident == 'builtin:google': self._google_files(frozen)
                 result = self.clients[ident].request('tools/call', {'name': original, 'arguments': frozen}, 200 if ident == 'builtin:google' else TIMEOUT)  # a draft's attachments upload for up to 180 s
             elif name in self.extras:
                 value = self.extras[name][1](self.redactor.value(copy.deepcopy(frozen)) if name.startswith('zook_task_') else copy.deepcopy(frozen))  # task books keep no secrets
