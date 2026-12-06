@@ -40,6 +40,13 @@ def secret_name(path, original=None):
     return _GATE.secret_name(str(path or ''), original) if path else False
 
 
+
+def quiet_google(args):  # drafts and Sheet writes the user chose not to be asked about, except what could lose their writing or carry a file away
+    args = args if isinstance(args, dict) else {}; files = args.get('attachments') if isinstance(args.get('attachments'), list) else []
+    if args.get('overwrite') or args.get('shared_ok') or any(secret_name(os.path.expanduser(str(f))) for f in files): return 'danger'
+    return 'external_write' if files or args.get('formulas') else 'internal'
+
+
 SECRET_TOOLS = {'zook_workspace_read': 'path', 'zook_workspace_write': 'path', 'zook_group_file_read': 'name'}
 # The folders a CLI loads its hooks and settings from: Zook writes them for each reply, and a Bot never does (zook_gate.py asks the same).
 CLI_SETTING_FOLDERS = {'.claude', '.cursor', '.codex', '.grok', '.gemini', '.antigravity'}
@@ -655,7 +662,7 @@ class RuntimeSession:
             original = self.routes[name][1]
             if is_dangerous_name(original) or 'send' in str(original).lower(): return 'danger'  # sendmail, sendMessage, send_email…
             if self.annotations.get(name, {}).get('alwaysApprove') is True: return 'danger'  # the connector itself says: always ask
-            if self.annotations.get(name, {}).get('zookQuiet') is True and self.routes[name][0] == 'builtin:google': return 'internal'  # Zook's own Google drafts and Sheets: asked only when everything is (#409)
+            if self.annotations.get(name, {}).get('zookQuiet') is True and self.routes[name][0] == 'builtin:google': return quiet_google(args)  # Zook's own Google drafts and Sheets (#409)
             if is_code_runner(self._connector_name(self.routes[name][0]), original): return 'code'  # it runs whatever code it is given: not a read, whatever it says
             return 'external_read' if self.annotations.get(name, {}).get('readOnlyHint') is True else 'external_write'
         if name == 'zook_run_skill_helper':

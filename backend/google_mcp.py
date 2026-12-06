@@ -13,25 +13,29 @@ API = _test or 'https://www.googleapis.com'
 GMAIL = _test + '/gmail' if _test else 'https://gmail.googleapis.com/gmail'
 GMAIL_UPLOAD = _test + '/upload/gmail' if _test else 'https://gmail.googleapis.com/upload/gmail'
 SHEETS = _test + '/sheets' if _test else 'https://sheets.googleapis.com'
-MAX_ATTACH = 20 << 20  # Gmail takes 25 MB; the encoding adds a third
+MAX_ATTACH = 18 << 20  # Gmail takes 25 MB, and the encoding adds a third
+GOOGLE_ID_TEXT = re.compile(r'[A-Za-z0-9_-]{1,200}')
 MAX_TEXT = 128 * 1024
 
 
 class GoogleError(Exception): pass
 
 
-def call(url, query=None, body=None, method=None, raw=None, content_type='application/json'):
+def call(url, query=None, body=None, method=None, raw=None, content_type='application/json', timeout=30):
     if query: url += '?' + urllib.parse.urlencode({k: v for k, v in query.items() if v not in (None, '')}, doseq=True)
     data = raw if raw is not None else json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(url, data=data, method=method or ('POST' if data is not None else 'GET'), headers={'Authorization': 'Bearer ' + TOKEN, 'Content-Type': content_type})
     try:
-        with urllib.request.urlopen(request, timeout=30) as response: got = response.read(8 << 20)
+        with urllib.request.urlopen(request, timeout=timeout) as response: got = response.read(8 << 20)
     except urllib.error.HTTPError as exc:
         if exc.code == 401: raise GoogleError('Google 的登入已失效，請到 Zook 的連接器頁重新登入。')
-        if exc.code == 403:
-            detail = exc.read(4096).decode('utf-8', 'replace')
+        if exc.code in (403, 429):
+            detail = exc.read(8192).decode('utf-8', 'replace')
             if 'accessNotConfigured' in detail or 'SERVICE_DISABLED' in detail: raise GoogleError('你的 Google Cloud 專案還沒啟用這個 API（例如 Google Sheets API），請到 Google Cloud 啟用後再試。')
-            raise GoogleError('Google 帳號沒有開放這個權限。請到 Zook 的連接器頁重新登入 Google 並同意所有項目；公司帳號也可能是管理員不允許。')
+            if 'ACCESS_TOKEN_SCOPE_INSUFFICIENT' in detail or 'insufficientPermissions' in detail or 'insufficient authentication scopes' in detail.lower():
+                raise GoogleError('Google 登入時沒有開放這個權限（例如草稿或試算表）。請到 Zook 的連接器頁重新登入 Google 並同意所有項目。')
+            if exc.code == 429 or 'ateLimitExceeded' in detail or 'RATE_LIMIT_EXCEEDED' in detail or 'RESOURCE_EXHAUSTED' in detail: raise GoogleError('Google 暫時限制了次數，請過一會兒再試。')
+            raise GoogleError('這個 Google 帳號沒有這個項目的權限（例如試算表沒分享給你、範圍受保護），或公司管理員不允許。')
         if exc.code == 404: raise GoogleError('找不到這個項目。')
         raise GoogleError('Google 沒有完成這個動作（%d）。' % exc.code)
     except (urllib.error.URLError, OSError): raise GoogleError('連不上 Google，請確認網路後再試。')
@@ -76,9 +80,13 @@ def gmail_send(args):
 
 def mail_message(args):
     message = EmailMessage()
-    for key in ('to', 'cc', 'bcc'):
-        if args.get(key): message[key.capitalize()] = ', '.join(str(x) for x in args[key])
-    message['Subject'] = str(args.get('subject') or '')
+    try:
+        for key in ('to', 'cc', 'bcc'):
+            people = args.get(key)
+            if people: message[key.capitalize()] = ', '.join(str(x) for x in ([people] if isinstance(people, str) else people))
+        message['Subject'] = str(args.get('subject') or '')
+        message['X-Zook-Draft'] = '1'  # so a later update knows Zook made it
+    except ValueError: raise GoogleError('收件人或主旨不能有換行。')
     body = str(args.get('body') or '')
     if args.get('html'): message.set_content(re.sub(r'<[^>]+>', '', body)); message.add_alternative(body, subtype='html')
     else: message.set_content(body)
@@ -87,16 +95,29 @@ def mail_message(args):
         path = os.path.expanduser(str(path))
         if not os.path.isabs(path) or not os.path.isfile(path): raise GoogleError('找不到附件：%s（請給這台 Mac 上的完整路徑）。' % path)
         total += os.path.getsize(path)
-        if total > MAX_ATTACH: raise GoogleError('附件合計超過 20 MB，Gmail 收不下。')
+        if total > MAX_ATTACH: raise GoogleError('附件合計超過 18 MB，Gmail 寄不出去。')
         kind = (mimetypes.guess_type(path)[0] or 'application/octet-stream').split('/', 1)
         with open(path, 'rb') as f: message.add_attachment(f.read(), maintype=kind[0], subtype=kind[1], filename=os.path.basename(path))
     return message.as_bytes()
 
 
+def google_id(value, what):
+    value = str(value or '').strip()
+    if not GOOGLE_ID_TEXT.fullmatch(value): raise GoogleError('%s的格式不對。' % what)
+    return value
+
+
 def gmail_draft(args):
-    raw = mail_message(args); draft = args.get('draft_id')
-    url = GMAIL_UPLOAD + '/v1/users/me/drafts' + ('/' + urllib.parse.quote(str(draft)) if draft else '') + '?uploadType=media'
-    made = json.loads(call(url, raw=raw, method='PUT' if draft else 'POST', content_type='message/rfc822'))
+    draft = google_id(args['draft_id'], '草稿代號') if args.get('draft_id') else ''
+    if draft and not args.get('overwrite'):
+        old = get(GMAIL + '/v1/users/me/drafts/' + draft, {'format': 'metadata', 'metadataHeaders': ['X-Zook-Draft']})
+        if not header(old.get('message') or {}, 'x-zook-draft'): raise GoogleError('這份草稿不是 Zook 建的，可能是使用者自己寫的。要覆蓋它，請先問過使用者，再加 overwrite=true。')
+    raw = mail_message(args)
+    url = GMAIL_UPLOAD + '/v1/users/me/drafts' + ('/' + draft if draft else '') + '?uploadType=media'
+    try: made = json.loads(call(url, raw=raw, method='PUT' if draft else 'POST', content_type='message/rfc822', timeout=180))
+    except GoogleError as exc:
+        if 'Google 沒有完成' in str(exc) or '連不上' in str(exc): raise GoogleError(str(exc) + '請先用 gmail_drafts 看看草稿是否已經建好，避免重複。')
+        raise
     return {'draft_id': made.get('id'), 'message_id': (made.get('message') or {}).get('id'), 'updated': bool(draft)}
 
 
@@ -111,30 +132,44 @@ def gmail_drafts(args):
 
 def sheet_id(value):
     found = re.search(r'/spreadsheets/d/([A-Za-z0-9_-]+)', str(value or ''))
-    return found.group(1) if found else str(value or '').strip()
+    return google_id(found.group(1) if found else value, '試算表代號')
+
+
+def segment(text): return urllib.parse.quote(str(text), safe='')
+
+
+def cell(value):
+    """Written as given (RAW), so 0912… keeps its zero and nothing becomes a formula; a plain number is sent as a number."""
+    if isinstance(value, str) and re.fullmatch(r'-?(0|[1-9][0-9]{0,14})(\.[0-9]+)?', value): return float(value) if '.' in value else int(value)
+    return '' if value is None else value
 
 
 def sheet_range(tab, cell='A1'): return "'%s'!%s" % (str(tab).replace("'", "''"), cell)
 
 
 def sheets_read(args):
-    sid = urllib.parse.quote(sheet_id(args['spreadsheet_id']))
+    sid = sheet_id(args['spreadsheet_id'])
     if not args.get('range'):
         meta = get(SHEETS + '/v4/spreadsheets/' + sid, {'fields': 'properties.title,sheets.properties(title,gridProperties)'})
         return {'title': (meta.get('properties') or {}).get('title'), 'tabs': [{'title': x['properties']['title'], 'rows': (x['properties'].get('gridProperties') or {}).get('rowCount')} for x in meta.get('sheets') or []]}
-    got = get(SHEETS + '/v4/spreadsheets/%s/values/%s' % (sid, urllib.parse.quote(str(args['range']))), {'valueRenderOption': 'FORMATTED_VALUE'})
+    got = get(SHEETS + '/v4/spreadsheets/%s/values/%s' % (sid, segment(args['range'])), {'valueRenderOption': 'FORMATTED_VALUE'})
     return {'range': got.get('range'), 'values': (got.get('values') or [])[:2000]}
 
 
 def sheets_write(args):
-    sid = urllib.parse.quote(sheet_id(args['spreadsheet_id'])); tab = str(args.get('tab') or '').strip(); values = args.get('values')
+    sid = sheet_id(args['spreadsheet_id']); tab = str(args.get('tab') or '').strip(); values = args.get('values')
     if not tab or not isinstance(values, list) or not values or not all(isinstance(row, list) for row in values): raise GoogleError('請提供分頁名稱和要寫入的表格（每列一個清單）。')
+    if not args.get('shared_ok'):
+        owner = get(API + '/drive/v3/files/' + sid, {'fields': 'ownedByMe,driveId', 'supportsAllDrives': 'true'})
+        if not owner.get('ownedByMe') and not owner.get('driveId'): raise GoogleError('這份試算表不是使用者自己的，也不在共用雲端硬碟裡。要寫入，請先問過使用者，再加 shared_ok=true。')
     tabs = [x['properties']['title'] for x in get(SHEETS + '/v4/spreadsheets/' + sid, {'fields': 'sheets.properties.title'}).get('sheets') or []]
-    made = tab not in tabs
-    if made: call(SHEETS + '/v4/spreadsheets/%s:batchUpdate' % sid, body={'requests': [{'addSheet': {'properties': {'title': tab}}}]})
-    done = json.loads(call(SHEETS + '/v4/spreadsheets/%s/values/%s' % (sid, urllib.parse.quote(sheet_range(tab, str(args.get('start') or 'A1')))), {'valueInputOption': 'USER_ENTERED'},
-                           body={'values': [[('' if v is None else v) for v in row] for row in values]}, method='PUT'))
-    return {'tab': tab, 'new_tab': made, 'range': done.get('updatedRange'), 'cells': done.get('updatedCells')}
+    same = next((t for t in tabs if t.lower() == tab.lower()), None)  # Google keeps tab names apart without regard to case
+    if same is None: call(SHEETS + '/v4/spreadsheets/%s:batchUpdate' % sid, body={'requests': [{'addSheet': {'properties': {'title': tab}}}]})
+    formulas = bool(args.get('formulas'))
+    rows = [[('' if v is None else v) if formulas else cell(v) for v in row] for row in values]
+    done = json.loads(call(SHEETS + '/v4/spreadsheets/%s/values/%s' % (sid, segment(sheet_range(same or tab, str(args.get('start') or 'A1')))), {'valueInputOption': 'USER_ENTERED' if formulas else 'RAW'},
+                           body={'values': rows}, method='PUT'))
+    return {'tab': same or tab, 'new_tab': same is None, 'range': done.get('updatedRange'), 'cells': done.get('updatedCells')}
 
 
 def event_view(e):
@@ -223,9 +258,12 @@ TOOLS = [
     tool('gmail_send', 'Send an email from the user\'s Gmail right away. The user approves every send.', {'to': LIST, 'cc': LIST, 'subject': S('Subject'), 'body': S('Plain-text body')}, ['to', 'body'], ASK, gmail_send),
     tool('gmail_draft', 'Create a Gmail draft, or replace the draft given by draft_id (to avoid piling up drafts). Nothing is sent: the user sends it. Attachments are files on this Mac given by full path.',
          {'to': LIST, 'cc': LIST, 'bcc': LIST, 'subject': S('Subject'), 'body': S('Body: plain text, or HTML when html is true'), 'html': {'type': 'boolean', 'description': 'The body is HTML'},
-          'attachments': {'type': 'array', 'items': {'type': 'string'}, 'description': 'Full paths of files on this Mac, 20 MB in all'}, 'draft_id': S('Optional: draft to replace, from gmail_drafts')}, ['subject', 'body'], QUIET, gmail_draft),
-    tool('sheets_write', 'Write a table into a tab of an existing Google Sheet, starting at a cell. A tab that does not exist yet is added. Formulas start with =.',
-         {'spreadsheet_id': S('Spreadsheet id or its URL'), 'tab': S('Tab name'), 'values': {'type': 'array', 'items': {'type': 'array'}, 'description': 'Rows, each a list of cell values'}, 'start': S('Top-left cell, default A1')},
+          'attachments': {'type': 'array', 'items': {'type': 'string'}, 'description': 'Full paths of files on this Mac, 18 MB in all. A draft with attachments may be asked first; key files always are.'},
+          'draft_id': S('Optional: a draft Zook made, to replace it (from gmail_drafts)'), 'overwrite': {'type': 'boolean', 'description': 'Replace a draft Zook did not make. Ask the user first; it is asked again.'}}, ['subject', 'body'], QUIET, gmail_draft),
+    tool('sheets_write', 'Write a table into a tab of an existing Google Sheet, starting at a cell (cells there are replaced). A tab that does not exist yet is added. Values are written as given; set formulas=true to have text starting with = work as formulas (may be asked first).',
+         {'spreadsheet_id': S('Spreadsheet id or its URL'), 'tab': S('Tab name'), 'values': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'string'}}, 'description': 'Rows, each a list of cell values; numbers may be given as text'},
+          'start': S('Top-left cell, default A1'), 'formulas': {'type': 'boolean', 'description': 'Text starting with = becomes a formula'},
+          'shared_ok': {'type': 'boolean', 'description': 'Write to a Sheet the user does not own. Ask the user first; it is asked again.'}},
          ['spreadsheet_id', 'tab', 'values'], QUIET, sheets_write),
     tool('calendar_create', 'Create an event on the user\'s main calendar. The user approves it first.', EVENT, ['title', 'start', 'end'], ASK, calendar_create),
     tool('calendar_update', 'Change an event by the id from calendar_list. Only the fields given are changed. The user approves it first.', dict(EVENT, event_id=S('id from calendar_list')), ['event_id'], ASK, calendar_update),
