@@ -69,16 +69,54 @@ class AlwaysAllowTest(unittest.TestCase):
 
     def test_which_cards_may_be_always_allowed(self):
         ok = m.always_ok
-        for category in ('internal', 'external_read', 'code', 'quiet_write', 'external_write'):
+        for category in ('internal', 'external_read', 'code', 'quiet_write'):
             self.assertTrue(ok(dict(name='x', category=category)), category)
-        for category in ('danger', '', None, 'read'): self.assertFalse(ok(dict(name='x', category=category)), category)
+        for category in ('danger', 'external_write', '', None, 'read'):  # a connector's write may send out
+            self.assertFalse(ok(dict(name='x', category=category)), category)
         self.assertTrue(ok(dict(name='zook_native_gate', category='danger', arguments={'actions': [UNCLEAR, UNCLEAR]})))
         for actions in ([DELETE], [UNCLEAR, DELETE], [], None, [dict(UNCLEAR, kind='send')], [dict(UNCLEAR, kind='secret')], ['unclear']):
             self.assertFalse(ok(dict(name='zook_native_gate', category='danger', arguments={'actions': actions})), actions)
-        for name in ('zook_update_bot', 'zook_create_bot', 'zook_create_group', 'zook_start_group_discussion'):
+        for name in ('zook_update_bot', 'zook_create_bot', 'zook_create_group', 'zook_start_group_discussion', 'zook_forget'):
             self.assertFalse(ok(dict(name=name, category='internal')), name)  # 管理員 changing who works: its own card every time
         self.assertFalse(ok(dict(name='x', category='internal', plan=True)))
         self.assertFalse(ok(dict(name='x', category='internal', kept=True)))
+
+    def test_a_connectors_write_or_send_is_asked_every_time(self):
+        s = self.session(self.job())
+        s.routes = {'t%d' % i: ('mcp:x', n) for i, n in enumerate(('slack_post_message', 'post_message', 'create_event', 'submit_request', 'upload_file',
+                                                                    'update_file', 'send_email', 'share_document', 'create_page'))}
+        for name, (_, original) in s.routes.items():
+            category = s.classify(name, {})
+            self.assertIn(category, ('external_write', 'danger'), original)
+            self.assertFalse(m.always_ok(dict(name=name, category=category)), original)
+        s.routes['r'] = ('mcp:x', 'list_channels'); s.annotations['r'] = {'readOnlyHint': True}
+        self.assertTrue(m.always_ok(dict(name='r', category=s.classify('r', {}))))
+
+    def test_which_turns_it_answers_for(self):
+        with self.store.lock: self.store.find('bots', self.bot['id'])['alwaysAllow'] = True
+        for extra in (dict(origin='schedule'), dict(origin='user'), {}):
+            job = self.job(**extra); self.assertTrue(self.session(job).gate({'actions': [UNCLEAR]}), extra); self.assertEqual(job['approvals'], [], extra)
+        for extra in (dict(origin='trigger'), dict(origin='bot'), dict(origin='script'), dict(groupId='g1'), dict(plan=True)):
+            job = self.job(**extra); s = self.session(job)
+            card, result = self.asked(job, lambda: s.gate({'actions': [UNCLEAR]}))
+            self.assertIsNotNone(card, extra)
+            status, _ = self.req('POST', '/api/approvals/' + card['id'], {'decision': 'approve', 'always': True})  # nor set from its card
+            if extra.get('plan'):  # a plan declines the change on its own card: never approved
+                self.assertEqual(status, 409); self.assertEqual(card['status'], 'denied'); self.assertFalse(result()); continue
+            self.assertEqual(status, 400, extra); self.assertEqual(card['status'], 'pending', extra)
+            self.req('POST', '/api/approvals/' + card['id'], {'decision': 'deny'}); self.assertFalse(result(), extra)
+
+    def test_answering_again_when_its_run_is_gone_is_not_a_schedule(self):
+        for author, origin in (('本機腳本', 'bot'), ('排程', 'trigger'), ('別的 Bot', 'bot'), (None, 'user')):
+            with self.store.lock:
+                bot = self.store.find('bots', self.bot['id'])
+                for j in self.store.data['jobs']: j['status'] = 'completed'
+                bot['messages'][:] = [dict(dict(id=m.ID(), role='user', content='做一份表', createdAt=m.NOW()), **({'author': author} if author else {})),
+                                      dict(id=m.ID(), role='assistant', content='好', createdAt=m.NOW())]  # its job is no longer kept
+            with mock.patch.object(self.app, 'send_to_bot', return_value={'id': 'j'}) as sent:
+                status, _ = self.req('POST', '/api/chat/redo', {'botId': self.bot['id'], 'mode': 'again'})
+            self.assertEqual(status, 202, author); self.assertEqual(sent.call_args.kwargs['origin'], origin, author)
+            self.assertEqual(m.always_turn(dict(origin=origin)), origin == 'user', author)
 
     def test_without_the_setting_the_gate_still_asks(self):
         job = self.job(); s = self.session(job)
@@ -129,6 +167,8 @@ class AlwaysAllowTest(unittest.TestCase):
         self.assertIsNotNone(card); self.req('POST', '/api/approvals/' + card['id'], {'decision': 'deny'}); self.assertFalse(result())
         job = self.job(plan=True); job['toolCalls'].append(dict(id='c1', category='external_read', name='x_read'))  # a plan's outside read is still asked
         card, result = self.asked(job, lambda: self.app.approve(job['id'], 'c1', 'x_read', {}, 'mcp'))
+        self.assertEqual(self.req('POST', '/api/approvals/' + card['id'], {'decision': 'approve', 'always': True})[0], 400)  # refused by Zook, not only hidden
+        self.assertFalse(self.store.find('bots', self.other['id']).get('alwaysAllow'))
         self.assertIsNotNone(card); self.req('POST', '/api/approvals/' + card['id'], {'decision': 'deny'}); self.assertFalse(result())
 
     def test_only_on_this_mac(self):
@@ -150,10 +190,18 @@ class AlwaysAllowTest(unittest.TestCase):
 
     def test_never_carried_by_a_backup_sync_or_another_bot(self):
         self.assertIn('alwaysAllow', m.LOCAL_GRANTS)
-        bot = dict(self.bot, alwaysAllow=True); m.hold_scope(bot); self.assertNotIn('alwaysAllow', bot)  # held in: cleared
+        bot = dict(self.bot, alwaysAllow=True); m.hold_scope(bot); self.assertIs(bot['alwaysAllow'], True)  # another CLI: kept (user's decision)
+        bot = dict(self.bot, alwaysAllow=True); m.hold_in(bot); self.assertNotIn('alwaysAllow', bot)  # never set up on this Mac: cleared
         before, after = dict(self.bot), dict(self.bot, alwaysAllow=True)
         m.local_choice(before, after, {'alwaysAllow': True}, local=False); self.assertNotIn('alwaysAllow', after)
         self.assertNotIn('alwaysAllow', m.SYNC_BOT_TEXT)
+        # a backup put back: this Mac's own setting wins, either way; a Bot this Mac never had does not get it
+        def restored(here, copied):
+            old = dict(settings={}, bots=[dict(id='b1', name='a', provider='codex', **({'alwaysAllow': here} if here is not None else {}))])
+            new = dict(settings={}, bots=[dict(id='b1', name='a', provider='codex', **({'alwaysAllow': copied} if copied is not None else {})),
+                                          dict(id='new', name='b', provider='codex', alwaysAllow=True)])
+            m.restore_keep_access(old, new); return new['bots'][0].get('alwaysAllow'), new['bots'][1].get('alwaysAllow')
+        self.assertEqual(restored(None, True), (None, None)); self.assertEqual(restored(True, None), (True, None)); self.assertEqual(restored(False, True), (False, None))
 
     def test_the_page_offers_it_on_the_card_and_in_edit_bot(self):
         chat = (ROOT / 'frontend/js/10-chat.js').read_text(); actions = (ROOT / 'frontend/js/40-actions.js').read_text()

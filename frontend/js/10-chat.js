@@ -361,9 +361,11 @@
   }
   // #411: the cards 「總是同意」 may answer for the Bot from then on (always_ok in core.py): not 高風險, or the safety gate only unable to
   // tell what a program does. Deleting, sending out, keys, installing and system changes keep asking every time.
-  const ALWAYS_CATEGORIES = ['internal', 'external_read', 'code', 'quiet_write', 'external_write'];
+  const ALWAYS_CATEGORIES = ['internal', 'external_read', 'code', 'quiet_write'];  // a connector's write may send out: asked every time
   function alwaysOk(a) {
-    if (a.plan || a.kept || ['zook_update_bot', 'zook_create_bot', 'zook_create_group', 'zook_start_group_discussion'].includes(a.name) || a.job?.origin === 'script' || a.job?.plan) return false;
+    if (a.plan || a.kept || ['zook_update_bot', 'zook_create_bot', 'zook_create_group', 'zook_start_group_discussion', 'zook_forget'].includes(a.name)) return false;
+    const j = a.job || {};  // the turns it answers for: the user's own and schedules (always_turn in core.py)
+    if (j.plan || j.groupId || !['user', 'schedule'].includes(j.origin || 'user')) return false;
     if (a.name === 'zook_native_gate') { const xs = (a.arguments || {}).actions; return Array.isArray(xs) && xs.length > 0 && xs.every(x => x && x.kind === 'unclear'); }
     return ALWAYS_CATEGORIES.includes(a.category);
   }

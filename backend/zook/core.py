@@ -510,7 +510,7 @@ def limit_locally(bot, provider=None):
 
 def hold_scope(bot):
     """Held to its workspace and 謹慎, with what it had before cleared too: lifting one of them here never brings back another."""
-    bot.pop('accessFolder', None); bot.pop('alwaysAllow', None); bot.update(localLimit=True, access='workspace', permissionMode='manual')
+    bot.pop('accessFolder', None); bot.update(localLimit=True, access='workspace', permissionMode='manual')
 
 
 def local_choice(before, after, body, local=True):
@@ -558,7 +558,7 @@ def hold_in(bot):
     """A Bot the user did not set up on this Mac (made by another Bot, arrived from another Mac, or from a copy this Mac never had):
     its workspace and 謹慎, never the whole Mac, 管理員 or local scripts, whatever its model or the defaults in 設定. Recorded on the
     Bot, so 自動配 keeps it (set_access_after_match) until the user changes it here (local_choice)."""
-    bot.pop('gateFull', None); hold_scope(bot); bot.update(isAdmin=False, scripts=False)
+    bot.pop('gateFull', None); bot.pop('alwaysAllow', None); hold_scope(bot); bot.update(isAdmin=False, scripts=False)  # #411: nor 總是同意
 
 
 def set_gate_full(bot):
@@ -703,7 +703,8 @@ def colors_for(index):
     return ['#2585f6', '#13bf78', '#f59a0a', '#ed2f9b', '#14b8a6', '#ff6d0c', '#9254ff', '#a47545'][index % 8]
 
 
-ALWAYS_ASKED = ('zook_update_bot', 'zook_create_bot', 'zook_create_group', 'zook_start_group_discussion')  # 管理員 changing who works: its own card every time
+ALWAYS_ASKED = ('zook_update_bot', 'zook_create_bot', 'zook_create_group', 'zook_start_group_discussion',  # 管理員 changing who works
+                'zook_forget')  # deleting a memory (user's decision 2026-12-06): its own card every time
 
 
 def always_ok(approval):
@@ -713,7 +714,17 @@ def always_ok(approval):
     if approval.get('name') == 'zook_native_gate':
         actions = (approval.get('arguments') or {}).get('actions')
         return isinstance(actions, list) and bool(actions) and all(isinstance(x, dict) and x.get('kind') == 'unclear' for x in actions)
-    return approval.get('category') in ('internal', 'external_read', 'code', 'quiet_write', 'external_write')
+    return approval.get('category') in ALWAYS_CATEGORIES
+
+
+# A connector's write may post, upload or invite (slack_post_message, create_event, upload_file…): 對外送出, so never answered by it.
+ALWAYS_CATEGORIES = ('internal', 'external_read', 'code', 'quiet_write')
+
+
+def always_turn(job):
+    """#411: the turns 「總是同意」 answers for (user's decision 2026-12-06): the user's own and the Bot's schedules. A plan, a local
+    script, a trigger (mail or folder), another Bot's request or a group's turn still shows every card."""
+    return isinstance(job, dict) and not job.get('plan') and not job.get('groupId') and (job.get('origin') or 'user') in ('user', 'schedule')
 
 
 def permission_mode(store, bot, kind=None):

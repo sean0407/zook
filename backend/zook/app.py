@@ -306,7 +306,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             elif name == 'zook_native_gate': approval['text'] = '\n'.join(str(x.get('title') or '') for x in approval['arguments'].get('actions') or [] if isinstance(x, dict)) or str(approval['arguments'].get('title') or '')[:200]
             elif describe_send(approval['label'], approval['arguments']) or describe_write(approval['label'], approval['arguments']):
                 approval['text'] = describe_send(approval['label'], approval['arguments']) or describe_write(approval['label'], approval['arguments'])
-            if job.get('origin') != 'script' and not job.get('plan') and (self.store.find('bots', job['botId']) or {}).get('alwaysAllow') is True and always_ok(approval):  # #411
+            if always_turn(job) and (self.store.find('bots', job['botId']) or {}).get('alwaysAllow') is True and always_ok(approval):  # #411
                 item = next((x for x in job.get('toolCalls', []) if x['id'] == call_id), None)
                 if item is not None: item['autoApproved'] = True
                 log_activity(self.store, 'approval', '總是同意：' + (approval.get('text') or describe_call(dict(approval, name=name))) + '（%s）' % self.target_name('bot', job['botId']), by='Zook')
