@@ -5,7 +5,7 @@
 # send the user to sign in again or to top up for no reason. What the Bot itself wrote is never searched.
 ERROR_PHRASES = (
     ('denied', ('403 forbidden', 'permission_error', 'status 403', 'code 403', 'http 403')),
-    ('auth', ('not logged in', 'please log in', 'please login', 'login required', 'please run /login', 'run codex login', 'authentication required', 'authentication_error',
+    ('auth', ('not logged in', 'not signed in', 'please log in', 'please login', 'login required', 'please run /login', 'run codex login', 'authentication required', 'authentication_error',
               'failed to authenticate', 'invalid api key', 'invalid x-api-key', 'incorrect api key', '401 unauthorized', 'status 401', 'code 401', 'unauthenticated',
               'token has expired', 'token is expired', 'sign in again', 'session expired')),
     ('quota', ('out of credits', 'insufficient credit', 'insufficient_quota', 'insufficient quota', 'usage limit', 'quota exceeded', 'exceeded your current quota', 'resource_exhausted',
