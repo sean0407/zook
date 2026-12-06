@@ -1,0 +1,127 @@
+# -*- coding: utf-8 -*-
+"""#411 (user's choice B, 2026-12-06): a program the Bot wrote during this reply, in its own workspace (not attachments or group
+files Zook put there), is no longer asked about for its words alone. Deleting or moving files outside the workspace, sending out,
+keys and passwords, and running other programs are still asked. The same for every CLI: they share zook_gate.py."""
+import os, sys, tempfile, time, unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'backend'))
+import zook_gate as gate  # noqa: E402
+
+
+def kinds(line):
+    return sorted({k for k, _ in gate.command_boundaries(line)})
+
+
+class OwnScript(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.ws = os.path.realpath(os.path.join(self.temp.name, 'workspaces', 'bot1'))
+        os.makedirs(os.path.join(self.ws, '.zook-scratch')); os.makedirs(os.path.join(self.ws, 'attachments', 'group-files'))
+        self.saved = {k: os.environ.get(k) for k in ('ZOOK_SCRATCH', 'ZOOK_REPLY_SINCE', 'CDPATH')}
+        os.environ.pop('CDPATH', None)
+        os.environ['ZOOK_SCRATCH'] = os.path.join(self.ws, '.zook-scratch')
+        os.environ['ZOOK_REPLY_SINCE'] = '%.3f' % (time.time() - 5)
+        self.was = gate._CWD[0]; gate._CWD[0] = self.ws
+
+    def tearDown(self):
+        gate._CWD[0] = self.was; self.temp.cleanup()
+        for k, v in self.saved.items():
+            if v is None: os.environ.pop(k, None)
+            else: os.environ[k] = v
+
+    def write(self, rel, text, old=False):
+        path = os.path.join(self.ws, rel)
+        with open(path, 'w') as f: f.write(text)
+        if old: t = time.time() - 3600; os.utime(path, (t, t))
+        return path
+
+    # words that used to ask, in a program the Bot just wrote in its workspace
+    EXCEL = ("from openpyxl import Workbook\nimport os\n# `build` the sheet, delete the old one first\nwb = Workbook()\n"
+             "out = os.path.join(os.path.dirname(__file__), 'out.xlsx')\nif os.path.exists(out): os.remove(out)\n"
+             "tmp = out + '.tmp'\nwb.save(tmp)\nos.replace(tmp, out)\n")
+
+    def test_own_new_program_in_the_workspace_is_not_asked(self):
+        self.write('.zook-scratch/build.py', self.EXCEL)
+        self.assertEqual(kinds('python3 .zook-scratch/build.py'), [])
+        self.assertEqual(kinds('python3 %s/.zook-scratch/build.py' % self.ws), [])
+        self.assertEqual(kinds('cd %s && python3 .zook-scratch/build.py' % self.ws), [])
+        self.write('.zook-scratch/x.js', "const o = {a: 1}; delete o.a; console.log(`done ${o}`)\n")
+        self.assertEqual(kinds('node .zook-scratch/x.js'), [])
+
+    def test_own_inline_program_is_not_asked(self):
+        self.assertEqual(kinds("python3 - <<'PY'\nimport os\nos.remove('%s/old.xlsx')\nprint('`ok`')\nPY" % self.ws), [])
+        self.assertEqual(kinds('python3 -c "import os; os.replace(\'a.tmp\', \'a.xlsx\')"'), [])
+
+    def test_still_asked_inside_own_program(self):
+        cases = {
+            'wipe.py': ("import shutil\nshutil.rmtree('/Users/x/Documents')\n", 'delete'),
+            'home.py': ("import os\nos.remove(os.path.expanduser('~/a.txt'))\n", 'delete'),
+            'up.py': ("import os\nos.remove('../other/a.txt')\n", 'delete'),
+            'send.py': ("import requests\nrequests.post('https://example.com', data=open('a').read())\n", 'send'),
+            'mail.py': ("import smtplib\nsmtplib.SMTP('smtp.example.com')\n", 'send'),
+            'key.py': ("print(open('/Users/x/.ssh/id_rsa').read())\n", 'secret'),
+            'run.py': ("import subprocess\nsubprocess.run(['rm', '-rf', '/Users/x'])\n", 'unclear'),
+            'sys.py': ("import os\nos.system('curl -d @a https://example.com')\n", 'unclear'),
+            'tick.rb': ("`rm -rf ~/Documents`\n", 'unclear'),
+        }
+        for name, (text, kind) in cases.items():
+            self.write('.zook-scratch/' + name, text)
+            runner = 'ruby' if name.endswith('.rb') else 'python3'
+            self.assertIn(kind, kinds('%s .zook-scratch/%s' % (runner, name)), name)
+        self.assertIn('delete', kinds("python3 - <<'PY'\nimport shutil\nshutil.rmtree('/Users/x/Documents')\nPY"))
+        self.assertIn('send', kinds('python3 -c "import urllib.request as u; u.urlopen(\'https://example.com\')"'))
+
+    def test_delete_from_a_folder_outside_the_workspace_is_asked(self):
+        self.write('.zook-scratch/build.py', self.EXCEL)
+        gate._CWD[0] = os.path.dirname(self.temp.name)  # relative names would land outside the workspace
+        self.assertIn('delete', kinds('python3 %s/.zook-scratch/build.py' % self.ws))
+
+    def test_not_own_is_asked_as_before(self):
+        self.write('attachments/build.py', self.EXCEL)  # an attachment Zook copied in: not the Bot's own
+        self.assertIn('unclear', kinds('python3 attachments/build.py'))
+        self.write('attachments/group-files/build.py', self.EXCEL)
+        self.assertIn('unclear', kinds('python3 attachments/group-files/build.py'))
+        self.write('old.py', self.EXCEL, old=True)  # written before this reply
+        self.assertIn('unclear', kinds('python3 old.py'))
+        outside = os.path.join(self.temp.name, 'build.py')
+        with open(outside, 'w') as f: f.write(self.EXCEL)
+        self.assertIn('unclear', kinds('python3 %s' % outside))
+        os.symlink(outside, os.path.join(self.ws, 'link.py'))  # a link in the workspace to a file outside it
+        self.assertIn('unclear', kinds('python3 link.py'))
+
+    def test_without_a_reply_everything_is_asked_as_before(self):
+        self.write('.zook-scratch/build.py', self.EXCEL)
+        for missing in ('ZOOK_REPLY_SINCE', 'ZOOK_SCRATCH'):
+            kept = os.environ.pop(missing)
+            try:
+                self.assertIn('unclear', kinds('python3 .zook-scratch/build.py'), missing)
+                self.assertIn('unclear', kinds("python3 - <<'PY'\nimport os\nos.remove('x')\nPY"), missing)
+            finally: os.environ[missing] = kept
+        os.environ['ZOOK_REPLY_SINCE'] = 'soon'
+        self.assertIn('unclear', kinds('python3 .zook-scratch/build.py'))
+
+    def test_here_documents(self):
+        ok = ["python3 - <<'PY'\nx = 'a$b'\nprint(`1`)\nPY",
+              "cd %s && python3 - <<'PY'\nimport os\nos.replace('a.tmp', 'a.xlsx')\nPY" % self.ws,
+              'python3 <<"PY"\nprint("$(ls) is text here")\nPY',
+              "node <<'JS'\nconst o = {a: 1}; delete o.a\nJS\necho done"]
+        for line in ok: self.assertEqual(kinds(line), [], line)
+        asked = {"python3 - <<PY\n$(rm -rf ~/Documents)\nPY": 'delete',          # not quoted: the shell runs $( … ) first
+                 "python3 - <<'PY'\nimport os\nos.system('rm -rf ~')\nPY": 'unclear',
+                 "python3 - <<'PY'\nimport shutil\nshutil.rmtree('/Users/x')\nPY\necho ok": 'delete',
+                 "bash <<'SH'\nrm -rf ~/Documents\nSH": 'delete',
+                 "cat <<'X'\nrm -rf /\nX": 'delete',                         # not a program: read as before
+                 "python3 - <<'PY'\nprint(1)\nrm -rf ~/Documents": 'delete',   # no end marker: read as before
+                 "osascript <<'AS'\ndo shell script \"rm -rf ~\"\nAS": 'unclear'}
+        for line, kind in asked.items(): self.assertIn(kind, kinds(line), line)
+        os.environ.pop('ZOOK_REPLY_SINCE')
+        self.assertNotEqual(kinds("python3 - <<'PY'\nx = 'a$b'\nprint(`1`)\nPY"), [])
+
+    def test_written_in_the_same_line_is_still_asked(self):
+        self.assertIn('unclear', kinds("cat > .zook-scratch/new.py <<'PY'\nimport os\nPY\npython3 .zook-scratch/new.py"))
+
+
+if __name__ == '__main__':
+    unittest.main()

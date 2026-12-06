@@ -52,6 +52,96 @@ def _script_file(name, word, args, whole, depth):
             first = text.split('\n', 1)[0]
             if shell or first.startswith('#!') and re.search(r'\b(?:ba|z|k|da|fi)?sh\b', first) and not re.search(r'python|node|perl|ruby|php|osascript|deno|bun', first):
                 found += command_boundaries(text, depth + 1)
+            elif _own_file(place): found += _own_code(text, name, whole, '腳本 %s' % _word(path))  # #411: the Bot's own, just written
             elif CODE_HINTS.search(text): found.append(_hit('unclear', '（腳本 %s 的程式碼可能刪檔、對外送出或讀取金鑰）' % _word(path)))
         if shell or '/' in word and name not in INTERPRETERS: return found  # a shell runs the first file; the rest are its arguments
     return found
+
+
+# ---- #411 (the user's choice, 2026-12-06): a program the Bot wrote itself during this reply, in its own workspace, is not asked
+# about for its words alone. What it plainly does outside the workspace still is: deleting or moving files there (a path written
+# out, from the home folder or the environment, or relative to a folder outside it), sending out, keys and passwords, and running
+# other programs. Not a sandbox: a path the program builds in other ways (chr(47) + …) is not seen, as before for any script.
+OWN_RUN = re.compile(r'\b(?:os\.(?:system|popen|exec\w*|spawn\w*)|subprocess|child_process|execSync|spawnSync|IO\.popen|do shell script|pty)\b|'
+                     r'\b(?:system|exec|eval|popen)\s*\(|Deno\.(?:run|Command)|Bun\.(?:spawn|\$)|Runtime\.getRuntime|ProcessBuilder', re.I)
+OWN_SEND = re.compile(r'\b(?:requests|httpx|aiohttp|urllib\d?|urlopen|http\.client|smtplib|ftplib|paramiko|socket|XMLHttpRequest|websocket\w*|axios|curl)\b|'
+                      r'\bfetch\s*\(|Net::|LWP|URLSession|NSURL', re.I)
+OWN_SECRET = re.compile(r'keyring|Keychain|\.ssh\b|\.aws\b|\.env\b|\.netrc|\.config/gh|id_rsa|id_ed25519|password|passwd|security\s+find', re.I)
+OWN_WIDE = re.compile(r'expanduser|Path\.home|homedir|os\.environ|getenv|process\.env|ENV\[|\$HOME|chdir|\bglob\b|\bcwd\b|NSHomeDirectory', re.I)
+OWN_TICKS = ('perl', 'ruby', 'php')  # where `…` runs a command; in Python and JavaScript it is only text
+OWN_LITERAL = re.compile(r'"((?:\\.|[^"\\\n])*)"|\'((?:\\.|[^\'\\\n])*)\'|`([^`]*)`')
+
+
+def _own_workspace():
+    """This Bot's workspace, from the scratch folder Zook named for this reply (ZOOK_SCRATCH), and when the reply began; or ('', None)."""
+    own = os.environ.get('ZOOK_SCRATCH', '')
+    try: since = float(os.environ.get('ZOOK_REPLY_SINCE') or '')
+    except ValueError: since = None
+    if not own.endswith('/.zook-scratch') or since is None or since != since: return '', None
+    return os.path.realpath(os.path.dirname(own)), since
+
+
+def _within(path, folder):
+    try: return os.path.commonpath([path, folder]) == folder
+    except ValueError: return False
+
+
+def _own_file(place):
+    """A regular file in this Bot's workspace, changed during this reply, and not one Zook put there (attachments, group files)."""
+    ws, since = _own_workspace()
+    if not ws: return False
+    real = os.path.realpath(place)
+    if not _within(real, ws) or _within(real, os.path.join(ws, 'attachments')): return False
+    try: info = os.stat(real)
+    except OSError: return False
+    return stat.S_ISREG(info.st_mode) and info.st_mtime >= since
+
+
+def _own_code(text, name, whole, what):
+    """The boundaries of the Bot's own program: only what it plainly does outside its workspace."""
+    ws, _ = _own_workspace()
+    found = []
+    if OWN_RUN.search(text) or name in OWN_TICKS and '`' in text: found.append(_hit('unclear', '（%s 會執行其他程式）' % what))
+    if OWN_SEND.search(text): found.append(_hit('send', '（%s 的程式碼會連網或寄信）' % what))
+    if OWN_SECRET.search(text): found.append(_hit('secret', '（%s 的程式碼提到金鑰或密碼）' % what))
+    if CODE_HINTS.search(text) and not found and not _own_inside(text, whole, ws):
+        found.append(_hit('delete', '（%s 可能刪除或搬動工作資料夾以外的檔案）' % what))
+    return found
+
+
+def _own_inside(text, whole, ws):
+    """Whether every place the program names is in the workspace: the folders the line runs in (relative names land there), and
+    each written-out path; nothing taken from the home folder or the environment."""
+    folders = _line_folders(whole)
+    if not ws or folders is None or not all(_within(os.path.realpath(_expand(f)), ws) for f in folders): return False
+    if OWN_WIDE.search(text): return False
+    for m in OWN_LITERAL.finditer(text):
+        s = next(g for g in m.groups() if g is not None)
+        if s.startswith(('/', '~', '$')) or '..' in re.split(r'[\\/]', s):
+            if s.startswith('$') or not _within(os.path.realpath(_expand(s if os.path.isabs(_expand(s)) else os.path.join(folders[0], s))), ws): return False
+    return True
+
+
+OWN_FEED = re.compile(r"""^(?P<head>(?:.*?(?:&&|\|\||;)\s*)?)(?P<prog>[\w./-]+)(?P<opts>(?:\s+-[\w-]*)*)\s+<<[ \t]*(?:'(?P<q>[A-Za-z_][\w-]*)'|"(?P<d>[A-Za-z_][\w-]*)")\s*$""")
+
+
+def _own_heredocs(command):
+    """(the line with each program fed to Python, Node and the like through a quoted here-document taken out, [their boundaries]).
+    python3 - <<'PY' … PY is the Bot's own program written in this reply: read as a program (_own_code), not as shell lines. Only
+    a quoted marker (nothing in it is expanded by the shell), alone on its line after the interpreter and its options; anything else
+    is left as it was, and asked as before."""
+    if not _own_workspace()[0] or '<<' not in command: return command, []
+    lines, out, programs, i = command.split('\n'), [], [], 0
+    while i < len(lines):
+        m = OWN_FEED.match(lines[i])
+        name = os.path.basename(m.group('prog')) if m else ''
+        if m and (name in INTERPRETERS - {'osascript'} or re.fullmatch(r'python[23]?(\.\d+)?', name)) and '<<' not in m.group('head'):
+            marker = m.group('q') or m.group('d')
+            end = next((k for k in range(i + 1, len(lines)) if lines[k] == marker), None)
+            if end is not None:
+                out.append('%s%s%s -c \'\'' % (m.group('head'), m.group('prog'), m.group('opts')))
+                programs.append((name, '\n'.join(lines[i + 1:end]))); i = end + 1; continue
+        out.append(lines[i]); i += 1
+    if not programs: return command, []
+    line = '\n'.join(out)
+    return line, [hit for name, body in programs for hit in _own_code(body, name, line, '%s 的程式碼' % _word(name))]

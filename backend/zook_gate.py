@@ -423,10 +423,12 @@ def _remote(arg):
 def command_boundaries(command, depth=0):
     """Every boundary in a shell command line, in order, as (kind, title). The line as a whole (depth 0) gets the card's plain words:
     what its variables hold, and one plain line for what cannot be read through (zook_gate_plain.py); only the words, never the kinds."""
-    if depth or not isinstance(command, str) or not _PLAIN[0]: return _command_boundaries(command, depth)
+    own = []
+    if not depth and isinstance(command, str): command, own = _own_heredocs(command)  # #411: the Bot's own program in a here-document
+    if depth or not isinstance(command, str) or not _PLAIN[0]: return _command_boundaries(command, depth) + own
     _VARS[0] = line_vars(command)
     try:
-        found = _command_boundaries(command, 0)
+        found = _command_boundaries(command, 0) + own
         plain = _unclear_title(command) if any(k == 'unclear' for k, _ in found) else ''
     finally: _VARS[0] = {}
     return [(k, plain if k == 'unclear' else t) for k, t in found]
@@ -626,7 +628,8 @@ def _argv_boundaries(argv, whole, depth):
     if name in INTERPRETERS or re.fullmatch(r'python3(\.\d+)?', name):
         code = next((args[i + 1] for i, a in enumerate(args[:-1]) if a in INLINE_FLAGS), None)
         if code is None and ('-' in args or not plain) and '<<' in whole: code = whole  # the program comes from a here-document
-        if code is not None and CODE_HINTS.search(code): found.append(_hit('unclear', '（%s 的程式碼可能刪檔、對外送出或讀取金鑰）' % _word(name)))
+        if code is not None and _own_workspace()[0]: found += _own_code(code, name, whole, '%s 的程式碼' % _word(name))  # #411: written in this reply
+        elif code is not None and CODE_HINTS.search(code): found.append(_hit('unclear', '（%s 的程式碼可能刪檔、對外送出或讀取金鑰）' % _word(name)))
         if name == 'osascript' and re.search(r'\bdelete\b|\btrash\b|move .* to trash', ' '.join(args), re.I): found.append(_hit('delete', '（用 AppleScript）'))
         elif name == 'osascript' and re.search(r'\bmove\b', ' '.join(args), re.I) and re.search(r'zook-scratch', ' '.join(args), re.I):
             found.append(_hit('delete', '（用 AppleScript 移到暫存區）'))

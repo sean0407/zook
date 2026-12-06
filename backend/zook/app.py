@@ -495,8 +495,9 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             if bot.get('pinnedAccount') and bot.get('account') and not account: raise RuntimeError('這次要用的帳號（或預設帳號）已被移除，Zook 沒有改用 CLI 原本的登入。請到編輯 Bot 或「各模型使用量」確認帳號後再試一次。')
             env = provider_env(provider, account)
             env['ZOOK_DATA_DIR'] = str(store.dir)  # zook_gate.py asks before a Bot changes Zook's own data
-            for key in ('ZOOK_SCRATCH', 'ZOOK_SCRATCH_ID'): env.pop(key, None)  # never one inherited from elsewhere
+            for key in ('ZOOK_SCRATCH', 'ZOOK_SCRATCH_ID', 'ZOOK_REPLY_SINCE'): env.pop(key, None)  # never one inherited from elsewhere
             scratch = scratch_env(store, bot['id'], env) if native and selected and scope != 'folder' else None  # its own scratch files, cleaned by zook_clean_scratch
+            if scratch: env['ZOOK_REPLY_SINCE'] = '%.3f' % time.time()  # #411: a program it writes in its workspace from now on is its own (zook_gate_script.py)
             if scratch: self.__dict__.setdefault('scratch_of', {}).setdefault(job_id, (bot, scratch))  # swept when the whole reply ends, retries included
             features = active_features(bot, kind, native, planning, scope)
             cli_gate = native and scope == 'full' and (kind in CLI_GATE_KINDS and selected or provider == 'gemini')  # #390 #392: asked at the safety boundaries, as Claude and Cursor
