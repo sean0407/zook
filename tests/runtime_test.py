@@ -146,6 +146,24 @@ class RuntimeTests(unittest.TestCase):
         (self.skill / 'escape').symlink_to(self.root)
         self.assertTrue(session.call('zook_read_skill_resource', {'skill_id': 'skill:test', 'path': 'escape/marker'})['isError'])
 
+    def test_an_old_skill_id_gets_the_current_list(self):
+        """#406: a resumed conversation passed an id from before the Skill was imported again; the Bot was told 「not selected」 and
+        asked the user to grant a permission that does not exist. It is told the id is out of date, with the ids to use."""
+        self.inventory['skills'].append({'id': 'skill:other', 'name': 'Other'})  # known to Zook, not given to this reply
+        session, _ = self.session(skills=['skill:test'])
+        for tool, args in (('zook_read_skill', {'skill_id': 'skill-zook:old'}), ('zook_read_skill_resource', {'skill_id': 'skill-zook:old', 'path': 'reference.txt'})):
+            result = session.call(tool, args)
+            self.assertTrue(result['isError']); text = result['content'][0]['text']
+            self.assertIn('out of date', text); self.assertIn('"id": "skill:test"', text); self.assertNotIn('not selected', text)
+            self.assertIn('Do not ask the user', text); self.assertNotIn(str(self.root), text)  # no path
+        result = session.call('zook_read_skill', {'skill_id': 'skill:other'})  # a Skill this reply was not given stays refused and unlisted
+        self.assertTrue(result['isError']); self.assertNotIn('skill:other', result['content'][0]['text'])
+        self.assertIn('"name": "Fixture"', result['content'][0]['text'])
+        self.assertIn('Read reference.txt', session.call('zook_read_skill', {'skill_id': 'skill:test'})['content'][0]['text'])  # the listed id works
+        helper, _ = self.session(skills=['skill:test'], commands=True)
+        text = helper.call('zook_run_skill_helper', {'skill_id': 'skill-zook:old', 'argv': ['x']})['content'][0]['text']
+        self.assertIn('call zook_read_skill with one of these ids first', text)
+
     def test_workspace_real_write_read_and_containment(self):
         session, _ = self.session(mcp=['builtin:workspace'])
         self.assertNotIn('isError', session.call('zook_workspace_write', {'path': 'folder/note.txt', 'content': 'actual note'}))

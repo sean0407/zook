@@ -805,8 +805,11 @@ class RuntimeSession:
                 source = self.routes[name][0]
             elif name.startswith('zook_read_skill') or name == 'zook_run_skill_helper':
                 source = frozen.get('skill_id', '')
-                if source not in self.skills:
-                    raise RuntimeError('Skill is not selected for this Bot.')
+                if source not in self.skills:  # #406: an old id (a resumed conversation, a Skill imported again) is not a permission problem
+                    names = {s.get('id'): ' '.join(str(s.get('name') or '').split())[:80] for s in self.inventory.get('skills', []) if isinstance(s, dict)}
+                    ids = [{'id': k, 'name': names.get(k) or k} for k in sorted(self.skills)]
+                    then = 'call zook_read_skill with one of these ids first, then the helper as that Skill says' if name == 'zook_run_skill_helper' else 'call again with skill_id set to one of these ids'
+                    raise RuntimeError(('No Skill has this skill_id; it may be out of date. Do not ask the user for any permission: %s: %s%s' % (then, json.dumps(ids[:100], ensure_ascii=False), ' (and %d more)' % (len(ids) - 100) if len(ids) > 100 else '')) if ids else 'No Skill is available to this reply.')
             if name in self.extras:
                 source = 'builtin:zook'
             category = self.classify(name, frozen)
