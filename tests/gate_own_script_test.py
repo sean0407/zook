@@ -154,7 +154,7 @@ class OwnScript(unittest.TestCase):
         self.write('.zook-scratch/del.py', "import os\nos.remove('escape/victim.txt')\n")
         self.assertIn('delete', kinds('python3 .zook-scratch/del.py'))
         self.write('.zook-scratch/mk.py', "import os\nos.symlink('/Users/x', 'b')\nos.remove('b/x')\n")
-        self.assertIn('delete', kinds('python3 .zook-scratch/mk.py'))
+        self.assertNotEqual(kinds('python3 .zook-scratch/mk.py'), [])
 
     def test_program_that_first_goes_into_its_workspace(self):
         """Claude starts in the home folder: python3 - <<'PY' with os.chdir("<workspace>") first is in the workspace."""
@@ -232,7 +232,7 @@ class OwnScript(unittest.TestCase):
                  "import os\nr = os.remove\nr('/Users/x')\n",
                  "import os\np = 'a'\np = '/Users/x'\nos.remove(p)\n",
                  "import os\nos.chdir('sub')\nos.chdir('/')\nos.remove('x')\n",
-                 "import os\nwith open(os.environ['X'], 'w') as f: f.write('x')\n",
+                 "import os\nos.remove('a')\nwith open(os.environ['X'], 'w') as f: f.write('x')\n",
                  "import os\nos.environ['HOME']\nos.system('ls')\n",
                  "import os\nos.remove('a')\nos.__dict__['sys' + 'tem']('ls')\n",
                  "import shutil\nshutil.copy('/Users/x/.ssh/id_rsa', 'k')\n"]
@@ -246,6 +246,27 @@ class OwnScript(unittest.TestCase):
         for i, text in enumerate(fine):
             self.write('.zook-scratch/f%d.py' % i, text)
             self.assertEqual(kinds('python3 .zook-scratch/f%d.py' % i), [], text)
+
+    def test_fifth_review_cases_are_asked(self):
+        """Fifth review of #411: another encoding, handles, things the path reading trusts given another meaning, reaching a
+        function without naming it, modules that write or show, the environment, and a module file next to the program."""
+        cases = ["# coding: utf-7\nimport os\n# x +AAo-os.system('ls')\n",
+                 "import os\nfd = os.open('/Users', os.O_RDONLY)\nos.fchdir(fd)\nos.remove('sean/x')\n",
+                 "import os\ndef str(x): return '/Users/x/a.txt'\nos.remove(str('a'))\n",
+                 "import os\nos.path.join = lambda *a: '/Users/x/a.txt'\nos.remove(os.path.join('a', 'b'))\n",
+                 "import os, operator\noperator.methodcaller('remove', '/Users/x')(os)  # delete\n",
+                 "import os, xlsxwriter\nxlsxwriter.Workbook('/Users/x/r.xlsx').close()  # delete\n",
+                 "import os\nfrom PIL import ImageShow\nos.remove('a')\n",
+                 "import os\nfrom PIL import ImageGrab\nImageGrab.grab().save('a.png')\nos.remove('a')\n",
+                 "import os\nos.remove('a')\nprint(open(os.path.join('/Users/x', '.s' + 'sh', 'id_rsa')).read())\n",
+                 "import os\nclass P(str): pass\nos.remove(P('a'))\n",
+                 "import pathlib.os as os\nos.remove('a')\n"]
+        for i, text in enumerate(cases):
+            self.write('.zook-scratch/v%d.py' % i, text)
+            self.assertNotEqual(kinds('python3 .zook-scratch/v%d.py' % i), [], text)
+        self.write('.zook-scratch/random.py', 'import os\nos.system("ls")\n', old=True)
+        self.write('.zook-scratch/w.py', "import os, random\nos.remove('a')\n")
+        self.assertNotEqual(kinds('python3 .zook-scratch/w.py'), [])
 
     def test_ordinary_words_are_not_sending(self):
         self.write('.zook-scratch/net.py', "import os\n# net total per vendor, `tls` column\nos.replace('a.tmp', 'a.xlsx')\n")

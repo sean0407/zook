@@ -52,7 +52,7 @@ def _script_file(name, word, args, whole, depth):
             first = text.split('\n', 1)[0]
             if shell or first.startswith('#!') and re.search(r'\b(?:ba|z|k|da|fi)?sh\b', first) and not re.search(r'python|node|perl|ruby|php|osascript|deno|bun', first):
                 found += command_boundaries(text, depth + 1)
-            elif _own_file(place) and _own_line(whole): found += _own_code(text, name, whole, '腳本 %s' % _word(path))  # #411: the Bot's own, just written
+            elif _own_file(place) and _own_line(whole): found += _own_code(text, name, whole, '腳本 %s' % _word(path), place)  # #411: the Bot's own, just written
             elif CODE_HINTS.search(text): found.append(_hit('unclear', '（腳本 %s 的程式碼可能刪檔、對外送出或讀取金鑰）' % _word(path)))
         if shell or '/' in word and name not in INTERPRETERS: return found  # a shell runs the first file; the rest are its arguments
     return found
@@ -66,23 +66,33 @@ import ast, collections  # noqa: E401  (#411: read as Python)
 # deletes, moves or writes is named by written-out strings (joined, added, or held in a name set once) that land in the workspace.
 # Anything else (another language, another module, a name built in other ways) is asked as before #411. Still asked: running other
 # programs, key and password places, files outside the workspace.
-OWN_MODULES = {'os', 'shutil', 'pathlib', 'openpyxl', 'xlsxwriter', 'docx', 'pptx', 'PIL', 'datetime', 'time', 'calendar', 'math',
-               'decimal', 'fractions', 'statistics', 'random', 're', 'textwrap', 'collections', 'itertools', 'functools', 'operator',
-               'typing', 'dataclasses', 'enum', 'uuid', 'copy', 'zoneinfo', '__future__'}
+OWN_MODULES = {'os', 'shutil', 'pathlib', 'openpyxl', 'docx', 'pptx', 'PIL', 'datetime', 'time', 'calendar', 'math', 'decimal',
+               'fractions', 'statistics', 'random', 're', 'textwrap', 'collections', 'itertools', 'typing', 'dataclasses', 'enum', 'uuid',
+               'copy', 'zoneinfo', '__future__'}
+OWN_PIL = {'PIL', 'PIL.Image', 'PIL.ImageDraw', 'PIL.ImageFont', 'PIL.ImageOps', 'PIL.ImageFilter', 'PIL.ImageEnhance', 'PIL.ImageColor'}
+OWN_OS = {'path', 'remove', 'unlink', 'rmdir', 'removedirs', 'rename', 'renames', 'replace', 'makedirs', 'mkdir', 'listdir', 'scandir',
+          'walk', 'chdir', 'stat', 'utime', 'linesep'}  # what an own program may use of os; nothing that runs, reads the environment or works on handles
+OWN_OS_PATH = {'join', 'exists', 'isfile', 'isdir', 'basename', 'splitext', 'split', 'getsize', 'getmtime', 'normpath', 'abspath', 'dirname'}
+OWN_SHUTIL = {'rmtree', 'move', 'copy', 'copy2', 'copyfile', 'copytree'}
+OWN_TRUSTED = {'str', 'Path', 'PurePath', 'PurePosixPath', 'open', 'os', 'pathlib', 'shutil', 'print', 'len', 'range'}  # never given another meaning
+OWN_READ = {'open', 'load_workbook', 'Document', 'Presentation', 'read_text', 'read_bytes'}
 OWN_NO_FROM = {'os', 'shutil', 'os.path'}  # from os import remove as r: the call no longer says what it is
 OWN_BANNED = {'exec', 'eval', 'compile', '__import__', 'getattr', 'setattr', 'delattr', 'globals', 'locals', 'vars', 'breakpoint',
               'input', 'memoryview', 'help', '__builtins__', '__file__', '__loader__', '__spec__'}
-OWN_RUN_ATTR = re.compile(r'(?:exec|spawn|fork|posix_spawn)\w*|system|popen|kill|killpg|startfile|abort|_exit|plock|show')
+OWN_RUN_ATTR = re.compile(r'(?:exec|spawn|fork|posix_spawn|show)\w*|system|popen|kill|killpg|startfile|abort|_exit|plock|grab\w*')
+OWN_MODULE_ATTR = {'os', 'sys', 'shutil', 'subprocess', 'io', 'builtins', 'importlib', 'socket', 'ctypes', 'posix', 'pathlib', 'urllib',
+                   'request', 'http', 'tempfile', 'glob', 'operator', 'functools', 'codecs', 'pickle', 'zipfile', 'tarfile'}
 OWN_TOUCH = {'remove', 'unlink', 'rmdir', 'removedirs', 'rename', 'renames', 'replace', 'rmtree', 'move', 'copy', 'copy2', 'copyfile',
              'copytree', 'copymode', 'copystat', 'write_text', 'write_bytes', 'touch', 'mkdir', 'makedirs', 'symlink', 'symlink_to',
              'hardlink_to', 'link', 'link_to', 'chmod', 'lchmod', 'chown', 'lchown', 'utime', 'truncate', 'chdir', 'mkfifo', 'mknod',
-             'setxattr', 'removexattr', 'unpack_archive', 'make_archive', 'open', 'save', 'to_excel', 'to_csv'}
+             'setxattr', 'removexattr', 'unpack_archive', 'make_archive', 'open', 'save', 'to_excel', 'to_csv', 'save_workbook',
+             'fchdir', 'chroot'}
 OWN_RECEIVER_IS_PATH = {'unlink', 'rmdir', 'rename', 'replace', 'write_text', 'write_bytes', 'touch', 'mkdir', 'symlink_to',
                         'hardlink_to', 'link_to', 'chmod', 'lchmod', 'open'}
 OWN_PATH_MODULES = {'os', 'shutil', 'os.path', 'pathlib'}
 OWN_SECRET = re.compile(r'keyring|Keychain|\.ssh\b|\.aws\b|\.env\b|\.netrc|\.config\b|id_rsa|id_ed25519|password|passwd|\.gnupg|\.docker|'
                         r'\.npmrc|\.pypirc|\.kube|\.codex|\.claude|\.grok|\.gemini|\.cursor|cookies|login data|_history|accounts\.json|'
-                        r'credential|token|secret|Library/Application Support', re.I)
+                        r'credential|token|secret|Library/Application Support|Library/Messages|Library/Mail|Library/Safari|chat\.db|Keychains', re.I)
 
 
 def _own_workspace():
@@ -132,16 +142,18 @@ def _own_line(whole):
     return not re.search(r'(?:^|\s)(?:-X|-r|--require|--import|--loader|--experimental-loader|-I\S*|-M\S*)(?=\s|=|$)', whole)
 
 
-def _own_code(text, name, whole, what):
+def _own_code(text, name, whole, what, place=None):
     """The boundaries of the Bot's own program: what it plainly does outside its workspace; or, when that cannot be read off it,
     the words as before #411."""
     before = [_hit('unclear', '（%s 的程式碼可能刪檔、對外送出或讀取金鑰）' % what)] if CODE_HINTS.search(text) else []
     ws, _ = _own_workspace()
     folders = _line_folders(whole)
     if not ws or folders is None or not re.fullmatch(r'python3?(\.\d+)?', name): return before
+    if re.search(r'^[ \t\f]*#.*?coding[:=]', '\n'.join(text.split('\n')[:2]), re.M) or text.startswith('\ufeff'): return before  # read in another encoding
     try: tree = ast.parse(text)
     except (SyntaxError, ValueError): return before
-    found = _OwnPython(tree, folders, ws).hits(what)
+    near = [os.path.dirname(place)] if place else []
+    found = _OwnPython(tree, folders + near, ws).hits(what)
     return before if found is None else found
 
 
@@ -160,18 +172,42 @@ class _OwnPython:
         self.modules, self.imported = set(), set()
 
     def hits(self, what):
+        alias = {}  # a name in the program -> the module it is
         for node in ast.walk(self.tree):
             if isinstance(node, ast.Import):
                 for a in node.names:
-                    if a.name.split('.')[0] not in OWN_MODULES: return None
-                    self.modules.add(a.asname or a.name.split('.')[0]); self.imported.add(a.asname or a.name.split('.')[0])
+                    top = a.name.split('.')[0]
+                    if top not in OWN_MODULES or top == 'PIL' and a.name not in OWN_PIL: return None
+                    if a.asname and (a.asname in OWN_TRUSTED and a.asname != a.name or '.' in a.name): return None
+                    self.modules.add(a.asname or top); self.imported.add(a.asname or top); alias[a.asname or top] = a.asname and a.name or top
             elif isinstance(node, ast.ImportFrom):
                 if node.level or not node.module or node.module.split('.')[0] not in OWN_MODULES or node.module in OWN_NO_FROM: return None
-                if any(a.name == '*' or a.name in OWN_TOUCH or OWN_RUN_ATTR.fullmatch(a.name) or (a.asname or a.name) in OWN_TOUCH for a in node.names): return None
+                if any(a.name == '*' or a.name in OWN_TOUCH or OWN_RUN_ATTR.fullmatch(a.name) or (a.asname or a.name) in OWN_TOUCH or
+                       (a.asname or a.name) in OWN_TRUSTED and not (node.module == 'pathlib' and a.name == (a.asname or a.name)) or
+                       node.module == 'PIL' and 'PIL.' + a.name not in OWN_PIL or node.module.startswith('PIL.') and node.module not in OWN_PIL
+                       for a in node.names): return None
+                alias['<from>' + node.module] = node.module  # not a name: only for the module-file check below
                 if node.module == 'pathlib': self.modules.update(a.asname or a.name for a in node.names)
                 else: self.imported.update(a.asname or a.name for a in node.names)
             elif isinstance(node, ast.Name) and (node.id in OWN_BANNED or node.id.startswith('__') and node.id != '__name__'): return None
-            elif isinstance(node, ast.Attribute) and node.attr.startswith('_'): return None
+            elif isinstance(node, ast.Name) and node.id in OWN_TRUSTED and not isinstance(node.ctx, ast.Load): return None  # str = …
+            elif isinstance(node, ast.Attribute) and (node.attr.startswith('_') or node.attr in OWN_MODULE_ATTR and not
+                                                      (node.attr == 'path' and isinstance(node.value, ast.Name) and alias.get(node.value.id) == 'os')): return None
+            elif isinstance(node, (ast.ClassDef, ast.Global, ast.Nonlocal)): return None
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in OWN_TRUSTED | OWN_TOUCH | OWN_READ: return None
+            elif isinstance(node, ast.arg) and node.arg in OWN_TRUSTED: return None
+        for node in ast.walk(self.tree):  # what each module is used for
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in alias:
+                mod = alias[node.value.id]
+                if mod == 'os' and node.attr not in OWN_OS or mod == 'shutil' and node.attr not in OWN_SHUTIL: return None
+                if not isinstance(node.ctx, ast.Load): return None  # os.path.join = …
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Attribute) and node.value.attr == 'path' and \
+                    isinstance(node.value.value, ast.Name) and alias.get(node.value.value.id) == 'os':
+                if node.attr not in OWN_OS_PATH or not isinstance(node.ctx, ast.Load): return None
+        for folder in self.folders:  # python3 puts the program's folder (or the current one) first: a file there of a module's name is run instead
+            for mod in alias.values():
+                top = mod.split('.')[0]
+                if os.path.exists(os.path.join(folder, top + '.py')) or os.path.isdir(os.path.join(folder, top)): return None
         base = self.base()
         if base is None: return None
         run = secret = outside = False
@@ -182,11 +218,24 @@ class _OwnPython:
                 if OWN_SECRET.search(s.replace(self.ws, '')): secret = True
             name = node.attr if isinstance(node, ast.Attribute) else node.id if isinstance(node, ast.Name) else None
             if name in OWN_TOUCH and not self.touches_inside(node, base): outside = True
+            if name in OWN_READ and isinstance(getattr(node, 'ctx', None), ast.Load):
+                read = self.read_place(node)
+                if read is None or OWN_SECRET.search(read.replace(self.ws, '')): secret = True
         found = []
         if run: found.append(_hit('unclear', '（%s 會執行其他程式）' % what))
         if secret: found.append(_hit('secret', '（%s 的程式碼提到金鑰或密碼）' % what))
         if outside: found.append(_hit('delete', '（%s 可能刪除、搬動或寫入工作資料夾以外的檔案）' % what))
         return found
+
+    def read_place(self, node):
+        """The file a read names (all its written-out strings, joined), or None when it cannot be read off the program."""
+        call = next((c for c in ast.walk(self.tree) if isinstance(c, ast.Call) and c.func is node), None)
+        if call is None: return None
+        args = [a for a in call.args if not (isinstance(a, ast.Constant) and not isinstance(a.value, str))]
+        if isinstance(node, ast.Attribute) and not (isinstance(node.value, ast.Name) and node.value.id in self.imported | self.modules):
+            args.append(node.value)  # Path('a').read_text(): the path is the object it is called on
+        vals = [self.value(a) for a in args[:2]]
+        return None if None in vals else ' '.join(vals)
 
     def base(self):
         """The folder relative names are from: the folders the line runs in, all in the workspace; or a first os.chdir("<a folder in
