@@ -52,7 +52,7 @@ def _script_file(name, word, args, whole, depth):
             first = text.split('\n', 1)[0]
             if shell or first.startswith('#!') and re.search(r'\b(?:ba|z|k|da|fi)?sh\b', first) and not re.search(r'python|node|perl|ruby|php|osascript|deno|bun', first):
                 found += command_boundaries(text, depth + 1)
-            elif _own_file(place): found += _own_code(text, name, whole, '腳本 %s' % _word(path))  # #411: the Bot's own, just written
+            elif _own_file(place) and _own_line(whole): found += _own_code(text, name, whole, '腳本 %s' % _word(path))  # #411: the Bot's own, just written
             elif CODE_HINTS.search(text): found.append(_hit('unclear', '（腳本 %s 的程式碼可能刪檔、對外送出或讀取金鑰）' % _word(path)))
         if shell or '/' in word and name not in INTERPRETERS: return found  # a shell runs the first file; the rest are its arguments
     return found
@@ -61,16 +61,29 @@ def _script_file(name, word, args, whole, depth):
 # ---- #411 (the user's choice, 2026-12-06): a program the Bot wrote itself during this reply, in its own workspace, is not asked
 # about for its words alone. What it plainly does outside the workspace still is: deleting or moving files there (a path written
 # out, from the home folder or the environment, or relative to a folder outside it), sending out, keys and passwords, and running
-# other programs. Not a sandbox: a path the program builds in other ways (chr(47) + …) is not seen, as before for any script.
-OWN_RUN = re.compile(r'\b(?:os\.(?:system|popen|exec\w*|spawn\w*)|subprocess|child_process|execSync|spawnSync|IO\.popen|do shell script|pty)\b|'
-                     r'\b(?:system|exec|eval|popen)\s*\(|Deno\.(?:run|Command)|Bun\.(?:spawn|\$)|Runtime\.getRuntime|ProcessBuilder', re.I)
-OWN_SEND = re.compile(r'\b(?:requests|httpx|aiohttp|urllib\d?|urlopen|http\.client|smtplib|ftplib|paramiko|socket|XMLHttpRequest|websocket\w*|axios|curl)\b|'
-                      r'\bfetch\s*\(|Net::|LWP|URLSession|NSURL', re.I)
-OWN_SECRET = re.compile(r'keyring|Keychain|\.ssh\b|\.aws\b|\.env\b|\.netrc|\.config/gh|id_rsa|id_ed25519|password|passwd|security\s+find', re.I)
+# other programs. A program whose names are hard to read off its text (built, loaded, or taken from its own place or from data) is
+# read as before. Not a sandbox: a list of words, as the rest of this gate.
+OWN_RUN = re.compile(r'\b(?:os\.(?:system|popen|exec\w*|spawn\w*|fork\w*|posix_spawn\w*|startfile)|subprocess|child_process|execSync|spawnSync|IO\.popen|do shell script|pty|Popen|pexpect|plumbum|NSTask)\b|'
+                     r'\b(?:system|exec\w*|eval|popen|spawn\w*|fork)\s*\(|shell\s*=\s*True|Deno\.(?:run|Command)|Bun\.(?:spawn|\$)|Runtime\.getRuntime|ProcessBuilder|%x\s*[({\[]|\bqx\s*[({\[/|]', re.I)
+OWN_SEND = re.compile(r'\b(?:requests|httpx|aiohttp|urllib\d?|urlopen|http\.client|http\.server|smtplib|ftplib|imaplib|poplib|telnetlib|xmlrpc|paramiko|socket\w*|ssl|'
+                      r'XMLHttpRequest|websocket\w*|axios|curl|webbrowser|sendBeacon|grpc|boto\w*|dgram|open_connection|create_connection)\b|'
+                      r'require\s*\(\s*[\'"](?:node:)?(?:https?2?|net|tls|dgram|dns)[\'"]|\bfrom\s+[\'"](?:node:)?(?:https?2?|net|tls|dgram|dns)[\'"]|\bimport\s+(?:ssl|socket)\b|'
+                      r'\bfetch\s*\(|Net::|LWP|URLSession|NSURL|\w+://', re.I)
+OWN_SECRET = re.compile(r'keyring|Keychain|\.ssh\b|\.aws\b|\.env\b|\.netrc|\.config\b|id_rsa|id_ed25519|password|passwd|security\s+find|\.gnupg|\.docker|'
+                        r'\.npmrc|\.pypirc|\.kube|\.codex|\.claude|\.grok|\.gemini|\.cursor|cookies|login data|_history|accounts\.json|credential|token|secret|'
+                        r'Library/Application Support', re.I)
 # places the program does not write out: the home folder, the environment, the arguments and input it is given, what it reads
 OWN_WIDE = re.compile(r'expanduser|Path\.home|homedir|os\.environ|getenv|process\.env|ENV\[|\$HOME|chdir|\bglob\b|\bcwd\b|NSHomeDirectory|'
                       r'\bargv\b|\bARGV\b|\$ARGV|stdin|STDIN|\binput\s*\(|readline|fileinput|\.read(?:lines?)?\s*\(|read_text|readFile|<STDIN>|'
                       r'os\.sep\b|\.anchor\b|symlink|readlink|\bln\s+-s', re.I)
+# what makes a program's names and calls hard to read off its text (built names, loaded code, paths from its own place or data):
+# such a program is read as before #411, by its words
+OWN_OBSCURE = re.compile(r'__import__|importlib|runpy|getattr|setattr|globals\s*\(|locals\s*\(|vars\s*\(|__builtins__|__dict__|\bcompile\s*\(|ctypes|cffi|'
+                         r'marshal|pickle|shelve|\bchr\s*\(|\bord\s*\(|\bbytes\s*\(|bytearray|fromhex|unhexlify|\bb64|base64|codecs|rot13|\.decode\s*\(|'
+                         r'fromCharCode|Buffer\.from|\batob\b|\bbtoa\b|\\x[0-9a-f]{2}|\\u[0-9a-f]{4}|\\[0-7]{3}|\[\s*::\s*-1\s*\]|reversed\s*\(|reverse\s*\(|'
+                         r'__file__|__dirname|__filename|import\.meta|dirname|\.parents?\b|getcwd|pardir|abspath|realpath|resolve\s*\(|\bjson\b|yaml|toml|'
+                         r'\bcsv\b|sqlite|\.loads?\s*\(|require\s*\(\s*[^\'"\s)]|\bimport\s*\(|\bFunction\s*\(|\bvm\b|worker_threads|'
+                         r'from\s+(?:os|subprocess|shutil|pathlib)\s+import|\bimport\s+\w+\s+as\b', re.I)
 OWN_TICKS = ('perl', 'ruby', 'php')  # where `…` runs a command; in Python and JavaScript it is only text
 OWN_LITERAL = re.compile(r'"((?:\\.|[^"\\\n])*)"|\'((?:\\.|[^\'\\\n])*)\'|`([^`]*)`')
 
@@ -97,17 +110,43 @@ def _own_file(place):
     if not _within(real, ws) or _within(real, os.path.join(ws, 'attachments')): return False
     try: info = os.stat(real)
     except OSError: return False
-    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_mtime >= since  # a hard link may be an attachment
+    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_mtime >= since and not _copy_of_attachment(real, info, ws)  # a hard link may be an attachment
+
+
+def _copy_of_attachment(real, info, ws):
+    """Whether the file is the same as one Zook put in the attachments folder (copied, not written by the Bot)."""
+    try:
+        mine = None
+        for top, _, names in os.walk(os.path.join(ws, 'attachments')):
+            for n in names:
+                other = os.path.join(top, n)
+                if os.path.getsize(other) != info.st_size: continue
+                if mine is None:
+                    with open(real, 'rb') as f: mine = f.read()
+                with open(other, 'rb') as f:
+                    if f.read() == mine: return True
+    except OSError: return True
+    return False
+
+
+def _own_line(whole):
+    """Whether the line runs the program as written: no PATH, PYTHONPATH, NODE_OPTIONS and the like set for it, and no option that
+    loads other code (python -X, node -r / --require / --import / --loader)."""
+    if re.search(r'(?:^|[\s;&|(])(?:export\s+|env\s+(?:-\S+\s+)*)?(?:PATH|PYTHON\w*|NODE_\w+|LD_\w+|DYLD_\w+|PERL\w*|RUBY\w*|BASH_ENV|ENV|DENO_\w+|BUN_\w+)=', whole): return False
+    return not re.search(r'(?:^|\s)(?:-X|-r|--require|--import|--loader|--experimental-loader|-I\S*|-M\S*)(?=\s|=|$)', whole)
 
 
 def _own_code(text, name, whole, what):
     """The boundaries of the Bot's own program: only what it plainly does outside its workspace."""
     ws, _ = _own_workspace()
+    code, text = text, text.replace(ws, '/WS').replace(os.path.dirname(os.environ.get('ZOOK_SCRATCH', '')) or ws, '/WS') if ws else text  # its folder's name is no word
+    if OWN_OBSCURE.search(text) or any(re.fullmatch(r'[./]+', next(g for g in m.groups() if g is not None)) for m in OWN_LITERAL.finditer(text)):
+        return [_hit('unclear', '（%s 可能刪檔、對外送出或讀取金鑰）' % what)] if CODE_HINTS.search(text) else []  # as before #411
     found = []
     if OWN_RUN.search(text) or name in OWN_TICKS and '`' in text: found.append(_hit('unclear', '（%s 會執行其他程式）' % what))
     if OWN_SEND.search(text): found.append(_hit('send', '（%s 的程式碼會連網或寄信）' % what))
     if OWN_SECRET.search(text): found.append(_hit('secret', '（%s 的程式碼提到金鑰或密碼）' % what))
-    if CODE_HINTS.search(text) and not found and not _own_inside(text, whole, ws):
+    if CODE_HINTS.search(text) and not found and not _own_inside(code, whole, ws):
         found.append(_hit('delete', '（%s 可能刪除或搬動工作資料夾以外的檔案）' % what))
     return found
 
@@ -161,7 +200,7 @@ def _own_heredocs(command):
     python3 - <<'PY' … PY is the Bot's own program written in this reply: read as a program (_own_code), not as shell lines. Only
     a quoted marker (nothing in it is expanded by the shell), alone on its line after the interpreter and its options; anything else
     is left as it was, and asked as before."""
-    if not _own_workspace()[0] or '<<' not in command: return command, []
+    if not _own_workspace()[0] or '<<' not in command or not _own_line(command): return command, []
     lines, out, programs, i, start = command.split('\n'), [], [], 0, 0
     while i < len(lines):
         m = OWN_FEED.match(lines[i])
