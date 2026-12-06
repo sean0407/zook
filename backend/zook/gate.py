@@ -389,7 +389,7 @@ def held_tell(store, names, why, what='只限工作資料夾、先問', where=No
         if shown and len(shown) + len(more) > 80: shown += '等 %d 個 Bot' % len(names); break
         shown += ('、' if shown else '') + more
     if log: log_activity(store, 'bot', '%s：Zook 把 %s 設為%s。%s' % (why, shown, what, where or HELD_WHERE), by='Zook')
-    note = ('Zook 收緊了 %d 個 Bot 的權限' % len(names), '%s：%s 設為%s。%s' % (why, shown, what, where or '要放寬請到 Mac 的 Zook 視窗，在 Bot 的「編輯設定」改。'))
+    note = ('Zook 收緊了 %d 個 Bot 的權限' % len(names), '%s：%s 設為%s。%s' % (why, shown, what, where or '要放寬請到 Mac 的 Zook 視窗，打開該 Bot 的對話，按上方的「恢復整台 Mac」。'))
     app = getattr(store, 'notice_app', None)
     if app is not None: app.notify(note[0], note[1], 'page', 'activity', '', always=True)
     else: store.__dict__.setdefault('held_waiting', []).append(note)

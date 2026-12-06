@@ -108,12 +108,13 @@ def keep_whole_mac(before, after, change):
     after.pop('localLimit', None); set_gate_full(after)
 
 
-def release_held(store):
-    """Lock held. #405 「全部恢復整台 Mac」 in this Mac's window: every Bot Zook held in gets back the whole Mac, as choosing 「整台 Mac」
-    in its 編輯 Bot does (local_choice). 管理員 and local scripts are not given back. Returns the names."""
-    names, body = [], {'access': 'full', 'accessFolder': ''}
+def release_held(store, ids):
+    """Lock held. #405 「恢復整台 Mac」 in this Mac's window: the held Bots the confirmation listed (ids) get back the whole Mac, as
+    choosing 「整台 Mac」 in its 編輯 Bot does (local_choice); one held in after that is not. 管理員 and local scripts are not given
+    back. Returns the names."""
+    names, body, ids = [], {'access': 'full', 'accessFolder': ''}, {str(i) for i in ids}
     for bot in store.data['bots']:
-        if not bot.get('localLimit'): continue
+        if not bot.get('localLimit') or str(bot.get('id')) not in ids: continue
         after = copy.deepcopy(bot); update(after, body, 'bot'); local_choice(bot, after, body, local=True)
         if after.get('localLimit'): continue
         bot.clear(); bot.update(after); names.append(bot['name'])

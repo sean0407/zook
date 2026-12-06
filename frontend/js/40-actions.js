@@ -385,9 +385,10 @@
           break;
         }
         case 'release-held': {  // #405: on this Mac only; the server refuses it from the phone
-          const names = state.data.bots.filter(b => b.localLimit).map(b => b.name);
-          if (!(await ask({title: names.length > 1 ? `讓這 ${names.length} 個 Bot 恢復整台 Mac？` : `讓「${names[0] || ''}」恢復整台 Mac？`, lines: [names.join('、'), '恢復後它們可以讀寫整台 Mac，讀取和一般動作直接做；刪除、對外送出、密碼金鑰、安裝和系統設定仍會先問你。'], ok: '恢復', danger: false, run: () => post('bots/release-held')}))) break;
-          await refresh(); toast('已恢復整台 Mac');
+          let done = null;
+          const held = state.data.bots.filter(b => b.localLimit), names = held.map(b => b.name);  // only these: one held in after the dialog opened is not
+          if (!(await ask({title: names.length > 1 ? `讓這 ${names.length} 個 Bot 恢復整台 Mac？` : `讓「${names[0] || ''}」恢復整台 Mac？`, lines: [names.join('、'), '恢復後和你其他沒被收緊的 Bot 一樣，可以讀寫整台 Mac，不再每一步先問；Claude 和 Cursor Bot 遇到刪除、對外送出、密碼金鑰、安裝或系統設定時仍會先問你。'], ok: '恢復', danger: false, run: async () => { done = await post('bots/release-held', {ids: held.map(b => b.id)}); }}))) break;
+          await refresh(); toast(done?.names?.length ? '已恢復整台 Mac：' + done.names.join('、') : '沒有需要恢復的 Bot');
           break;
         }
         case 'delete-chat': {

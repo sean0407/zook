@@ -92,7 +92,9 @@ class AdminUpdateBotTest(unittest.TestCase):
         back = self.store.find('bots', self.writer['id'])
         self.assertTrue(back['gateFull']); self.assertNotIn('localLimit', back)
         self.assertEqual(m.permission_mode(self.store, back, 'claude'), 'auto')
-        self.assertFalse(back.get('isAdmin'))  # 管理員 is never given by the card
+        self.assertFalse(back.get('isAdmin')); self.assertFalse(back.get('scripts'))  # 管理員 and local scripts are never given by the card
+        handler(one(bot_name='業務', provider='codex'))  # held in: stays held in on another CLI too
+        self.assertTrue(self.store.find('bots', 'other')['localLimit'])
 
     def test_card_is_all_or_nothing_and_for_the_bot_it_named(self):
         handler, _ = self.tools()['zook_update_bot']

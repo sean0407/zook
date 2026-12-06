@@ -29,14 +29,14 @@ class ReleaseHeld(unittest.TestCase):
                   mock.patch.object(m, 'refresh_auto_status', lambda store, wait=False: None)):
             p.start(); self.addCleanup(p.stop)
         with self.store.lock:
-            self.store.data['bots'] += [held('c', 'claude'), held('x', 'codex'), held('a', 'auto')]
+            self.store.data['bots'] += [held('c', 'claude'), held('x', 'codex'), held('a', 'auto'), held('u', 'cursor'), dict(held('n', 'codex'), localLimit=None, access='folder', accessFolder='/tmp')]
             self.store.data.setdefault('remoteDevices', []).append(dict(id='dev1', name='iPhone'))
 
-    def post(self, token='local-token', device=None):
+    def post(self, token='local-token', device=None, ids=('c', 'x', 'a', 'u')):
         conn = http.client.HTTPConnection('127.0.0.1', self.app.server_address[1], timeout=10)
         headers = {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'}
         if device is not None: headers['X-Zook-Device'] = device
-        conn.request('POST', '/api/bots/release-held', b'{}', headers)
+        conn.request('POST', '/api/bots/release-held', json.dumps({'ids': list(ids)}).encode(), headers)
         resp = conn.getresponse(); raw = resp.read(); conn.close()
         return resp.status, json.loads(raw)
 
@@ -44,21 +44,28 @@ class ReleaseHeld(unittest.TestCase):
         return {b['id'] for b in self.store.data['bots'] if b.get('localLimit')}
 
     def test_never_from_the_phone_or_the_bridge(self):
-        for token, device in (('bridge-token', 'dev1'), ('bridge-token', None)):
+        for token, device in (('bridge-token', 'dev1'), ('bridge-token', None)):  # the Mac's own token is this Mac's window, a header or not (as 編輯 Bot)
             status, _ = self.post(token, device)
-            self.assertNotEqual(status, 200, (token, device))
-            self.assertEqual(self.held_ids(), {'c', 'x', 'a'})
+            self.assertIn(status, (401, 403), (token, device))
+            self.assertEqual(self.held_ids(), {'c', 'x', 'a', 'u'})
         self.assertEqual(self.logged, [])
 
     def test_every_held_bot_gets_the_whole_mac_back_here(self):
         status, body = self.post()
-        self.assertEqual(status, 200); self.assertEqual(sorted(body['names']), ['a', 'c', 'x'])
+        self.assertEqual(status, 200); self.assertEqual(sorted(body['names']), ['a', 'c', 'u', 'x'])
         self.assertEqual(self.held_ids(), set())
-        c, x = self.store.find('bots', 'c'), self.store.find('bots', 'x')
-        self.assertTrue(c['gateFull']); self.assertEqual(m.permission_mode(self.store, c, 'claude'), 'auto')  # behind the gate
+        c, x, u = self.store.find('bots', 'c'), self.store.find('bots', 'x'), self.store.find('bots', 'u')
+        for bot, kind in ((c, 'claude'), (u, 'cursor')):
+            self.assertTrue(bot['gateFull']); self.assertEqual(m.permission_mode(self.store, bot, kind), 'auto')  # behind the gate
+        n = self.store.find('bots', 'n')
+        self.assertEqual((n.get('access'), n.get('accessFolder'), n.get('gateFull')), ('folder', '/tmp', None))  # a Bot not held is left alone
         self.assertEqual(m.bot_scope(x, 'codex'), ('full', ''))
         self.assertTrue(all(not b.get('isAdmin') and not b.get('scripts') for b in (c, x)))  # never 管理員 or local scripts
         self.assertEqual(len(self.logged), 1)
+        with self.store.lock: self.store.data['bots'].append(held('late', 'claude'))  # held in after the dialog listed the others
+        status, body = self.post()
+        self.assertEqual((status, body['names']), (200, [])); self.assertTrue(self.store.find('bots', 'late')['localLimit'])
+        self.assertEqual(self.post(ids=[1])[0], 400)  # not a list of ids
         status, body = self.post()  # nothing left: nothing changed, nothing recorded
         self.assertEqual((status, body['names'], len(self.logged)), (200, [], 1))
 
@@ -67,8 +74,8 @@ class ReleaseHeld(unittest.TestCase):
         self.assertIn('b.localLimit', banner); self.assertIn('release-held', banner)
         self.assertIn('${heldBanner(b)}', JS['10-chat.js'])
         act = re.search(r"case 'release-held': \{.*?break;\n        \}", JS['40-actions.js'], re.S).group(0)
-        self.assertIn('ask(', act); self.assertIn("post('bots/release-held')", act)
-        self.assertIn('先問你', act)  # says what still asks first
+        self.assertIn('ask(', act); self.assertIn("post('bots/release-held', {ids: held.map(b => b.id)})", act)
+        self.assertIn('仍會先問你', act); self.assertIn('Claude 和 Cursor Bot', act)  # says which still ask first
 
 
 if __name__ == '__main__':
