@@ -322,6 +322,18 @@ class OwnScript(unittest.TestCase):
         self.assertEqual(kinds("python3 - <<'PY'\n%sPY" % body), [])
         self.assertNotEqual(kinds("python3 - <<'PY'\nimport os\np = %r\nos.remove('x')\nos.chdir(p)\nPY" % self.ws), [])
 
+    def test_final_review_cases(self):
+        """Codex fourth round of #411: the shell expands $ in python3 -c "…"; a read through a link to a key."""
+        self.assertNotEqual(kinds('python3 -c "import os; os.remove(\'$HOME/Documents/x\')"'), [])
+        self.assertNotEqual(kinds('python3 -c "import os; os.remove(\'`echo /Users/x`\')"'), [])
+        ssh = os.path.join(self.temp.name, '.ssh'); os.makedirs(ssh)
+        with open(os.path.join(ssh, 'id_ed25519'), 'w') as f: f.write('k')
+        os.symlink(os.path.join(ssh, 'id_ed25519'), os.path.join(self.ws, 'k'))
+        self.write('.zook-scratch/rk.py', "# delete column\nprint(open('k').read())\n")
+        self.assertIn('secret', kinds('python3 .zook-scratch/rk.py'))
+        self.write('.zook-scratch/rk.py', "# delete column\nprint(open('notes.txt').read())\n")
+        self.assertEqual(kinds('python3 .zook-scratch/rk.py'), [])
+
     def test_ordinary_words_are_not_sending(self):
         self.write('.zook-scratch/net.py', "import os\n# net total per vendor, `tls` column\nos.replace('a.tmp', 'a.xlsx')\n")
         self.assertEqual(kinds('python3 .zook-scratch/net.py'), [])

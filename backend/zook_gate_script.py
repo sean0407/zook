@@ -245,11 +245,16 @@ class _OwnPython:
             if name in OWN_READ and isinstance(getattr(node, 'ctx', None), ast.Load):
                 read = self.read_place(node)
                 if read is None or OWN_SECRET.search(read.replace(self.ws, '')): secret = True
+                elif any(OWN_SECRET.search(self.outside(os.path.realpath(os.path.join(base, part)))) for part in read.split('\0')): secret = True  # a link to a key
         found = []
         if run: found.append(_hit('unclear', '（%s 會執行其他程式）' % what))
         if secret: found.append(_hit('secret', '（%s 的程式碼提到金鑰或密碼）' % what))
         if outside: found.append(_hit('delete', '（%s 可能刪除、搬動或寫入工作資料夾以外的檔案）' % what))
         return found
+
+    def outside(self, real):
+        """The part of a real path that is not this workspace (whose own folder may be under Library/Application Support)."""
+        return real[len(self.ws):] if _within(real, self.ws) else real
 
     def read_place(self, node):
         """The file a read names (all its written-out strings, joined), or None when it cannot be read off the program."""
@@ -260,7 +265,7 @@ class _OwnPython:
                                                     isinstance(node.value, ast.Attribute) and node.value.attr == 'path' and isinstance(node.value.value, ast.Name)):
             args.append(node.value)  # Path('a').read_text(): the path is the object it is called on
         vals = [self.value(a) for a in args[:2]]
-        return None if None in vals else ' '.join(vals)
+        return None if None in vals or any('\0' in v for v in vals) else '\0'.join(vals)
 
     def base(self):
         """The folder relative names are from: the folders the line runs in, all in the workspace; or a first os.chdir("<a folder in
