@@ -138,10 +138,27 @@ class ZookLayerTest(unittest.TestCase):
         record = json.loads((data / 'swarmr.json').read_text())['skills'][0]
         self.assertEqual(Path(record['originPath']).resolve(), (home / '.claude/skills/new/report').resolve())
 
-    def settled(self, ok):
+    def test_moved_source_is_found_in_the_folder_it_came_from(self):  # #408
+        home = self.root / 'one/home'; data = self.root / 'one/data'
+        skill(home / 'repo/notes', 'meet-notes', 'v1'); (home / '.agents/skills').mkdir(parents=True)
+        (home / '.agents/skills/notes').symlink_to(home / 'repo/notes')
+        self.req(self.one, 'PATCH', '/api/settings', {})
+        self.req(self.one, 'POST', '/api/skills/import', {'ids': [s['id'] for s in self.skills() if s['name'] == 'meet-notes']})
+        # The shared folder is reorganised: now reached through another tool, and the same tool has another copy elsewhere.
+        (home / 'repo/plugins').mkdir(); (home / 'repo/notes').rename(home / 'repo/plugins/notes'); (home / '.agents/skills/notes').unlink()
+        (home / '.claude/skills/notes').symlink_to(home / 'repo/plugins/notes')
+        skill(home / '.agents/skills/synced/notes', 'meet-notes', 'someone else')
+        (home / 'repo/plugins/notes/SKILL.md').write_text('---\nname: meet-notes\ndescription: v2\n---\nx\n')
+        self.req(self.one, 'PATCH', '/api/settings', {})
+        mine = self.settled(lambda m: m['description'] == 'v2', 'meet-notes')
+        self.assertEqual(mine['description'], 'v2')
+        record = next(x for x in json.loads((data / 'swarmr.json').read_text())['skills'] if x['name'] == 'meet-notes')
+        self.assertEqual(Path(record['originPath']).resolve(), (home / 'repo/plugins/notes').resolve())
+
+    def settled(self, ok, name='weekly-report'):
         for _ in range(50):
             self.req(self.one, 'PATCH', '/api/settings', {}) if _ % 10 == 9 else None
-            mine = next(s for s in self.skills() if s['source'] == 'zook')
+            mine = next(s for s in self.skills() if s['source'] == 'zook' and s['name'] == name)
             if ok(mine): return mine
             time.sleep(0.1)
         return mine

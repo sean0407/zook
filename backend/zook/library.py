@@ -72,7 +72,7 @@ def skills_follow(store, data):
         for item in data['skills']:
             root = data['_private']['skills'].get(item['id'], {}).get('root')
             if root and item.get('source') not in ('zook', 'builtin') and item.get('plugin') not in off:
-                found.setdefault((item.get('plugin') or item['source'], same_name(item['name'])), []).append(root)
+                found.setdefault(same_name(item['name']), []).append((item.get('plugin') or item['source'], root))
     except Exception: _following.release(); return
     def run():
         try: skills_follow_now(store, found)
@@ -83,16 +83,21 @@ def skills_follow(store, data):
 
 
 def skills_follow_now(store, found):
-    """A source that moved is found again by name, only in the same tool and only when there is just one. A changed source is copied in
+    """A source that moved is found again by name, only when there is just one inside the folder it came from, or else just one in
+    the same tool. A changed source is copied in
     unless Zook's copy was changed since; then only the new place is remembered and the update button is offered."""
     with store.lock: mine = copy.deepcopy(store.data.get('skills') or [])
     for record in mine:
         origin = record.get('originPath')
         if not origin or not record.get('stamp') or not record.get('folder'): continue
         if not os.path.isfile(os.path.join(origin, 'SKILL.md')):
-            options = found.get((record.get('origin'), same_name(record.get('name')))) or []
-            if len(options) != 1: continue
-            origin = options[0]
+            options = found.get(same_name(record.get('name'))) or []
+            parent = os.path.dirname(origin.rstrip('/')); home = str(pathlib.Path.home())
+            near = {r for _, r in options if r.startswith(parent + '/')} if not (home + '/').startswith(parent + '/') else set()  # inside the folder it came from, under any tool
+            mine_too = {r for s, r in options if s == record.get('origin')}
+            picked = near if near else mine_too
+            if len(picked) != 1: continue
+            origin = picked.pop()
         stamp = skill_stamp(origin); target = store.dir / 'skills' / record['folder']
         if not stamp: continue
         change = dict(originPath=origin)
