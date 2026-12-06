@@ -18,6 +18,8 @@ class ClassifyTest(unittest.TestCase):
         cases = {
             'Failed to authenticate. API Error: 403 Forbidden': 'denied',
             'Error: Not logged in · Please run /login': 'auth',
+            # Grok 1.0.x when signed out (#410)
+            '{"type":"error","message":"Not signed in. To authenticate without a browser, run:\\n  grok login --device-code"}': 'auth',
             'unexpected status 401 Unauthorized: token has expired': 'auth',
             "You've hit your usage limit. Upgrade to Pro or try again in 3 hours.": 'quota',
             'insufficient_quota: You exceeded your current quota': 'quota',
@@ -37,6 +39,12 @@ class ClassifyTest(unittest.TestCase):
         kind = load().classify_error
         for text in ('listening on port 4010', 'request id 401abc429', 'the file quota.txt was read', 'see section 403 of the code', 'retry budget 503 ms', 'model card updated', 'network settings saved'):
             self.assertEqual(kind(text), 'unknown', text)
+
+    def test_grok_signed_out_says_not_signed_in(self):  # #410
+        m = load()
+        kind, sentence = m.cli_failure('grok', 'Error: Not signed in. To authenticate without a browser, run:\n  grok login --device-code')
+        self.assertEqual(kind, 'auth'); self.assertIn('尚未登入', sentence); self.assertTrue(sentence.startswith('Grok'))
+        self.assertEqual(m.classify_error('you are signed in as a@b.c'), 'unknown')
 
     def test_every_kind_has_a_sentence_and_a_reason(self):
         m = load()
