@@ -95,10 +95,13 @@ def mail_message(args):
     for path in files:
         path = os.path.expanduser(str(path))
         if not os.path.isabs(path) or not os.path.isfile(path): raise GoogleError('找不到附件：%s（請給這台 Mac 上的完整路徑）。' % path)
-        total += os.path.getsize(path)
-        if total > MAX_ATTACH: raise GoogleError('附件合計超過 18 MB，Gmail 寄不出去。')
         kind = (mimetypes.guess_type(path)[0] or 'application/octet-stream').split('/', 1)
-        with open(path, 'rb') as f: message.add_attachment(f.read(), maintype=kind[0], subtype=kind[1], filename=os.path.basename(path))
+        try:
+            total += os.path.getsize(path)
+            if total > MAX_ATTACH: raise GoogleError('附件合計超過 18 MB，Gmail 寄不出去。')
+            with open(path, 'rb') as f: data = f.read(MAX_ATTACH + 1)
+        except OSError: raise GoogleError('讀不到附件：%s（可能沒有權限，或 macOS 的隱私設定擋住了）。' % os.path.basename(path))
+        message.add_attachment(data, maintype=kind[0], subtype=kind[1], filename=os.path.basename(path))
     return message.as_bytes()
 
 

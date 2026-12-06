@@ -186,6 +186,9 @@ class GoogleTools(unittest.TestCase):
             with self.assertRaises(RuntimeError): session._google_files({'attachments': [str(other / 'y.pdf')]})
             mine = Path(session.chat_box); mine.mkdir(parents=True); (mine / 'old.pdf').write_text('e'); session.attachment_files = []
             with self.assertRaises(RuntimeError): session._google_files({'attachments': [str(mine / 'old.pdf')]})  # another conversation's, for a Bot held in a folder too
+            (mine / 'now.pdf').write_text('f'); session.attachment_files = [str(mine / 'now.pdf')]; session.file_roots = [out]  # as app.py sets a Bot held in a folder
+            session._google_files({'attachments': [str(mine / 'now.pdf')]})  # this reply's own upload, outside the chosen folder
+            with self.assertRaises(RuntimeError): session._google_files({'attachments': [str(mine / 'old.pdf')]})
             session.chat_box = None; session.attachment_files = [str(box / 'mine.pdf')]
             session.file_roots = [ws]
             session._google_files({'attachments': [str(box / 'mine.pdf')]})
@@ -210,6 +213,10 @@ class GoogleTools(unittest.TestCase):
             self.assertEqual(self.call('gmail_draft', to='one@example.com', subject='s', body='b')['draft_id'], 'd9')  # one address as text
             self.assertIn('一串完整路徑', self.text('gmail_draft', subject='s', body='b', attachments={str(book): 1}))
             self.assertIn('一串完整路徑', self.text('gmail_draft', subject='s', body='b', attachments=''))
+            locked = Path(folder) / 'locked.pdf'; locked.write_bytes(b'x'); locked.chmod(0)
+            if os.access(locked, os.R_OK): locked.chmod(0o600)  # run as root: nothing to check
+            else: self.assertIn('讀不到附件', self.text('gmail_draft', subject='s', body='b', attachments=[str(locked)]))
+            locked.chmod(0o600); self.assertEqual(self.call('gmail_draft', subject='s', body='b')['draft_id'], 'd9')  # the connector is still there
             big = Path(folder) / 'big.bin'; big.write_bytes(b'0' * (18 << 20) + b'1')
             self.assertIn('18 MB', self.text('gmail_draft', subject='s', body='b', attachments=[str(big)]))
             self.assertIn('找不到附件', self.g.handle({'method': 'tools/call', 'params': {'name': 'gmail_draft', 'arguments': {'subject': 's', 'body': 'b', 'attachments': ['relative.xlsx']}}})['content'][0]['text'])

@@ -713,7 +713,7 @@ class RuntimeSession:
         for f in args.get('attachments') if isinstance(args.get('attachments'), list) else []:
             real = Path(os.path.expanduser(str(f))).resolve(); roots = [Path(r).resolve() for r in self.file_roots or []]; w, r = (os.path.normcase(str(x)).casefold() for x in (Path(self.chat_box or self.workspace / 'attachments').resolve(), real)); up = os.path.dirname(os.path.dirname(w))
             other = os.path.basename(up) == 'workspaces' and r.startswith(up + os.sep) and not (r + os.sep).startswith(w + os.sep) and r[len(up) + 1:].split(os.sep)[1:2] == ['attachments']  # another Bot's chat attachments
-            if other or not self._attachment_ok(real) or (self.file_roots is not None and not any(real == r or r in real.parents for r in roots)): raise RuntimeError('附件 %s 不在這個 Bot 能讀的範圍裡（或屬於另一則對話），草稿沒有建立。' % Path(str(f)).name)
+            if other or not self._attachment_ok(real) or (self.file_roots is not None and not (r + os.sep).startswith(w + os.sep) and not any(real == x or x in real.parents for x in roots)): raise RuntimeError('附件 %s 不在這個 Bot 能讀的範圍裡（或屬於另一則對話），草稿沒有建立。' % Path(str(f)).name)  # this reply's own chat attachment is in reach
 
     def _attachment_ok(self, target, folder=False):
         """Compared the way the Mac's disk compares names (case does not matter), and by the file itself (device and inode)."""
