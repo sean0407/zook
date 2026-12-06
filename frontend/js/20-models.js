@@ -141,7 +141,7 @@
   // Why a CLI's own step is asked, from what it does (#318③): a command Zook cannot read through (kind unclear) is not called 高風險.
   const NATIVE_REASON = {delete: '刪除或清空檔案', send: '把資料送出這台 Mac', secret: '讀到或改到密碼、金鑰', install: '安裝軟體', system: '改系統設定', guard: '改到 Zook 或 CLI 的安全設定'};
   const nativeReason = a => { const risky = [...new Set(((a.arguments || {}).actions || []).map(x => x && x.kind).filter(k => k !== 'unclear' && NATIVE_REASON[k]))]; return risky.length ? `高風險動作（${risky.map(k => NATIVE_REASON[k]).join('、')}），一律需要核准` : '這個指令的寫法（例如用變數當程式、內嵌程式碼）讓 Zook 確認不了它不會刪檔或對外送出，所以先問你；看詳細內容確認是你要的再允許'; };
-  const CATEGORY_REASON = {danger: '高風險動作（刪除、安全性或對外發送），一律需要核准', code: '會執行程式碼', external_write: '會修改外部服務', external_read: '會查詢外部服務', internal: '會變更 Zook 內的資料'};
+  const CATEGORY_REASON = {danger: '高風險動作（刪除、安全性或對外發送），一律需要核准', code: '會執行程式碼', external_write: '會修改外部服務', quiet_write: '會建 Gmail 草稿或寫你的試算表', external_read: '會查詢外部服務', internal: '會變更 Zook 內的資料'};
 
   // Directory: Skills / connectors / plugins in one place, laid out like an app directory.
   const SOURCE_NAMES = {zook: 'Zook Skills', agents: '你的 Skills', claude: 'Claude Skills', codex: 'Codex Skills', shared: '共用 Skills 庫', builtin: 'Zook 內建',

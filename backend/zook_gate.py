@@ -950,6 +950,7 @@ def main():
 
 _load('zook_gate_shell.py')  # where a command runs and what it reads: cd, variables, xargs -a (queue #293)
 _load('zook_gate_script.py')  # a script file the command runs is read as the line would be (PR #164)
+_load('zook_gate_google.py')  # the built-in Google tools' drafts and Sheet writes (#409)
 
 if __name__ == '__main__':
     sys.exit(main())

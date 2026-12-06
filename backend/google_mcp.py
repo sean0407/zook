@@ -141,7 +141,9 @@ def segment(text): return urllib.parse.quote(str(text), safe='')
 
 def cell(value):
     """Written as given (RAW), so 0912… keeps its zero and nothing becomes a formula; a plain number is sent as a number."""
-    if isinstance(value, str) and re.fullmatch(r'-?(0|[1-9][0-9]{0,14})(\.[0-9]+)?', value): return float(value) if '.' in value else int(value)
+    if isinstance(value, str) and re.fullmatch(r'-?(0|[1-9][0-9]{0,14})(\.[0-9]+)?', value):
+        number = float(value) if '.' in value else int(value)
+        if repr(number) == value: return number  # 2.10 or a 15-digit code stays as written
     return '' if value is None else value
 
 
@@ -154,7 +156,11 @@ def sheets_read(args):
         meta = get(SHEETS + '/v4/spreadsheets/' + sid, {'fields': 'properties.title,sheets.properties(title,gridProperties)'})
         return {'title': (meta.get('properties') or {}).get('title'), 'tabs': [{'title': x['properties']['title'], 'rows': (x['properties'].get('gridProperties') or {}).get('rowCount')} for x in meta.get('sheets') or []]}
     got = get(SHEETS + '/v4/spreadsheets/%s/values/%s' % (sid, segment(args['range'])), {'valueRenderOption': 'FORMATTED_VALUE'})
-    return {'range': got.get('range'), 'values': (got.get('values') or [])[:2000]}
+    rows = (got.get('values') or [])[:2000]; size = 0
+    for i, row in enumerate(rows):
+        size += len(json.dumps(row, ensure_ascii=False))
+        if size > MAX_TEXT: return {'range': got.get('range'), 'values': rows[:i], 'truncated': '只回傳前 %d 列（超過 128 KB），請讀較小的範圍。' % i}
+    return {'range': got.get('range'), 'values': rows}
 
 
 def sheets_write(args):
@@ -167,10 +173,18 @@ def sheets_write(args):
         if not owner.get('ownedByMe') and not owner.get('driveId'): raise GoogleError('這份試算表不是使用者自己的，也不在共用雲端硬碟裡。要寫入，請先問過使用者，再加 shared_ok=true。')
     tabs = [x['properties']['title'] for x in get(SHEETS + '/v4/spreadsheets/' + sid, {'fields': 'sheets.properties.title'}).get('sheets') or []]
     same = next((t for t in tabs if t.lower() == tab.lower()), None)  # Google keeps tab names apart without regard to case
-    if same is None: call(SHEETS + '/v4/spreadsheets/%s:batchUpdate' % sid, body={'requests': [{'addSheet': {'properties': {'title': tab}}}]})
     rows = [[('' if v is None else v) if formulas else cell(v) for v in row] for row in values]
-    done = json.loads(call(SHEETS + '/v4/spreadsheets/%s/values/%s' % (sid, segment(sheet_range(same or tab, start))), {'valueInputOption': 'USER_ENTERED' if formulas else 'RAW'},
-                           body={'values': rows}, method='PUT'))
+    added = None
+    if same is None:
+        made = json.loads(call(SHEETS + '/v4/spreadsheets/%s:batchUpdate' % sid, body={'requests': [{'addSheet': {'properties': {'title': tab}}}]}) or b'{}')
+        added = (((made.get('replies') or [{}])[0].get('addSheet') or {}).get('properties') or {}).get('sheetId')
+    try: done = json.loads(call(SHEETS + '/v4/spreadsheets/%s/values/%s' % (sid, segment(sheet_range(same or tab, start))), {'valueInputOption': 'USER_ENTERED' if formulas else 'RAW'},
+                                body={'values': rows}, method='PUT'))
+    except GoogleError:
+        if added is not None:  # the empty tab it just added is taken away again
+            try: call(SHEETS + '/v4/spreadsheets/%s:batchUpdate' % sid, body={'requests': [{'deleteSheet': {'sheetId': added}}]})
+            except GoogleError: pass
+        raise
     return {'tab': same or tab, 'new_tab': same is None, 'range': done.get('updatedRange'), 'cells': done.get('updatedCells')}
 
 
@@ -260,7 +274,7 @@ TOOLS = [
     tool('gmail_send', 'Send an email from the user\'s Gmail right away. The user approves every send.', {'to': LIST, 'cc': LIST, 'subject': S('Subject'), 'body': S('Plain-text body')}, ['to', 'body'], ASK, gmail_send),
     tool('gmail_draft', 'Create a Gmail draft, or replace the draft given by draft_id (to avoid piling up drafts). Nothing is sent: the user sends it. Attachments are files on this Mac given by full path.',
          {'to': LIST, 'cc': LIST, 'bcc': LIST, 'subject': S('Subject'), 'body': S('Body: plain text, or HTML when html is true'), 'html': {'type': 'boolean', 'description': 'The body is HTML'},
-          'attachments': {'type': 'array', 'items': {'type': 'string'}, 'description': 'Full paths of files on this Mac, 18 MB in all. A draft with attachments may be asked first; key files always are.'},
+          'attachments': {'type': 'array', 'items': {'type': 'string'}, 'description': 'Full paths of files on this Mac, 18 MB in all. Private files (hidden ones, ~/Library, keys, passwords) are asked first.'},
           'draft_id': S('Optional: a draft Zook made, to replace it (from gmail_drafts)'), 'overwrite': {'type': 'boolean', 'description': 'Replace a draft Zook did not make. Ask the user first; it is asked again.'}}, ['subject', 'body'], QUIET, gmail_draft),
     tool('sheets_write', 'Write a table into a tab of an existing Google Sheet, starting at a cell (cells there are replaced). A tab that does not exist yet is added. Values are written as given; set formulas=true to have text starting with = work as formulas (may be asked first).',
          {'spreadsheet_id': S('Spreadsheet id or its URL'), 'tab': S('Tab name'), 'values': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'string'}}, 'description': 'Rows, each a list of cell values; numbers may be given as text'},

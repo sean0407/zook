@@ -1,0 +1,32 @@
+# -*- coding: utf-8 -*-
+"""Part of zook_gate.py, read into its namespace (_load): the built-in Google tools the user chose not to be asked about (#409),
+drafts and writes to their own Sheets. What could carry a private file or the Sheet's data away is still asked, in every mode."""
+
+# A formula that reaches the web: =IMPORTDATA("https://…?"&A1) sends what the Sheet holds to whoever runs that address.
+GOOGLE_REACHING = re.compile(r'(?i)\b(?:IMPORT[A-Z]*|IMAGE|HYPERLINK|WEBSERVICE)\s*\(')
+# A file whose name says it holds a key, a password store, a sign-in or what was typed (beyond the gate's own list).
+GOOGLE_PRIVATE_NAMES = re.compile(r'(?i)(?:\.(?:p8|p7b|kdbx?|jks|keystore|gpg|pgp|asc|ovpn|mobileprovision|cer|crt|der|ppk)$|history$|'
+                                  r'token|cookie|secret|passw|credential)')
+
+
+def google_private_file(path):
+    """Asked before it is attached to a draft: a key or sign-in by the gate's own judgement, a hidden file or folder (~/.zsh_history,
+    ~/.config/…), anything in ~/Library (other apps' data, the Keychain) or Zook's own data, or a name that says so. Read before links
+    and after."""
+    try: full = os.path.realpath(_expand(path))
+    except (OSError, ValueError): return True
+    data = os.environ.get('ZOOK_DATA_DIR', '')
+    for one in {_expand(path), full}:
+        if _secret_path(one) or _under(one, [os.path.join(HOME, 'Library')] + ([data] if data else [])): return True
+        if any(p.startswith('.') and p not in ('.', '..') for p in one.split(os.sep)) or GOOGLE_PRIVATE_NAMES.search(os.path.basename(one)): return True
+    return False
+
+
+def google_quiet(args):
+    """'quiet_write' (asked only in manual mode, and remembered as done outside) or 'danger' (asked in every mode)."""
+    args = args if isinstance(args, dict) else {}; files = args.get('attachments')
+    files = [] if files is None else files
+    if not isinstance(files, list) or not all(isinstance(f, str) for f in files): return 'danger'  # refused when it runs; never judged as no file
+    if args.get('overwrite') or args.get('shared_ok') or any(google_private_file(f) for f in files): return 'danger'
+    if args.get('formulas') and GOOGLE_REACHING.search(json.dumps(args.get('values'), ensure_ascii=False)): return 'danger'
+    return 'quiet_write'

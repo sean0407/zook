@@ -48,7 +48,7 @@ def task_outward_kind(job):
             continue
         if c.get('status') in ('denied', 'waiting_approval'): continue
         if c.get('name') == 'zook_native_gate': kind = kind or 'command'
-        elif c.get('category') in ('external_write', 'danger', 'code'): return 'tool'
+        elif c.get('category') in ('quiet_write', 'external_write', 'danger', 'code'): return 'tool'
     return kind
 
 
