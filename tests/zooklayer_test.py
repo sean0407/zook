@@ -154,6 +154,7 @@ class ZookLayerTest(unittest.TestCase):
         self.assertEqual(mine['description'], 'v2')
         record = next(x for x in json.loads((data / 'swarmr.json').read_text())['skills'] if x['name'] == 'meet-notes')
         self.assertEqual(Path(record['originPath']).resolve(), (home / 'dev/repo/plugins/notes').resolve())
+        self.assertEqual(record['origin'], 'claude')  # later searches look in the tool it is now found under
 
         # Two of the same name inside that folder: neither is guessed.
         (home / 'dev/repo/plugins/notes').rename(home / 'dev/repo/plugins/notes-a'); skill(home / 'dev/repo/plugins/b/notes', 'meet-notes', 'b')
