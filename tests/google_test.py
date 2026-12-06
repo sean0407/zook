@@ -24,15 +24,16 @@ class Google(BaseHTTPRequestHandler):
         if path == '/gmail/v1/users/me/drafts': return self.send(200, {'drafts': [{'id': 'd1', 'message': {'id': 'm1'}}]})
         if path == '/gmail/v1/users/me/drafts/d1': return self.send(200, {'id': 'd1', 'message': {'id': 'm1', 'payload': {'headers': [{'name': 'X-Zook-Draft', 'value': '1'}]}}})
         if path == '/gmail/v1/users/me/drafts/d2': return self.send(200, {'id': 'd2', 'message': {'id': 'm2', 'payload': {'headers': []}}})
-        if path in ('/drive/v3/files/S1', '/drive/v3/files/S2', '/drive/v3/files/S4'): return self.send(200, {'ownedByMe': True})
+        if path in ('/drive/v3/files/S1', '/drive/v3/files/S2', '/drive/v3/files/S4', '/drive/v3/files/S5'): return self.send(200, {'ownedByMe': True})
         if path == '/drive/v3/files/S3': return self.send(200, {'ownedByMe': False})
-        if path in ('/sheets/v4/spreadsheets/S2', '/sheets/v4/spreadsheets/S3', '/sheets/v4/spreadsheets/S4'): return self.send(200, {'sheets': []})
+        if path in ('/sheets/v4/spreadsheets/S2', '/sheets/v4/spreadsheets/S3', '/sheets/v4/spreadsheets/S4', '/sheets/v4/spreadsheets/S5'): return self.send(200, {'sheets': []})
         if path == '/sheets/v4/spreadsheets/S1': return self.send(200, {'properties': {'title': '申請'}, 'sheets': [{'properties': {'title': '1205 舊', 'gridProperties': {'rowCount': 9}}}]})
         if path.startswith('/sheets/v4/spreadsheets/S1/values/'): return self.send(200, {'range': "'1205 舊'!A1:B2", 'values': [['品項', '數量']]})
         self.send(404, {})
     def do_PUT(self):
         Google.queries.append(self.path); path = urlsplit(self.path).path; raw = self.rfile.read(int(self.headers.get('Content-Length', '0'))); Google.seen.append(('PUT', path, raw))
         if path in ('/upload/gmail/v1/users/me/drafts/d1', '/upload/gmail/v1/users/me/drafts/d2'): return self.send(200, {'id': path[-2:], 'message': {'id': 'm2'}})
+        if path.startswith('/sheets/v4/spreadsheets/S5/values/'): return self.send(503, {})
         if path.startswith('/sheets/v4/spreadsheets/S1/values/'): return self.send(200, {'updatedRange': "'1206 新'!A1:B2", 'updatedCells': 4})
         self.send(404, {})
     def do_POST(self):
@@ -44,7 +45,7 @@ class Google(BaseHTTPRequestHandler):
         if path == '/gmail/v1/users/me/messages/send': return self.send(200, {'id': 'sent1'})
         if path == '/upload/gmail/v1/users/me/drafts': Google.seen[-1] = ('POST', path, raw); return self.send(200, {'id': 'd9', 'message': {'id': 'm9'}})
         if path == '/sheets/v4/spreadsheets/S1:batchUpdate': return self.send(200, {})
-        if path == '/sheets/v4/spreadsheets/S4:batchUpdate': return self.send(200, {'replies': [{'addSheet': {'properties': {'sheetId': 7}}}]} if b'addSheet' in raw else {})
+        if path in ('/sheets/v4/spreadsheets/S4:batchUpdate', '/sheets/v4/spreadsheets/S5:batchUpdate'): return self.send(200, {'replies': [{'addSheet': {'properties': {'sheetId': 7}}}]} if b'addSheet' in raw else {})
         if path == '/sheets/v4/spreadsheets/S2:batchUpdate': return self.send(403, {'error': {'status': 'PERMISSION_DENIED', 'details': [{'reason': 'SERVICE_DISABLED'}]}})
         if path == '/sheets/v4/spreadsheets/S3:batchUpdate': return self.send(403, {'error': {'status': 'PERMISSION_DENIED', 'details': [{'reason': 'ACCESS_TOKEN_SCOPE_INSUFFICIENT'}]}})
         self.send(404, {})
@@ -218,6 +219,8 @@ class GoogleTools(unittest.TestCase):
         self.assertIn('啟用', self.text('sheets_write', spreadsheet_id='S2', tab='t', values=[['x']]))
         self.text('sheets_write', spreadsheet_id='S4', tab='新的', values=[['x']])  # writing failed: the tab it added is taken away
         self.assertIn(b'"deleteSheet": {"sheetId": 7}', [r for m, p, r in Google.seen if p == '/sheets/v4/spreadsheets/S4:batchUpdate'][-1])
+        self.text('sheets_write', spreadsheet_id='S5', tab='新的', values=[['x']])  # not known whether it was written: the tab is kept
+        self.assertNotIn(b'deleteSheet', [r for m, p, r in Google.seen if p == '/sheets/v4/spreadsheets/S5:batchUpdate'][-1])
         self.assertEqual([self.g.cell(v) for v in ('12', '2.10', '4710000000001234', '-3.5', '007')], [12, '2.10', '4710000000001234', -3.5, '007'])
 
     def text(self, name, **args): return self.g.handle({'method': 'tools/call', 'params': {'name': name, 'arguments': args}})['content'][0]['text']

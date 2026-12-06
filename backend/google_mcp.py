@@ -158,8 +158,8 @@ def sheets_read(args):
     got = get(SHEETS + '/v4/spreadsheets/%s/values/%s' % (sid, segment(args['range'])), {'valueRenderOption': 'FORMATTED_VALUE'})
     whole = got.get('values') or []; rows = whole[:2000]; size = 0
     for i, row in enumerate(rows):
-        size += len(json.dumps(row, ensure_ascii=False))
-        if size > MAX_TEXT: return {'range': got.get('range'), 'values': rows[:i], 'truncated': '只回傳前 %d 列（超過 128 KB），請從範圍內第 %d 列起再讀。' % (i, i + 1)}
+        size += len(json.dumps(row, ensure_ascii=False).encode()) + 2  # bytes, with the comma between rows
+        if size > MAX_TEXT - 1024: return {'range': got.get('range'), 'values': rows[:i], 'truncated': '只回傳前 %d 列（超過 128 KB），請從範圍內第 %d 列起再讀。' % (i, i + 1)}
     if len(whole) > len(rows): return {'range': got.get('range'), 'values': rows, 'truncated': '只回傳前 2000 列，請從範圍內第 2001 列起再讀。'}
     return {'range': got.get('range'), 'values': rows}
 
@@ -181,8 +181,8 @@ def sheets_write(args):
         added = (((made.get('replies') or [{}])[0].get('addSheet') or {}).get('properties') or {}).get('sheetId')
     try: done = json.loads(call(SHEETS + '/v4/spreadsheets/%s/values/%s' % (sid, segment(sheet_range(same or tab, start))), {'valueInputOption': 'USER_ENTERED' if formulas else 'RAW'},
                                 body={'values': rows}, method='PUT'))
-    except GoogleError:
-        if added is not None:  # the empty tab it just added is taken away again
+    except GoogleError as exc:
+        if added is not None and not ('連不上' in str(exc) or 'Google 沒有完成' in str(exc)):  # Google said no, so the tab it just added is empty: taken away again
             try: call(SHEETS + '/v4/spreadsheets/%s:batchUpdate' % sid, body={'requests': [{'deleteSheet': {'sheetId': added}}]})
             except GoogleError: pass
         raise
