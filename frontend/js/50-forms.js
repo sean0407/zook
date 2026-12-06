@@ -257,6 +257,7 @@
         if (d.has('fallbackChoice') && d.get('fallbackChoice') !== firstFallback) data.fallbacks = d.get('fallbackChoice') === '__none' ? [] : !d.get('fallbackChoice') || d.get('fallbackChoice') === '__default' ? null : [d.get('fallbackChoice')];
         // #364: 存取範圍 is fixed; only a Bot Zook held in can be given the whole Mac back (#284: a Claude or Cursor Bot, behind the gate).
         if (d.get('heldAccess') === 'full' && !form.querySelector('[data-held-access]').hidden) Object.assign(data, {access: 'full', accessFolder: ''});
+        if (d.has('alwaysAllow') && (d.get('alwaysAllow') === 'on') !== !!form.botBase?.alwaysAllow) data.alwaysAllow = d.get('alwaysAllow') === 'on';  // #411
         if (form.botBase) data.base = form.botBase;  // G46 (#162)
         let result;
         try { result = await post('bots/' + encodeURIComponent(id), data, 'PATCH'); }

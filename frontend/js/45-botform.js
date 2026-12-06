@@ -89,7 +89,7 @@
     if (note) note.textContent = note.textContent.replace(/^換了一家[^。]*。/, '');
   });
   // #162 (G46): what 編輯 Bot edits, as the Bot was when the window opened; the Mac refuses the save if it changed since (fields.py).
-  const BOT_FORM_KEYS = ['name', 'persona', 'instructions', 'provider', 'model', 'account', 'effort', 'fallbacks', 'features', 'access', 'accessFolder', 'shape', 'color'];
+  const BOT_FORM_KEYS = ['name', 'persona', 'instructions', 'provider', 'model', 'account', 'effort', 'fallbacks', 'features', 'access', 'accessFolder', 'shape', 'color', 'alwaysAllow'];
   const botBase = b => Object.fromEntries(BOT_FORM_KEYS.map(k => [k, b[k] === undefined ? null : JSON.parse(JSON.stringify(b[k]))]));
   // One of the form's own menus (思考強度…) set from code, as picking it would: the hidden value, the label and the tick.
   function setDropdown(form, name, value) {

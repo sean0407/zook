@@ -147,6 +147,9 @@ def update(target, body, kind):
     if kind == 'bot' and 'scripts' in body:
         if not isinstance(body['scripts'], bool): raise ValueError('scripts 無效。')
         changes['scripts'] = body['scripts']
+    if kind == 'bot' and 'alwaysAllow' in body:  # #411: set on a card or in 編輯 Bot on this Mac (local_choice keeps a phone's out)
+        if not isinstance(body['alwaysAllow'], bool): raise ValueError('alwaysAllow 無效。')
+        changes['alwaysAllow'] = body['alwaysAllow']
     if kind == 'bot' and 'pinned' in body:
         if not isinstance(body['pinned'], bool): raise ValueError('pinned 無效。')
         changes['pinned'] = body['pinned']
@@ -162,7 +165,7 @@ def update(target, body, kind):
 # #162 (G46): two windows (or the Mac and its phone) editing one Bot. 編輯 Bot sends what the Bot was when the window opened (base);
 # when another save changed any of what the form edits since, this one is refused instead of quietly putting the old values back.
 BOT_FORM_KEYS = ('name', 'jobTitle', 'persona', 'instructions', 'provider', 'model', 'account', 'effort', 'section', 'pinned',
-                 'fallbacks', 'features', 'access', 'accessFolder', 'shape', 'color')
+                 'fallbacks', 'features', 'access', 'accessFolder', 'shape', 'color', 'alwaysAllow')
 EDIT_CONFLICT = '這個 Bot 已在別處修改（另一個視窗或手機）。請按「取消」關閉，重新打開「編輯設定」再改一次。'
 
 

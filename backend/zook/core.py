@@ -510,7 +510,7 @@ def limit_locally(bot, provider=None):
 
 def hold_scope(bot):
     """Held to its workspace and 謹慎, with what it had before cleared too: lifting one of them here never brings back another."""
-    bot.pop('accessFolder', None); bot.update(localLimit=True, access='workspace', permissionMode='manual')
+    bot.pop('accessFolder', None); bot.pop('alwaysAllow', None); bot.update(localLimit=True, access='workspace', permissionMode='manual')
 
 
 def local_choice(before, after, body, local=True):
@@ -518,7 +518,7 @@ def local_choice(before, after, body, local=True):
     persona edit does not. Choosing a model, 主動性 or 存取範圍 here ends a limit set by sync, a backup or another Bot.
     local: the request came from this Mac's own window, not a paired phone; anything else never widens what the Bot may reach."""
     if not local:
-        for key in ('access', 'accessFolder', 'permissionMode', 'isAdmin', 'scripts', 'gateFull', 'localLimit'):
+        for key in ('access', 'accessFolder', 'permissionMode', 'isAdmin', 'scripts', 'gateFull', 'localLimit', 'alwaysAllow'):
             if key in before: after[key] = copy.deepcopy(before[key])
             else: after.pop(key, None)
         if (body.get('provider') or '') != (before.get('provider') or '') and 'provider' in body: limit_locally(after)
@@ -701,6 +701,19 @@ def arrange_bots(store, body):
 
 def colors_for(index):
     return ['#2585f6', '#13bf78', '#f59a0a', '#ed2f9b', '#14b8a6', '#ff6d0c', '#9254ff', '#a47545'][index % 8]
+
+
+ALWAYS_ASKED = ('zook_update_bot', 'zook_create_bot', 'zook_create_group', 'zook_start_group_discussion')  # 管理員 changing who works: its own card every time
+
+
+def always_ok(approval):
+    """#411: a card 「總是同意」 may answer for its Bot from then on: one that is not 高風險, or the safety gate's card when all it could
+    tell is that it cannot see what a program does. Deleting, sending out, keys, installing and system changes are asked every time."""
+    if not isinstance(approval, dict) or approval.get('plan') or approval.get('kept') or approval.get('name') in ALWAYS_ASKED: return False
+    if approval.get('name') == 'zook_native_gate':
+        actions = (approval.get('arguments') or {}).get('actions')
+        return isinstance(actions, list) and bool(actions) and all(isinstance(x, dict) and x.get('kind') == 'unclear' for x in actions)
+    return approval.get('category') in ('internal', 'external_read', 'code', 'quiet_write', 'external_write')
 
 
 def permission_mode(store, bot, kind=None):
