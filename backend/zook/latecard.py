@@ -98,3 +98,23 @@ def update_bots_apply(store, args, ids, by):
         if held: held_tell(store, held, '管理員 Bot「%s」換了這個 Bot 的模型' % by)
     def shown(after, k): return (find_account(after.get('account')) or {}).get('name') or '預設帳號' if k == 'account' else '已更新' if k in ('persona', 'instructions') else after.get(k) or '預設'
     return [dict(bot=a['name'], applied=dict({k: shown(a, k) for k in change}, **({'access': HELD_WORDS} if a['name'] in held else {}))) for _, a, change in plans]
+
+
+def keep_whole_mac(before, after, change):
+    """#405: a Bot the user lets 管理員 move to another model (the card was approved, on the Mac or the phone) keeps the whole Mac it
+    had, never more: one Zook held in, or one kept to less than the whole Mac, stays as local_choice(local=False) left it."""
+    if 'provider' not in change or before.get('localLimit') or not after.get('localLimit') or bot_scope(before)[0] != 'full': return
+    for k in ('access', 'accessFolder', 'permissionMode'): after.pop(k, None); after.update({k: before[k]} if k in before else {})
+    after.pop('localLimit', None); set_gate_full(after)
+
+
+def release_held(store):
+    """Lock held. #405 「全部恢復整台 Mac」 in this Mac's window: every Bot Zook held in gets back the whole Mac, as choosing 「整台 Mac」
+    in its 編輯 Bot does (local_choice). 管理員 and local scripts are not given back. Returns the names."""
+    names, body = [], {'access': 'full', 'accessFolder': ''}
+    for bot in store.data['bots']:
+        if not bot.get('localLimit'): continue
+        after = copy.deepcopy(bot); update(after, body, 'bot'); local_choice(bot, after, body, local=True)
+        if after.get('localLimit'): continue
+        bot.clear(); bot.update(after); names.append(bot['name'])
+    return names

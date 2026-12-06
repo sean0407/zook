@@ -384,6 +384,12 @@
           modal('對話名稱', `<form id="chat-rename-form" data-id="${esc(id)}"><div class="modal-body"><label class="field">名稱<input name="title" required maxlength="80" value="${esc(chatName(b, c))}"></label></div><div class="modal-foot"><button type="button" class="secondary" data-action="chats">返回</button><button class="primary">儲存</button></div></form>`);
           break;
         }
+        case 'release-held': {  // #405: on this Mac only; the server refuses it from the phone
+          const names = state.data.bots.filter(b => b.localLimit).map(b => b.name);
+          if (!(await ask({title: names.length > 1 ? `讓這 ${names.length} 個 Bot 恢復整台 Mac？` : `讓「${names[0] || ''}」恢復整台 Mac？`, lines: [names.join('、'), '恢復後它們可以讀寫整台 Mac，讀取和一般動作直接做；刪除、對外送出、密碼金鑰、安裝和系統設定仍會先問你。'], ok: '恢復', danger: false, run: () => post('bots/release-held')}))) break;
+          await refresh(); toast('已恢復整台 Mac');
+          break;
+        }
         case 'delete-chat': {
           const b = activeBot(), c = b.chats.find(x => x.id === id);
           if (!(await ask({title: `刪除「${chatName(b, c)}」？`, lines: ['這段對話會刪除，無法復原。Bot 的其他對話不受影響。'], run: () => api(`bots/${encodeURIComponent(b.id)}/chats/${encodeURIComponent(id)}`, {method: 'DELETE'})}))) break;

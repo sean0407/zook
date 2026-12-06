@@ -358,7 +358,7 @@ def held_in_migrate(store):
 
 # ---- Zook itself held Bots in (queue #46): one plain line in the activity record and one Mac notification, naming the Bots, why and
 # where to widen them again. Only telling: what is held in, and how, is decided by the rules above.
-HELD_WHERE = '要放寬，請在 Mac 的 Zook 視窗打開該 Bot 的「編輯設定」→「進階設定」→「存取範圍」。'
+HELD_WHERE = '要放寬，請在 Mac 的 Zook 視窗打開該 Bot 的對話，按上方的「恢復整台 Mac」。'
 
 
 def held_marks(store):

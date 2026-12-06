@@ -223,7 +223,7 @@ HELD_WORDS = '換模型後只限工作資料夾、動手前先問'
 
 def update_bot_plan(store, target, args):
     """Lock held. (the Bot after zook_update_bot, the fields it changes) (#394), or RuntimeError; nothing is changed here. Only its
-    name, work and model, all of them or none; never wider than before (local_choice as from outside this Mac's window)."""
+    name, work and model, all of them or none; never wider than before (local_choice as from outside this Mac's window; keep_whole_mac)."""
     body = {k: args[k] for k in ('name', 'jobTitle', 'persona', 'instructions', 'color') if isinstance(args.get(k), str) and args[k].strip()}
     if 'name' in body and any(b is not target and b['name'].strip().lower() == body['name'].strip().lower() for b in store.data['bots']): raise RuntimeError('已經有名為「%s」的 Bot。' % body['name'].strip())
     wanted = {k: v.strip() if isinstance(v, str) else v for k, v in args.items()}  # blank is not given, as on the card
@@ -240,6 +240,7 @@ def update_bot_plan(store, target, args):
     try: update(after, change, 'bot')
     except ValueError as exc: raise RuntimeError(str(exc))
     local_choice(target, after, change, local=False)  # not the user in this Mac's window: never wider, a new CLI holds it in
+    keep_whole_mac(target, after, change)  # #405: the user approves the card; it keeps the whole Mac it had
     if any(k in change for k in ('provider', 'model', 'account')):
         for key in AUTO_MARKERS: after.pop(key, None)
         after['syncedModel'] = True  # a model another Bot named: only on a subscription (#132)
