@@ -73,7 +73,7 @@ OWN_MODULES = {'os', 'shutil', 'pathlib', 'openpyxl', 'docx', 'pptx', 'PIL', 'da
                'copy', 'zoneinfo', '__future__'}
 OWN_PIL = {'PIL', 'PIL.Image', 'PIL.ImageDraw', 'PIL.ImageFont', 'PIL.ImageOps', 'PIL.ImageFilter', 'PIL.ImageEnhance', 'PIL.ImageColor'}
 OWN_OS = {'path', 'remove', 'unlink', 'rmdir', 'removedirs', 'rename', 'renames', 'replace', 'makedirs', 'mkdir', 'listdir', 'scandir',
-          'walk', 'chdir', 'stat', 'utime', 'linesep'}  # what an own program may use of os; nothing that runs, reads the environment or works on handles
+          'walk', 'chdir', 'stat', 'utime', 'linesep', 'getcwd'}  # what an own program may use of os; nothing that runs, reads the environment or works on handles
 OWN_OS_PATH = {'join', 'exists', 'isfile', 'isdir', 'basename', 'splitext', 'split', 'getsize', 'getmtime', 'normpath', 'abspath', 'dirname'}
 OWN_SHUTIL = {'rmtree', 'move', 'copy', 'copy2', 'copyfile', 'copytree'}
 OWN_TRUSTED = {'str', 'Path', 'PurePath', 'PurePosixPath', 'open', 'os', 'pathlib', 'shutil', 'print', 'len', 'range'}  # never given another meaning
@@ -265,7 +265,8 @@ class _OwnPython:
     def base(self):
         """The folder relative names are from: the folders the line runs in, all in the workspace; or a first os.chdir("<a folder in
         the workspace>") before anything else; None when neither."""
-        first = next((s for s in self.tree.body if not isinstance(s, (ast.Import, ast.ImportFrom))), None)
+        first = next((s for s in self.tree.body if not isinstance(s, (ast.Import, ast.ImportFrom)) and not  # p = "<folder>" first is fine
+                      (isinstance(s, ast.Assign) and len(s.targets) == 1 and isinstance(s.targets[0], ast.Name) and s.targets[0].id in self.once and self.value(s.value) is not None)), None)
         call = first.value if isinstance(first, ast.Expr) and isinstance(first.value, ast.Call) else None
         if call and isinstance(call.func, ast.Attribute) and call.func.attr == 'chdir' and len(call.args) == 1 and not call.keywords:
             place = self.value(call.args[0])

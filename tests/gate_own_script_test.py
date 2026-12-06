@@ -313,6 +313,15 @@ class OwnScript(unittest.TestCase):
         self.assertNotEqual(kinds('python3 t.py'), [])
         self.assertNotEqual(kinds("python3 - <<'PY'\nimport random, os\nos.remove('a.tmp')\nPY"), [])
 
+    def test_live_patterns(self):
+        """Live runs of #411: p = "<workspace>" then os.chdir(p) (Grok); print(os.getcwd()) (Cursor)."""
+        body = ("import os\np = %r\nos.chdir(p)\ncontent = '# `build` the $sheet\\nos.replace(\"a.tmp\", \"a\")'\n"
+                "with open('build.py', 'w', encoding='utf-8') as f:\n    f.write(content)\nprint(os.getcwd())\n") % self.ws
+        self.assertEqual(kinds("python3 - <<'PY'\n%sPY" % body), [])
+        gate._CWD[0] = os.path.dirname(self.temp.name)
+        self.assertEqual(kinds("python3 - <<'PY'\n%sPY" % body), [])
+        self.assertNotEqual(kinds("python3 - <<'PY'\nimport os\np = %r\nos.remove('x')\nos.chdir(p)\nPY" % self.ws), [])
+
     def test_ordinary_words_are_not_sending(self):
         self.write('.zook-scratch/net.py', "import os\n# net total per vendor, `tls` column\nos.replace('a.tmp', 'a.xlsx')\n")
         self.assertEqual(kinds('python3 .zook-scratch/net.py'), [])
