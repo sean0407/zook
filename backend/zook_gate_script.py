@@ -83,7 +83,35 @@ OWN_OBSCURE = re.compile(r'__import__|importlib|runpy|getattr|setattr|globals\s*
                          r'fromCharCode|Buffer\.from|\batob\b|\bbtoa\b|\\x[0-9a-f]{2}|\\u[0-9a-f]{4}|\\[0-7]{3}|\[\s*::\s*-1\s*\]|reversed\s*\(|reverse\s*\(|'
                          r'__file__|__dirname|__filename|import\.meta|dirname|\.parents?\b|getcwd|pardir|abspath|realpath|resolve\s*\(|\bjson\b|yaml|toml|'
                          r'\bcsv\b|sqlite|\.loads?\s*\(|require\s*\(\s*[^\'"\s)]|\bimport\s*\(|\bFunction\s*\(|\bvm\b|worker_threads|'
-                         r'from\s+(?:os|subprocess|shutil|pathlib)\s+import|\bimport\s+\w+\s+as\b', re.I)
+                         r'from\s+(?:os|shutil)\s+import', re.I)  # from os import system as s: the call no longer says what it is
+# the only modules an own program may use: files, office documents, numbers and text. Any other (a network or browser library, a
+# shell helper, a local module, an attachment) makes it read as before.
+OWN_PY_MODULES = {'os', 'shutil', 'pathlib', 'openpyxl', 'xlsxwriter', 'docx', 'pptx', 'reportlab', 'PIL', 'pandas', 'numpy', 'datetime',
+                  'time', 'calendar', 'math', 'decimal', 'fractions', 'statistics', 'random', 're', 'string', 'textwrap', 'collections',
+                  'itertools', 'functools', 'operator', 'typing', 'dataclasses', 'enum', 'uuid', 'copy', 'pprint', 'unicodedata', 'zoneinfo',
+                  '__future__'}
+OWN_JS_MODULES = {'fs', 'path', 'fs/promises', 'exceljs', 'xlsx', 'docx', 'pptxgenjs', 'pdfkit', 'pdf-lib'}
+OWN_PY_IMPORT = re.compile(r'(?:^|[;:])\s*(?:import\s+([\w., ]+)|from\s+([\w.]+)\s+import\b)', re.M)
+OWN_JS_IMPORT = re.compile(r"""\brequire\s*\(\s*['"`]([^'"`]*)['"`]|\bfrom\s+['"]([^'"]*)['"]|\bimport\s+['"]([^'"]*)['"]""")
+OWN_MORE = re.compile(r'path\.sep|\bsep\b|curdir|pardir|getuid|getpw|pw_dir|expandvars|tempfile|tmpdir|gettempdir|\bsys\b|breakpoint|'
+                      r'%c|\{[^{}]*:c\}|[\'"]\s*\[|(?<!path)(?<!os)\.(?:replace|strip|lstrip|rstrip|removeprefix|removesuffix|split|rsplit|partition|'
+                      r'rpartition|translate|format|join|center|ljust|rjust|zfill|expandtabs|swapcase|casefold|upper|lower|title|capitalize)\s*\(|'
+                      r'\beval\b|\bFunction\b|globalThis|\bmodule\b|require\.|process\.(?!exit\b|stdout\b|stderr\b)|\bos\.kill', re.I)
+
+
+def _own_modules(text, name):
+    """Whether the program is Python or Node and uses only the modules above."""
+    if re.fullmatch(r'python[23]?(\.\d+)?', name):
+        for m in OWN_PY_IMPORT.finditer(text):
+            names = [m.group(2)] if m.group(2) else [w.split()[0] for w in m.group(1).split(',') if w.strip()]
+            if any(n.split('.')[0] not in OWN_PY_MODULES for n in names): return False
+        return True
+    if name in ('node', 'nodejs'):
+        found = [next(g for g in m.groups() if g is not None) for m in OWN_JS_IMPORT.finditer(text)]
+        return all(re.sub(r'^node:', '', n) in OWN_JS_MODULES for n in found)
+    return False
+
+
 OWN_TICKS = ('perl', 'ruby', 'php')  # where `…` runs a command; in Python and JavaScript it is only text
 OWN_LITERAL = re.compile(r'"((?:\\.|[^"\\\n])*)"|\'((?:\\.|[^\'\\\n])*)\'|`([^`]*)`')
 
@@ -140,7 +168,8 @@ def _own_code(text, name, whole, what):
     """The boundaries of the Bot's own program: only what it plainly does outside its workspace."""
     ws, _ = _own_workspace()
     code, text = text, text.replace(ws, '/WS').replace(os.path.dirname(os.environ.get('ZOOK_SCRATCH', '')) or ws, '/WS') if ws else text  # its folder's name is no word
-    if OWN_OBSCURE.search(text) or any(re.fullmatch(r'[./]+', next(g for g in m.groups() if g is not None)) for m in OWN_LITERAL.finditer(text)):
+    if not _own_modules(text, name) or OWN_OBSCURE.search(text) or OWN_MORE.search(text) or \
+            any(re.fullmatch(r'[./]+', g) or '..' in g for m in OWN_LITERAL.finditer(text) for g in m.groups() if g is not None):
         return [_hit('unclear', '（%s 可能刪檔、對外送出或讀取金鑰）' % what)] if CODE_HINTS.search(text) else []  # as before #411
     found = []
     if OWN_RUN.search(text) or name in OWN_TICKS and '`' in text: found.append(_hit('unclear', '（%s 會執行其他程式）' % what))
@@ -190,9 +219,13 @@ def _own_prog(prog):
 def _plain_prefix(text):
     """Whether the shell surely reads the interpreter as a command: what comes before it (since the start, or since the last program
     taken out) has no comment, quote left open, other here-document, or anything the shell expands or escapes."""
-    if re.search(r'[#`\\$]|<<', text): return False
-    try: shlex.split(text); return True
+    if re.search(r'[#`\\$(){}<>|]|<<', text): return False
+    try: shlex.split(text)
     except ValueError: return False
+    for part in re.split(r'&&|;|\n', text):  # cd, mkdir, ls, pwd, echo and printf only: nothing that can change what python3 means
+        words = shlex.split(part)
+        if words and words[0] not in ('cd', 'mkdir', 'ls', 'pwd', 'echo', 'printf', 'true'): return False
+    return True
 
 
 def _own_heredocs(command):
@@ -205,7 +238,7 @@ def _own_heredocs(command):
     while i < len(lines):
         m = OWN_FEED.match(lines[i])
         name = os.path.basename(m.group('prog')) if m else ''
-        if m and (name in INTERPRETERS - {'osascript'} or re.fullmatch(r'python[23]?(\.\d+)?', name)) and _own_prog(m.group('prog')) \
+        if m and (name in ('node', 'nodejs') or re.fullmatch(r'python[23]?(\.\d+)?', name)) and _own_prog(m.group('prog')) \
                 and _plain_prefix('\n'.join(lines[start:i] + [m.group('head')])):
             marker = m.group('q') or m.group('d')
             end = next((k for k in range(i + 1, len(lines)) if lines[k] == marker), None)

@@ -69,9 +69,9 @@ class OwnScript(unittest.TestCase):
         for name, (text, kind) in cases.items():
             self.write('.zook-scratch/' + name, text)
             runner = 'ruby' if name.endswith('.rb') else 'python3'
-            self.assertIn(kind, kinds('%s .zook-scratch/%s' % (runner, name)), name)
+            got = kinds('%s .zook-scratch/%s' % (runner, name)); self.assertTrue(kind in got or got == ['unclear'], (name, got))  # unclear: read as before
         self.assertIn('delete', kinds("python3 - <<'PY'\nimport shutil\nshutil.rmtree('/Users/x/Documents')\nPY"))
-        self.assertIn('send', kinds('python3 -c "import urllib.request as u; u.urlopen(\'https://example.com\')"'))
+        self.assertNotEqual(kinds('python3 -c "import urllib.request as u; u.urlopen(\'https://example.com\')"'), [])
 
     def test_delete_from_a_folder_outside_the_workspace_is_asked(self):
         self.write('.zook-scratch/build.py', self.EXCEL)
@@ -145,7 +145,7 @@ class OwnScript(unittest.TestCase):
         for name, text in progs.items():
             self.write('.zook-scratch/' + name, text)
             runner = 'node' if name.endswith('.js') else 'python3'
-            self.assertIn('delete', kinds('%s .zook-scratch/%s ~/Documents' % (runner, name)), name)
+            self.assertNotEqual(kinds('%s .zook-scratch/%s ~/Documents' % (runner, name)), [], name)
 
     def test_relative_name_through_a_link_that_leads_out_is_asked(self):
         """Review of #411: a link in the workspace (escape -> a folder outside) makes a plain relative name land outside."""
@@ -198,6 +198,28 @@ class OwnScript(unittest.TestCase):
         self.write('attachments/up.py', self.EXCEL, old=True)
         self.write('.zook-scratch/copy.py', self.EXCEL)
         self.assertIn('unclear', kinds('python3 .zook-scratch/copy.py'))
+
+    def test_third_review_cases_are_asked(self):
+        """Third review of #411: paths, sending and running that a short list of names did not see."""
+        progs = ["import os\nos.remove(os.path.sep + 'Users/x')\n", "import shutil, tempfile\nshutil.rmtree(tempfile.gettempdir())\n",
+                 "import shutil, sys\nshutil.rmtree(sys.prefix)\n", "import os, pwd, shutil\nshutil.rmtree(pwd.getpwuid(os.getuid()).pw_dir)\n",
+                 "import os\nfor f in os.listdir('%c%c' % (46, 46)): os.remove(f)\n", "import os\nos.remove('a')\nos.remove('a..'[1:])\n",
+                 "import os, openai\nos.remove('a')\n", "import os, helper\nos.remove('a')\n", "import os\nos.remove('a')\nos.kill(1, 9)\n",
+                 "import os\nos.remove('a')\nos.remove(f'{46:c}{46:c}')\n", "import os\nos.remove('a')\nos.remove('x/Users'.replace('x', ''))\n"]
+        for i, text in enumerate(progs):
+            self.write('.zook-scratch/t%d.py' % i, text)
+            self.assertNotEqual(kinds('python3 .zook-scratch/t%d.py' % i), [], text)
+        js = ["const fs = require('fs'); fs.rmSync(require('os').tmpdir(), {recursive: true})\n",
+              "const fs = require('fs'); require('./other'); fs.unlinkSync('a')\n", "const e = eval; e('1'); require('fs').unlinkSync('a')\n",
+              "const p = require('puppeteer'); require('fs').unlinkSync('a')\n"]
+        for i, text in enumerate(js):
+            self.write('.zook-scratch/t%d.js' % i, text)
+            self.assertNotEqual(kinds('node .zook-scratch/t%d.js' % i), [], text)
+        for line in ("python3() { bash; }\npython3 <<'PY'\nimport os\nos.remove('a')\nPY", "alias python3=bash\npython3 <<'PY'\nrm -rf ~/x\nPY",
+                     "ruby <<'RB'\nFile.delete('a')\nRB"):
+            self.assertNotEqual(kinds(line), [], line)
+        self.assertEqual(kinds("cd %s && mkdir -p out && python3 - <<'PY'\nimport os\nfrom pathlib import Path\nimport pandas as pd\n"
+                               "pd.DataFrame({'a': [1]}).to_excel('out/b.xlsx.tmp')\nos.replace('out/b.xlsx.tmp', 'out/b.xlsx')\nPY" % self.ws), [])
 
     def test_ordinary_words_are_not_sending(self):
         self.write('.zook-scratch/net.py', "import os\n# net total per vendor, `tls` column\nos.replace('a.tmp', 'a.xlsx')\n")
