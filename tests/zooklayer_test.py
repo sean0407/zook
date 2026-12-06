@@ -140,20 +140,27 @@ class ZookLayerTest(unittest.TestCase):
 
     def test_moved_source_is_found_in_the_folder_it_came_from(self):  # #408
         home = self.root / 'one/home'; data = self.root / 'one/data'
-        skill(home / 'repo/notes', 'meet-notes', 'v1'); (home / '.agents/skills').mkdir(parents=True)
-        (home / '.agents/skills/notes').symlink_to(home / 'repo/notes')
+        skill(home / 'dev/repo/notes', 'meet-notes', 'v1'); (home / '.agents/skills').mkdir(parents=True)
+        (home / '.agents/skills/notes').symlink_to(home / 'dev/repo/notes')
         self.req(self.one, 'PATCH', '/api/settings', {})
         self.req(self.one, 'POST', '/api/skills/import', {'ids': [s['id'] for s in self.skills() if s['name'] == 'meet-notes']})
         # The shared folder is reorganised: now reached through another tool, and the same tool has another copy elsewhere.
-        (home / 'repo/plugins').mkdir(); (home / 'repo/notes').rename(home / 'repo/plugins/notes'); (home / '.agents/skills/notes').unlink()
-        (home / '.claude/skills/notes').symlink_to(home / 'repo/plugins/notes')
+        (home / 'dev/repo/plugins').mkdir(); (home / 'dev/repo/notes').rename(home / 'dev/repo/plugins/notes'); (home / '.agents/skills/notes').unlink()
+        (home / '.claude/skills/notes').symlink_to(home / 'dev/repo/plugins/notes')
         skill(home / '.agents/skills/synced/notes', 'meet-notes', 'someone else')
-        (home / 'repo/plugins/notes/SKILL.md').write_text('---\nname: meet-notes\ndescription: v2\n---\nx\n')
+        (home / 'dev/repo/plugins/notes/SKILL.md').write_text('---\nname: meet-notes\ndescription: v2\n---\nx\n')
         self.req(self.one, 'PATCH', '/api/settings', {})
         mine = self.settled(lambda m: m['description'] == 'v2', 'meet-notes')
         self.assertEqual(mine['description'], 'v2')
         record = next(x for x in json.loads((data / 'swarmr.json').read_text())['skills'] if x['name'] == 'meet-notes')
-        self.assertEqual(Path(record['originPath']).resolve(), (home / 'repo/plugins/notes').resolve())
+        self.assertEqual(Path(record['originPath']).resolve(), (home / 'dev/repo/plugins/notes').resolve())
+
+        # Two of the same name inside that folder: neither is guessed.
+        (home / 'dev/repo/plugins/notes').rename(home / 'dev/repo/plugins/notes-a'); skill(home / 'dev/repo/plugins/b/notes', 'meet-notes', 'b')
+        (home / '.claude/skills/notes').unlink(); (home / '.claude/skills/notes').symlink_to(home / 'dev/repo/plugins/notes-a'); (home / '.claude/skills/b').symlink_to(home / 'dev/repo/plugins/b/notes')
+        self.req(self.one, 'PATCH', '/api/settings', {}); self.skills(); time.sleep(1)
+        record = next(x for x in json.loads((data / 'swarmr.json').read_text())['skills'] if x['name'] == 'meet-notes')
+        self.assertEqual(Path(record['originPath']).resolve(), (home / 'dev/repo/plugins/notes').resolve())
 
     def settled(self, ok, name='weekly-report'):
         for _ in range(50):
