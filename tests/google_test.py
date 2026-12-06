@@ -180,6 +180,7 @@ class GoogleTools(unittest.TestCase):
             other = Path(ws) / 'workspaces' / 'b2' / 'Attachments'; other.mkdir(parents=True); (other / 'y.pdf').write_text('d')
             session.workspace = (Path(ws) / 'workspaces' / 'b1').resolve(); session.workspace.mkdir()
             with self.assertRaises(RuntimeError): session._google_files({'attachments': [str(other / 'y.pdf')]})  # another Bot's chat attachment
+            with self.assertRaises(RuntimeError): session._google_files({'attachments': [str(Path(ws) / 'WORKSPACES' / 'B2' / 'attachments' / 'y.pdf')]})  # case does not matter on the Mac's disk
             session.workspace = Path(ws).resolve()
             session.file_roots = [ws]
             session._google_files({'attachments': [str(box / 'mine.pdf')]})
