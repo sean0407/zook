@@ -28,7 +28,45 @@ def discovered():
 
 
 def forget_discovered():
-    _discovered.clear()
+    _discovered.clear(); _followed.clear()
+
+
+_followed = {}  # data folder -> when imported Skills were last checked against their source
+
+
+def skills_follow(store, data):
+    """An imported Skill follows its source: a source that moved is found again by name, and a changed one is copied in, unless
+    Zook's copy was changed since. Checked at most every 30 seconds."""
+    key = str(store.dir)
+    if time.time() - _followed.get(key, 0) < DISCOVER_KEEP: return
+    _followed[key] = time.time()
+    with store.lock: mine = copy.deepcopy(store.data.get('skills') or [])
+    found = {}
+    for item in data['skills']:
+        root = data['_private']['skills'].get(item['id'], {}).get('root')
+        if root and item.get('source') != 'zook': found.setdefault(same_name(item['name']), []).append((item.get('plugin') or item['source'], root))
+    changed, names = {}, []
+    for record in mine:
+        origin = record.get('originPath')
+        if not origin or not record.get('stamp'): continue
+        if not os.path.isfile(os.path.join(origin, 'SKILL.md')):
+            options = found.get(same_name(record['name'])) or []
+            origin = next((r for s, r in options if s == record.get('origin')), options[0][1] if len(options) == 1 else None)
+            if not origin: continue
+        stamp = skill_stamp(origin); target = store.dir / 'skills' / record['folder']
+        if not stamp: continue
+        if stamp == record['stamp'] or skill_stamp(target) != record['stamp']:  # nothing new, or the copy in Zook was changed: only remember where the source is
+            if origin != record['originPath']: changed[record['id']] = dict(originPath=origin)
+            continue
+        try: skill_copy(origin, target)
+        except (ValueError, OSError): continue
+        changed[record['id']] = dict(originPath=origin, stamp=stamp); names.append(record['name'])
+    if not changed: return
+    with store.lock:
+        for x in store.data['skills']:
+            if x['id'] in changed: x.update(changed[x['id']])
+        store.save()
+    if names: log_activity(store, 'skill', '依來源更新 Skill：%s' % '、'.join(names[:20]) + ('…' if len(names) > 20 else ''), by='這台 Mac')
 
 
 def inventory_for(store, tokens=True, testing=''):
@@ -83,6 +121,7 @@ def inventory_for(store, tokens=True, testing=''):
         if item['id'] in copied: item['copied'] = True  # Zook now has its own copy, so this one is no longer handed to Bots
         elif item.get('source') in ('codex', 'claude'): item['copyable'] = True
         if item.get('source') != 'builtin': item['about'] = catalog_about(item.get('name'), (item.get('config') or {}).get('url', ''))
+    skills_follow(store, data)
     with store.lock: mine = copy.deepcopy(store.data.get('skills') or [])
     names = set()
     for record in mine:  # Skills kept in Zook's own folder; they stay even when the tool they came from is removed
