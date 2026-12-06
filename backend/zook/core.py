@@ -505,12 +505,14 @@ def limit_locally(bot, provider=None):
     """A Bot that lost this Mac's whole-Mac permission (another Mac changed its model, or it came from a backup): its workspace and
     謹慎 until the user changes it here, never the 主動性 and 存取範圍 it had before the gate."""
     had = bot.pop('gateFull', None)  # provider: the model it is moving to, when that is not in the Bot yet
+    bot.pop('alwaysAllow', None)  # #411: a model not picked in this Mac's window never keeps 總是同意
     if had or provider_kind(_bot_provider(bot if provider is None else dict(bot, provider=provider))) in GATED_KINDS: hold_scope(bot)
 
 
 def hold_scope(bot):
     """Held to its workspace and 謹慎, with what it had before cleared too: lifting one of them here never brings back another."""
-    bot.pop('accessFolder', None); bot.update(localLimit=True, access='workspace', permissionMode='manual')
+    bot.pop('accessFolder', None); bot.pop('alwaysAllow', None); bot.update(  # #411: 總是同意 ends too; a CLI picked in this Mac's window keeps it (local_choice)
+        localLimit=True, access='workspace', permissionMode='manual')
 
 
 def local_choice(before, after, body, local=True):
@@ -518,7 +520,7 @@ def local_choice(before, after, body, local=True):
     persona edit does not. Choosing a model, 主動性 or 存取範圍 here ends a limit set by sync, a backup or another Bot.
     local: the request came from this Mac's own window, not a paired phone; anything else never widens what the Bot may reach."""
     if not local:
-        for key in ('access', 'accessFolder', 'permissionMode', 'isAdmin', 'scripts', 'gateFull', 'localLimit'):
+        for key in ('access', 'accessFolder', 'permissionMode', 'isAdmin', 'scripts', 'gateFull', 'localLimit', 'alwaysAllow'):
             if key in before: after[key] = copy.deepcopy(before[key])
             else: after.pop(key, None)
         if (body.get('provider') or '') != (before.get('provider') or '') and 'provider' in body: limit_locally(after)
@@ -701,6 +703,30 @@ def arrange_bots(store, body):
 
 def colors_for(index):
     return ['#2585f6', '#13bf78', '#f59a0a', '#ed2f9b', '#14b8a6', '#ff6d0c', '#9254ff', '#a47545'][index % 8]
+
+
+ALWAYS_ASKED = ('zook_update_bot', 'zook_create_bot', 'zook_create_group', 'zook_start_group_discussion',  # 管理員 changing who works
+                'zook_forget')  # deleting a memory (user's decision 2026-12-06): its own card every time
+
+
+def always_ok(approval):
+    """#411: a card 「總是同意」 may answer for its Bot from then on: one that is not 高風險, or the safety gate's card when all it could
+    tell is that it cannot see what a program does. Deleting, sending out, keys, installing and system changes are asked every time."""
+    if not isinstance(approval, dict) or approval.get('plan') or approval.get('kept') or approval.get('name') in ALWAYS_ASKED: return False
+    if approval.get('name') == 'zook_native_gate':
+        actions = (approval.get('arguments') or {}).get('actions')
+        return isinstance(actions, list) and bool(actions) and all(isinstance(x, dict) and x.get('kind') == 'unclear' for x in actions)
+    return approval.get('category') in ALWAYS_CATEGORIES
+
+
+# A connector's write may post, upload or invite (slack_post_message, create_event, upload_file…): 對外送出, so never answered by it.
+ALWAYS_CATEGORIES = ('internal', 'external_read', 'code', 'quiet_write')
+
+
+def always_turn(job):
+    """#411: the turns 「總是同意」 answers for (user's decision 2026-12-06): the user's own and the Bot's schedules. A plan, a local
+    script, a trigger (mail or folder), another Bot's request or a group's turn still shows every card."""
+    return isinstance(job, dict) and not job.get('plan') and not job.get('groupId') and (job.get('origin') or 'user') in ('user', 'schedule')
 
 
 def permission_mode(store, bot, kind=None):

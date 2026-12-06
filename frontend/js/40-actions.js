@@ -456,17 +456,19 @@
         case 'chat-folder': { const b = activeBot(); if (b) await post('bots/' + encodeURIComponent(b.id) + '/chats/' + encodeURIComponent(b.chatId) + '/folder'); break; }
         case 'dismiss-approval': state.seenApprovals[id] = true; render(true); break;
         case 'approve':
+        case 'approve-always':
         case 'deny':
           if (state.deciding[id]) break;
           state.deciding[id] = true;
           el.disabled = true;
           try {
-            try { await post('approvals/' + encodeURIComponent(id), {decision: action === 'approve' ? 'approve' : 'deny'}); }
+            try { await post('approvals/' + encodeURIComponent(id), action === 'approve-always' ? {decision: 'approve', always: true} : {decision: action === 'approve' ? 'approve' : 'deny'}); }
             catch (e) {
               if (!/已結束/.test(e.message)) throw e;
               toast('這張核准卡已經結束：可能已在別處決定，或 Bot 不再等它。'); break;  // the next refresh shows what really happened
             }
             if (Object.values(state.jobDetails).some(j => (j.approvals || []).some(a => a.id === id && a.kept))) { await refresh(); break; }  // Zook has made the change and said so (latecard.py)
+            if (action === 'approve-always') { await refresh(); toast(ALWAYS_HINT); break; }  // the Bot's setting changed too
             for (const j of Object.values(state.jobDetails)) for (const a of j.approvals || []) if (a.id === id) Object.assign(a, {status: action === 'approve' ? 'approved' : 'denied', decidedAt: new Date().toISOString(), callsAt: (j.toolCalls || []).length});
             render(true);
           } finally { delete state.deciding[id]; if (el.isConnected) el.disabled = false; }

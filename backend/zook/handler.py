@@ -677,10 +677,17 @@ class Handler(BaseHTTPRequestHandler):
                 if len(parts) == 3 and parts[:2] == ['api', 'approvals'] and self.command == 'POST':
                     body = self.body(); decision = body.get('decision')
                     if decision not in ('approve', 'deny'): raise ValueError('決定無效。')
+                    always = body.get('always') is True  # #411 「總是同意」: this card and, from now on, the Bot's cards like it
+                    if 'always' in body and not isinstance(body['always'], bool) or always and decision != 'approve': raise ValueError('決定無效。')
                     for job in store.data['jobs']:
                         approval = next ( (x for x in job.get('approvals', []) if x['id'] == parts[2]), None)
                         if approval:
                             if approval not in open_approvals(job): return self.error(409, '此審批已結束。')
+                            if always and (self.device or self.via_bridge): return self.error(403, '「總是同意」要在 Mac 上按。')  # it widens what the Bot may do, as 編輯 Bot does
+                            if always and not (always_ok(approval) and always_turn(job)): return self.error(400, '這張卡不能設成總是同意。')
+                            if always:
+                                bot = store.find('bots', job['botId'])
+                                if bot: bot['alwaysAllow'] = True; log_activity(store, 'approval', '對「%s」打開總是同意（編輯 Bot 可改回）' % bot.get('name', ''))
                             if self.device and decision == 'approve' and str(approval.get('name') or '').endswith(('zook_create_schedule', 'zook_update_schedule')):
                                 return self.error(403, '建立或修改排程要在 Mac 上核准。')  # work that starts by itself later
                             problem = kept_decide(self.server, job, approval, decision == 'approve') if approval.get('kept') else ''
@@ -724,7 +731,7 @@ class Handler(BaseHTTPRequestHandler):
                     effort, plan = body.get('effort') or reply.get('effort') or 'standard', bool(messages[last].get('plan'))
                     removed = messages[last:]; del messages[last:]
                     # Answering again does not make it the user's own request: what a schedule or a trigger asked stays what it was.
-                    began = next((j.get('origin') for j in reversed(store.data['jobs']) if j.get('messageId') == reply.get('id')), None) or ('schedule' if author else 'user')
+                    began = next((j.get('origin') for j in reversed(store.data['jobs']) if j.get('messageId') == reply.get('id')), None) or ('trigger' if author == '排程' else 'bot' if author else 'user')  # its run is gone: a schedule or a trigger cannot be told apart, so never 總是同意's (#411)
                     try: job = self.server.send_to_bot(bot, content, inventory, author=author, use=use, attachments=kept, effort=effort, plan=plan, replaces=removed, origin=began)
                     except (ValueError, RuntimeError):
                         messages.extend(removed); raise

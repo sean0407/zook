@@ -359,12 +359,23 @@
     const lines = ((a.arguments || {}).actions || []).map(x => String((x && x.title) || '')).filter(Boolean);
     return `<ul class="native-steps">${lines.map(t => `<li>${esc(t)}</li>`).join('')}</ul><p class="muted small">卡片只寫出要做的事和會動到的位置，不顯示指令本身。</p>`;
   }
+  // #411: the cards 「總是同意」 may answer for the Bot from then on (always_ok in core.py): not 高風險, or the safety gate only unable to
+  // tell what a program does. Deleting, sending out, keys, installing and system changes keep asking every time.
+  const ALWAYS_CATEGORIES = ['internal', 'external_read', 'code', 'quiet_write'];  // a connector's write may send out: asked every time
+  function alwaysOk(a) {
+    if (a.plan || a.kept || ['zook_update_bot', 'zook_create_bot', 'zook_create_group', 'zook_start_group_discussion', 'zook_forget'].includes(a.name)) return false;
+    const j = a.job || {};  // the turns it answers for: the user's own and schedules (always_turn in core.py)
+    if (j.plan || j.groupId || !['user', 'schedule'].includes(j.origin || 'user')) return false;
+    if (a.name === 'zook_native_gate') { const xs = (a.arguments || {}).actions; return Array.isArray(xs) && xs.length > 0 && xs.every(x => x && x.kind === 'unclear'); }
+    return ALWAYS_CATEGORIES.includes(a.category);
+  }
+  const ALWAYS_HINT = '這個 Bot 以後同類的卡都不再問，排程也不問（刪除、對外送出、讀金鑰仍每次問）。可在「編輯 Bot」的進階設定改回。';
   // The page a Bot is reading in Zook's built-in browser, while it reads it. The link opens it in your own browser.
   function approvalCards(botId, jobs) {
     return (jobs ? pendingIn(jobs) : pendingForBot(botId)).map(a => {
       const call = (a.job.toolCalls || []).find(c => c.id === a.toolCallId) || {name: a.name, label: a.label, sourceLabel: a.sourceLabel, arguments: a.arguments};
       const who = state.data.bots.find(x => x.id === a.job.botId)?.name || 'Bot';
-      return `<section class="approval-card" aria-label="需要你的核准"><strong>${esc(who)}${a.job.taskTitle ? `（任務 ${esc(a.job.taskTitle)}）` : ''} 想要${esc(a.text || describeCall({...call, arguments: a.arguments})).replace(/\n/g, '<br>')}</strong>${approvalReason(a) ? `<small class="approval-reason">${esc(approvalReason(a))}</small>` : ''}<details data-approval-details="${esc(a.id)}"><summary>查看詳細內容</summary>${a.name === 'zook_native_gate' ? nativeDetails(a) : argsList(a.arguments)}</details><div class="actions"><button class="primary" data-action="approve" data-id="${esc(a.id)}" ${state.deciding[a.id]?'disabled':''}>允許這次</button><button class="secondary" data-action="deny" data-id="${esc(a.id)}" ${state.deciding[a.id]?'disabled':''}>不要</button></div></section>`;
+      return `<section class="approval-card" aria-label="需要你的核准"><strong>${esc(who)}${a.job.taskTitle ? `（任務 ${esc(a.job.taskTitle)}）` : ''} 想要${esc(a.text || describeCall({...call, arguments: a.arguments})).replace(/\n/g, '<br>')}</strong>${approvalReason(a) ? `<small class="approval-reason">${esc(approvalReason(a))}</small>` : ''}<details data-approval-details="${esc(a.id)}"><summary>查看詳細內容</summary>${a.name === 'zook_native_gate' ? nativeDetails(a) : argsList(a.arguments)}</details><div class="actions"><button class="primary" data-action="approve" data-id="${esc(a.id)}" ${state.deciding[a.id]?'disabled':''}>允許這次</button>${alwaysOk(a) ? `<button class="secondary" data-action="approve-always" data-id="${esc(a.id)}" title="${esc(ALWAYS_HINT)}" ${state.deciding[a.id]?'disabled':''}>總是同意</button>` : ''}<button class="secondary" data-action="deny" data-id="${esc(a.id)}" ${state.deciding[a.id]?'disabled':''}>不要</button></div></section>`;
     }).join('') + approvalAfter(jobs || jobsForBot(botId));
   }
   // A card the CLI stopped waiting for stays in sight, greyed, with why; after 允許這次 the wait is shown, not a silent opening line.
