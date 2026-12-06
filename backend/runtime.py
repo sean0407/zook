@@ -656,7 +656,7 @@ class RuntimeSession:
             original = self.routes[name][1]
             if is_dangerous_name(original) or 'send' in str(original).lower(): return 'danger'  # sendmail, sendMessage, send_email…
             if self.annotations.get(name, {}).get('alwaysApprove') is True: return 'danger'  # the connector itself says: always ask
-            if self.annotations.get(name, {}).get('zookQuiet') is True and self.routes[name][0] == 'builtin:google': return _GATE.google_quiet(args, [str(self.workspace / 'attachments')] if self.workspace.resolve().parent.name.lower() == 'workspaces' else [])  # Zook's own Google drafts and Sheets (#409)
+            if self.annotations.get(name, {}).get('zookQuiet') is True and self.routes[name][0] == 'builtin:google': return _GATE.google_quiet(args, [self.chat_box] if self.chat_box else [])  # Zook's own Google drafts and Sheets (#409)
             if is_code_runner(self._connector_name(self.routes[name][0]), original): return 'code'  # it runs whatever code it is given: not a read, whatever it says
             return 'external_read' if self.annotations.get(name, {}).get('readOnlyHint') is True else 'external_write'
         if name == 'zook_run_skill_helper':
@@ -706,12 +706,12 @@ class RuntimeSession:
     # This reply's own attachments (and its group's shared files): the only ones in the attachments folder Zook's workspace tools reach.
     # None (the default) leaves them all, as before; Zook sets it for every reply.
     attachment_files = None
-    file_roots = None  # where a Bot held in its folder may read; None: the whole Mac
+    file_roots = chat_box = None  # where a Bot held in its folder may read (None: the whole Mac); the Bot's own chat attachments folder
 
     def _google_files(self, args):
         """A draft's attachments: only what this reply may read (not another conversation's attachments, not outside a held-in Bot's folder)."""
         for f in args.get('attachments') if isinstance(args.get('attachments'), list) else []:
-            real = Path(os.path.expanduser(str(f))).resolve(); roots = [Path(r).resolve() for r in self.file_roots or []]; w, r = (os.path.normcase(str(x)).casefold() for x in (self.workspace.resolve(), real)); up = os.path.dirname(w)
+            real = Path(os.path.expanduser(str(f))).resolve(); roots = [Path(r).resolve() for r in self.file_roots or []]; w, r = (os.path.normcase(str(x)).casefold() for x in (Path(self.chat_box or self.workspace / 'attachments').resolve(), real)); up = os.path.dirname(os.path.dirname(w))
             other = os.path.basename(up) == 'workspaces' and r.startswith(up + os.sep) and not (r + os.sep).startswith(w + os.sep) and r[len(up) + 1:].split(os.sep)[1:2] == ['attachments']  # another Bot's chat attachments
             if other or not self._attachment_ok(real) or (self.file_roots is not None and not any(real == r or r in real.parents for r in roots)): raise RuntimeError('附件 %s 不在這個 Bot 能讀的範圍裡（或屬於另一則對話），草稿沒有建立。' % Path(str(f)).name)
 

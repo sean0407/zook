@@ -151,6 +151,7 @@ class GoogleTools(unittest.TestCase):
                         '/Users/x/AuthKey_AB12.p8', '/Users/x/vault.kdbx', '/Users/x/.hidden/a.pdf', '/Users/x/bash_history'):
             self.assertEqual(session.classify('gmail_draft', {'attachments': [private]}), 'danger', private)
         session.workspace = Path.home() / 'Library/Application Support/swarmr/workspaces/b1'
+        session.chat_box = str(session.workspace / 'attachments')
         self.assertEqual(session.classify('gmail_draft', {'attachments': [str(session.workspace / 'attachments/1206 報價.xlsx')]}), 'quiet_write')  # a file the user gave in the chat
         self.assertEqual(session.classify('gmail_draft', {'attachments': [str(session.workspace / 'attachments/.env')]}), 'danger')
         self.assertEqual(session.classify('sheets_write', {'formulas': True, 'values': [['=_xlfn.IMPORTDATA("u")']]}), 'danger')
@@ -174,14 +175,16 @@ class GoogleTools(unittest.TestCase):
         self.assertEqual(task_engine_test.load().task_outward_kind({'toolCalls': [{'name': 'gmail_draft', 'category': 'quiet_write', 'status': 'completed'}]}), 'tool')  # not done again by itself
         with tempfile.TemporaryDirectory() as ws, tempfile.TemporaryDirectory() as out:
             box = Path(ws) / 'attachments'; box.mkdir(); (box / 'mine.pdf').write_text('a'); (box / 'other.pdf').write_text('b'); (Path(out) / 'x.pdf').write_text('c')
-            session.workspace = Path(ws).resolve(); session.attachment_files = [str(box / 'mine.pdf')]
+            session.workspace = Path(ws).resolve(); session.chat_box = None; session.attachment_files = [str(box / 'mine.pdf')]
             session._google_files({'attachments': [str(box / 'mine.pdf'), str(Path(out) / 'x.pdf')]})  # the whole Mac: anything but another conversation's attachment
             with self.assertRaises(RuntimeError): session._google_files({'attachments': [str(box / 'other.pdf')]})
             other = Path(ws) / 'workspaces' / 'b2' / 'Attachments'; other.mkdir(parents=True); (other / 'y.pdf').write_text('d')
             session.workspace = (Path(ws) / 'workspaces' / 'b1').resolve(); session.workspace.mkdir()
             with self.assertRaises(RuntimeError): session._google_files({'attachments': [str(other / 'y.pdf')]})  # another Bot's chat attachment
             with self.assertRaises(RuntimeError): session._google_files({'attachments': [str(Path(ws) / 'WORKSPACES' / 'B2' / 'attachments' / 'y.pdf')]})  # case does not matter on the Mac's disk
-            session.workspace = Path(ws).resolve()
+            session.workspace, session.chat_box, session.file_roots = Path(ws).resolve(), str((Path(ws) / 'workspaces' / 'b1' / 'attachments')), [ws]  # held in a folder holding Zook's data
+            with self.assertRaises(RuntimeError): session._google_files({'attachments': [str(other / 'y.pdf')]})
+            session.chat_box = None
             session.file_roots = [ws]
             session._google_files({'attachments': [str(box / 'mine.pdf')]})
             with self.assertRaises(RuntimeError): session._google_files({'attachments': [str(Path(out) / 'x.pdf')]})  # a Bot held in its folder

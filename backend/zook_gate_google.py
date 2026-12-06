@@ -17,7 +17,8 @@ def google_private_file(path, own=()):
     except (OSError, ValueError): return True
     data = os.environ.get('ZOOK_DATA_DIR', '')
     for one in {_expand(path), full}:
-        mine = own and _under(one, own) and os.stat(full).st_nlink == 1 if os.path.isfile(full) else own and _under(one, own)  # a hard link made there to another file is not the user's
+        try: mine = bool(own) and _under(one, own) and (not os.path.isfile(full) or os.stat(full).st_nlink == 1)  # a hard link made there to another file is not the user's
+        except OSError: return True
         if _secret_path(one) or not mine and _under(one, [os.path.join(HOME, 'Library')] + ([data] if data else [])): return True
         if any(p.startswith('.') and p not in ('.', '..') for p in one.split(os.sep)) or GOOGLE_PRIVATE_NAMES.search(os.path.basename(one)): return True
     return False
