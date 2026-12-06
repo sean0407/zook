@@ -34,20 +34,23 @@ def forget_discovered():
 _skill_copy_lock = threading.Lock()  # one copy at a time: an update by hand and one that follows the source never meet
 
 
-def skill_copy(source, target, expect=None):
-    """expect: the copy's stamp it must still have, or it is left alone (changed in the meantime). Returns the new copy's stamp."""
+def skill_copy(source, target, expect=None, still=None):
+    """expect: the stamp the copy must still have, or it is left alone (changed in the meantime). still: (lock, check) held and checked
+    for the swap itself, so the Skill cannot be removed or its folder reused in between. Returns the new copy's stamp."""
     files = skill_files(source)
     if not any(relative == 'SKILL.md' for relative, _ in files): raise ValueError('這個資料夾裡沒有 SKILL.md。')
+    lock, check = still or (contextlib.nullcontext(), lambda: True)
     with _skill_copy_lock:
-        if expect is not None and skill_stamp(target) != expect: raise ValueError('副本剛被改過。')
         temp = pathlib.Path(tempfile.mkdtemp(prefix='.incoming-', dir=str(target.parent))); old = None
         try:
             for relative, path in files:
                 out = temp / relative; out.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(str(path), str(out))
             made = skill_stamp(temp)
-            if target.exists(): old = target.with_name('.old-' + ID()); os.replace(str(target), str(old))  # moved aside, not deleted first: the Skill is gone only for an instant
-            os.replace(str(temp), str(target))
+            with lock:
+                if not check() or (expect is not None and skill_stamp(target) != expect): raise ValueError('這個 Skill 剛被改過或移除。')
+                if target.exists(): old = target.with_name('.old-' + ID()); os.replace(str(target), str(old))  # moved aside, not deleted first: the Skill is gone only for an instant
+                os.replace(str(temp), str(target))
         except BaseException:
             if old and not target.exists(): os.replace(str(old), str(target))  # otherwise the old one stays aside rather than being lost
             shutil.rmtree(str(temp), ignore_errors=True); raise
@@ -95,9 +98,8 @@ def skills_follow_now(store, found):
         change = dict(originPath=origin)
         expect = record.get('copyStamp', record['stamp'])
         if stamp != record['stamp'] and skill_stamp(target) == expect:
-            with store.lock: alive = any(x['id'] == record['id'] and x.get('folder') == record['folder'] for x in store.data['skills'])
-            if not alive: continue
-            try: made = skill_copy(origin, target, expect)
+            alive = lambda: any(x['id'] == record['id'] and x.get('folder') == record['folder'] for x in store.data['skills'])
+            try: made = skill_copy(origin, target, expect, (store.lock, alive))
             except (ValueError, OSError): continue
             change.update(stamp=stamp, copyStamp=made)
         elif origin == record['originPath']: continue

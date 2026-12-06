@@ -498,7 +498,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not record.get('originPath') or not os.path.isfile(os.path.join(record['originPath'], 'SKILL.md')): return self.error(409, '找不到原本的來源，無法更新。')
                     stamp = skill_stamp(record['originPath'])  # taken first: a change made while copying still shows the button
                     if not stamp: return self.error(409, '讀不到原本來源的檔案。')
-                    try: made = skill_copy(record['originPath'], store.dir / 'skills' / record['folder'])
+                    try: made = skill_copy(record['originPath'], store.dir / 'skills' / record['folder'], still=(store.lock, lambda: any(x['id'] == record['id'] and x['folder'] == record['folder'] for x in store.data['skills'])))
                     except ValueError as exc: return self.error(400, str(exc))
                     except OSError: return self.error(409, '讀不到原本來源的檔案。')
                     with store.lock:
