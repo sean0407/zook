@@ -72,7 +72,7 @@ def skills_follow(store, data):
         for item in data['skills']:
             root = data['_private']['skills'].get(item['id'], {}).get('root')
             if root and item.get('source') not in ('zook', 'builtin') and item.get('plugin') not in off:
-                found.setdefault((item.get('plugin') or item['source'], same_name(item['name'])), []).append(root)
+                found.setdefault(same_name(item['name']), []).append((item.get('plugin') or item['source'], root, pathlib.Path(item.get('path') or root).parent.name))
     except Exception: _following.release(); return
     def run():
         try: skills_follow_now(store, found)
@@ -83,19 +83,27 @@ def skills_follow(store, data):
 
 
 def skills_follow_now(store, found):
-    """A source that moved is found again by name, only in the same tool and only when there is just one. A changed source is copied in
+    """A source that moved is found again by name: the one inside the folder it came from (two or more there: left alone), or else the
+    only one in the same tool. The folder counts only two levels or more under home. A changed source is copied in
     unless Zook's copy was changed since; then only the new place is remembered and the update button is offered."""
     with store.lock: mine = copy.deepcopy(store.data.get('skills') or [])
     for record in mine:
         origin = record.get('originPath')
         if not origin or not record.get('stamp') or not record.get('folder'): continue
         if not os.path.isfile(os.path.join(origin, 'SKILL.md')):
-            options = found.get((record.get('origin'), same_name(record.get('name')))) or []
-            if len(options) != 1: continue
-            origin = options[0]
+            options = found.get(same_name(record.get('name'))) or []
+            parent = pathlib.PurePath(os.path.normpath(origin)).parent
+            try: deep = len(parent.relative_to(pathlib.Path.home().resolve()).parts) >= 2  # a folder of its own, like ~/Developer/<repo>; not ~/Developer itself
+            except ValueError: deep = False
+            near = {o for o in options if deep and pathlib.PurePath(o[1]).is_relative_to(parent)}
+            picked = near if near else {o for o in options if o[0] == record.get('origin')}  # two near ones is left alone, not guessed from the tool
+            if len(picked) != 1: continue
+            tool, origin, folder_name = picked.pop()
+            if same_name(skill_title(pathlib.Path(origin), folder_name)[0]) != same_name(record.get('name')): continue  # read again: the folder may have changed since it was listed
+            record['origin'] = tool  # from now on it belongs to the tool it was found under
         stamp = skill_stamp(origin); target = store.dir / 'skills' / record['folder']
         if not stamp: continue
-        change = dict(originPath=origin)
+        change = dict(originPath=origin, **({'origin': record['origin']} if 'origin' in record else {}))
         expect = record.get('copyStamp', record['stamp'])
         if stamp != record['stamp'] and skill_stamp(target) == expect:
             alive = lambda: any(x['id'] == record['id'] and x.get('folder') == record['folder'] for x in store.data['skills'])

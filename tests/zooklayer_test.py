@@ -138,10 +138,35 @@ class ZookLayerTest(unittest.TestCase):
         record = json.loads((data / 'swarmr.json').read_text())['skills'][0]
         self.assertEqual(Path(record['originPath']).resolve(), (home / '.claude/skills/new/report').resolve())
 
-    def settled(self, ok):
+    def test_moved_source_is_found_in_the_folder_it_came_from(self):  # #408
+        home = self.root / 'one/home'; data = self.root / 'one/data'
+        skill(home / 'dev/repo/notes', 'meet-notes', 'v1'); (home / '.agents/skills').mkdir(parents=True)
+        (home / '.agents/skills/notes').symlink_to(home / 'dev/repo/notes')
+        self.req(self.one, 'PATCH', '/api/settings', {})
+        self.req(self.one, 'POST', '/api/skills/import', {'ids': [s['id'] for s in self.skills() if s['name'] == 'meet-notes']})
+        # The shared folder is reorganised: now reached through another tool, and the same tool has another copy elsewhere.
+        (home / 'dev/repo/plugins').mkdir(); (home / 'dev/repo/notes').rename(home / 'dev/repo/plugins/notes'); (home / '.agents/skills/notes').unlink()
+        (home / '.claude/skills/notes').symlink_to(home / 'dev/repo/plugins/notes')
+        skill(home / '.agents/skills/synced/notes', 'meet-notes', 'someone else')
+        (home / 'dev/repo/plugins/notes/SKILL.md').write_text('---\nname: meet-notes\ndescription: v2\n---\nx\n')
+        self.req(self.one, 'PATCH', '/api/settings', {})
+        mine = self.settled(lambda m: m['description'] == 'v2', 'meet-notes')
+        self.assertEqual(mine['description'], 'v2')
+        record = next(x for x in json.loads((data / 'swarmr.json').read_text())['skills'] if x['name'] == 'meet-notes')
+        self.assertEqual(Path(record['originPath']).resolve(), (home / 'dev/repo/plugins/notes').resolve())
+        self.assertEqual(record['origin'], 'claude')  # later searches look in the tool it is now found under
+
+        # Two of the same name inside that folder: neither is guessed.
+        (home / 'dev/repo/plugins/notes').rename(home / 'dev/repo/plugins/notes-a'); skill(home / 'dev/repo/plugins/b/notes', 'meet-notes', 'b')
+        (home / '.claude/skills/notes').unlink(); (home / '.claude/skills/notes').symlink_to(home / 'dev/repo/plugins/notes-a'); (home / '.claude/skills/b').symlink_to(home / 'dev/repo/plugins/b/notes')
+        self.req(self.one, 'PATCH', '/api/settings', {}); self.skills(); time.sleep(1)
+        record = next(x for x in json.loads((data / 'swarmr.json').read_text())['skills'] if x['name'] == 'meet-notes')
+        self.assertEqual(Path(record['originPath']).resolve(), (home / 'dev/repo/plugins/notes').resolve())
+
+    def settled(self, ok, name='weekly-report'):
         for _ in range(50):
             self.req(self.one, 'PATCH', '/api/settings', {}) if _ % 10 == 9 else None
-            mine = next(s for s in self.skills() if s['source'] == 'zook')
+            mine = next(s for s in self.skills() if s['source'] == 'zook' and s['name'] == name)
             if ok(mine): return mine
             time.sleep(0.1)
         return mine
