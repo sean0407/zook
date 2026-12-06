@@ -628,7 +628,7 @@ def _argv_boundaries(argv, whole, depth):
     if name in INTERPRETERS or re.fullmatch(r'python3(\.\d+)?', name):
         code = next((args[i + 1] for i, a in enumerate(args[:-1]) if a in INLINE_FLAGS), None)
         if code is None and ('-' in args or not plain) and '<<' in whole: code = whole  # the program comes from a here-document
-        if code is not None and _own_workspace()[0]: found += _own_code(code, name, whole, '%s 的程式碼' % _word(name))  # #411: written in this reply
+        if code is not None and code is not whole and _own_prog(word) and _own_workspace()[0]: found += _own_code(code, name, whole, '%s 的程式碼' % _word(name))  # #411: -c code written in this reply; a here-document only through _own_heredocs
         elif code is not None and CODE_HINTS.search(code): found.append(_hit('unclear', '（%s 的程式碼可能刪檔、對外送出或讀取金鑰）' % _word(name)))
         if name == 'osascript' and re.search(r'\bdelete\b|\btrash\b|move .* to trash', ' '.join(args), re.I): found.append(_hit('delete', '（用 AppleScript）'))
         elif name == 'osascript' and re.search(r'\bmove\b', ' '.join(args), re.I) and re.search(r'zook-scratch', ' '.join(args), re.I):

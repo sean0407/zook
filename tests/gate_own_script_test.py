@@ -119,6 +119,40 @@ class OwnScript(unittest.TestCase):
         os.environ.pop('ZOOK_REPLY_SINCE')
         self.assertNotEqual(kinds("python3 - <<'PY'\nx = 'a$b'\nprint(`1`)\nPY"), [])
 
+    def test_here_document_that_the_shell_does_not_read_as_a_program(self):
+        """Review of #411: the python3 line may be in a comment, an open quote or another here-document; the shell then runs the
+        lines below it, so they are read as shell lines as before."""
+        cases = ["# x; python3 <<'PY'\nrm -rf ~/Documents/x\nPY",
+                 'echo "\npython3 <<\'PY\'\n" ; rm -rf ~/Documents/x ; echo "\nPY\n"',
+                 "cat <<X\npython3 <<'PY'\nX\nrm -rf ~/Documents/x\nPY",
+                 "echo `\npython3 <<'PY'\n` ; rm -rf ~/Documents/x\nPY",
+                 "echo \\\npython3 <<'PY'\nrm -rf ~/Documents/x\nPY",
+                 "./python3 <<'PY'\nimport os\nos.remove('a')\nPY\nrm -rf ~/Documents/x",
+                 "/tmp/x/python3 <<'PY'\nimport os\nos.remove('a')\nPY\nrm -rf ~/Documents/x"]
+        for line in cases:
+            got = kinds(line); self.assertIn('delete', got, line)
+            os.environ.pop('ZOOK_REPLY_SINCE'); self.assertEqual(got, kinds(line), line)  # read as before #411
+            os.environ['ZOOK_REPLY_SINCE'] = '%.3f' % (time.time() - 5)
+        self.assertEqual(kinds("echo start\npython3 <<'PY'\nprint(1)\nPY\n/usr/bin/python3 - <<'PY'\nprint(2)\nPY"), [])
+
+    def test_paths_given_to_the_program_are_asked(self):
+        """Review of #411: a path from the arguments or input is not written out in the program."""
+        progs = {'arg.py': "import sys, shutil\nshutil.rmtree(sys.argv[1])\n",
+                 'in.py': "import os\nos.remove(input())\n",
+                 'list.py': "import os\nfor p in open('list.txt').readlines(): os.remove(p.strip())\n",
+                 'sep.py': "import os\nos.remove(os.sep + 'etc')\n",
+                 'arg.js': "require('fs').rmSync(process.argv[2], {recursive: true})\n"}
+        for name, text in progs.items():
+            self.write('.zook-scratch/' + name, text)
+            runner = 'node' if name.endswith('.js') else 'python3'
+            self.assertIn('delete', kinds('%s .zook-scratch/%s ~/Documents' % (runner, name)), name)
+
+    def test_hard_link_to_another_file_is_not_own(self):
+        """Review of #411: a hard link in the workspace may be a file Zook put elsewhere (an attachment)."""
+        src = self.write('attachments/a.py', self.EXCEL)
+        os.link(src, os.path.join(self.ws, 'b.py'))
+        self.assertIn('unclear', kinds('python3 b.py'))
+
     def test_written_in_the_same_line_is_still_asked(self):
         self.assertIn('unclear', kinds("cat > .zook-scratch/new.py <<'PY'\nimport os\nPY\npython3 .zook-scratch/new.py"))
 

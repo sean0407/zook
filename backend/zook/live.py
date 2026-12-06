@@ -274,7 +274,7 @@ def live_mark(args, cwd, env, origin, extra=''):
         if skip: skip = False; continue
         if a in ('--resume', '--conversation'): skip = True; continue
         kept.append(a)
-    return hashlib.sha256(json.dumps([kept, str(cwd), origin, extra, sorted((k, v) for k, v in env.items() if k not in ('ZOOK_WORKER_URL', 'ZOOK_WORKER_TOKEN', 'ZOOK_GATE_MARK', 'ZOOK_GATE_NONCE'))], ensure_ascii=False).encode('utf-8', 'replace')).hexdigest()
+    return hashlib.sha256(json.dumps([kept, str(cwd), origin, extra, sorted((k, v) for k, v in env.items() if k not in ('ZOOK_WORKER_URL', 'ZOOK_WORKER_TOKEN', 'ZOOK_GATE_MARK', 'ZOOK_GATE_NONCE', 'ZOOK_REPLY_SINCE'))], ensure_ascii=False).encode('utf-8', 'replace')).hexdigest()
 
 
 def live_close(app, cli, wait=0):

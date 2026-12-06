@@ -67,7 +67,10 @@ OWN_RUN = re.compile(r'\b(?:os\.(?:system|popen|exec\w*|spawn\w*)|subprocess|chi
 OWN_SEND = re.compile(r'\b(?:requests|httpx|aiohttp|urllib\d?|urlopen|http\.client|smtplib|ftplib|paramiko|socket|XMLHttpRequest|websocket\w*|axios|curl)\b|'
                       r'\bfetch\s*\(|Net::|LWP|URLSession|NSURL', re.I)
 OWN_SECRET = re.compile(r'keyring|Keychain|\.ssh\b|\.aws\b|\.env\b|\.netrc|\.config/gh|id_rsa|id_ed25519|password|passwd|security\s+find', re.I)
-OWN_WIDE = re.compile(r'expanduser|Path\.home|homedir|os\.environ|getenv|process\.env|ENV\[|\$HOME|chdir|\bglob\b|\bcwd\b|NSHomeDirectory', re.I)
+# places the program does not write out: the home folder, the environment, the arguments and input it is given, what it reads
+OWN_WIDE = re.compile(r'expanduser|Path\.home|homedir|os\.environ|getenv|process\.env|ENV\[|\$HOME|chdir|\bglob\b|\bcwd\b|NSHomeDirectory|'
+                      r'\bargv\b|\bARGV\b|\$ARGV|stdin|STDIN|\binput\s*\(|readline|fileinput|\.read(?:lines?)?\s*\(|read_text|readFile|<STDIN>|'
+                      r'os\.sep\b|\.anchor\b', re.I)
 OWN_TICKS = ('perl', 'ruby', 'php')  # where `…` runs a command; in Python and JavaScript it is only text
 OWN_LITERAL = re.compile(r'"((?:\\.|[^"\\\n])*)"|\'((?:\\.|[^\'\\\n])*)\'|`([^`]*)`')
 
@@ -94,7 +97,7 @@ def _own_file(place):
     if not _within(real, ws) or _within(real, os.path.join(ws, 'attachments')): return False
     try: info = os.stat(real)
     except OSError: return False
-    return stat.S_ISREG(info.st_mode) and info.st_mtime >= since
+    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_mtime >= since  # a hard link may be an attachment
 
 
 def _own_code(text, name, whole, what):
@@ -125,22 +128,36 @@ def _own_inside(text, whole, ws):
 OWN_FEED = re.compile(r"""^(?P<head>(?:.*?(?:&&|\|\||;)\s*)?)(?P<prog>[\w./-]+)(?P<opts>(?:\s+-[\w-]*)*)\s+<<[ \t]*(?:'(?P<q>[A-Za-z_][\w-]*)'|"(?P<d>[A-Za-z_][\w-]*)")\s*$""")
 
 
+def _own_prog(prog):
+    """The interpreter by name, or from the usual places; not a program of the same name somewhere else."""
+    return '/' not in prog or os.path.dirname(prog) in ('/usr/bin', '/bin', '/usr/local/bin', '/opt/homebrew/bin')
+
+
+def _plain_prefix(text):
+    """Whether the shell surely reads the interpreter as a command: what comes before it (since the start, or since the last program
+    taken out) has no comment, quote left open, other here-document, or anything the shell expands or escapes."""
+    if re.search(r'[#`\\$]|<<', text): return False
+    try: shlex.split(text); return True
+    except ValueError: return False
+
+
 def _own_heredocs(command):
     """(the line with each program fed to Python, Node and the like through a quoted here-document taken out, [their boundaries]).
     python3 - <<'PY' … PY is the Bot's own program written in this reply: read as a program (_own_code), not as shell lines. Only
     a quoted marker (nothing in it is expanded by the shell), alone on its line after the interpreter and its options; anything else
     is left as it was, and asked as before."""
     if not _own_workspace()[0] or '<<' not in command: return command, []
-    lines, out, programs, i = command.split('\n'), [], [], 0
+    lines, out, programs, i, start = command.split('\n'), [], [], 0, 0
     while i < len(lines):
         m = OWN_FEED.match(lines[i])
         name = os.path.basename(m.group('prog')) if m else ''
-        if m and (name in INTERPRETERS - {'osascript'} or re.fullmatch(r'python[23]?(\.\d+)?', name)) and '<<' not in m.group('head'):
+        if m and (name in INTERPRETERS - {'osascript'} or re.fullmatch(r'python[23]?(\.\d+)?', name)) and _own_prog(m.group('prog')) \
+                and _plain_prefix('\n'.join(lines[start:i] + [m.group('head')])):
             marker = m.group('q') or m.group('d')
             end = next((k for k in range(i + 1, len(lines)) if lines[k] == marker), None)
             if end is not None:
                 out.append('%s%s%s -c \'\'' % (m.group('head'), m.group('prog'), m.group('opts')))
-                programs.append((name, '\n'.join(lines[i + 1:end]))); i = end + 1; continue
+                programs.append((name, '\n'.join(lines[i + 1:end]))); i = start = end + 1; continue
         out.append(lines[i]); i += 1
     if not programs: return command, []
     line = '\n'.join(out)
