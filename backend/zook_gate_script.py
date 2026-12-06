@@ -70,7 +70,7 @@ OWN_SECRET = re.compile(r'keyring|Keychain|\.ssh\b|\.aws\b|\.env\b|\.netrc|\.con
 # places the program does not write out: the home folder, the environment, the arguments and input it is given, what it reads
 OWN_WIDE = re.compile(r'expanduser|Path\.home|homedir|os\.environ|getenv|process\.env|ENV\[|\$HOME|chdir|\bglob\b|\bcwd\b|NSHomeDirectory|'
                       r'\bargv\b|\bARGV\b|\$ARGV|stdin|STDIN|\binput\s*\(|readline|fileinput|\.read(?:lines?)?\s*\(|read_text|readFile|<STDIN>|'
-                      r'os\.sep\b|\.anchor\b', re.I)
+                      r'os\.sep\b|\.anchor\b|symlink|readlink|\bln\s+-s', re.I)
 OWN_TICKS = ('perl', 'ruby', 'php')  # where `…` runs a command; in Python and JavaScript it is only text
 OWN_LITERAL = re.compile(r'"((?:\\.|[^"\\\n])*)"|\'((?:\\.|[^\'\\\n])*)\'|`([^`]*)`')
 
@@ -112,16 +112,31 @@ def _own_code(text, name, whole, what):
     return found
 
 
+OWN_CHDIR = re.compile(r'\b(?:os\.chdir|process\.chdir|Dir\.chdir)\s*\(\s*(?:"([^"\\\n]*)"|\'([^\'\\\n]*)\')\s*\)')
+
+
+def _own_chdir(text, folder, ws):
+    """The folder a program first goes into, when that is the first thing it does to files: os.chdir("<a folder in the workspace>")
+    written out, before any word that deletes or moves, and the only chdir in it; else ''."""
+    m = OWN_CHDIR.search(text); hint = CODE_HINTS.search(text)
+    if not m or len(re.findall(r'chdir', text)) != 1 or hint and hint.start() < m.start(): return ''
+    place = os.path.realpath(os.path.join(folder, _expand(m.group(1) if m.group(1) is not None else m.group(2))))
+    return place if _within(place, ws) else ''
+
+
 def _own_inside(text, whole, ws):
     """Whether every place the program names is in the workspace: the folders the line runs in (relative names land there), and
     each written-out path; nothing taken from the home folder or the environment."""
     folders = _line_folders(whole)
-    if not ws or folders is None or not all(_within(os.path.realpath(_expand(f)), ws) for f in folders): return False
+    if not ws or folders is None: return False
+    moved = _own_chdir(text, folders[0], ws)
+    if moved: folders, text = [moved], OWN_CHDIR.sub('', text, count=1)  # it first goes into its workspace: names are from there
+    if not all(_within(os.path.realpath(_expand(f)), ws) for f in folders): return False
     if OWN_WIDE.search(text): return False
-    for m in OWN_LITERAL.finditer(text):
+    for m in OWN_LITERAL.finditer(text):  # each written-out name, resolved as the program would (a link in the workspace may lead out)
         s = next(g for g in m.groups() if g is not None)
-        if s.startswith(('/', '~', '$')) or '..' in re.split(r'[\\/]', s):
-            if s.startswith('$') or not _within(os.path.realpath(_expand(s if os.path.isabs(_expand(s)) else os.path.join(folders[0], s))), ws): return False
+        if not s or '\0' in s or len(s) > 1024: continue
+        if s.startswith('$') or not _within(os.path.realpath(_expand(s if os.path.isabs(_expand(s)) else os.path.join(folders[0], s))), ws): return False
     return True
 
 

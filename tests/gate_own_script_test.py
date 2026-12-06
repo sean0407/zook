@@ -147,6 +147,26 @@ class OwnScript(unittest.TestCase):
             runner = 'node' if name.endswith('.js') else 'python3'
             self.assertIn('delete', kinds('%s .zook-scratch/%s ~/Documents' % (runner, name)), name)
 
+    def test_relative_name_through_a_link_that_leads_out_is_asked(self):
+        """Review of #411: a link in the workspace (escape -> a folder outside) makes a plain relative name land outside."""
+        outside = os.path.join(self.temp.name, 'docs'); os.makedirs(outside)
+        os.symlink(outside, os.path.join(self.ws, 'escape'))
+        self.write('.zook-scratch/del.py', "import os\nos.remove('escape/victim.txt')\n")
+        self.assertIn('delete', kinds('python3 .zook-scratch/del.py'))
+        self.write('.zook-scratch/mk.py', "import os\nos.symlink('a', 'b')\nos.remove('b/x')\n")
+        self.assertIn('delete', kinds('python3 .zook-scratch/mk.py'))
+
+    def test_program_that_first_goes_into_its_workspace(self):
+        """Claude starts in the home folder: python3 - <<'PY' with os.chdir("<workspace>") first is in the workspace."""
+        gate._CWD[0] = os.path.dirname(self.temp.name)
+        body = "import os\nos.chdir(%r)\ncode = '# `x` $y\\nos.replace(\"a.tmp\", \"a\")'\nopen('build.py', 'w').write(code)\n"
+        self.assertEqual(kinds("python3 - <<'PY'\n%sPY" % (body % self.ws)), [])
+        asked = ["import os\nos.remove('x')\nos.chdir(%r)\n" % self.ws,                       # deletes before going in
+                 "import os\nos.chdir(%r)\nos.chdir('/')\nos.remove('x')\n" % self.ws,          # goes out again
+                 "import os\nos.chdir(%r)\nos.remove('x')\n" % self.temp.name,                  # goes somewhere else
+                 "import os\nos.chdir(%r)\nos.remove('../../x')\n" % self.ws]                   # climbs out
+        for b in asked: self.assertIn('delete', kinds("python3 - <<'PY'\n%sPY" % b), b)
+
     def test_hard_link_to_another_file_is_not_own(self):
         """Review of #411: a hard link in the workspace may be a file Zook put elsewhere (an attachment)."""
         src = self.write('attachments/a.py', self.EXCEL)
