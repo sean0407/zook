@@ -184,7 +184,9 @@ class GoogleTools(unittest.TestCase):
             with self.assertRaises(RuntimeError): session._google_files({'attachments': [str(Path(ws) / 'WORKSPACES' / 'B2' / 'attachments' / 'y.pdf')]})  # case does not matter on the Mac's disk
             session.workspace, session.chat_box, session.file_roots = Path(ws).resolve(), str((Path(ws) / 'workspaces' / 'b1' / 'attachments')), [ws]  # held in a folder holding Zook's data
             with self.assertRaises(RuntimeError): session._google_files({'attachments': [str(other / 'y.pdf')]})
-            session.chat_box = None
+            mine = Path(session.chat_box); mine.mkdir(parents=True); (mine / 'old.pdf').write_text('e'); session.attachment_files = []
+            with self.assertRaises(RuntimeError): session._google_files({'attachments': [str(mine / 'old.pdf')]})  # another conversation's, for a Bot held in a folder too
+            session.chat_box = None; session.attachment_files = [str(box / 'mine.pdf')]
             session.file_roots = [ws]
             session._google_files({'attachments': [str(box / 'mine.pdf')]})
             with self.assertRaises(RuntimeError): session._google_files({'attachments': [str(Path(out) / 'x.pdf')]})  # a Bot held in its folder

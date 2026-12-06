@@ -719,7 +719,7 @@ class RuntimeSession:
         """Compared the way the Mac's disk compares names (case does not matter), and by the file itself (device and inode)."""
         if self.attachment_files is None: return True
         same = lambda p: os.path.normcase(str(p)).casefold()
-        box = same((Path(self.workspace) / 'attachments').resolve())
+        box = same(Path(self.chat_box or Path(self.workspace) / 'attachments').resolve())  # the Bot's chat attachments, also when it is held in a folder
         try: real = Path(target).resolve()
         except OSError: return False
         here = same(real)
