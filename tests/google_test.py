@@ -20,6 +20,14 @@ class Google(BaseHTTPRequestHandler):
         if path == '/gmail/v1/users/me/messages/m1': return self.send(200, {'id': 'm1', 'snippet': 'hello', 'labelIds': ['UNREAD'], 'payload': {'headers': [{'name': 'Subject', 'value': '週報'}, {'name': 'From', 'value': 'amy@example.com'}]}})
         if path == '/calendar/v3/calendars/primary/events': return self.send(200, {'items': [{'id': 'e1', 'summary': '站會', 'start': {'dateTime': '2026-11-19T09:00:00+08:00'}, 'end': {'dateTime': '2026-11-19T09:30:00+08:00'}}]})
         if path == '/drive/v3/files': return self.send(200, {'files': [{'id': 'f1', 'name': '計畫.txt', 'mimeType': 'text/plain'}]})
+        if path == '/gmail/v1/users/me/drafts': return self.send(200, {'drafts': [{'id': 'd1', 'message': {'id': 'm1'}}]})
+        if path == '/sheets/v4/spreadsheets/S1': return self.send(200, {'properties': {'title': '申請'}, 'sheets': [{'properties': {'title': '1205 舊', 'gridProperties': {'rowCount': 9}}}]})
+        if path.startswith('/sheets/v4/spreadsheets/S1/values/'): return self.send(200, {'range': "'1205 舊'!A1:B2", 'values': [['品項', '數量']]})
+        self.send(404, {})
+    def do_PUT(self):
+        path = urlsplit(self.path).path; raw = self.rfile.read(int(self.headers.get('Content-Length', '0'))); Google.seen.append(('PUT', path, raw))
+        if path == '/upload/gmail/v1/users/me/drafts/d1': return self.send(200, {'id': 'd1', 'message': {'id': 'm2'}})
+        if path.startswith('/sheets/v4/spreadsheets/S1/values/'): return self.send(200, {'updatedRange': "'1206 新'!A1:B2", 'updatedCells': 4})
         self.send(404, {})
     def do_POST(self):
         path = urlsplit(self.path).path; raw = self.rfile.read(int(self.headers.get('Content-Length', '0'))); Google.seen.append(('POST', path, raw[:200]))
@@ -28,6 +36,9 @@ class Google(BaseHTTPRequestHandler):
             if form.get('client_secret') != 'SECRET-123456': return self.send(400, {})
             return self.send(200, {'access_token': 'GACCESS', 'refresh_token': 'GREFRESH', 'expires_in': 3600})
         if path == '/gmail/v1/users/me/messages/send': return self.send(200, {'id': 'sent1'})
+        if path == '/upload/gmail/v1/users/me/drafts': Google.seen[-1] = ('POST', path, raw); return self.send(200, {'id': 'd9', 'message': {'id': 'm9'}})
+        if path == '/sheets/v4/spreadsheets/S1:batchUpdate': return self.send(200, {})
+        if path == '/sheets/v4/spreadsheets/S2:batchUpdate': return self.send(403, {'error': {'status': 'PERMISSION_DENIED', 'details': [{'reason': 'SERVICE_DISABLED'}]}})
         self.send(404, {})
 
 
@@ -64,13 +75,13 @@ class GoogleTest(unittest.TestCase):
         self.assertNotIn('gmail.send', query['scope']); self.assertIn('gmail.readonly', query['scope']); self.assertEqual((query['access_type'], query['code_challenge_method']), ('offline', 'S256'))
         found = self.item(); self.assertEqual((found['needsSetup'], found['address'], found['write']), (False, 'me@example.com', False))
         tools = [t['name'] for t in self.req('POST', '/api/mcp/builtin:google/test', {})[1]['tools']]
-        self.assertEqual(tools, ['gmail_search', 'gmail_read', 'calendar_list', 'drive_search', 'drive_read'])
+        self.assertEqual(tools, ['gmail_search', 'gmail_read', 'calendar_list', 'drive_search', 'drive_read', 'gmail_drafts', 'sheets_read'])
         saved = (self.root / 'data/swarmr.json').read_text() + json.dumps(self.req('GET', '/api/state')[1]) + json.dumps(self.req('GET', '/api/integrations')[1])
         for secret in ('GACCESS', 'GREFRESH', 'SECRET-123456'): self.assertNotIn(secret, saved)
 
     def test_write_sign_in_adds_tools_and_sign_out_removes_everything(self):
         self.sign_in(True); tools = [t['name'] for t in self.req('POST', '/api/mcp/builtin:google/test', {})[1]['tools']]
-        self.assertEqual(tools[5:], ['gmail_send', 'calendar_create', 'calendar_update', 'drive_upload', 'drive_update'])
+        self.assertEqual(tools[7:], ['gmail_send', 'gmail_draft', 'sheets_write', 'calendar_create', 'calendar_update', 'drive_upload', 'drive_update'])
         self.assertEqual(self.req('DELETE', '/api/google')[0], 200); self.assertTrue(self.item()['needsSetup']); self.assertEqual(list((self.root / 'secrets').iterdir()), [])
 
     def test_a_second_google_account_can_be_added_and_made_the_default(self):
@@ -78,6 +89,7 @@ class GoogleTest(unittest.TestCase):
         self.sign_in(True); Google.email = 'work@example.com'
         status, body = self.req('POST', '/api/google', {'add': True}); self.assertEqual(status, 200, body)
         query = {k: v[0] for k, v in parse_qs(urlsplit(body['url']).query).items()}; self.assertIn('select_account', query['prompt']); self.assertIn('gmail.send', query['scope'])
+        self.assertIn('gmail.compose', query['scope']); self.assertIn('auth/spreadsheets', query['scope'])
         self.assertEqual(self.req('GET', '/oauth/callback?state=%s&code=abc' % query['state'], auth=False)[0], 200)
         accounts = self.item()['accounts']; self.assertEqual([(a['name'], a['active']) for a in accounts], [('me@example.com', True), ('work@example.com', False)])
         self.assertEqual(self.req('POST', '/api/google/account', {'account': accounts[1]['id']})[0], 200); self.assertEqual(self.item()['address'], 'work@example.com')
@@ -121,8 +133,31 @@ class GoogleTools(unittest.TestCase):
         session.routes = {t[0]['name']: ('builtin:google', t[0]['name']) for t in self.g.TOOLS}; session.annotations = {t[0]['name']: t[0]['annotations'] for t in self.g.TOOLS}
         kinds = {name: session.classify(name, {}) for name in session.routes}
         self.assertEqual({k for k, v in kinds.items() if v == 'danger'}, {'gmail_send', 'calendar_create', 'calendar_update', 'drive_upload', 'drive_update'})
-        self.assertEqual({v for k, v in kinds.items() if v != 'danger'}, {'external_read'})
+        self.assertEqual({k for k, v in kinds.items() if v == 'internal'}, {'gmail_draft', 'sheets_write'})  # #409: not asked, unless the Bot asks before everything
+        self.assertEqual({v for k, v in kinds.items() if v not in ('danger', 'internal')}, {'external_read'})
+        self.assertIn('internal', rt.ASK_IN_MODE['manual']); self.assertNotIn('internal', rt.ASK_IN_MODE['auto'])
+        session.routes = {k: ('other-connector', v[1]) for k, v in session.routes.items()}
+        self.assertEqual(session.classify('gmail_draft', {}), 'external_write')  # the quiet mark counts only on Zook's own connector
         self.assertIn('danger', rt.APPROVAL['bypass'] if hasattr(rt, 'APPROVAL') else {'danger'})
+
+    def test_drafts_with_attachments_and_sheets(self):  # #409
+        with tempfile.TemporaryDirectory() as folder:
+            book = Path(folder) / '1206 申請.xlsx'; book.write_bytes(b'PK-excel')
+            made = self.call('gmail_draft', to=['a@example.com'], subject='【展示品申請】', body='<p>你好</p>', html=True, attachments=[str(book)])
+            self.assertEqual(made, {'draft_id': 'd9', 'message_id': 'm9', 'updated': False})
+            raw = next(r for m, p, r in Google.seen if p == '/upload/gmail/v1/users/me/drafts').decode('utf-8', 'replace')
+            self.assertIn('text/html', raw); self.assertIn('1206', raw); self.assertIn('UEstZXhjZWw', raw)  # the file, base64
+            self.assertEqual(self.call('gmail_draft', subject='s', body='b', draft_id='d1')['updated'], True)
+            self.assertIn('找不到附件', self.g.handle({'method': 'tools/call', 'params': {'name': 'gmail_draft', 'arguments': {'subject': 's', 'body': 'b', 'attachments': ['relative.xlsx']}}})['content'][0]['text'])
+        self.assertEqual(self.call('gmail_drafts', query='subject:展示品')['drafts'][0]['draft_id'], 'd1')
+        self.assertEqual([t['title'] for t in self.call('sheets_read', spreadsheet_id='https://docs.google.com/spreadsheets/d/S1/edit#gid=0')['tabs']], ['1205 舊'])
+        self.assertEqual(self.call('sheets_read', spreadsheet_id='S1', range="'1205 舊'!A1:B2")['values'], [['品項', '數量']])
+        wrote = self.call('sheets_write', spreadsheet_id='S1', tab='1206 新', values=[['品項', '數量'], ['LIFT', 20]])
+        self.assertEqual((wrote['new_tab'], wrote['cells']), (True, 4))
+        self.assertIn(('POST', '/sheets/v4/spreadsheets/S1:batchUpdate'), [(m, p) for m, p, r in Google.seen])
+        sent = json.loads(next(r for m, p, r in Google.seen if m == 'PUT' and p.startswith('/sheets/')))
+        self.assertEqual(sent['values'], [['品項', '數量'], ['LIFT', 20]])
+        self.assertTrue(self.call('sheets_write', spreadsheet_id='S1', tab='1205 舊', values=[['x']])['new_tab'] is False)
 
 
 if __name__ == '__main__': unittest.main()

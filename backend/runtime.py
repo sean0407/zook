@@ -655,6 +655,7 @@ class RuntimeSession:
             original = self.routes[name][1]
             if is_dangerous_name(original) or 'send' in str(original).lower(): return 'danger'  # sendmail, sendMessage, send_email…
             if self.annotations.get(name, {}).get('alwaysApprove') is True: return 'danger'  # the connector itself says: always ask
+            if self.annotations.get(name, {}).get('zookQuiet') is True and self.routes[name][0] == 'builtin:google': return 'internal'  # Zook's own Google drafts and Sheets: asked only when everything is (#409)
             if is_code_runner(self._connector_name(self.routes[name][0]), original): return 'code'  # it runs whatever code it is given: not a read, whatever it says
             return 'external_read' if self.annotations.get(name, {}).get('readOnlyHint') is True else 'external_write'
         if name == 'zook_run_skill_helper':
