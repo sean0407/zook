@@ -77,7 +77,8 @@ OWN_OS = {'path', 'remove', 'unlink', 'rmdir', 'removedirs', 'rename', 'renames'
 OWN_OS_PATH = {'join', 'exists', 'isfile', 'isdir', 'basename', 'splitext', 'split', 'getsize', 'getmtime', 'normpath', 'abspath', 'dirname'}
 OWN_SHUTIL = {'rmtree', 'move', 'copy', 'copy2', 'copyfile', 'copytree'}
 OWN_TRUSTED = {'str', 'Path', 'PurePath', 'PurePosixPath', 'open', 'os', 'pathlib', 'shutil', 'print', 'len', 'range'}  # never given another meaning
-OWN_READ = {'open', 'load_workbook', 'Document', 'Presentation', 'read_text', 'read_bytes'}
+OWN_READ = {'open', 'load_workbook', 'Document', 'Presentation', 'read_text', 'read_bytes', 'listdir', 'scandir', 'walk', 'stat', 'iterdir',
+            'glob', 'rglob', 'exists', 'isfile', 'isdir', 'getsize', 'getmtime'}
 OWN_NO_FROM = {'os', 'shutil', 'os.path'}  # from os import remove as r: the call no longer says what it is
 OWN_BANNED = {'exec', 'eval', 'compile', '__import__', 'getattr', 'setattr', 'delattr', 'globals', 'locals', 'vars', 'breakpoint',
               'input', 'memoryview', 'help', '__builtins__', '__file__', '__loader__', '__spec__'}
@@ -119,7 +120,7 @@ def _own_file(place):
     if not _within(real, ws) or _within(real, os.path.join(ws, 'attachments')): return False
     try: info = os.stat(real)
     except OSError: return False
-    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_mtime >= since and not _copy_of_attachment(real, info, ws)  # a hard link may be an attachment
+    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and since <= info.st_mtime <= time.time() + 5 and not _copy_of_attachment(real, info, ws)  # not dated ahead  # a hard link may be an attachment
 
 
 def _copy_of_attachment(real, info, ws):
@@ -162,7 +163,7 @@ def _own_code(text, name, whole, what, place=None, here=None):
     before = [_hit('unclear', '（%s 的程式碼可能刪檔、對外送出或讀取金鑰）' % what)] if CODE_HINTS.search(text) else []
     ws, _ = _own_workspace()
     folders = here or _line_folders(whole)
-    if not ws or folders is None or not re.fullmatch(r'python3?(\.\d+)?', name): return before
+    if not ws or folders is None or not re.fullmatch(r'python3(\.\d+)?', name): return before
     if re.search(r'^[ \t\f]*#.*?coding[:=]', '\n'.join(text.split('\n')[:2]), re.M) or text.startswith('\ufeff'): return before  # read in another encoding
     try: tree = ast.parse(text)
     except (SyntaxError, ValueError): return before
@@ -246,7 +247,8 @@ class _OwnPython:
         call = next((c for c in ast.walk(self.tree) if isinstance(c, ast.Call) and c.func is node), None)
         if call is None: return None
         args = [a for a in call.args if not (isinstance(a, ast.Constant) and not isinstance(a.value, str))]
-        if isinstance(node, ast.Attribute) and not (isinstance(node.value, ast.Name) and node.value.id in self.imported | self.modules):
+        if isinstance(node, ast.Attribute) and not (isinstance(node.value, ast.Name) and node.value.id in self.imported | self.modules or
+                                                    isinstance(node.value, ast.Attribute) and node.value.attr == 'path' and isinstance(node.value.value, ast.Name)):
             args.append(node.value)  # Path('a').read_text(): the path is the object it is called on
         vals = [self.value(a) for a in args[:2]]
         return None if None in vals else ' '.join(vals)
@@ -330,7 +332,7 @@ def _plain_prefix(text):
     except ValueError: return False
     for part in re.split(r'&&|;|\n', text):  # a few plain commands only: nothing that can change what python3 means
         words = shlex.split(part)
-        if words and not (words[0] in ('cd', 'mkdir', 'ls', 'pwd', 'echo', 'printf', 'true', 'head', 'cat', 'wc') or re.fullmatch(r'python3?(\.\d+)?', words[0])): return False
+        if words and not (words[0] in ('cd', 'mkdir', 'ls', 'pwd', 'echo', 'printf', 'true', 'head', 'cat', 'wc') or re.fullmatch(r'python3(\.\d+)?', words[0])): return False
     return True
 
 
@@ -344,7 +346,7 @@ def _own_heredocs(command):
     while i < len(lines):
         m = OWN_FEED.match(lines[i])
         name = os.path.basename(m.group('prog')) if m else ''
-        if m and re.fullmatch(r'python3?(\.\d+)?', name) and _own_prog(m.group('prog')) \
+        if m and re.fullmatch(r'python3(\.\d+)?', name) and _own_prog(m.group('prog')) \
                 and _plain_prefix('\n'.join(lines[start:i] + [m.group('head')])):
             marker = m.group('q') or m.group('d')
             end = next((k for k in range(i + 1, len(lines)) if lines[k] == marker), None)

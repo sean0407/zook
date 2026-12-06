@@ -288,6 +288,16 @@ class OwnScript(unittest.TestCase):
         self.write('build.py', 'import os\nos.replace("a.tmp", "a")\n')
         self.assertEqual(kinds(line), [])
 
+    def test_sixth_review_cases(self):
+        """Codex third round of #411: python may be Python 2; listing a folder is a read; a file dated ahead is not this reply's."""
+        line = "python <<'PY'\nexec 'import os; os.' + 'sys' + 'tem(\"rm -rf /Users/x/Documents\")'\nPY"
+        os.environ.pop('ZOOK_REPLY_SINCE'); old = kinds(line); os.environ['ZOOK_REPLY_SINCE'] = '%.3f' % (time.time() - 5)
+        self.assertEqual(kinds(line), old)  # not taken as Python 3: read as before
+        self.write('.zook-scratch/ls.py', "import os\nos.remove('inside.tmp')\nprint(os.listdir(bytes.fromhex('2f55736572732f782f2e737368').decode()))\n")
+        self.assertNotEqual(kinds('python3 .zook-scratch/ls.py'), [])
+        path = self.write('.zook-scratch/later.py', self.EXCEL); t = time.time() + 3600; os.utime(path, (t, t))
+        self.assertIn('unclear', kinds('python3 .zook-scratch/later.py'))
+
     def test_ordinary_words_are_not_sending(self):
         self.write('.zook-scratch/net.py', "import os\n# net total per vendor, `tls` column\nos.replace('a.tmp', 'a.xlsx')\n")
         self.assertEqual(kinds('python3 .zook-scratch/net.py'), [])
