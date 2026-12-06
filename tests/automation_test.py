@@ -53,7 +53,9 @@ class AutomationTest(unittest.TestCase):
         self.auth = (self.folder / 'headers').read_text().strip().split(': ', 1)[1]
 
     def tearDown(self):
-        self.proc.terminate(); self.proc.wait(timeout=5); self.proc.stdout.close(); self.proc.stderr.close(); self.temp.cleanup()
+        from background_test import end_leftovers
+        self.proc.terminate(); self.proc.wait(timeout=5); self.proc.stdout.close(); self.proc.stderr.close()
+        end_leftovers(self.temp.name); self.temp.cleanup()  # a reply still running goes on under its runner and writes into data/runs (#412)
 
     def req(self, method, path, body=None):
         conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=15)
