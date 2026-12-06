@@ -90,7 +90,7 @@ def mail_message(args):
     body = str(args.get('body') or '')
     if args.get('html'): message.set_content(re.sub(r'<[^>]+>', '', body)); message.add_alternative(body, subtype='html')
     else: message.set_content(body)
-    total = 0; files = args.get('attachments') or []
+    total = 0; files = args.get('attachments'); files = [] if files is None else files
     if not isinstance(files, list) or not all(isinstance(f, str) for f in files): raise GoogleError('附件要是一串完整路徑。')
     for path in files:
         path = os.path.expanduser(str(path))
@@ -160,14 +160,14 @@ def sheets_read(args):
 def sheets_write(args):
     sid = sheet_id(args['spreadsheet_id']); tab = str(args.get('tab') or '').strip(); values = args.get('values')
     if not tab or not isinstance(values, list) or not values or not all(isinstance(row, list) for row in values): raise GoogleError('請提供分頁名稱和要寫入的表格（每列一個清單）。')
+    formulas = bool(args.get('formulas')); start = str(args.get('start') or 'A1').upper()
+    if not re.fullmatch(r'[A-Z]{1,3}[0-9]{1,7}', start): raise GoogleError('起始儲存格要像 A1 這樣。')
     if not args.get('shared_ok'):
         owner = get(API + '/drive/v3/files/' + sid, {'fields': 'ownedByMe,driveId', 'supportsAllDrives': 'true'})
         if not owner.get('ownedByMe') and not owner.get('driveId'): raise GoogleError('這份試算表不是使用者自己的，也不在共用雲端硬碟裡。要寫入，請先問過使用者，再加 shared_ok=true。')
     tabs = [x['properties']['title'] for x in get(SHEETS + '/v4/spreadsheets/' + sid, {'fields': 'sheets.properties.title'}).get('sheets') or []]
     same = next((t for t in tabs if t.lower() == tab.lower()), None)  # Google keeps tab names apart without regard to case
     if same is None: call(SHEETS + '/v4/spreadsheets/%s:batchUpdate' % sid, body={'requests': [{'addSheet': {'properties': {'title': tab}}}]})
-    formulas = bool(args.get('formulas')); start = str(args.get('start') or 'A1').upper()
-    if not re.fullmatch(r'[A-Z]{1,3}[0-9]{1,7}', start): raise GoogleError('起始儲存格要像 A1 這樣。')
     rows = [[('' if v is None else v) if formulas else cell(v) for v in row] for row in values]
     done = json.loads(call(SHEETS + '/v4/spreadsheets/%s/values/%s' % (sid, segment(sheet_range(same or tab, start))), {'valueInputOption': 'USER_ENTERED' if formulas else 'RAW'},
                            body={'values': rows}, method='PUT'))

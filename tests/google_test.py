@@ -147,7 +147,7 @@ class GoogleTools(unittest.TestCase):
             self.assertEqual(session.classify('gmail_draft', {'attachments': [str(Path(folder) / '.env')]}), 'danger')
         self.assertEqual(session.classify('gmail_draft', {'attachments': ['~/.config/gcloud/application_default_credentials.json']}), 'danger')  # a key folder, whatever the name
         self.assertEqual(session.classify('gmail_draft', {'draft_id': 'd2', 'overwrite': True}), 'danger')  # someone else's writing
-        for odd in ({'/etc/hosts': 1}, '/etc/hosts', [['/etc/hosts']]): self.assertEqual(session.classify('gmail_draft', {'attachments': odd}), 'danger')
+        for odd in ({'/etc/hosts': 1}, '/etc/hosts', [['/etc/hosts']], '', 0): self.assertEqual(session.classify('gmail_draft', {'attachments': odd}), 'danger')
         self.assertEqual(session.classify('sheets_write', {'formulas': True}), 'external_write')
         self.assertEqual(session.classify('sheets_write', {'shared_ok': True}), 'danger')
         self.assertEqual({v for k, v in kinds.items() if v not in ('danger', 'internal')}, {'external_read'})
@@ -171,6 +171,7 @@ class GoogleTools(unittest.TestCase):
             self.assertIn('換行', self.text('gmail_draft', to=['a@example.com'], subject='s\r\nBcc: x@evil.example', body='b'))
             self.assertEqual(self.call('gmail_draft', to='one@example.com', subject='s', body='b')['draft_id'], 'd9')  # one address as text
             self.assertIn('一串完整路徑', self.text('gmail_draft', subject='s', body='b', attachments={str(book): 1}))
+            self.assertIn('一串完整路徑', self.text('gmail_draft', subject='s', body='b', attachments=''))
             big = Path(folder) / 'big.bin'; big.write_bytes(b'0' * (18 << 20) + b'1')
             self.assertIn('18 MB', self.text('gmail_draft', subject='s', body='b', attachments=[str(big)]))
             self.assertIn('找不到附件', self.g.handle({'method': 'tools/call', 'params': {'name': 'gmail_draft', 'arguments': {'subject': 's', 'body': 'b', 'attachments': ['relative.xlsx']}}})['content'][0]['text'])
@@ -188,6 +189,7 @@ class GoogleTools(unittest.TestCase):
         self.assertEqual(self.call('sheets_write', spreadsheet_id='S1', tab='1205 舊', values=[['=1+1']], formulas=True)['tab'], '1205 舊')
         self.assertIn('valueInputOption=USER_ENTERED', Google.queries[-1])
         self.assertIn('像 A1', self.text('sheets_write', spreadsheet_id='S1', tab='t', values=[['x']], start='A1:B2'))
+        self.assertIn('像 A1', self.text('sheets_write', spreadsheet_id='S2', tab='新的', values=[['x']], start='A1:B2'))  # refused before a tab is added
         self.assertIn('不是使用者自己的', self.text('sheets_write', spreadsheet_id='S3', tab='t', values=[['x']]))
         self.assertIn('重新登入', self.text('sheets_write', spreadsheet_id='S3', tab='t', values=[['x']], shared_ok=True))
         self.assertIn('啟用', self.text('sheets_write', spreadsheet_id='S2', tab='t', values=[['x']]))
