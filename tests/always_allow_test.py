@@ -190,7 +190,25 @@ class AlwaysAllowTest(unittest.TestCase):
 
     def test_never_carried_by_a_backup_sync_or_another_bot(self):
         self.assertIn('alwaysAllow', m.LOCAL_GRANTS)
-        bot = dict(self.bot, alwaysAllow=True); m.hold_scope(bot); self.assertIs(bot['alwaysAllow'], True)  # another CLI: kept (user's decision)
+        bot = dict(self.bot, alwaysAllow=True); m.hold_scope(bot); self.assertNotIn('alwaysAllow', bot)  # held in by Zook: cleared
+        claude = lambda: dict(self.bot, provider='claude', model='', gateFull=True, alwaysAllow=True)
+        before, after = claude(), claude(); after['provider'] = 'codex'
+        m.local_choice(before, after, {'provider': 'codex'}, local=False)  # sync, a phone or 管理員's card moved it: held in, and it ends
+        self.assertEqual((after.get('localLimit'), after.get('alwaysAllow')), (True, None))
+        before, after = claude(), claude(); after['provider'] = 'codex'
+        m.local_choice(before, after, {'provider': 'codex'}, local=True)  # the user picked another CLI here: kept (user's decision)
+        self.assertIs(after['alwaysAllow'], True); self.assertFalse(after.get('localLimit'))
+        bot = claude(); bot['provider'] = 'codex'; m.set_access_after_match(bot, False, 'claude'); self.assertNotIn('alwaysAllow', bot)
+        old = dict(settings={'provider': 'codex'}, bots=[claude()]); new = dict(settings={'provider': 'codex'}, bots=[dict(claude(), provider='codex')])
+        m.restore_keep_access(old, new); self.assertNotIn('alwaysAllow', new['bots'][0])  # put back with another CLI than here
+        # two CLIs with no gate: moved by sync, a phone or 管理員, or put back from a copy, it ends too
+        codex = lambda: dict(self.bot, provider='codex', model='', alwaysAllow=True)
+        before, after = codex(), codex(); after['provider'] = 'grok'
+        m.local_choice(before, after, {'provider': 'grok'}, local=False); self.assertNotIn('alwaysAllow', after)
+        before, after = codex(), codex(); after['provider'] = 'grok'
+        m.local_choice(before, after, {'provider': 'grok'}, local=True); self.assertIs(after['alwaysAllow'], True)
+        old = dict(settings={'provider': 'codex'}, bots=[codex()]); new = dict(settings={'provider': 'codex'}, bots=[dict(codex(), provider='grok')])
+        m.restore_keep_access(old, new); self.assertNotIn('alwaysAllow', new['bots'][0])
         bot = dict(self.bot, alwaysAllow=True); m.hold_in(bot); self.assertNotIn('alwaysAllow', bot)  # never set up on this Mac: cleared
         before, after = dict(self.bot), dict(self.bot, alwaysAllow=True)
         m.local_choice(before, after, {'alwaysAllow': True}, local=False); self.assertNotIn('alwaysAllow', after)

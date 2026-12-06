@@ -369,7 +369,7 @@
     if (a.name === 'zook_native_gate') { const xs = (a.arguments || {}).actions; return Array.isArray(xs) && xs.length > 0 && xs.every(x => x && x.kind === 'unclear'); }
     return ALWAYS_CATEGORIES.includes(a.category);
   }
-  const ALWAYS_HINT = '這個 Bot 以後同類的卡都不再問（刪除、對外送出、讀金鑰仍每次問）。可在「編輯 Bot」的進階設定改回。';
+  const ALWAYS_HINT = '這個 Bot 以後同類的卡都不再問，排程也不問（刪除、對外送出、讀金鑰仍每次問）。可在「編輯 Bot」的進階設定改回。';
   // The page a Bot is reading in Zook's built-in browser, while it reads it. The link opens it in your own browser.
   function approvalCards(botId, jobs) {
     return (jobs ? pendingIn(jobs) : pendingForBot(botId)).map(a => {

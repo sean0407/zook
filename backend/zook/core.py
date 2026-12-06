@@ -505,12 +505,14 @@ def limit_locally(bot, provider=None):
     """A Bot that lost this Mac's whole-Mac permission (another Mac changed its model, or it came from a backup): its workspace and
     謹慎 until the user changes it here, never the 主動性 and 存取範圍 it had before the gate."""
     had = bot.pop('gateFull', None)  # provider: the model it is moving to, when that is not in the Bot yet
+    bot.pop('alwaysAllow', None)  # #411: a model not picked in this Mac's window never keeps 總是同意
     if had or provider_kind(_bot_provider(bot if provider is None else dict(bot, provider=provider))) in GATED_KINDS: hold_scope(bot)
 
 
 def hold_scope(bot):
     """Held to its workspace and 謹慎, with what it had before cleared too: lifting one of them here never brings back another."""
-    bot.pop('accessFolder', None); bot.update(localLimit=True, access='workspace', permissionMode='manual')
+    bot.pop('accessFolder', None); bot.pop('alwaysAllow', None); bot.update(  # #411: 總是同意 ends too; a CLI picked in this Mac's window keeps it (local_choice)
+        localLimit=True, access='workspace', permissionMode='manual')
 
 
 def local_choice(before, after, body, local=True):
@@ -558,7 +560,7 @@ def hold_in(bot):
     """A Bot the user did not set up on this Mac (made by another Bot, arrived from another Mac, or from a copy this Mac never had):
     its workspace and 謹慎, never the whole Mac, 管理員 or local scripts, whatever its model or the defaults in 設定. Recorded on the
     Bot, so 自動配 keeps it (set_access_after_match) until the user changes it here (local_choice)."""
-    bot.pop('gateFull', None); bot.pop('alwaysAllow', None); hold_scope(bot); bot.update(isAdmin=False, scripts=False)  # #411: nor 總是同意
+    bot.pop('gateFull', None); hold_scope(bot); bot.update(isAdmin=False, scripts=False)
 
 
 def set_gate_full(bot):

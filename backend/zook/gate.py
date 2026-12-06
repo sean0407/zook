@@ -326,7 +326,7 @@ def restore_keep_access(old, new):
             if key in was: bot[key] = copy.deepcopy(was[key])
             else: bot.pop(key, None)
         if kind(bot, new) != kind(was, old):
-            had = bot.pop('gateFull', None)
+            had = bot.pop('gateFull', None); bot.pop('alwaysAllow', None)  # #411: another CLI in the copy than here
             if had or kind(bot, new) in GATED_KINDS: hold_scope(bot)
     # One 管理員, the one this Mac has: a Bot back from the copy that was 管理員 when it was set aside here steps down.
     admins = [b for b in new.get('bots') or [] if isinstance(b, dict) and b.get('isAdmin')]
