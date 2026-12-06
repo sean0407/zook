@@ -159,6 +159,7 @@ def sheets_read(args):
     whole = got.get('values') or []; rows = whole[:2000]; size = 0
     for i, row in enumerate(rows):
         size += len(json.dumps(row, ensure_ascii=False).encode()) + 2  # bytes, with the comma between rows
+        if size > MAX_TEXT - 1024 and i == 0: raise GoogleError('這個範圍的一列就超過 128 KB，請改讀較少的欄。')
         if size > MAX_TEXT - 1024: return {'range': got.get('range'), 'values': rows[:i], 'truncated': '只回傳前 %d 列（超過 128 KB），請從範圍內第 %d 列起再讀。' % (i, i + 1)}
     if len(whole) > len(rows): return {'range': got.get('range'), 'values': rows, 'truncated': '只回傳前 2000 列，請從範圍內第 2001 列起再讀。'}
     return {'range': got.get('range'), 'values': rows}

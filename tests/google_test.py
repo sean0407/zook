@@ -138,7 +138,7 @@ class GoogleTools(unittest.TestCase):
 
     def test_every_change_always_asks(self):
         spec = importlib.util.spec_from_file_location('zook_rt', ROOT / 'backend/runtime.py'); rt = importlib.util.module_from_spec(spec); spec.loader.exec_module(rt)
-        session = rt.RuntimeSession.__new__(rt.RuntimeSession); session.extras = {}
+        session = rt.RuntimeSession.__new__(rt.RuntimeSession); session.extras = {}; session.workspace = Path(tempfile.gettempdir()).resolve() / 'zook-ws'
         session.routes = {t[0]['name']: ('builtin:google', t[0]['name']) for t in self.g.TOOLS}; session.annotations = {t[0]['name']: t[0]['annotations'] for t in self.g.TOOLS}
         kinds = {name: session.classify(name, {}) for name in session.routes}
         self.assertEqual({k for k, v in kinds.items() if v == 'danger'}, {'gmail_send', 'calendar_create', 'calendar_update', 'drive_upload', 'drive_update'})
@@ -150,6 +150,10 @@ class GoogleTools(unittest.TestCase):
         for private in ('~/.config/gcloud/application_default_credentials.json', '~/.zsh_history', '~/Library/Application Support/swarmr/swarmr.json',
                         '/Users/x/AuthKey_AB12.p8', '/Users/x/vault.kdbx', '/Users/x/.hidden/a.pdf', '/Users/x/bash_history'):
             self.assertEqual(session.classify('gmail_draft', {'attachments': [private]}), 'danger', private)
+        session.workspace = Path.home() / 'Library/Application Support/swarmr/workspaces/b1'
+        self.assertEqual(session.classify('gmail_draft', {'attachments': [str(session.workspace / 'attachments/1206 報價.xlsx')]}), 'quiet_write')  # a file the user gave in the chat
+        self.assertEqual(session.classify('gmail_draft', {'attachments': [str(session.workspace / 'attachments/.env')]}), 'danger')
+        self.assertEqual(session.classify('sheets_write', {'formulas': True, 'values': [['=_xlfn.IMPORTDATA("u")']]}), 'danger')
         self.assertEqual(session.classify('gmail_draft', {'draft_id': 'd2', 'overwrite': True}), 'danger')  # someone else's writing
         for odd in ({'/etc/hosts': 1}, '/etc/hosts', [['/etc/hosts']], '', 0): self.assertEqual(session.classify('gmail_draft', {'attachments': odd}), 'danger')
         self.assertEqual(session.classify('gmail_draft', {'attachments': None}), 'quiet_write')
