@@ -145,10 +145,15 @@ def _named_after(whole, base, name):
     shell = re.sub(r"'[^']*'|\"(?:\\.|[^\"\\])*\"", "''", whole)  # the shell's own words, not what is quoted
     if re.search(r'\$\(|`|<\(|>\(', whole) or re.search(r'\b(?:for|while|until|select|function|coproc)\b|\(\s*\)', shell): return False
     i = whole.find(base)
-    start = max([whole.rfind(sep, 0, i) + len(sep) for sep in ('&&', '||', ';', '\n')] + [0])
+    start = max([whole.rfind(sep, 0, i) + len(sep) for sep in ('&&', '||', ';', '\n') if whole.rfind(sep, 0, i) >= 0] + [0])
     if not re.fullmatch(r'\s*(?:\S*/)?%s(?:\s+-\w+)*\s+(?:\S*/)?' % re.escape(name), whole[start:i]): return False
     end = re.search(r'&&|\|\||;|\n', whole[i:])
-    return bool(end) and whole.find(base, i + len(base)) >= i + end.start() and not re.search(r'[|&<>]', whole[i:i + end.start()])
+    if not end or re.search(r'[|&<>]', whole[i:i + end.start()]): return False
+    for part in re.split(r'&&|\|\||;|\n', whole[i + end.start():]):  # each later mention only reads it: head build.py, cat build.py
+        if base not in part: continue
+        words = part.split()
+        if not words or words[0] not in ('head', 'tail', 'cat', 'wc', 'ls', 'file', 'stat', 'grep') or re.search(r'[<>|&]', part): return False
+    return True
 
 
 def _own_line(whole):
@@ -168,7 +173,8 @@ def _own_code(text, name, whole, what, place=None, here=None):
     try: tree = ast.parse(text)
     except (SyntaxError, ValueError): return before
     near = [os.path.dirname(place)] if place else []
-    found = _OwnPython(tree, folders + near, ws).hits(what)
+    reader = _OwnPython(tree, folders + near, ws); reader.script = place or ''
+    found = reader.hits(what)
     return before if found is None else found
 
 
@@ -219,10 +225,13 @@ class _OwnPython:
             if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Attribute) and node.value.attr == 'path' and \
                     isinstance(node.value.value, ast.Name) and alias.get(node.value.value.id) == 'os':
                 if node.attr not in OWN_OS_PATH or not isinstance(node.ctx, ast.Load): return None
-        for folder in self.folders:  # python3 puts the program's folder (or the current one) first: a file there of a module's name is run instead
-            for mod in alias.values():
-                top = mod.split('.')[0]
-                if os.path.exists(os.path.join(folder, top + '.py')) or os.path.isdir(os.path.join(folder, top)): return None
+        for folder in self.folders:  # python3 puts the program's folder (or the current one) first: a module file there is run instead of
+            try: names = os.listdir(folder)  # any module of that name, even one an allowed module imports in turn (random imports bisect)
+            except OSError: return None
+            for n in names:
+                stem, ext = os.path.splitext(n)
+                if not stem.isidentifier() or os.path.join(folder, n) == self.script: continue
+                if ext in ('.py', '.pyc', '.pyw', '.so') or os.path.isfile(os.path.join(folder, n, '__init__.py')): return None
         base = self.base()
         if base is None: return None
         run = secret = outside = False
