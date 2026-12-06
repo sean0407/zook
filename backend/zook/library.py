@@ -31,42 +31,75 @@ def forget_discovered():
     _discovered.clear(); _followed.clear()
 
 
-_followed = {}  # data folder -> when imported Skills were last checked against their source
+_skill_copy_lock = threading.Lock()  # one copy at a time: an update by hand and one that follows the source never meet
+
+
+def skill_copy(source, target):
+    files = skill_files(source)
+    if not any(relative == 'SKILL.md' for relative, _ in files): raise ValueError('這個資料夾裡沒有 SKILL.md。')
+    with _skill_copy_lock:
+        temp = pathlib.Path(tempfile.mkdtemp(prefix='.incoming-', dir=str(target.parent))); old = None
+        try:
+            for relative, path in files:
+                out = temp / relative; out.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(str(path), str(out))
+            if target.exists(): old = target.with_name('.old-' + ID()); os.replace(str(target), str(old))  # moved aside, not deleted first: the Skill is gone only for an instant
+            os.replace(str(temp), str(target))
+        except BaseException:
+            if old and not target.exists(): os.replace(str(old), str(target)); old = None
+            shutil.rmtree(str(temp), ignore_errors=True); raise
+        finally:
+            if old: shutil.rmtree(str(old), ignore_errors=True)
+
+
+_followed, _following = {}, threading.Lock()  # data folder -> when imported Skills were last checked against their source
 
 
 def skills_follow(store, data):
-    """An imported Skill follows its source: a source that moved is found again by name, and a changed one is copied in, unless
-    Zook's copy was changed since. Checked at most every 30 seconds."""
+    """Start bringing imported Skills up to date with their source, in the background so a reply never waits. Checked at most every 30 seconds."""
     key = str(store.dir)
-    if time.time() - _followed.get(key, 0) < DISCOVER_KEEP: return
-    _followed[key] = time.time()
-    with store.lock: mine = copy.deepcopy(store.data.get('skills') or [])
+    if time.monotonic() - _followed.get(key, -DISCOVER_KEEP) < DISCOVER_KEEP or not _following.acquire(blocking=False): return
+    _followed[key] = time.monotonic()
+    def run():
+        try: skills_follow_now(store, data)
+        except Exception as exc: print('Skill 依來源更新失敗：%s' % type(exc).__name__, file=sys.stderr)
+        finally: _following.release()
+    threading.Thread(target=run, daemon=True).start()
+
+
+def skills_follow_now(store, data):
+    """A source that moved is found again by name, only in the same tool and only when there is just one. A changed source is copied in
+    unless Zook's copy was changed since; then only the new place is remembered and the update button is offered."""
+    with store.lock: mine = copy.deepcopy(store.data.get('skills') or []); off = set(store.data['settings'].get('disabledPlugins') or [])
     found = {}
     for item in data['skills']:
         root = data['_private']['skills'].get(item['id'], {}).get('root')
-        if root and item.get('source') != 'zook': found.setdefault(same_name(item['name']), []).append((item.get('plugin') or item['source'], root))
-    changed, names = {}, []
+        if root and item.get('source') not in ('zook', 'builtin') and item.get('plugin') not in off:
+            found.setdefault((item.get('plugin') or item['source'], same_name(item['name'])), []).append(root)
     for record in mine:
         origin = record.get('originPath')
-        if not origin or not record.get('stamp'): continue
+        if not origin or not record.get('stamp') or not record.get('folder'): continue
         if not os.path.isfile(os.path.join(origin, 'SKILL.md')):
-            options = found.get(same_name(record['name'])) or []
-            origin = next((r for s, r in options if s == record.get('origin')), options[0][1] if len(options) == 1 else None)
-            if not origin: continue
+            options = found.get((record.get('origin'), same_name(record.get('name')))) or []
+            if len(options) != 1: continue
+            origin = options[0]
         stamp = skill_stamp(origin); target = store.dir / 'skills' / record['folder']
         if not stamp: continue
-        if stamp == record['stamp'] or skill_stamp(target) != record['stamp']:  # nothing new, or the copy in Zook was changed: only remember where the source is
-            if origin != record['originPath']: changed[record['id']] = dict(originPath=origin)
-            continue
-        try: skill_copy(origin, target)
-        except (ValueError, OSError): continue
-        changed[record['id']] = dict(originPath=origin, stamp=stamp); names.append(record['name'])
-    if not changed: return
-    with store.lock:
-        for x in store.data['skills']:
-            if x['id'] in changed: x.update(changed[x['id']])
-        store.save()
-    if names: log_activity(store, 'skill', '依來源更新 Skill：%s' % '、'.join(names[:20]) + ('…' if len(names) > 20 else ''), by='這台 Mac')
+        change = dict(originPath=origin)
+        if stamp != record['stamp'] and skill_stamp(target) == record.get('copyStamp', record['stamp']):
+            with store.lock: alive = any(x['id'] == record['id'] and x.get('folder') == record['folder'] for x in store.data['skills'])
+            if not alive: continue
+            try: skill_copy(origin, target)
+            except (ValueError, OSError): continue
+            change.update(stamp=stamp, copyStamp=skill_stamp(target))
+        elif origin == record['originPath']: continue
+        with store.lock:
+            hit = next((x for x in store.data['skills'] if x['id'] == record['id'] and x.get('folder') == record['folder']), None)
+            if hit: hit.update(change); store.save()
+        if 'stamp' not in change: continue
+        if not hit: shutil.rmtree(str(target), ignore_errors=True)  # removed while it was being copied
+        else: log_activity(store, 'skill', '依來源更新 Skill：%s' % record.get('name', ''), by='這台 Mac')
+
 
 
 def inventory_for(store, tokens=True, testing=''):

@@ -875,20 +875,6 @@ def skill_stamp(root):
     return h.hexdigest()
 
 
-def skill_copy(source, target):
-    files = skill_files(source)
-    if not any(relative == 'SKILL.md' for relative, _ in files): raise ValueError('這個資料夾裡沒有 SKILL.md。')
-    temp = pathlib.Path(tempfile.mkdtemp(prefix='.incoming-', dir=str(target.parent)))
-    try:
-        for relative, path in files:
-            out = temp / relative; out.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(str(path), str(out))
-        if target.exists(): shutil.rmtree(str(target))
-        os.replace(str(temp), str(target))
-    except BaseException:
-        shutil.rmtree(str(temp), ignore_errors=True); raise
-
-
 def skill_folder(name, taken):
     base = re.sub(r'[^A-Za-z0-9_-]+', '-', name).strip('-')[:60] or 'skill'
     folder, n = base, 2

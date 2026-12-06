@@ -501,7 +501,7 @@ class Handler(BaseHTTPRequestHandler):
                     except OSError: return self.error(409, '讀不到原本來源的檔案。')
                     with store.lock:
                         for x in store.data['skills']:
-                            if x['id'] == record['id']: x['stamp'] = skill_stamp(record['originPath'])
+                            if x['id'] == record['id']: x.update(stamp=skill_stamp(record['originPath']), copyStamp=skill_stamp(store.dir / 'skills' / record['folder']))
                         store.save()
                     return self.respond(200, {'ok': True})
                 return self.error(404, '找不到資源。')
