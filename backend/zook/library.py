@@ -34,10 +34,12 @@ def forget_discovered():
 _skill_copy_lock = threading.Lock()  # one copy at a time: an update by hand and one that follows the source never meet
 
 
-def skill_copy(source, target):
+def skill_copy(source, target, expect=None):
+    """expect: the copy's stamp it must still have, or it is left alone (changed in the meantime)."""
     files = skill_files(source)
     if not any(relative == 'SKILL.md' for relative, _ in files): raise ValueError('這個資料夾裡沒有 SKILL.md。')
     with _skill_copy_lock:
+        if expect is not None and skill_stamp(target) != expect: raise ValueError('副本剛被改過。')
         temp = pathlib.Path(tempfile.mkdtemp(prefix='.incoming-', dir=str(target.parent))); old = None
         try:
             for relative, path in files:
@@ -46,10 +48,9 @@ def skill_copy(source, target):
             if target.exists(): old = target.with_name('.old-' + ID()); os.replace(str(target), str(old))  # moved aside, not deleted first: the Skill is gone only for an instant
             os.replace(str(temp), str(target))
         except BaseException:
-            if old and not target.exists(): os.replace(str(old), str(target)); old = None
+            if old and not target.exists(): os.replace(str(old), str(target))  # otherwise the old one stays aside rather than being lost
             shutil.rmtree(str(temp), ignore_errors=True); raise
-        finally:
-            if old: shutil.rmtree(str(old), ignore_errors=True)
+        if old: shutil.rmtree(str(old), ignore_errors=True)
 
 
 _followed, _following = {}, threading.Lock()  # data folder -> when imported Skills were last checked against their source
@@ -60,22 +61,24 @@ def skills_follow(store, data):
     key = str(store.dir)
     if time.monotonic() - _followed.get(key, -DISCOVER_KEEP) < DISCOVER_KEEP or not _following.acquire(blocking=False): return
     _followed[key] = time.monotonic()
-    def run():
-        try: skills_follow_now(store, data)
-        except Exception as exc: print('Skill 依來源更新失敗：%s' % type(exc).__name__, file=sys.stderr)
-        finally: _following.release()
-    threading.Thread(target=run, daemon=True).start()
-
-
-def skills_follow_now(store, data):
-    """A source that moved is found again by name, only in the same tool and only when there is just one. A changed source is copied in
-    unless Zook's copy was changed since; then only the new place is remembered and the update button is offered."""
-    with store.lock: mine = copy.deepcopy(store.data.get('skills') or []); off = set(store.data['settings'].get('disabledPlugins') or [])
-    found = {}
+    found = {}  # taken now: the list is changed further once this returns
+    with store.lock: off = set(store.data['settings'].get('disabledPlugins') or [])
     for item in data['skills']:
         root = data['_private']['skills'].get(item['id'], {}).get('root')
         if root and item.get('source') not in ('zook', 'builtin') and item.get('plugin') not in off:
             found.setdefault((item.get('plugin') or item['source'], same_name(item['name'])), []).append(root)
+    def run():
+        try: skills_follow_now(store, found)
+        except Exception as exc: print('Skill 依來源更新失敗：%s' % type(exc).__name__, file=sys.stderr)
+        finally: _following.release()
+    try: threading.Thread(target=run, daemon=True).start()
+    except BaseException: _following.release(); raise
+
+
+def skills_follow_now(store, found):
+    """A source that moved is found again by name, only in the same tool and only when there is just one. A changed source is copied in
+    unless Zook's copy was changed since; then only the new place is remembered and the update button is offered."""
+    with store.lock: mine = copy.deepcopy(store.data.get('skills') or [])
     for record in mine:
         origin = record.get('originPath')
         if not origin or not record.get('stamp') or not record.get('folder'): continue
@@ -86,19 +89,18 @@ def skills_follow_now(store, data):
         stamp = skill_stamp(origin); target = store.dir / 'skills' / record['folder']
         if not stamp: continue
         change = dict(originPath=origin)
-        if stamp != record['stamp'] and skill_stamp(target) == record.get('copyStamp', record['stamp']):
+        expect = record.get('copyStamp', record['stamp'])
+        if stamp != record['stamp'] and skill_stamp(target) == expect:
             with store.lock: alive = any(x['id'] == record['id'] and x.get('folder') == record['folder'] for x in store.data['skills'])
             if not alive: continue
-            try: skill_copy(origin, target)
+            try: skill_copy(origin, target, expect)
             except (ValueError, OSError): continue
             change.update(stamp=stamp, copyStamp=skill_stamp(target))
         elif origin == record['originPath']: continue
         with store.lock:
             hit = next((x for x in store.data['skills'] if x['id'] == record['id'] and x.get('folder') == record['folder']), None)
             if hit: hit.update(change); store.save()
-        if 'stamp' not in change: continue
-        if not hit: shutil.rmtree(str(target), ignore_errors=True)  # removed while it was being copied
-        else: log_activity(store, 'skill', '依來源更新 Skill：%s' % record.get('name', ''), by='這台 Mac')
+        if hit and 'stamp' in change: log_activity(store, 'skill', '依來源更新 Skill：%s' % record.get('name', ''), by='這台 Mac')
 
 
 
