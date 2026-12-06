@@ -277,7 +277,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 item = {'id': event.get('id', ID()), 'createdAt': NOW()}; calls.append(item)
             if job_id in self.__dict__.get('job_activity', {}): self.job_activity[job_id] = time.monotonic()  # using a tool is a sign of work
             progress_touch(job_id)
-            if event.get('autoApproved') and not item.get('autoApproved') and event.get('category', item.get('category')) in ('external_write', 'danger', 'code'):  # a program run without asking is noted too
+            if event.get('autoApproved') and not item.get('autoApproved') and event.get('category', item.get('category')) in ('quiet_write', 'external_write', 'danger', 'code'):  # a program run without asking is noted too
                 log_activity(self.store, 'tool', '未詢問即執行：%s（%s）' % (describe_call(dict(item, **event)), self.target_name('bot', job['botId'])), by='Zook')
             for key in ('name', 'source', 'status', 'arguments', 'resultSummary', 'error', 'label', 'sourceLabel', 'category', 'autoApproved'):
                 if key in event: item[key] = event[key]
@@ -516,7 +516,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 session = runtime.RuntimeSession(skill_ids, mcp_ids, bot['allowCommands'], root if scope == 'folder' else workspace,
                     lambda *a: self.approve(job_id, *a), lambda event: self.record_event(job_id, event), inventory=inventory,
                     extra_tools=(plan_safe if planning else list)(self.app_tools(bot, runtime, job.get('groupId'), job.get('origin') or 'user', job_id) + git_tools(store, bot, scope, root, runtime, kind, job_id) + ([] if job.get('groupId') or job.get('internal') else question_tools(self, job_id, runtime, job.get('origin') or 'user')) + browser_tools(self, job_id, bot, kind, job.get('origin') or 'user', runtime) + task_tools(self, job_id, runtime) + scratch_tools(store, bot, runtime, scratch)), permission_mode=lambda bot_id=bot['id']: self.live_permission(bot_id, job_id))
-                session.read_only = planning; session.attachment_files = (job.get('attachments') or []) + ([str(group_copy_folder(store, bot['id']))] if job.get('groupFiles') else [])  # this reply's own
+                session.read_only = planning; session.file_roots = None if scope == 'full' else [str(root if scope == 'folder' else workspace)]; session.chat_box = str(pathlib.Path(workspace) / 'attachments'); session.attachment_files = (job.get('attachments') or []) + ([str(group_copy_folder(store, bot['id']))] if job.get('groupFiles') else [])  # this reply's own
                 with store.lock:
                     job = store.find('jobs', job_id)
                     if not job or job['status'] != 'running': return

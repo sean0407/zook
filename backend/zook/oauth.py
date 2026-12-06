@@ -306,10 +306,11 @@ def oauth_page(message):
             '<p>%s</p></body>' % html.escape(message)).encode()
 
 
-# ---- Google account (Gmail, Calendar, Drive) with the user's own Google Cloud client.
+# ---- Google account (Gmail, Calendar, Drive, Sheets) with the user's own Google Cloud client.
 GOOGLE_ID = 'builtin:google'
-GOOGLE_READ = ('https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/calendar.readonly', 'https://www.googleapis.com/auth/drive.readonly')
-GOOGLE_WRITE = ('https://www.googleapis.com/auth/gmail.send', 'https://www.googleapis.com/auth/calendar.events', 'https://www.googleapis.com/auth/drive.file')
+GOOGLE_READ = ('https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/calendar.readonly', 'https://www.googleapis.com/auth/drive.readonly')  # drive.readonly also lets sheets_read read a Sheet
+GOOGLE_WRITE = ('https://www.googleapis.com/auth/gmail.send', 'https://www.googleapis.com/auth/calendar.events', 'https://www.googleapis.com/auth/drive.file',
+                'https://www.googleapis.com/auth/gmail.compose', 'https://www.googleapis.com/auth/spreadsheets')  # drafts and Sheets (#409): an account signed in before must sign in again
 
 
 def _google_endpoints():

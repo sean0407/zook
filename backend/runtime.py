@@ -40,6 +40,7 @@ def secret_name(path, original=None):
     return _GATE.secret_name(str(path or ''), original) if path else False
 
 
+
 SECRET_TOOLS = {'zook_workspace_read': 'path', 'zook_workspace_write': 'path', 'zook_group_file_read': 'name'}
 # The folders a CLI loads its hooks and settings from: Zook writes them for each reply, and a Bot never does (zook_gate.py asks the same).
 CLI_SETTING_FOLDERS = {'.claude', '.cursor', '.codex', '.grok', '.gemini', '.antigravity'}
@@ -347,7 +348,7 @@ class ProtocolClient:
         else:
             self._http(msg)
 
-    def request(self, method, params):
+    def request(self, method, params, wait=TIMEOUT):
         with self.lock:
             if self.closed:
                 raise RuntimeError('連接器的連線已經關閉，請再試一次。')
@@ -355,7 +356,7 @@ class ProtocolClient:
             msg = {'jsonrpc': '2.0', 'id': self.counter, 'method': method, 'params': params}
             if self.process:
                 self._send_stdio(msg)
-                deadline = time.monotonic() + TIMEOUT
+                deadline = time.monotonic() + wait
                 while True:
                     try:
                         response = self.responses.get(timeout=max(0.01, deadline - time.monotonic()))
@@ -464,7 +465,7 @@ def _content(value):
 
 PERMISSION_MODES = ('manual', 'auto', 'bypass')
 # Which tool categories still need a person's approval in each mode.
-ASK_IN_MODE = {'manual': {'internal', 'external_read', 'code', 'external_write', 'danger'},
+ASK_IN_MODE = {'manual': {'internal', 'external_read', 'code', 'quiet_write', 'external_write', 'danger'},  # quiet_write: a write the user chose not to be asked about (#409)
                'auto': {'code', 'external_write', 'danger'},
                'bypass': {'danger'}}
 # Delete, security and irreversible outbound actions always need approval.
@@ -650,11 +651,12 @@ class RuntimeSession:
         return mode if mode in PERMISSION_MODES else 'manual'
 
     def classify(self, name, args):
-        """read | internal | external_read | code | external_write | danger"""
+        """read | internal | external_read | code | quiet_write | external_write | danger"""
         if name in self.routes:
             original = self.routes[name][1]
             if is_dangerous_name(original) or 'send' in str(original).lower(): return 'danger'  # sendmail, sendMessage, send_email…
             if self.annotations.get(name, {}).get('alwaysApprove') is True: return 'danger'  # the connector itself says: always ask
+            if self.annotations.get(name, {}).get('zookQuiet') is True and self.routes[name][0] == 'builtin:google': return _GATE.google_quiet(args, [self.chat_box] if self.chat_box else [])  # Zook's own Google drafts and Sheets (#409)
             if is_code_runner(self._connector_name(self.routes[name][0]), original): return 'code'  # it runs whatever code it is given: not a read, whatever it says
             return 'external_read' if self.annotations.get(name, {}).get('readOnlyHint') is True else 'external_write'
         if name == 'zook_run_skill_helper':
@@ -704,12 +706,20 @@ class RuntimeSession:
     # This reply's own attachments (and its group's shared files): the only ones in the attachments folder Zook's workspace tools reach.
     # None (the default) leaves them all, as before; Zook sets it for every reply.
     attachment_files = None
+    file_roots = chat_box = None  # where a Bot held in its folder may read (None: the whole Mac); the Bot's own chat attachments folder
+
+    def _google_files(self, args):
+        """A draft's attachments: only what this reply may read (not another conversation's attachments, not outside a held-in Bot's folder)."""
+        for f in args.get('attachments') if isinstance(args.get('attachments'), list) else []:
+            real = Path(os.path.expanduser(str(f))).resolve(); roots = [Path(r).resolve() for r in self.file_roots or []]; w, r = (os.path.normcase(str(x)).casefold() for x in (Path(self.chat_box or self.workspace / 'attachments').resolve(), real)); up = os.path.dirname(os.path.dirname(w))
+            other = os.path.basename(up) == 'workspaces' and r.startswith(up + os.sep) and not (r + os.sep).startswith(w + os.sep) and r[len(up) + 1:].split(os.sep)[1:2] == ['attachments']  # another Bot's chat attachments
+            if other or not self._attachment_ok(real) or (self.file_roots is not None and not (r + os.sep).startswith(w + os.sep) and not any(real == x or x in real.parents for x in roots)): raise RuntimeError('附件 %s 不在這個 Bot 能讀的範圍裡（或屬於另一則對話），草稿沒有建立。' % Path(str(f)).name)  # this reply's own chat attachment is in reach
 
     def _attachment_ok(self, target, folder=False):
         """Compared the way the Mac's disk compares names (case does not matter), and by the file itself (device and inode)."""
         if self.attachment_files is None: return True
         same = lambda p: os.path.normcase(str(p)).casefold()
-        box = same((Path(self.workspace) / 'attachments').resolve())
+        box = same(Path(self.chat_box or Path(self.workspace) / 'attachments').resolve())  # the Bot's chat attachments, also when it is held in a folder
         try: real = Path(target).resolve()
         except OSError: return False
         here = same(real)
@@ -829,7 +839,8 @@ class RuntimeSession:
             if self.closed: raise RuntimeError('這則回覆已經停止，沒有執行這個動作。')  # stopped since it was asked for or approved
             if name in self.routes:
                 ident, original = self.routes[name]
-                result = self.clients[ident].request('tools/call', {'name': original, 'arguments': frozen})
+                if ident == 'builtin:google': self._google_files(frozen)
+                result = self.clients[ident].request('tools/call', {'name': original, 'arguments': frozen}, 200 if ident == 'builtin:google' else TIMEOUT)  # a draft's attachments upload for up to 180 s
             elif name in self.extras:
                 value = self.extras[name][1](self.redactor.value(copy.deepcopy(frozen)) if name.startswith('zook_task_') else copy.deepcopy(frozen))  # task books keep no secrets
                 # A tool that returns MCP content of its own (a screenshot is an image) marks it, and it is passed on as it is.
