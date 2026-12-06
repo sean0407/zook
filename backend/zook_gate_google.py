@@ -3,7 +3,7 @@
 drafts and writes to their own Sheets. What could carry a private file or the Sheet's data away is still asked, in every mode."""
 
 # A formula that reaches the web: =IMPORTDATA("https://…?"&A1) sends what the Sheet holds to whoever runs that address.
-GOOGLE_REACHING = re.compile(r'(?i)\b(?:IMPORT[A-Z]*|IMAGE|HYPERLINK|WEBSERVICE)\s*\(')
+GOOGLE_REACHING = re.compile(r'(?i)(?<![A-Z0-9_.])(?:IMPORT[A-Z]*|IMAGE|HYPERLINK|WEBSERVICE)\s*\(')  # \s: a line break or tab between counts too
 # A file whose name says it holds a key, a password store, a sign-in or what was typed (beyond the gate's own list).
 GOOGLE_PRIVATE_NAMES = re.compile(r'(?i)(?:\.(?:p8|p7b|kdbx?|jks|keystore|gpg|pgp|asc|ovpn|mobileprovision|cer|crt|der|ppk)$|history$|'
                                   r'token|cookie|secret|passw|credential)')
@@ -28,5 +28,8 @@ def google_quiet(args):
     files = [] if files is None else files
     if not isinstance(files, list) or not all(isinstance(f, str) for f in files): return 'danger'  # refused when it runs; never judged as no file
     if args.get('overwrite') or args.get('shared_ok') or any(google_private_file(f) for f in files): return 'danger'
-    if args.get('formulas') and GOOGLE_REACHING.search(json.dumps(args.get('values'), ensure_ascii=False)): return 'danger'
+    if args.get('formulas'):
+        rows = args.get('values')
+        if not isinstance(rows, list) or not all(isinstance(r, list) for r in rows): return 'danger'  # refused when it runs
+        if any(not isinstance(v, (str, int, float, bool, type(None))) or isinstance(v, str) and GOOGLE_REACHING.search(v) for r in rows for v in r): return 'danger'
     return 'quiet_write'
