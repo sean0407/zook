@@ -177,6 +177,10 @@ class GoogleTools(unittest.TestCase):
             session.workspace = Path(ws).resolve(); session.attachment_files = [str(box / 'mine.pdf')]
             session._google_files({'attachments': [str(box / 'mine.pdf'), str(Path(out) / 'x.pdf')]})  # the whole Mac: anything but another conversation's attachment
             with self.assertRaises(RuntimeError): session._google_files({'attachments': [str(box / 'other.pdf')]})
+            other = Path(ws) / 'workspaces' / 'b2' / 'Attachments'; other.mkdir(parents=True); (other / 'y.pdf').write_text('d')
+            session.workspace = (Path(ws) / 'workspaces' / 'b1').resolve(); session.workspace.mkdir()
+            with self.assertRaises(RuntimeError): session._google_files({'attachments': [str(other / 'y.pdf')]})  # another Bot's chat attachment
+            session.workspace = Path(ws).resolve()
             session.file_roots = [ws]
             session._google_files({'attachments': [str(box / 'mine.pdf')]})
             with self.assertRaises(RuntimeError): session._google_files({'attachments': [str(Path(out) / 'x.pdf')]})  # a Bot held in its folder

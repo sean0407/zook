@@ -711,8 +711,9 @@ class RuntimeSession:
     def _google_files(self, args):
         """A draft's attachments: only what this reply may read (not another conversation's attachments, not outside a held-in Bot's folder)."""
         for f in args.get('attachments') if isinstance(args.get('attachments'), list) else []:
-            real = Path(os.path.expanduser(str(f))).resolve(); roots = [Path(r).resolve() for r in self.file_roots or []]
-            if not self._attachment_ok(real) or (self.file_roots is not None and not any(real == r or r in real.parents for r in roots)): raise RuntimeError('附件 %s 不在這個 Bot 能讀的範圍裡（或屬於另一則對話），草稿沒有建立。' % Path(str(f)).name)
+            real = Path(os.path.expanduser(str(f))).resolve(); roots = [Path(r).resolve() for r in self.file_roots or []]; bots = self.workspace.parent
+            other = bots.name == 'workspaces' and bots in real.parents and real.relative_to(bots).parts[0] != self.workspace.name and 'attachments' in [x.lower() for x in real.relative_to(bots).parts[1:2]]  # another Bot's chat attachments
+            if other or not self._attachment_ok(real) or (self.file_roots is not None and not any(real == r or r in real.parents for r in roots)): raise RuntimeError('附件 %s 不在這個 Bot 能讀的範圍裡（或屬於另一則對話），草稿沒有建立。' % Path(str(f)).name)
 
     def _attachment_ok(self, target, folder=False):
         """Compared the way the Mac's disk compares names (case does not matter), and by the file itself (device and inode)."""
