@@ -38,11 +38,12 @@ def end_leftovers(root):
     def mine():
         lines = subprocess.run(['/bin/ps', '-axww', '-o', 'pid=,command='], capture_output=True, text=True).stdout.splitlines()
         runner = str(SERVER.with_name('runner.py'))
+        roots = {str(root), os.path.realpath(root)}  # Zook resolves its data folder (/var -> /private/var on macOS) (#413)
         def ours(l):  # its runners (this runner.py, for a folder of this test) and stand-in CLIs (a Python script in its bin)
-            w = l.split()
+            w = l.split(None, 2)
             if len(w) < 3 or 'python' not in os.path.basename(w[1]).lower(): return False
-            if w[2] == '-I' and len(w) > 4 and w[3] == runner and w[4].startswith(str(root) + '/'): return True
-            return w[2].startswith(str(root) + '/bin/')
+            rest = w[2]  # matched as text, so a path with spaces still matches (#413)
+            return any(rest.startswith('-I %s %s/' % (runner, r)) or rest.startswith(r + '/bin/') for r in roots)
         return [(int(l.split()[0]), l) for l in lines if ours(l) and int(l.split()[0]) != os.getpid()]
     for sig in (signal.SIGTERM, signal.SIGKILL):
         for pid, line in sorted(mine(), key=lambda x: 'runner.py' not in x[1]):
