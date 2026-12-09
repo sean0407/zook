@@ -144,6 +144,21 @@ class HandoverTest(unittest.TestCase):
         for name in os.listdir(self.folder):
             if self.b.id in name: os.unlink(self.folder / name)
         self.minutes(1, '08:40', '09:00', self.a); self.a.tick(); self.assertEqual(self.a.runs, [])
+    def test_a_broken_item_is_skipped_and_a_taken_time_is_kept_when_the_bot_was_busy(self):
+        clean = lambda **k: self.b.m.sync_clean('schedules:s1', dict(dict(botId='x', content='y', time='09:00', repeat='daily', owner=self.b.id), **k))
+        for broken in (dict(repeat=['daily']), dict(repeat={'a': 1}), dict(repeat='once', date='2026-99-99'), dict(time=9), dict(owner='../a')):
+            self.assertIsNone(clean(**broken))
+        self.turn_on_at_b()
+        self.minutes(0, '09:29', '09:30', self.a, self.b); self.minutes(1, '08:45', '09:00', self.b)
+        busy = [True]
+        def run(item, inventory, extra=''):
+            if busy.pop() if busy else False: raise self.b.m.Busy('busy')
+            self.b.runs.append(item['id'])
+        self.b.app.run_schedule = run
+        self.b.tick(); self.assertEqual(self.b.runs, [])  # taken, but the Bot is busy
+        self.minutes(1, '09:01', '09:03', self.a, self.b); self.a.tick(); self.b.tick()  # A is back meanwhile: B still runs the time it took
+        self.assertEqual((self.a.runs, self.b.runs), ([], [self.sid]))
+
 
 if __name__ == '__main__':
     unittest.main()

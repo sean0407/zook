@@ -286,7 +286,7 @@ def sync_pass(app):
 
     For every item this Mac remembers [digest, when it changed, whether this Mac made that version, the versions it grew from].
     A conversation both Macs wrote in is found by that last list: the newer one wins and the older one is kept as a copy."""
-    store = app.store
+    store, started = app.store, handover_clock()  # when this round began (handover.py)
     with _sync_lock:
         with store.lock:
             state = sync_state(store); folder = state.get('folder')
@@ -377,7 +377,7 @@ def sync_pass(app):
                     state['lastError'] = '寫不進同步資料夾。'; store.save()
                     return dict(on=True, error='寫不進同步資料夾。')
         with store.lock:
-            if sync_state(store) is state and state.get('folder') == folder and alive is not None: handover_publish(store, alive)  # this Mac is here (handover.py)
+            if sync_state(store) is state and state.get('folder') == folder and alive is not None: handover_publish(store, alive, started)  # this Mac is here (handover.py)
         if conflicts: log_activity(store, 'backup', '同步時有 %d 個對話兩台都改過，這台的版本另存成副本' % conflicts, by='Zook')
         return dict(on=True, took=took, conflicts=conflicts)
 

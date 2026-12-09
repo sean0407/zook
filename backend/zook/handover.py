@@ -46,16 +46,20 @@ def handover_items(store):
 
 def handover_clean(value):
     """A schedule from another Mac's file, reduced to what a schedule form could have saved, or None. Never its 啟用."""
+    try: return _handover_clean(value)
+    except (TypeError, ValueError, AttributeError): return None  # a broken item is skipped, never the whole round
+
+
+def _handover_clean(value):
     if not SYNC_ID.fullmatch(str(value.get('botId') or '')) or not DEVICE_ID.fullmatch(str(value.get('owner') or '')): return None
     content, at = value.get('content'), value.get('time')
     if not isinstance(content, str) or not content.strip() or len(content) > 30000 or not _text(value.get('name') or '', SCHEDULE_NAME_MAX): return None
-    if not isinstance(at, str) or not re.fullmatch(r'([01]\d|2[0-3]):[0-5]\d', at) or value.get('repeat') not in SCHEDULE_REPEATS: return None
+    if not isinstance(at, str) or not re.fullmatch(r'([01]\d|2[0-3]):[0-5]\d', at) or not isinstance(value.get('repeat'), str) or value['repeat'] not in SCHEDULE_REPEATS: return None
     out = dict(botId=value['botId'], name=value.get('name') or '', content=content, time=at, repeat=value['repeat'], catchUp=value.get('catchUp') is not False,
                quiet=value.get('quiet') is True, owner=value['owner'], pausedAt=value['pausedAt'] if _text(value.get('pausedAt'), 40) else '',
                createdAt=value['createdAt'] if _text(value.get('createdAt'), 40) else '')
     if out['repeat'] == 'once':
-        if not isinstance(value.get('date'), str) or not re.fullmatch(r'\d{4}-\d\d-\d\d', value['date']): return None
-        out['date'] = value['date']
+        out['date'] = datetime.datetime.strptime(value['date'], '%Y-%m-%d').strftime('%Y-%m-%d')  # a date that does not exist raises: None
     if out['repeat'] == 'monthly':
         if type(value.get('day')) is not int or not 1 <= value['day'] <= 31: return None
         out['day'] = value['day']
@@ -73,7 +77,9 @@ def handover_put(store, sid, value, gone):
         store.data['schedules'].append(item)
     when = lambda x: (x.get('time'), x.get('repeat'), x.get('date') if x.get('repeat') == 'once' else '', x.get('day') if x.get('repeat') == 'monthly' else '')
     moved, paused = when(item) != when(value), value['pausedAt'] > (item.get('pausedAt') or '')
+    other = bool(item.get('botId')) and item['botId'] != value['botId']  # another Bot, with what that Bot may do here: on again only from this window
     item.update({k: v for k, v in value.items() if k != 'pausedAt'})
+    if other and not paused: item.update(on=False, pauseSeen=True); item.pop('held', None)
     if paused: item.update(on=False, pausedAt=value['pausedAt'], pauseSeen=True); item.pop('held', None)
     if moved: item['since'] = max(item.get('since') or '', datetime.datetime.now().isoformat())  # as the form does: only times from now on
     return True
@@ -86,6 +92,7 @@ def handover_remove(store, sid):
 def handover_read(folder, own):
     """The other Macs' small files, {id: dict(at, seen, ran, ready)}. A file that is too big or malformed is left out."""
     out, number = {}, lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v < 1e11
+    soon = datetime.datetime.fromtimestamp(handover_clock() + 86400).isoformat()  # a time taken far ahead (a wrong clock) never makes this Mac skip
     try: names = sorted(os.listdir(folder))
     except OSError: return None
     for name in names:
@@ -100,17 +107,18 @@ def handover_read(folder, own):
         seen, ran, ready = data.get('seen'), data.get('ran'), data.get('ready')
         if not isinstance(seen, dict) or not isinstance(ran, dict) or not isinstance(ready, list): continue
         out[match.group(1)] = dict(at=data['at'], seen={k: v for k, v in seen.items() if DEVICE_ID.fullmatch(k) and number(v)},
-                                   ran={k: v for k, v in ran.items() if SYNC_ID.fullmatch(k) and isinstance(v, str) and DUE_TEXT.fullmatch(v)},
+                                   ran={k: v for k, v in ran.items() if SYNC_ID.fullmatch(k) and isinstance(v, str) and DUE_TEXT.fullmatch(v) and v <= soon},
                                    ready={x for x in ready if isinstance(x, str) and SYNC_ID.fullmatch(x)})
     return out
 
 
-def handover_publish(store, others=None):
-    """Lock held. Note what the other Macs' small files say (after a round has read them), then write this Mac's. False when it cannot."""
+def handover_publish(store, others=None, started=None):
+    """Lock held. Note what the other Macs' small files say (after a round that began at started has read them), then write this Mac's.
+    False when it cannot."""
     state = sync_state(store); folder, own = state.get('folder'), state['deviceId']
     if not folder: return False
     mem, now = handover_memory(store), handover_clock()
-    back = now - mem['last'] > HANDOVER_GAP
+    back = (started or now) - mem['last'] > HANDOVER_GAP  # from the end of the last round to the start of this one: a long round is not an absence
     if others is not None:
         for dev, info in others.items():  # when this Mac last saw each one change, by this Mac's clock: never another Mac's clock
             was = mem['others'].get(dev)
@@ -139,6 +147,7 @@ def handover_turn(store, item, due):
     state = store.data.get('sync') or {}
     if not state.get('folder') or not handover_synced(item): return 'run'
     mem, now, own, sid, at = handover_memory(store), handover_clock(), state.get('deviceId'), item['id'], due.isoformat()
+    if item.get('claimed') == at: return 'run' if (item.get('owner') or own) == own else 'take'  # taken already (then busy): still this Mac's
     if now - mem['last'] > HANDOVER_GAP: return 'wait' if state.get('others') else 'run'  # cannot see the folder now; alone, it is as before
     others = mem['others']
     if any(info['ran'].get(sid, '') >= at for info in others.values()): return 'skip'
@@ -156,6 +165,7 @@ def handover_turn(store, item, due):
 
 def handover_claim(store, item, due):
     """Lock held. Note that this Mac takes this time, and tell the others before it runs."""
-    if not (store.data.get('sync') or {}).get('folder') or not handover_synced(item): return
-    item['claimed'] = due.isoformat()
-    handover_publish(store)
+    if not (store.data.get('sync') or {}).get('folder') or not handover_synced(item): return True
+    was = item.get('claimed'); item['claimed'] = due.isoformat()
+    if handover_publish(store): return True
+    item['claimed'] = was; return False  # the others could not be told: not run now

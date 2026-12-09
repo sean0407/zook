@@ -76,7 +76,7 @@ class Scheduling:
                     item.pop('held', None); item['since'] = due.isoformat()
                     if item.get('repeat') == 'once': item.update(on=False, done=True)
                     continue
-                handover_claim(store, item, due)  # told before it runs, so that no other Mac runs it too
+                if not handover_claim(store, item, due): continue  # told before it runs, so that no other Mac runs it too
                 late = (now - due).total_seconds()
                 missed = None
                 grace = 180 + (HANDOVER_AFTER + HANDOVER_GAP if turn == 'take' else 0)  # handed over late by design: not 「錯過」

@@ -469,7 +469,8 @@ def schedule_fields(store, body, record):
         if type(body['day']) is not int or not 1 <= body['day'] <= 31: raise ValueError('每月的日期無效。')
         record['day'] = body['day']
     if 'owner' in body:  # which Mac is responsible for it, with 多台 Mac 同步 (handover.py)
-        if not isinstance(body['owner'], str) or not DEVICE_ID.fullmatch(body['owner']): raise ValueError('請選擇負責的 Mac。')
+        sync = store.data.get('sync') or {}
+        if not isinstance(body['owner'], str) or not DEVICE_ID.fullmatch(body['owner']) or (sync.get('folder') and body['owner'] not in {sync.get('deviceId')} | {o.get('id') for o in sync.get('others') or []}): raise ValueError('請選擇負責的 Mac。')
         record['owner'] = body['owner']
     for key in ('on', 'catchUp', 'quiet'):
         if key in body:
