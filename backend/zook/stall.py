@@ -60,12 +60,12 @@ def _stall_note(store, job, text):
     group['messages'].append(dict(id=ID(), role='system', content=text % ('「%s」' % (bot.get('name') or '這位成員')), createdAt=NOW()))
 
 
-def stall_switch(store, job, provider, account):
+def stall_switch(store, job, provider, account, model=''):
     """Lock held. The backup model's CLI has just started on a part whose try stalled: say so in the group. Stopped or Zook closing
     before that: nothing is said (stall_finish says nothing for a part that was stopped)."""
     if job.get('status') != 'running' or not job.get('stallSwitch'): return  # stopped meanwhile: stall_finish says nothing
     stall = job.pop('stallSwitch')
-    _stall_note(store, job, '%%s 已經 %d 分鐘沒有任何動作，已停下這一份，改用 %s 重做。' % (stall['minutes'], auto_choice_name(provider, account or '')))
+    _stall_note(store, job, '%%s 已經 %d 分鐘沒有任何動作，已停下這一份，改用 %s 重做。' % (stall['minutes'], backup_name(provider, account or '', model)))
 
 
 def stall_finish(store, job):

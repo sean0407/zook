@@ -1,6 +1,6 @@
   // #425: each backup in 備用模型 (設定 and a Bot's own) has a model menu next to its CLI, from that CLI's own list (loadModels).
-  // None chosen: as the Mac runs it (provider_chain): the default model for the default CLI, Sonnet for Claude, else 建議的型號.
-  const backupBaseModel = p => { const st = state.data.settings; return p === (st.provider || 'codex') && st.model ? st.model : p === 'claude' ? 'sonnet' : ''; };
+  // None chosen: as the Mac runs it (provider_chain): Sonnet for Claude, always; the default model for the default CLI; else 建議的型號.
+  const backupBaseModel = p => { const st = state.data.settings; return p === 'claude' ? 'sonnet' : p === (st.provider || 'codex') && st.model ? st.model : ''; };
   const backupModelOf = (p, chosen) => (chosen || {})[p] || backupBaseModel(p);
   // 「Claude · Sonnet」: a backup and the model it runs on, as the page names it.
   const backupShort = (p, chosen) => { const m = backupModelOf(p, chosen); return providerShort(p) + (m ? ' · ' + (state.modelNames?.[p]?.[m] || modelWords(m, p) || m) : ''); };

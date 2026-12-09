@@ -65,6 +65,11 @@ class BackupModelTest(unittest.TestCase):
         self.assertEqual(self.models(), ['sonnet', 'opus'])
         self.assertIn('改用 Claude · opus', bot['messages'][-1]['note']); self.assertEqual(bot['nextBackup'], 'Claude · opus')
 
+    def test_claude_backup_is_sonnet_even_when_the_default_model_is_claude_opus(self):
+        self.req('PATCH', '/api/settings', {'provider': 'claude', 'model': 'opus', 'fallbacks': ['claude']})  # the Bot itself is on Codex
+        bot = self.ask()
+        self.assertEqual(self.models(), ['sonnet']); self.assertEqual(bot['nextBackup'], 'Claude · sonnet')
+
     def test_a_bots_own_list_has_its_own_models(self):
         self.req('PATCH', '/api/settings', {'fallbacks': ['claude'], 'fallbackModels': {'claude': 'opus'}})
         self.assertEqual(self.req('PATCH', '/api/bots/' + self.bot['id'], {'fallbacks': ['claude'], 'fallbackModels': {'claude': 'haiku'}})[0], 200)
@@ -81,6 +86,21 @@ class BackupModelRestoreTest(unittest.TestCase):
         new = dict(settings=dict(provider='codex', fallbacks=['claude'], fallbackModels={'claude': 'haiku'}), bots=[bot])
         m.restore_keep_access(dict(settings={'provider': 'codex'}, bots=[dict(bot)]), new)
         self.assertEqual((new['settings']['fallbackModels'], new['bots'][0]['fallbackModels']), ({'claude': 'haiku'}, {'claude': 'opus'}))
+        # read field by field: only a backup in the same list, with a model name Zook accepts
+        odd = dict(id='b2', name='乙', provider='codex', fallbacks=['claude'], fallbackModels={'claude': '--dangerous', 'grok': 'grok-4', 'x' * 300: 'a'})
+        new = dict(settings=dict(provider='codex', fallbacks=['claude'], fallbackModels=['claude']), bots=[odd])
+        m.restore_keep_access(dict(settings={'provider': 'codex'}, bots=[dict(odd)]), new)
+        self.assertNotIn('fallbackModels', new['settings']); self.assertNotIn('fallbackModels', new['bots'][0])
+        kept = dict(fallbacks=['claude', 'grok'], fallbackModels={'claude': 'opus', 'grok': 7}); m.clean_fallback_models(kept)
+        self.assertEqual(kept['fallbackModels'], {'claude': 'opus'})
+
+    def test_a_stalled_part_names_the_backups_model(self):
+        spec = importlib.util.spec_from_file_location('zook_server_for_backup_model_stall', SERVER)
+        m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+        said = []
+        m._stall_note = lambda store, job, text: said.append(text)
+        m.stall_switch(None, dict(status='running', stallSwitch=dict(minutes=5)), 'claude', '', 'sonnet')
+        self.assertIn('改用 Claude · sonnet 重做', said[0])
 
 
 if __name__ == '__main__':

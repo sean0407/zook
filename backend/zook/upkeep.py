@@ -208,11 +208,13 @@ def drop_removed_providers(store):
             if any(b is bot for b in data.get('bots') or []): moved.append(str(bot.get('name') or '未命名'))
         elif bot.get('account') in dropped: bot['account'] = ''; changed = True
         if isinstance(bot.get('fallbacks'), list) and any(named(x) for x in bot['fallbacks']): bot['fallbacks'] = [x for x in bot['fallbacks'] if not named(x)]; changed = True
+        clean_fallback_models(bot)  # #425: checked on every load, as a backup's copy is; not worth a line in the activity record
     if default: settings.pop('provider'); settings.pop('model', None)
     for key in ('fallbacks', 'addedProviders', 'hiddenProviders'):
         value = settings.get(key)
         if isinstance(value, list) and any(named(x) for x in value):
             settings[key] = [x for x in value if not named(x)]; changed = True
+    clean_fallback_models(settings)
     names = '、'.join(REMOVED_PROVIDERS.values())
     if moved: log_activity(store, 'bot', 'Zook 已不再支援 %s。這些 Bot 原本使用它們，已改用設定的預設模型：%s' % (names, '、'.join(moved)), by='Zook')
     elif changed or default: log_activity(store, 'setting', 'Zook 已不再支援 %s，相關的帳號與設定已移除%s。' % (names, '，預設提供者改回 Codex' if default else ''), by='Zook')

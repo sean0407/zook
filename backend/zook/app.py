@@ -665,7 +665,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 kept = kept or bg_turn(proc, kind, feed, job); proc = kept or proc  # a kept CLI's reply taken up after a restart
                 self.processes[job_id] = proc; note_cli_pid(store, job_id, proc, binary)  # resume.py
             bg_ready(self, proc)  # its runner's report is waited for with the lock let go (#290, background.py)
-            with store.lock: stall_switch(store, job, provider, (account or {}).get('id', ''))  # a stalled part: said once its backup has really started, a runner's too (stall.py)
+            with store.lock: stall_switch(store, job, provider, (account or {}).get('id', ''), model)  # a stalled part: said once its backup has really started, a runner's too (stall.py)
             try:
                 # A reply may take as long as it keeps working. It is stopped when nothing has happened for a while (no output from the
                 # CLI, no tool use), or at the overall limit. A 長任務 is given its whole time even when its CLI stays silent.

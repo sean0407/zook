@@ -86,7 +86,8 @@ def quota_left(store, provider, account_id=''):
 def provider_chain(store, bot, provider, model):
     """Models to try for one reply: the Bot's own model, then its backup list as the user set it (its own, or the one in 設定), other
     CLIs only, in that order. Never another account of the same CLI (#358), never a model Zook picks (#359). Each backup runs on the
-    model chosen for it (fallbackModels, #425); none chosen: the default model when it is the default CLI, Sonnet for Claude."""
+    model chosen for it (fallbackModels, #425); none chosen: Sonnet for Claude (always, the user's choice), else the default model
+    when it is the default CLI."""
     settings = store.data['settings']
     mine = isinstance(bot.get('fallbacks'), list)
     order = [p for p in (bot['fallbacks'] if mine else settings.get('fallbacks') or []) if isinstance(p, str)]  # an odd value left in old data is skipped, as before
@@ -95,8 +96,8 @@ def provider_chain(store, bot, provider, model):
     chain = [(provider, model)]
     for p in order:
         if p != provider and p not in [x[0] for x in chain] and P.spec(store.data, p):
-            m = chosen.get(p) if isinstance(chosen.get(p), str) and clean_model(chosen.get(p)) else settings.get('model', '') if p == settings.get('provider', 'codex') else ''
-            chain.append((p, m or (BACKUP_CLAUDE_MODEL if p == 'claude' else '')))
+            m = chosen.get(p) if isinstance(chosen.get(p), str) and clean_model(chosen.get(p)) else BACKUP_CLAUDE_MODEL if p == 'claude' else settings.get('model', '') if p == settings.get('provider', 'codex') else ''
+            chain.append((p, m))
     return chain
 
 
@@ -153,6 +154,16 @@ def backup_skip_error(store, bot, first, why, provider, account, problem):
     mine = first[2] if first[2] is not None else (bot_account(bot, first[0]) or {}).get('id', '')
     named = lambda p, a: auto_choice_name(p, a if a is not None else (bot_account(bot, p) or {}).get('id', ''))
     return '%s 沒有回覆（%s）；備用的 %s 沒有改用：%s。Zook 只用訂閱額度，不用 API 計費。' % (auto_choice_name(first[0], mine), why or '無法回覆', named(provider, account), problem)
+
+
+def clean_fallback_models(owner):
+    """#425: fallbackModels in settings or a Bot read back from a file (a backup put back, an old data file): each one a backup in
+    the same list (fallbacks) with a model name Zook accepts (clean_model), at most 10; anything else is dropped."""
+    if not isinstance(owner, dict) or 'fallbackModels' not in owner: return
+    value, order = owner['fallbackModels'], owner.get('fallbacks') if isinstance(owner.get('fallbacks'), list) else []
+    kept = dict(list((k, v) for k, v in value.items() if isinstance(k, str) and k in order and isinstance(v, str) and clean_model(v))[:10]) if isinstance(value, dict) else {}
+    if kept: owner['fallbackModels'] = kept
+    else: owner.pop('fallbackModels')
 
 
 def backup_name(provider, account_id, model):
