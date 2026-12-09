@@ -152,7 +152,7 @@ struct ChatView: View {
             }
             loaded = true
             model.markSeen(id, at: seenAt)
-        } catch LinkError.macOffline {} catch { if !loaded { problem = error.localizedDescription } }
+        } catch LinkError.macOffline {} catch LinkError.notSent {} catch { if !loaded { problem = error.localizedDescription } }
     }
 
     private func send() {
@@ -176,10 +176,14 @@ struct ChatView: View {
         }
     }
 
-    /// A message that did not go: the conversation is no longer held by that Mac, so the next try can go to another one.
-    /// Not after a timeout: the Mac may have taken it and still be answering.
+    /// A message that surely did not go (never written out, or refused by the Mac): the conversation is no longer held by that
+    /// Mac, so the next try can go to another one. Any other failure (cut off after it went, a timeout) keeps it held: the Mac
+    /// may have taken it and still be answering, and Pin.patience decides.
     private func failed(_ error: Error) {
-        if case LinkError.timeout? = error as? LinkError {} else { model.unpin(id) }
+        switch error as? LinkError {
+        case .notSent?, .server?: model.unpin(id)
+        default: break
+        }
         problem = error.localizedDescription
     }
 

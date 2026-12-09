@@ -68,8 +68,19 @@ def chat_take_locked(app, body, device, inventory, once):
     send_order_taken(app, body); bot = store.find('bots', body.get('botId'))
     if not bot: return 404, {'error': '找不到機器人。'}
     if device and isinstance(body.get('attachments'), list) and len(body['attachments']) > MOBILE_PHOTOS: return 400, {'error': '手機每則訊息最多 %d 張照片。' % MOBILE_PHOTOS}
-    refused = mobile_chat_for(bot, body, any(j['botId'] == bot['id'] and j['status'] == 'running' for j in store.data['jobs'])) if device and not send_seen(app, once) else None
+    said = (isinstance(body.get('content'), str) and body['content'].strip()) or body.get('attachments')  # an empty message is refused below, switching nothing
+    was = bot.get('chatId')
+    refused = mobile_chat_for(bot, body, any(j['botId'] == bot['id'] and j['status'] == 'running' for j in store.data['jobs'])) if device and said and not send_seen(app, once) else None
     if refused: return 409, {'error': refused}
+    status, out = 500, {'error': '處理要求時發生錯誤。'}
+    try: status, out = chat_take_sending(app, body, device, inventory, once, bot); return status, out
+    finally:
+        if status >= 300 and bot.get('chatId') != was and any(c['id'] == was for c in bot.get('chats') or []): open_chat(bot, was)  # refused: the phone's conversation was opened for nothing
+
+
+def chat_take_sending(app, body, device, inventory, once, bot):
+    """Store lock held. chat_take_locked once the Bot and its conversation are settled."""
+    store = app.store
     sent = send_seen(app, once)
     if sent: return 202, dict(sent, duplicate=True)  # the same message again: its answer was lost on the way
     notice = ''

@@ -5,10 +5,11 @@ import Foundation
 enum LinkState: Equatable { case connecting, online, macOffline, revoked }
 
 enum LinkError: LocalizedError {
-    case macOffline, revoked, timeout, badPairingCode, pairingFailed(String), server(Int, String)
+    /// notSent: the Mac could not be reached before anything was written out, so it surely did not get the request.
+    case macOffline, notSent, revoked, timeout, badPairingCode, pairingFailed(String), server(Int, String)
     var errorDescription: String? {
         switch self {
-        case .macOffline: return "連不到你的 Mac。"
+        case .macOffline, .notSent: return "連不到你的 Mac。"
         case .revoked: return "這台裝置的配對已被撤銷，請在 Mac 上重新配對。"
         case .timeout: return "等待逾時，請再試一次。"
         case .badPairingCode: return "這不是 Zook 的配對 QR code。"
@@ -158,11 +159,11 @@ final class ZookLink {
         try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 if self.state == .revoked { return continuation.resume(throwing: LinkError.revoked) }
-                guard let session = self.session, let socket = self.socket else { return continuation.resume(throwing: LinkError.macOffline) }
+                guard let session = self.session, let socket = self.socket else { return continuation.resume(throwing: LinkError.notSent) }
                 let id = self.nextId; self.nextId += 1
                 var message: [String: Any] = ["id": id, "method": method, "path": path]
                 if let body = body { message["body"] = String(data: body, encoding: .utf8) ?? "" }
-                guard let frames = try? session.seal(message) else { return continuation.resume(throwing: LinkError.macOffline) }
+                guard let frames = try? session.seal(message) else { return continuation.resume(throwing: LinkError.notSent) }
                 self.waiting[id] = { continuation.resume(with: $0) }
                 for frame in frames { socket.send(["d": frame]) }
                 self.queue.asyncAfter(deadline: .now() + timeout) { self.waiting.removeValue(forKey: id)?(.failure(LinkError.timeout)) }

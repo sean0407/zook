@@ -53,7 +53,11 @@ class AppUsesTheRules(unittest.TestCase):
         self.assertIn('reading[mac.id] !== link', self.app)
 
     def test_a_failed_send_lets_go_and_the_open_conversation_goes_along(self):
-        self.assertIn('func failed(_ error: Error)', self.chat); self.assertIn('model.unpin(id)', self.chat)
+        failed = self.chat[self.chat.index('func failed(_ error: Error)'):]; failed = failed[:failed.index('\n    }\n')]
+        self.assertIn('case .notSent?, .server?: model.unpin(id)', failed); self.assertEqual(failed.count('unpin'), 1, 'only a message that surely did not go lets go')
+        link = (ROOT / 'ios/ZookMobile/Core/ZookLink.swift').read_text(encoding='utf-8')
+        request = link[link.index('func request('):]; request = request[:request.index('for frame in frames')]
+        self.assertNotIn('LinkError.macOffline', request, 'before anything is written out the error says notSent')
         self.assertEqual(self.chat.count('chat: chats.first { $0.open }?.id'), 2, 'both ways of sending name the conversation shown')
 
     def test_seen_is_what_the_shown_mac_has(self):
