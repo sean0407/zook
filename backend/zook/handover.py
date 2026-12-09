@@ -56,7 +56,7 @@ def _handover_clean(value):
     if any(not isinstance(value.get(k), bool) for k in ('catchUp', 'quiet')): return None
     if any(isinstance(v, str) and not _sync_encodes(v) for v in value.values()): return None  # text that cannot be written back out
     paused = value.get('pausedAt') or ''
-    if paused and not (_text(paused, 40) and datetime.datetime.fromisoformat(paused).tzinfo and paused <= (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)).isoformat()): return None  # never far ahead: it would hide later pauses
+    if paused and not (_text(paused, 40) and paused.endswith('+00:00') and datetime.datetime.fromisoformat(paused) and paused <= (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)).isoformat()): return None  # never far ahead: it would hide later pauses
     content, at = value.get('content'), value.get('time')
     if not isinstance(content, str) or not content.strip() or len(content) > 30000 or not _text(value.get('name') or '', SCHEDULE_NAME_MAX): return None
     if not isinstance(at, str) or not re.fullmatch(r'([01]\d|2[0-3]):[0-5]\d', at) or not isinstance(value.get('repeat'), str) or value['repeat'] not in SCHEDULE_REPEATS: return None
@@ -112,9 +112,14 @@ def handover_read(folder, own):
         seen, ran, ready = data.get('seen'), data.get('ran'), data.get('ready')
         if not isinstance(seen, dict) or not isinstance(ran, dict) or not isinstance(ready, list): continue
         out[match.group(1)] = dict(at=data['at'], seen={k: v for k, v in seen.items() if DEVICE_ID.fullmatch(k) and number(v)},
-                                   ran={k: v for k, v in ran.items() if SYNC_ID.fullmatch(k) and isinstance(v, str) and DUE_TEXT.fullmatch(v) and v <= soon},
+                                   ran={k: v for k, v in ran.items() if SYNC_ID.fullmatch(k) and isinstance(v, str) and DUE_TEXT.fullmatch(v) and _due_ok(v) and v <= soon},
                                    ready={x for x in ready if isinstance(x, str) and SYNC_ID.fullmatch(x)})
     return out
+
+
+def _due_ok(text):
+    try: return bool(datetime.datetime.strptime(text, '%Y-%m-%dT%H:%M:%S'))
+    except ValueError: return False
 
 
 def handover_publish(store, others=None, started=None):
@@ -127,6 +132,8 @@ def handover_publish(store, others=None, started=None):
     # (the Mac's monotonic clock stops while it sleeps).
     back = (started[0] if started else now) - mem['last'] > HANDOVER_GAP or bool(started and (now - started[0]) - (time.monotonic() - started[1]) > 60)
     if others is not None:
+        known = {o.get('id') for o in state.get('others') or []}
+        others = {dev: info for dev, info in others.items() if dev in known}  # only Macs whose own sync file is there
         for dev, info in others.items():  # when this Mac last saw each one change, by this Mac's clock: never another Mac's clock
             was = mem['others'].get(dev)
             info['changed'] = now if back or not was or was['at'] != info['at'] else was['changed']  # away meanwhile: what was seen before says nothing
@@ -156,7 +163,7 @@ def handover_turn(store, item, due):
     if not state.get('folder') or not handover_synced(item): return 'run'
     mem, now, own, sid, at = handover_memory(store), handover_clock(), state.get('deviceId'), item['id'], due.isoformat()
     if item.get('claimed') == at: return 'run' if (item.get('owner') or own) == own else 'take'  # taken already (then busy): still this Mac's
-    if now - mem['last'] > HANDOVER_GAP: return 'wait' if state.get('others') else 'run'  # cannot see the folder now; alone, it is as before
+    if now - mem['last'] > HANDOVER_GAP: return 'run' if state.get('lastError') and not state.get('others') else 'wait'  # look at the folder first; alone with it out of reach, as before
     others = mem['others']
     if any(info['ran'].get(sid, '') >= at for info in others.values()): return 'skip'
     owner = item.get('owner') or own

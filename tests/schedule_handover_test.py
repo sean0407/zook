@@ -166,6 +166,12 @@ class HandoverTest(unittest.TestCase):
         self.minutes(1, '09:01', '09:03', self.a, self.b); self.a.tick(); self.b.tick()  # A is back meanwhile: B still runs the time it took
         self.assertEqual((self.a.runs, self.b.runs), ([], [self.sid]))
 
+    def test_a_waking_with_no_other_mac_known_looks_at_the_folder_first(self):
+        with self.a.store.lock: self.a.m.sync_state(self.a.store)['others'] = []  # B joined while A slept
+        self.at(9, 5, 0); self.a.tick(); self.assertEqual(self.a.runs, [])
+        self.a.sync(); self.a.tick(); self.assertEqual(self.a.runs, [])  # B is there now: A waits for B to see it back
+        self.b.sync(); self.a.sync(); self.a.tick(); self.assertEqual(self.a.runs, [self.sid])
+
 
 if __name__ == '__main__':
     unittest.main()
