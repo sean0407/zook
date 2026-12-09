@@ -1,0 +1,120 @@
+python3 - <<'PY'
+from pathlib import Path
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+from openpyxl.chart import BarChart, Reference
+from openpyxl.chart.label import DataLabelList
+from openpyxl.utils import get_column_letter
+import csv, io, subprocess, sys
+src='''月份,區域,業務,品項,數量,單價
+2026-07,北區,王小明,體香膏 白茶,61,480
+2026-07,北區,王小明,體香膏 無花果,39,480
+2026-07,北區,王小明,旅行組,70,1280
+2026-07,北區,林雅婷,體香膏 白茶,103,480
+2026-07,北區,林雅婷,體香膏 無花果,26,480
+2026-07,北區,林雅婷,旅行組,29,1280
+2026-07,中區,陳志豪,體香膏 白茶,88,480
+2026-07,中區,陳志豪,體香膏 無花果,32,480
+2026-07,中區,陳志豪,旅行組,66,1280
+2026-07,中區,張書瑜,體香膏 白茶,94,480
+2026-07,中區,張書瑜,體香膏 無花果,27,480
+2026-07,中區,張書瑜,旅行組,84,1280
+2026-07,南區,黃建國,體香膏 白茶,47,480
+2026-07,南區,黃建國,體香膏 無花果,24,480
+2026-07,南區,黃建國,旅行組,31,1280
+2026-07,南區,李佳蓉,體香膏 白茶,75,480
+2026-07,南區,李佳蓉,體香膏 無花果,73,480
+2026-07,南區,李佳蓉,旅行組,28,1280
+2026-08,北區,王小明,體香膏 白茶,50,480
+2026-08,北區,王小明,體香膏 無花果,31,480
+2026-08,北區,王小明,旅行組,90,1280
+2026-08,北區,林雅婷,體香膏 白茶,74,480
+2026-08,北區,林雅婷,體香膏 無花果,27,480
+2026-08,北區,林雅婷,旅行組,92,1280
+2026-08,中區,陳志豪,體香膏 白茶,35,480
+2026-08,中區,陳志豪,體香膏 無花果,48,480
+2026-08,中區,陳志豪,旅行組,100,1280
+2026-08,中區,張書瑜,體香膏 白茶,100,480
+2026-08,中區,張書瑜,體香膏 無花果,94,480
+2026-08,中區,張書瑜,旅行組,27,1280
+2026-08,南區,黃建國,體香膏 白茶,93,480
+2026-08,南區,黃建國,體香膏 無花果,94,480
+2026-08,南區,黃建國,旅行組,70,1280
+2026-08,南區,李佳蓉,體香膏 白茶,26,480
+2026-08,南區,李佳蓉,體香膏 無花果,48,480
+2026-08,南區,李佳蓉,旅行組,25,1280
+2026-09,北區,王小明,體香膏 白茶,91,480
+2026-09,北區,王小明,體香膏 無花果,37,480
+2026-09,北區,王小明,旅行組,57,1280
+2026-09,北區,林雅婷,體香膏 白茶,73,480
+2026-09,北區,林雅婷,體香膏 無花果,38,480
+2026-09,北區,林雅婷,旅行組,89,1280
+2026-09,中區,陳志豪,體香膏 白茶,35,480
+2026-09,中區,陳志豪,體香膏 無花果,93,480
+2026-09,中區,陳志豪,旅行組,59,1280
+2026-09,中區,張書瑜,體香膏 白茶,91,480
+2026-09,中區,張書瑜,體香膏 無花果,107,480
+2026-09,中區,張書瑜,旅行組,43,1280
+2026-09,南區,黃建國,體香膏 白茶,33,480
+2026-09,南區,黃建國,體香膏 無花果,94,480
+2026-09,南區,黃建國,旅行組,93,1280
+2026-09,南區,李佳蓉,體香膏 白茶,101,480
+2026-09,南區,李佳蓉,體香膏 無花果,44,480
+2026-09,南區,李佳蓉,旅行組,67,1280
+'''
+rows=list(csv.DictReader(io.StringIO(src)))
+base=Path('/private/tmp/claude-501/s/347916062352/scratchpad/data/workspaces/194dffd9370f47699d2caea1f4a263ff')
+out=base/'chat-files/f1006d7064c94afabbf4c6037bd7a5df/2026第三季業績彙總.xlsx'
+out.parent.mkdir(parents=True,exist_ok=True)
+wb=Workbook(); s=wb.active; s.title='區域業務彙總'; d=wb.create_sheet('銷售明細')
+navy='17365D'; blue='D9EAF7'; light='EAF2F8'; gold='FFF2CC'; white='FFFFFF'; gray='666666'
+s['A1']='2026 年第三季業績彙總'; s['A1'].font=Font(name='Arial',size=16,bold=True,color=navy)
+s['A2']='業績以數量 × 單價計算；期間：2026 年 7–9 月'; s['A2'].font=Font(name='Arial',size=10,color=gray)
+headers=['區域','業務','銷售數量','銷售額（元）'];
+for c,h in enumerate(headers,1):
+ cell=s.cell(4,c,h); cell.font=Font(name='Arial',bold=True,color=white); cell.fill=PatternFill('solid',fgColor=navy); cell.alignment=Alignment(horizontal='center')
+dh=['月份','區域','業務','品項','數量','單價（元）','銷售額（元）']
+for c,h in enumerate(dh,1):
+ cell=d.cell(1,c,h); cell.font=Font(name='Arial',bold=True,color=white); cell.fill=PatternFill('solid',fgColor=navy); cell.alignment=Alignment(horizontal='center')
+for i,r in enumerate(rows,2):
+ vals=[r['月份'],r['區域'],r['業務'],r['品項'],int(r['數量']),int(r['單價']),f'=E{i}*F{i}']
+ for j,v in enumerate(vals,1): d.cell(i,j,v)
+ d.cell(i,5).number_format='#,##0'; d.cell(i,6).number_format='#,##0'; d.cell(i,7).number_format='#,##0'
+# consistent region, then alphabetical representative order
+regions=['北區','中區','南區']; reps={reg:sorted({r['業務'] for r in rows if r['區域']==reg}) for reg in regions}
+row=5; region_summary_rows=[]
+for reg in regions:
+ start=row
+ for rep in reps[reg]:
+  s.cell(row,1,reg); s.cell(row,2,rep)
+  s.cell(row,3,f'=SUMIFS(銷售明細!$E$2:$E${len(rows)+1},銷售明細!$B$2:$B${len(rows)+1},A{row},銷售明細!$C$2:$C${len(rows)+1},B{row})')
+  s.cell(row,4,f'=SUMIFS(銷售明細!$G$2:$G${len(rows)+1},銷售明細!$B$2:$B${len(rows)+1},A{row},銷售明細!$C$2:$C${len(rows)+1},B{row})')
+  row+=1
+ subtotal=row; s.cell(row,1,reg+'小計'); s.cell(row,3,f'=SUM(C{start}:C{subtotal-1})'); s.cell(row,4,f'=SUM(D{start}:D{subtotal-1})')
+ for c in range(1,5): s.cell(row,c).fill=PatternFill('solid',fgColor=blue); s.cell(row,c).font=Font(name='Arial',bold=True,color=navy)
+ region_summary_rows.append((reg,subtotal)); row+=1
+grand=row; s.cell(row,1,'第三季合計'); s.cell(row,3,f'=SUM(C5:C{row-1})'); s.cell(row,4,f'=SUM(D5:D{row-1})')
+for c in range(1,5): s.cell(row,c).fill=PatternFill('solid',fgColor=gold); s.cell(row,c).font=Font(name='Arial',bold=True,color='7F6000')
+for r in range(5,grand+1):
+ for c in range(1,5): s.cell(r,c).font=Font(name='Arial',bold=s.cell(r,c).font.bold,color=s.cell(r,c).font.color)
+ s.cell(r,3).number_format='#,##0'; s.cell(r,4).number_format='#,##0'
+# region chart uses subtotals, helper table in F/G
+s['F4']='區域';s['G4']='銷售額（元）'
+for c in (6,7): s.cell(4,c).font=Font(name='Arial',bold=True,color=white); s.cell(4,c).fill=PatternFill('solid',fgColor=navy)
+for ix,(reg,sr) in enumerate(region_summary_rows,5): s.cell(ix,6,reg); s.cell(ix,7,f'=D{sr}'); s.cell(ix,7).number_format='#,##0'
+chart=BarChart(); chart.type='bar'; chart.style=10; chart.title='第三季各區域銷售額'; chart.y_axis.title='區域'; chart.x_axis.title='銷售額（元）'; chart.height=7; chart.width=13
+chart.add_data(Reference(s,min_col=7,min_row=4,max_row=7),titles_from_data=True); chart.set_categories(Reference(s,min_col=6,min_row=5,max_row=7)); chart.legend=None; chart.dataLabels=DataLabelList(); chart.dataLabels.showVal=True
+s.add_chart(chart,'F9')
+for sh,widths in [(s,[14,16,15,19,3,14,18]),(d,[12,12,14,22,12,14,16])]:
+ for i,w in enumerate(widths,1): sh.column_dimensions[get_column_letter(i)].width=w
+ sh.freeze_panes='A5' if sh==s else 'A2'; sh.auto_filter.ref=f'A1:G{len(rows)+1}' if sh==d else f'A4:D{grand}'
+ sh.sheet_view.showGridLines=False
+ for rowcells in sh.iter_rows():
+  for cell in rowcells:
+   if cell.value is not None:
+    cell.font=Font(name='Arial',size=10,bold=cell.font.bold,color=cell.font.color)
+    cell.alignment=Alignment(vertical='center')
+wb.calculation.fullCalcOnLoad=True; wb.calculation.forceFullCalc=True; wb.calculation.calcMode='auto'
+wb.save(out)
+print(out)
+PY

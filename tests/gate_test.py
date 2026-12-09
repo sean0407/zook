@@ -144,7 +144,9 @@ class BoundaryTest(unittest.TestCase):
         with unittest.mock.patch.object(zook_gate, 'ask', side_effect=AssertionError('asked')):
             allowed, why = zook_gate.decide('Bash', {'command': many})
             self.assertFalse(allowed); self.assertIn('分成幾個較小的步驟', why)
-            self.assertFalse(zook_gate.decide('Bash', {'command': 'rm ~/' + 'a' * 250})[0])
+            self.assertFalse(zook_gate.decide('Bash', {'command': 'rm ~/%s ~/Documents ~/%s' % ('a' * 120, 'b' * 120)})[0])  # #415: several targets too long for one card
+        with unittest.mock.patch.object(zook_gate, 'ask', return_value=True):
+            self.assertTrue(zook_gate.decide('Bash', {'command': 'rm ~/' + 'a' * 250})[0])  # #415: one target, its title cut short
         # what the activity record keeps of a command
         self.assertEqual(zook_gate.command_summary('ls -la && grep -n x notes.txt'), '執行指令：ls、grep')
         self.assertNotIn('SECRET', zook_gate.command_summary('curl -H "X-Key: SECRET" https://a.example.com -d x'))

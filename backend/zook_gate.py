@@ -76,11 +76,13 @@ def _line_folders(whole):
         if words[0] == 'popd': return None
         if words[0] in ('cd', 'pushd', 'chdir'):
             rest = [w for w in words[1:] if not re.fullmatch(r'-[LPe@]+', w)]
-            where = rest[0] if rest else '~'
-            if where == '-' or set(where) & set('$`*?[]{}\\'): return None
-            where = _expand(where)
-            if not os.path.isabs(where): return None
-            folders.append(where)
+            wheres = [rest[0] if rest else '~']
+            if len(rest) == 1 and '$' in _expand(wheres[0]): wheres = _literal(_expand(wheres[0])) or wheres  # D="/a/b"; cd "$D" (#416)
+            for where in wheres:
+                if where == '-' or set(where) & set('$`*?[]{}\\'): return None
+                where = _expand(where)
+                if not os.path.isabs(where): return None
+                folders.append(where)
         elif len(words) == 1 and not set(words[0]) & set('$`*?[]{}\\') and os.path.isabs(_expand(words[0])) and os.path.isdir(_expand(words[0])):
             folders.append(_expand(words[0]))  # zsh's AUTO_CD: a folder alone is a cd
     return folders
@@ -423,10 +425,10 @@ def _remote(arg):
 def command_boundaries(command, depth=0):
     """Every boundary in a shell command line, in order, as (kind, title). The line as a whole (depth 0) gets the card's plain words:
     what its variables hold, and one plain line for what cannot be read through (zook_gate_plain.py); only the words, never the kinds."""
-    if depth or not isinstance(command, str) or not _PLAIN[0]: return _command_boundaries(command, depth)
+    if depth or not isinstance(command, str) or not _PLAIN[0]: return _one_text(command, _command_boundaries(command, depth)) if not depth and isinstance(command, str) else _command_boundaries(command, depth)
     _VARS[0] = line_vars(command)
     try:
-        found = _command_boundaries(command, 0)
+        found = _one_text(command, _command_boundaries(command, 0))  # a here-document's program or file: one action (#415)
         plain = _unclear_title(command) if any(k == 'unclear' for k, _ in found) else ''
     finally: _VARS[0] = {}
     return [(k, plain if k == 'unclear' else t) for k, t in found]
@@ -900,12 +902,12 @@ def decide(tool, data, home=''):
     if not raw: return True, ''
     split = [t for k, t in raw if k == 'split']
     if split: return False, '%s。請拆成幾個指令，每次一個檔案、一個目的地，讓使用者逐一確認。' % split[0]
-    found = merged(raw)
-    _PLAIN[0] = False  # a card too long is measured exactly as before #234: the new words never turn a refusal into a card
+    found = [(k, t if len(t) <= MAX_TITLE else t[:MAX_TITLE // 2 - 1] + '…' + t[-(MAX_TITLE // 2):]) for k, t in merged(raw)]  # one long target cut in the middle (#415): its start and its file stay; several targets too long: refused below
+    _PLAIN[0] = False
     try: measured = boundaries(tool, data, home)
     finally: _PLAIN[0] = True
     if [k for k, _ in measured] != [k for k, _ in raw]: return False, '檔案在檢查時變動了，請再試一次。'  # the two readings differ: nothing is asked
-    if len(raw) > MAX_ACTIONS or any(len(t) > MAX_TITLE for _, t in merged(measured)):  # one card could not show all of it: never approved as a batch
+    if len(raw) > MAX_ACTIONS or any(len(t) > MAX_TITLE and ('、' in t or '（共' in t) for _, t in merged(measured) + merged(raw)):  # one card could not show all of it: never approved as a batch
         return False, '這一步同時要做 %d 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。' % len(raw)
     if ask(found): return True, ''
     return False, '使用者沒有允許：%s。不要改用其他方法做這件事，直接告訴使用者沒有做。' % '；'.join(t for _, t in found)
