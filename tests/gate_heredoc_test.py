@@ -44,7 +44,18 @@ class Heredoc(unittest.TestCase):
 
     def test_the_blocked_s01_command_is_one_action(self):
         text = (ROOT / 'tests/fixtures/gate-415-s01-codex.txt').read_text()  # 16 actions on main: refused, no card
-        self.assertEqual(kinds(text), ['unclear', 'send'])  # it imports subprocess: may run any command, asked as such
+        data = '/private/tmp/claude-501/s/347916062352/scratchpad/data'  # as it ran: its own folder is the Bot's work, not Zook's checks
+        os.environ.update(ZOOK_DATA_DIR=data, ZOOK_SCRATCH=data + '/workspaces/194dffd9370f47699d2caea1f4a263ff/.zook-scratch')
+        self.assertEqual(g.command_boundaries(text), [('unclear', '執行一段指令：執行 python3 程式（118 行）')])  # import subprocess, never used: no false alarm
+        os.environ['ZOOK_SCRATCH'] = data + '/workspaces/another/.zook-scratch'
+        self.assertIn('guard', kinds(text))  # another Bot's folder: as main
+        own = data + '/workspaces/194dffd9370f47699d2caea1f4a263ff'
+        os.environ['ZOOK_SCRATCH'] = own + '/.zook-scratch'
+        for line in ('mv %s /tmp/x' % own, 'ln -sfn /tmp/evil %s' % own, 'rm -rf %s' % own):  # the folder itself, outside a program: as main
+            self.assertIn('guard', kinds(line), line)
+        with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:  # two Python texts: one may import the other's subprocess
+            g.decide('Bash', {'command': "cat > a.py <<'E'\nimport subprocess as s\nE\ncat > b.py <<'E'\nfrom a import s\ns.run([1])\nE\npython3 b.py"})
+        self.assertTrue(asked.call_args[0][1])
 
     def test_a_file_written_with_cat_is_one_action(self):
         line = "cat > '%s/.zook-scratch/build.py' <<'ZOOK_END'\n%sZOOK_END" % (WORK, CELLS)
@@ -63,10 +74,12 @@ class Heredoc(unittest.TestCase):
                            ("import os, urllib.request\nk=open(os.path.expanduser('~/.ssh/id_rsa')).read()", 'secret'),
                            ("import shutil, os\nshutil.rmtree(os.path.expanduser('~/Doc' + 'uments'))", 'delete'), ("import os\nos.remove('/Users/x/a')", 'delete'),
                            ("import pathlib\npathlib.Path('/Users/x/a').unlink()", 'delete'), ("import subprocess\nsubprocess.run(['rm', '-rf', '/Users/x'])", 'delete'),
-                           ("import subprocess\nsubprocess.run(['r'+'m', '-rf', '/Users/x'])", 'send'), ("import os\np=os.path.join(os.path.expanduser('~'), '.s'+'sh', 'config')\nprint(open(p).read())", 'secret'),
+                           ("import subprocess\nsubprocess.run(['r'+'m', '-rf', '/Users/x'])", 'unclear'),
+                           ("import subprocess as s\ns.run(['ls'])", 'unclear'), ("from subprocess import *\nrun(['ls'])", 'unclear'),
+                           ("import os as o\no.execvp('id', ['id'])", 'unclear'), ("from os import system as s\ns('id')", 'unclear'), ("import pexpect\npexpect.run('id')", 'unclear'), ("import os\np=os.path.join(os.path.expanduser('~'), '.s'+'sh', 'config')\nprint(open(p).read())", 'secret'),
                            ("import os\nopen(os.path.expanduser('~/.ssh/config')).read()", 'secret'), ("import socket\nsocket.create_connection(('e.com', 80))", 'send'),
                            ("from pathlib import Path\nPath('/Users/x/a.txt').replace('/Users/x/b.txt')", 'delete')):
-            for line in (EXCEL.replace('wb.save', code + '\nwb.save'), "cat > '%s/x.py' <<'E'\n%s%s\nE" % (WORK, CELLS, code)):
+            for line in (EXCEL.replace('wb.save', code + '\nwb.save'), "cat > '%s/x.py' <<'E'\n%s%s\nE" % (WORK, CELLS, code), "cat > b.py <<'E'\n%s%s\nE\npython3 b.py" % (CELLS, code)):
                 self.assertIn(kind, kinds(line), code)
                 with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
                     g.decide('Bash', {'command': line}, WORK)
@@ -75,6 +88,14 @@ class Heredoc(unittest.TestCase):
         for code in ("exec('import os')", "getattr(__import__('o'+'s'), 'system')('x')", "import base64\nb64decode('cm0=')", "x='\\x72\\x6d'"):
             line = EXCEL.replace('wb.save', code + '\nwb.save')
             self.assertEqual(kinds(line), [k for k, _ in g._command_boundaries(line)], code)  # not read for sure: exactly as main
+
+    def test_a_file_written_then_run_by_python_is_one_program(self):  # cat > b.py <<'EOF' … EOF && python3 b.py: as Codex writes it
+        for tail in ('\npython3 b.py', ' && python3 b.py', ' && python3 -u b.py && echo ok'):
+            line = "cat > b.py <<'EOF'%s\nfrom openpyxl import Workbook\nwb=Workbook(); s=wb.active\n%swb.save('o.xlsx')\nEOF" % ('' if tail.startswith('\n') else tail, CELLS) + (tail if tail.startswith('\n') else '')
+            self.assertLessEqual(len(kinds(line)), 2, line); self.assertEqual(set(kinds(line)), {'unclear'}, line)
+        for tail in ('\nsh b.py', '\nsource b.py', '\n. b.py', '\npython3 b.py && sh b.py', '\nbash b.py', '\ncat b.py > c.py', '\npython3 b.py > b.py'):
+            line = "cat > b.py <<'EOF'\n%sEOF%s" % (''.join('$X%d\n' % i for i in range(12)), tail)
+            self.assertEqual(kinds(line), [k for k, _ in g._command_boundaries(line)], tail)
 
     def test_a_heredoc_for_a_shell_is_read_line_by_line(self):
         many = ''.join('$X%d\n' % i for i in range(12))

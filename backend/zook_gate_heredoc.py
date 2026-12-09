@@ -10,10 +10,10 @@ OWN_PROGRAMS = SYSTEM_PROGRAMS + ('/usr/local/bin/', '/opt/homebrew/bin/')
 # on a line of the shell around it: what may hand the text on to a shell, run the file written, or make the program's name another
 # program (a function, an alias, PATH, a grouping whose output is piped): then nothing is taken as one action
 NOT_SURE_LINE = re.compile(r'''[\\`#|(){}=]|\$[('{]|(?:^|[\s;&])(?:(?:\S*/)?(?:sh|bash|zsh|dash|ksh|fish|csh|tcsh)|eval|source|\.|exec|alias|function|hash|enable|command|builtin|xargs|parallel|env|sudo|doas|osascript|chmod)(?=[\s;&]|$)''')
-CODE_UNSURE = re.compile(r'''\b(?:exec|eval|compile|getattr|setattr|__import__|importlib|globals|locals|vars|Function|b64decode|a85decode|unhexlify|fromhex|marshal|pickle|ctypes|cffi|codecs)\b|\brequire\s*\(\s*[^'"\s]|\bimport\s*\(|\\x[0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}|\\[0-7]{3}|\bchr\s*\(|\[::-1\]|`''')
+CODE_UNSURE = re.compile(r'''\b(?:exec|eval|compile|getattr|setattr|__import__|importlib|globals|locals|vars|Function|b64decode|a85decode|unhexlify|fromhex|marshal|pickle|ctypes|cffi|codecs)\b|\brequire\s*\(\s*[^'"\s]|\bimport\s*\(|\\x[0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}|\\[0-7]{3}|\bchr\s*\(|\[::-1\]|`|sys\.modules|__subclasses__|__builtins__|__dict__|\brunpy\b''')
 CODE_DELETE = re.compile(r'''rmtree|\bos\.(?:remove|unlink|rmdir|removedirs|rename|renames|replace|truncate)\b|\.(?:unlink|rmdir|rename|truncate)\s*\(|\.replace\s*\((?![^()]*,)|shutil\.move|send2trash|\btrash\b|\brm\b|\brmdir\b|\bunlink\b|\bmv\b|rmSync|rmdirSync|unlinkSync|renameSync|\bfs\.(?:rm|rmdir|unlink|rename|promises)|rm_rf|remove_entry|File\.delete|FileUtils|Deno\.remove|remove_(?:file|dir)|Remove-Item|removeItem|\bdelete\b|truncate''', re.I)
 CODE_SEND = re.compile(r'''urlopen|urllib|urlretrieve|\brequests\b|httpx|aiohttp|http\.client|httplib|\b(?:https?|ftp|wss?)://|\bsocket\b|smtplib|ftplib|telnetlib|imaplib|poplib|paramiko|sftp|boto|webbrowser|\bfetch\s*\(|XMLHttpRequest|WebSocket|\bnet\.|\bhttps?\.(?:get|request)|\bcurl\b|\bwget\b|\bscp\b|\bssh\b|\brsync\b|Net::|LWP|open-uri|Faraday''', re.I)
-CODE_RUN = re.compile(r'''subprocess|\bos\.(?:system|popen|exec\w*|spawn\w*|fork\w*|posix_spawn\w*)|\bpty\b|child_process|execSync|execFile|spawnSync|\bspawn\s*\(|IO\.popen|\bsystem\s*\(|%x|Open3|do shell script|Deno\.(?:run|Command)|Bun\.(?:spawn|\$)|\bPopen\b|multiprocessing|create_subprocess|NSTask|ProcessBuilder|getRuntime''', re.I)
+CODE_RUN = re.compile(r'''subprocess|\bos\.(?:system|popen|exec\w*|spawn\w*|fork\w*|posix_spawn\w*)|\bpty\b|child_process|execSync|execFile|spawnSync|\bspawn\s*\(|IO\.popen|\bsystem\s*\(|%x|Open3|do shell script|Deno\.(?:run|Command)|Bun\.(?:spawn|\$)|\bPopen\b|multiprocessing|create_subprocess|NSTask|ProcessBuilder|getRuntime|\bfrom\s+os\s+import\b|\b(?:exec[lv]\w*|spawn[lv]\w*|fork|popen|passthru|proc_open|shell_exec|pcntl_exec)\b|pexpect|\bimport\s+sh\b|\bexec\b|\bopen\s*\(\s*\w*\s*,?\s*['"][^'"\n]*\|''', re.I)
 CODE_SECRET = re.compile(r'''\.ssh\b|\.aws\b|\.gnupg|\.config/gh|\.netrc|\.docker|\.kube|\.npmrc|\.pypirc|git-credentials|Keychain|keyring|\bsecurity\b|id_rsa|id_ed25519|id_ecdsa|id_dsa|\.pem\b|\.p12\b|\.env\b|password|passwd|credential|secret|token|api[_-]?key|private[_-]?key|cookie|Login Data''', re.I)
 CODE_HOME = re.compile(r'''expanduser|Path\.home|homedir|os\.environ|getenv|\bENV\b|process\.env|\$HOME|~''')
 
@@ -32,7 +32,7 @@ def _heredoc_owner(line, op):
     for w in written:  # > /dev/tcp/…: out to the network; a file named twice on the line (run, sourced) is not only written
         full = _expand(w)
         if set(w) & set('$`*?[]{}') or '..' in w or full.startswith('//') or full != '/dev/null' and any(x.lower().startswith('/dev') for x in (full, os.path.realpath(full) if os.path.isabs(full) else '')): return None
-        if '/dev/null' != full and sum(x.count(os.path.basename(full)) for x in _OUTER[0]) > 1: return None
+        if '/dev/null' != full and sum(x.count(os.path.basename(full)) for x in _OUTER[0]) > 1 and not _run_by_program(os.path.basename(full)): return None
     prog, args = os.path.basename(stripped[0]), stripped[1:]
     if prog == 'cat': return ('cat', written[0]) if not args and len(written) == 1 and '&' not in text else None  # cat >&1 > f: to the output too
     program = prog in INTERPRETERS or re.fullmatch(r'python[23]?(\.\d+)?', prog)
@@ -41,6 +41,21 @@ def _heredoc_owner(line, op):
 
 
 _OUTER = [[]]  # the lines of the shell around the here-documents of the line being read
+
+
+def _run_by_program(name):
+    """Every other place the file written is named on the line is a program run by an interpreter (cat > b.py <<'EOF' … && python3 b.py):
+    its text is that program's, read as such; never a shell (sh b.sh, source, .), never written twice or read another way."""
+    writes = 0
+    for line in _OUTER[0]:
+        for part in _split(line)[0]:
+            if not any(name in w for w in part): continue
+            words, read, written = _redirects(part); stripped = _strip(words)
+            if any(os.path.basename(_expand(w)) == name for w in written): writes += 1; continue
+            prog = os.path.basename(stripped[0]) if stripped else ''
+            program = (prog in INTERPRETERS or re.fullmatch(r'python[23]?(\.\d+)?', prog)) and prog not in SHELLS and prog != 'osascript'
+            if not program or read or written or words != stripped or name in stripped[0] or not any(os.path.basename(_expand(w)) == name for w in stripped[1:]): return False
+    return writes == 1
 
 
 def _program_texts(command):
@@ -79,18 +94,39 @@ def _code_hits(texts):
     from their words and the paths written in them; None when what they do cannot be read (exec, eval, encoded text …)."""
     text = '\n'.join(x for _, _, body in texts for x in body)
     if CODE_UNSURE.search(text): return None
+    python = [who.startswith('python') or f.endswith('.py') for who, f, _ in texts]
+    ran = '\n'.join(_used('\n'.join(body)) if py and python.count(True) == 1 else '\n'.join(body) for py, (_, _, body) in zip(python, texts))  # one Python text only: another may import it
     paths = list(dict.fromkeys(p for p in re.findall(r'''['"]((?:~|/)[^'"\n]*)['"]''', text) if p.strip('/~')))
     shown = lambda ps: _names(ps[:3]) + ('等 %d 個位置' % len(ps) if len(ps) > 3 else '')
     found = []
     if CODE_DELETE.search(text): found.append(_hit('delete', shown(paths) + '（程式碼會刪除或移動檔案）' if paths else '（程式碼會刪除或移動檔案，位置要執行時才知道）'))
-    if CODE_RUN.search(text): found.append(_hit('send', '（程式會執行其他指令，可能刪檔或連外）'))
     if CODE_SEND.search(text): found.append(_hit('send', '（程式會連到網路%s）' % ('：' + '、'.join(dict.fromkeys(re.findall(r'\b(?:https?|ftp|wss?)://([\w.-]+)', text))) if re.search(r'\b(?:https?|ftp|wss?)://[\w.-]', text) else '')))
     keys = [p for p in paths if _secret_path(p)]
     if keys or CODE_SECRET.search(text): found.append(_hit('secret', '讀取 ' + shown(keys) if keys else '（程式碼提到金鑰或密碼）'))
     elif CODE_HOME.search(text): found.append(_hit('secret', '（程式用家目錄組出路徑，可能讀到 ~/.ssh 等金鑰資料夾）'))
-    guards = [p for p in paths if _guard_path(p)]
+    own = os.environ.get('ZOOK_SCRATCH', '').rstrip('/')  # the Bot's own folder named in its code (base = Path(…)): its work, not Zook's checks
+    guards = [p for p in paths if _guard_path(p) and not (own.endswith('/.zook-scratch') and os.path.realpath(_abs(p)) == os.path.realpath(os.path.dirname(own)))]
     if guards: found.append(_hit('guard', '寫入 ' + shown(guards)))
-    return found
+    return found, bool(CODE_RUN.search(ran))
+
+
+def _used(code):
+    """The Python code without the word subprocess when it is only imported and never used (import subprocess, never called),
+    read with ast; the code as it is when that cannot be told for sure (not Python, from subprocess import *, the module or its
+    name used anywhere, the word anywhere else, even in text)."""
+    import ast
+    try: tree = ast.parse(code)
+    except (SyntaxError, ValueError, MemoryError, RecursionError): return code
+    names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} | {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+    said = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and (node.module or '').split('.')[0] == 'subprocess': return code  # from subprocess import run
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                if a.name.split('.')[0] != 'subprocess': continue
+                if (a.asname or 'subprocess') in names: return code
+                said += 1 + ('subprocess' in (a.asname or ''))
+    return code.replace('subprocess', '') if said and code.count('subprocess') == said else code
 
 
 _MERGED = [False]  # the line being decided was made one card only by reading a here-document's text as one action
@@ -101,12 +137,12 @@ def _one_text(command, found):
     line for 無法判讀, or '' to keep main's). Every kind main found is kept, and as many 「無法判讀」 as the line without that text has,
     plus one; when what the text does cannot be read, exactly what main found."""
     read = _program_texts(command)
-    hits = read and _code_hits(read[1])
+    hits, runs = (read and _code_hits(read[1])) or (None, False)
     if hits is None: return found, ''
     lean, texts = read
     rest = sum(k == 'unclear' for k, _ in _command_boundaries(lean, 0))  # 無法判讀 of the line without that text
     keep = min(sum(k == 'unclear' for k, _ in found), rest + 1)
-    _MERGED[0] = _MERGED[0] or keep < sum(k == 'unclear' for k, _ in found)
+    _MERGED[0] = _MERGED[0] or runs or keep < sum(k == 'unclear' for k, _ in found)  # its code may run other commands: never 總是同意
     out = []
     for hit in found:
         if hit[0] == 'unclear':
@@ -114,5 +150,7 @@ def _one_text(command, found):
             keep -= 1
         out.append(hit)
     said = ['寫入檔案 %s（%d 行）' % (_names([f]), len(body)) if who == 'cat' else '執行 %s 程式（%d 行）' % (who, len(body)) for who, f, body in texts]
-    return out + [h for h in hits if h not in out], '' if rest else '%s：%s' % (LABELS['unclear'], '、'.join(said))  # another 無法判讀 on the line: main's words
+    if runs and not any(k == 'unclear' for k, _ in out): out.append(_hit('unclear', '（程式可能執行其他指令）'))
+    said = '%s：%s%s' % (LABELS['unclear'], '、'.join(said), '，程式可能執行其他指令' if runs else '')
+    return out + [h for h in hits if h not in out], '' if rest else said  # another 無法判讀 on the line: main's words
 
