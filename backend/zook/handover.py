@@ -7,8 +7,9 @@
 # schedules it could run. What one file says arrives all at once, so a Mac that has seen another Mac back has also shown every time it took.
 #
 # Safety:
-# - A schedule that comes from another Mac starts 關閉 here, as an imported one does (gate.py): only the user in this Mac's window turns
-#   it on. A pause travels to every Mac; turning on never travels. Whether anything runs is never decided by a file.
+# - 啟用 travels as a switch: on or off, and when (UTC). The newer wins; at the same moment, off wins. Turning on is written only by
+#   the user in a Mac's window (handler.py: never a phone, a Bot's tool or a script); turning off, from anywhere (a phone, a Bot, a
+#   one-time schedule that is done). A schedule a Bot made, or one turned on by a Bot, is on only on its own Mac until a window turns it on.
 # - Only a Bot's schedules at a time. Folder and mail triggers and group schedules stay on their own Mac.
 # - The Mac that runs it uses its own Bot settings, access, connectors and CLI sign-in: none of those are in the files.
 HANDOVER_AFTER = 600  # 20 rounds of 30 s: iCloud Drive usually brings a file within a minute but can lag a few; a run handed over is late by about this much
@@ -42,16 +43,17 @@ def handover_items(store):
     for item in store.data['schedules']:
         if not handover_synced(item): continue
         if not item.get('owner'): item['owner'] = own; marked = True  # made here
-        if item.get('on', True): item.pop('pauseSeen', None)
-        elif not item.get('pauseSeen'): item.update(pausedAt=NOW(), pauseSeen=True); marked = True
-        items['schedules:' + item['id']] = dict({k: item.get(k) for k in ('botId', 'name', 'content', 'time', 'repeat', 'date', 'day', 'owner', 'pausedAt', 'createdAt')},
-                                                catchUp=item.get('catchUp', True) is not False, quiet=item.get('quiet') is True)
+        if not isinstance(item.get('switch'), dict):  # first shared: on everywhere only if the user made it on in a window (a Bot's has createdBy)
+            item['switch'] = dict(on=item.get('on', True) is not False and not item.get('createdBy'), at=item.get('createdAt') or NOW()); marked = True
+        if item.get('on', True) is False and item['switch'].get('on'): item['switch'] = dict(on=False, at=NOW()); marked = True  # turned off here, however
+        items['schedules:' + item['id']] = dict({k: item.get(k) for k in ('botId', 'name', 'content', 'time', 'repeat', 'date', 'day', 'owner', 'createdAt')},
+                                                catchUp=item.get('catchUp', True) is not False, quiet=item.get('quiet') is True, switch=dict(item['switch']))
     if marked: store.save()
     return items
 
 
 def handover_clean(value):
-    """A schedule from another Mac's file, reduced to what a schedule form could have saved, or None. Never its 啟用."""
+    """A schedule from another Mac's file, reduced to what a schedule form could have saved, or None."""
     try: return _handover_clean(value)
     except (TypeError, ValueError, AttributeError, KeyError): return None  # a broken item is skipped, never the whole round
 
@@ -60,13 +62,14 @@ def _handover_clean(value):
     if not isinstance(value.get('botId'), str) or not SYNC_ID.fullmatch(value['botId']) or not isinstance(value.get('owner'), str) or not DEVICE_ID.fullmatch(value['owner']): return None
     if any(not isinstance(value.get(k), bool) for k in ('catchUp', 'quiet')): return None
     if any(isinstance(v, str) and not _sync_encodes(v) for v in value.values()): return None  # text that cannot be written back out
-    paused = value.get('pausedAt') or ''
-    if paused and not (_text(paused, 40) and paused.endswith('+00:00') and datetime.datetime.fromisoformat(paused) and paused <= (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)).isoformat()): return None  # never far ahead: it would hide later pauses
+    switch = value['switch']; when = switch['at']
+    if set(switch) != {'on', 'at'} or not isinstance(switch['on'], bool) or not _text(when, 40) or not when.endswith('+00:00') or not datetime.datetime.fromisoformat(when): return None
+    if when > (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)).isoformat(): return None  # never far ahead: it would outlast every later change
     content, at = value.get('content'), value.get('time')
     if not isinstance(content, str) or not content.strip() or len(content) > 30000 or not _text(value.get('name') or '', SCHEDULE_NAME_MAX): return None
     if not isinstance(at, str) or not re.fullmatch(r'([01]\d|2[0-3]):[0-5]\d', at) or not isinstance(value.get('repeat'), str) or value['repeat'] not in SCHEDULE_REPEATS: return None
     out = dict(botId=value['botId'], name=value.get('name') or '', content=content, time=at, repeat=value['repeat'], catchUp=value['catchUp'],
-               quiet=value['quiet'], owner=value['owner'], pausedAt=paused,
+               quiet=value['quiet'], owner=value['owner'], switch=dict(on=switch['on'], at=when),
                createdAt=value['createdAt'] if _text(value.get('createdAt'), 40) else '')
     if out['repeat'] == 'once':
         out['date'] = datetime.datetime.strptime(value['date'], '%Y-%m-%d').strftime('%Y-%m-%d')  # a date that does not exist raises: None
@@ -83,16 +86,27 @@ def handover_put(store, sid, value, gone):
     if item and not handover_synced(item): return True  # a trigger or group schedule here: this Mac's own
     if not item:
         if len(store.data['schedules']) >= MAX_SCHEDULES: return False
-        item = dict(id=sid, on=False, pauseSeen=True, since=datetime.datetime.now().isoformat())  # off until the user turns it on in this window
+        item = dict(id=sid, on=False, switch=dict(on=False, at=''), since=datetime.datetime.now().isoformat())
         store.data['schedules'].append(item)
     when = lambda x: (x.get('time'), x.get('repeat'), x.get('date') if x.get('repeat') == 'once' else '', x.get('day') if x.get('repeat') == 'monthly' else '')
-    moved, paused = when(item) != when(value), value['pausedAt'] > (item.get('pausedAt') or '')
-    other = bool(item.get('botId')) and item['botId'] != value['botId']  # another Bot, with what that Bot may do here: on again only from this window
-    item.update({k: v for k, v in value.items() if k != 'pausedAt'})
-    if other and not paused: item.update(on=False, pauseSeen=True); item.pop('held', None)
-    if paused: item.update(on=False, pausedAt=value['pausedAt'], pauseSeen=True); item.pop('held', None)
+    moved, mine = when(item) != when(value), item.get('switch') if isinstance(item.get('switch'), dict) else dict(on=False, at='')
+    item.update({k: v for k, v in value.items() if k != 'switch'})
+    if handover_newer(value['switch'], mine):
+        item.update(on=value['switch']['on'], switch=dict(value['switch']))
+        if not item['on']: item.pop('held', None)
     if moved: item['since'] = max(item.get('since') or '', datetime.datetime.now().isoformat())  # as the form does: only times from now on
     return True
+
+
+def handover_newer(theirs, mine):
+    """Whether another Mac's 啟用 replaces this Mac's: the later one; at the same moment, off."""
+    return (theirs['at'], not theirs['on']) > (str(mine.get('at') or ''), not mine.get('on'))
+
+
+def handover_window_switch(item):
+    """Lock held. Only the Mac's own window calls this (handler.py): the one place a schedule is turned on for every Mac."""
+    on = item.get('on', True) is not False
+    if (item.get('switch') if isinstance(item.get('switch'), dict) else {}).get('on') is not on: item['switch'] = dict(on=on, at=NOW())
 
 
 def handover_remove(store, sid):

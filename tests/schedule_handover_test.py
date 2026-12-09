@@ -65,31 +65,35 @@ class HandoverTest(unittest.TestCase):
         with self.b.store.lock: self.b.schedule(self.sid)['on'] = True  # the user, in B's window
         self.rounds()
 
-    def test_arrives_off_and_turning_on_never_travels(self):
+    def test_turning_on_travels_only_from_a_window_and_off_wins_a_tie(self):
         item = self.b.schedule(self.sid)
-        self.assertEqual((item['content'], item['owner'], item['on']), ('整理今天的信', self.a.id, False))  # A made it: A is responsible
-        self.at(9, 0); self.a.sync(); self.b.sync(); self.b.tick()
-        self.assertEqual(self.b.runs, [])  # off here, so never run here
-        # Paused at A (from its phone or window): it is paused at B too. Turned on again at A: B stays as it was.
-        self.turn_on_at_b()
-        with self.a.store.lock: self.a.schedule(self.sid)['on'] = False
+        self.assertEqual((item['content'], item['owner'], item['on']), ('整理今天的信', self.a.id, True))  # made on in A's window: on at B too; A is responsible
+        # Paused from A's phone: paused at B. The phone cannot turn it on again, and a Bot's tool turning it on stays on A.
+        with self.a.store.lock: self.a.m.mobile_schedule_action(self.a.store, self.sid, 'pause')
         self.rounds(); self.assertFalse(self.b.schedule(self.sid)['on'])
-        with self.a.store.lock: self.a.m.schedule_fields(self.a.store, dict(on=True), self.a.schedule(self.sid))
-        self.rounds(); self.assertFalse(self.b.schedule(self.sid)['on']); self.assertTrue(self.a.schedule(self.sid)['on'])
-        # Turned on at both, then on at A and paused again (from the phone) before any round: the pause still reaches B.
-        self.turn_on_at_b()
-        with self.a.store.lock: self.a.m.schedule_fields(self.a.store, dict(on=False), self.a.schedule(self.sid)); self.a.store.save()
-        self.rounds(); self.turn_on_at_b()
-        with self.a.store.lock: self.a.m.schedule_fields(self.a.store, dict(on=True), self.a.schedule(self.sid)); self.a.m.mobile_schedule_action(self.a.store, self.sid, 'pause')
-        self.rounds(); self.assertFalse(self.b.schedule(self.sid)['on'])
-        # Saving the form of a schedule that is off here, without turning it on, pauses nothing elsewhere.
-        with self.a.store.lock: self.a.m.schedule_fields(self.a.store, dict(on=True), self.a.schedule(self.sid))
+        with self.assertRaises(ValueError):
+            with self.a.store.lock: self.a.m.mobile_schedule_action(self.a.store, self.sid, 'resume')
+        self.assertFalse(any(self.a.m.device_may(method, path) for method, path in (('PATCH', '/api/schedules/' + self.sid), ('POST', '/api/schedules'))))
+        with self.a.store.lock: self.a.m.schedule_fields(self.a.store, dict(on=True), self.a.schedule(self.sid))  # as zook_update_schedule does
+        self.rounds(); self.assertTrue(self.a.schedule(self.sid)['on']); self.assertFalse(self.b.schedule(self.sid)['on'])
+        # Turned on in A's window: on at B too.
+        window = lambda mac, on: (mac.schedule(self.sid).update(on=on), mac.m.handover_window_switch(mac.schedule(self.sid)))
+        with self.a.store.lock: window(self.a, True)
+        self.rounds(); self.assertTrue(self.b.schedule(self.sid)['on'])
+        # The same moment: on in A's window, paused from B's phone. Off wins, on both.
+        stamp = lambda hours: (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=hours)).isoformat()
+        same = stamp(1)
+        for mac in (self.a, self.b): mac.m.NOW = lambda: same
+        with self.a.store.lock: window(self.a, False)
         self.rounds()
-        with self.b.store.lock: self.b.m.schedule_fields(self.b.store, dict(on=False, name='x'), self.b.schedule(self.sid))
-        self.rounds(); self.assertTrue(self.a.schedule(self.sid)['on'])
-        # A forged file that says 「on」 changes nothing: that field is never read.
-        clean = self.b.m.sync_clean('schedules:' + self.sid, dict(botId='x', content='y', time='09:00', repeat='daily', owner=self.b.id, catchUp=True, quiet=False, on=True))
-        self.assertNotIn('on', clean)
+        with self.a.store.lock: window(self.a, True)
+        with self.b.store.lock: window(self.b, True); self.b.m.mobile_schedule_action(self.b.store, self.sid, 'pause')
+        self.rounds(); self.assertEqual((self.a.schedule(self.sid)['on'], self.b.schedule(self.sid)['on']), (False, False))
+        # Later, on again in A's window: the newer one wins.
+        later = stamp(2)
+        for mac in (self.a, self.b): mac.m.NOW = lambda: later
+        with self.a.store.lock: window(self.a, True)
+        self.rounds(); self.assertEqual((self.a.schedule(self.sid)['on'], self.b.schedule(self.sid)['on']), (True, True))
 
     def test_b_takes_over_while_a_is_away_and_a_does_not_run_it_again(self):
         self.turn_on_at_b()
@@ -133,14 +137,15 @@ class HandoverTest(unittest.TestCase):
         self.minutes(0, '09:40', '09:41', self.a); self.a.tick(); self.a.tick()
         self.assertEqual(self.a.runs, [self.sid])  # 10 minutes later at most, and once
 
-    def test_b_off_here_or_with_a_still_here_never_takes_over(self):
-        # B never turned it on: with A away, it does not run at B.
-        self.minutes(0, '09:29', '09:30', self.a, self.b)
-        self.minutes(1, '08:45', '09:00', self.b); self.b.tick(); self.assertEqual(self.b.runs, [])
-        # A comes back and runs the time it missed; B turns it on and, with A here, waits.
-        self.minutes(1, '09:05', '09:07', self.a, self.b); self.a.tick(); self.turn_on_at_b()
+    def test_a_bots_schedule_is_off_elsewhere_and_with_a_here_b_never_takes_over(self):
+        # A Bot made a second one on A (on A only, until a window turns it on): with A away, B does not run it.
+        with self.a.store.lock: self.a.store.data['schedules'].append(dict(self.a.schedule(self.sid), id='sched2', createdBy='bot', switch=None))
+        self.minutes(0, '09:29', '09:30', self.a, self.b); self.assertFalse(self.b.schedule('sched2')['on'])
+        self.minutes(1, '08:45', '09:00', self.b); self.b.tick(); self.assertEqual(self.b.runs, [self.sid])
+        # A comes back; with A here, B waits and A runs it.
+        self.minutes(1, '09:05', '09:20', self.a, self.b); self.a.tick()
         self.minutes(2, '08:45', '09:00', self.a, self.b); self.b.tick(); self.a.tick()
-        self.assertEqual((self.a.runs, self.b.runs), ([self.sid, self.sid], []))
+        self.assertEqual((self.a.runs.count(self.sid), self.b.runs), (1, [self.sid]))
 
     def test_the_responsible_mac_can_be_chosen_and_a_stopped_mac_is_not_taken_over(self):
         self.turn_on_at_b()
@@ -157,9 +162,9 @@ class HandoverTest(unittest.TestCase):
         self.minutes(1, '08:40', '09:00', self.a); self.a.tick(); self.assertEqual(self.a.runs, [])
         with self.a.store.lock: self.a.m.schedule_fields(self.a.store, dict(owner=self.b.id, name='改名'), self.a.schedule(self.sid))  # still B's: kept, not refused
     def test_a_broken_item_is_skipped_and_a_taken_time_is_kept_when_the_bot_was_busy(self):
-        clean = lambda **k: self.b.m.sync_clean('schedules:s1', dict(dict(botId='x', content='y', time='09:00', repeat='daily', owner=self.b.id, catchUp=True, quiet=False), **k))
+        clean = lambda **k: self.b.m.sync_clean('schedules:s1', dict(dict(botId='x', content='y', time='09:00', repeat='daily', owner=self.b.id, catchUp=True, quiet=False, switch=dict(on=True, at='2026-01-01T00:00:00+00:00')), **k))
         self.assertIsNotNone(clean())
-        for broken in (dict(repeat=['daily']), dict(repeat={'a': 1}), dict(repeat='once', date='2026-99-99'), dict(time=9), dict(owner='../a'), dict(botId=7), dict(repeat='once'), dict(catchUp='no'), dict(pausedAt='2999-01-01T00:00:00+00:00'), dict(content='\ud800'), dict(quiet=None)):
+        for broken in (dict(repeat=['daily']), dict(repeat={'a': 1}), dict(repeat='once', date='2026-99-99'), dict(time=9), dict(owner='../a'), dict(botId=7), dict(repeat='once'), dict(catchUp='no'), dict(switch=dict(on=True, at='2999-01-01T00:00:00+00:00')), dict(switch=dict(on='yes', at='2026-01-01T00:00:00+00:00')), dict(switch=dict(on=True, at='2026-01-01T08:00:00+08:00')), dict(content='\ud800'), dict(quiet=None)):
             self.assertIsNone(clean(**broken))
         self.turn_on_at_b()
         self.minutes(0, '09:29', '09:30', self.a, self.b); self.minutes(1, '08:45', '09:00', self.b)

@@ -1,7 +1,7 @@
 # Keeping several Macs alike through a folder they all see (for example iCloud Drive).
 # Each Mac writes one file of its own there and reads the others'. Newer wins, item by item.
 # Synced: Bots (who they are), their conversations, knowledge, memories, the shared rules, the sidebar groups and Bot schedules (handover.py).
-# Never synced: passwords and keys, sign-ins, connectors, permissions and access (主動性, 存取範圍), 啟用 of a schedule, triggers, group chats, files.
+# Never synced: passwords and keys, sign-ins, connectors, permissions and access (主動性, 存取範圍), triggers, group chats, files.
 # Loaded by backend/server.py into one shared namespace.
 SYNC_EVERY = 30
 SYNC_FILE = re.compile(r'zook-sync-([0-9a-f]{16})\.json')
