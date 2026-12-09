@@ -85,12 +85,6 @@
       await loadRemote(true);
       return;
     }
-    if (e.target.dataset.fallbackSlot !== undefined) {
-      const picks = [...document.querySelectorAll('[data-fallback-slot]')].map(x => x.value).filter(Boolean);
-      try { state.data.settings = await post('settings', {fallbacks: [...new Set(picks)]}, 'PATCH'); toast(picks.length ? '備用順序：' + [...new Set(picks)].map(providerShort).join(' → ') : '已關閉自動換模型'); }
-      catch (err) { toast(err.message); }
-      return;
-    }
     if (e.target.dataset.long !== undefined) { state.long[state.selected] = e.target.checked; render(true); return; }
     if (e.target.dataset.plan !== undefined) {
       state.plan[state.selected] = e.target.checked;
@@ -255,6 +249,7 @@
         if (!form.botBase) for (const key of ['persona', 'instructions']) if (!data[key]) delete data[key];  // #374: opened while being prepared: what it writes stays
         if (!form.botBase && d.get('providerChoice') + '|' + d.get('model') === form.dataset.firstChoice) { delete data.provider; delete data.model; delete data.account; }  // and its model is matched when preparing ends
         if (d.has('fallbackChoice') && d.get('fallbackChoice') !== firstFallback) data.fallbacks = d.get('fallbackChoice') === '__none' ? [] : !d.get('fallbackChoice') || d.get('fallbackChoice') === '__default' ? null : [d.get('fallbackChoice')];
+        if (d.has('fallbackModel') && (data.fallbacks || d.get('fallbackModel') !== (form.botBase?.fallbackModels?.[firstFallback] || ''))) data.fallbackModels = d.get('fallbackModel') ? {[d.get('fallbackChoice')]: d.get('fallbackModel')} : {};  // #425
         // #364: 存取範圍 is fixed; only a Bot Zook held in can be given the whole Mac back (#284: a Claude or Cursor Bot, behind the gate).
         if (d.get('heldAccess') === 'full' && !form.querySelector('[data-held-access]').hidden) Object.assign(data, {access: 'full', accessFolder: ''});
         if (d.has('alwaysAllow') && (d.get('alwaysAllow') === 'on') !== !!form.botBase?.alwaysAllow) data.alwaysAllow = d.get('alwaysAllow') === 'on';  // #411

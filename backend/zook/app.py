@@ -426,7 +426,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             with store.lock:
                 before = len(store.find('jobs', job_id).get('toolCalls') or [])
                 # a backup's reply carries its note from the moment it shows as done, not a moment later (store.finish_message)
-                store.find('jobs', job_id)['fallbackNote'] = '這次改用 %s（%s %s）' % (auto_choice_name(p, a or ''), auto_choice_name(first[0], first[2] if first[2] is not None else (bot_account(bot, first[0]) or {}).get('id', '')), why or '無法回覆') if (p, a) != (first[0], first[2]) else None
+                store.find('jobs', job_id)['fallbackNote'] = '這次改用 %s（%s %s）' % (backup_name(p, a or '', m), auto_choice_name(first[0], first[2] if first[2] is not None else (bot_account(bot, first[0]) or {}).get('id', '')), why or '無法回覆') if (p, a) != (first[0], first[2]) else None
             self._run_attempt(job_id, prompt, p, m, run_bot, inventory, final)
             if self.__dict__.get('no_starts'): return  # Zook is closing: no other model is tried, the reply is left as it is now
             with store.lock:
@@ -446,7 +446,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 job = store.find('jobs', job_id)
                 if not job: return
                 if job['status'] == 'completed' and (p, a) != (first[0], first[2]):
-                    note = job.pop('fallbackNote', None) or '這次改用 %s（%s %s）' % (auto_choice_name(p, a or ''), auto_choice_name(first[0], first[2] if first[2] is not None else (bot_account(bot, first[0]) or {}).get('id', '')), why or '無法回覆')
+                    note = job.pop('fallbackNote', None) or '這次改用 %s（%s %s）' % (backup_name(p, a or '', m), auto_choice_name(first[0], first[2] if first[2] is not None else (bot_account(bot, first[0]) or {}).get('id', '')), why or '無法回覆')
                     job['fallback'] = dict(provider=p, original=provider, reason=why or '無法回覆')
                     owner = store.find('groups', job['groupId']) if job.get('groupId') else store.find('bots', job['botId'])
                     message = find_message(owner, job['messageId'])
