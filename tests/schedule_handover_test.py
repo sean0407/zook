@@ -146,7 +146,7 @@ class HandoverTest(unittest.TestCase):
         self.minutes(1, '08:40', '09:00', self.a); self.a.tick(); self.assertEqual(self.a.runs, [])
     def test_a_broken_item_is_skipped_and_a_taken_time_is_kept_when_the_bot_was_busy(self):
         clean = lambda **k: self.b.m.sync_clean('schedules:s1', dict(dict(botId='x', content='y', time='09:00', repeat='daily', owner=self.b.id), **k))
-        for broken in (dict(repeat=['daily']), dict(repeat={'a': 1}), dict(repeat='once', date='2026-99-99'), dict(time=9), dict(owner='../a')):
+        for broken in (dict(repeat=['daily']), dict(repeat={'a': 1}), dict(repeat='once', date='2026-99-99'), dict(time=9), dict(owner='../a'), dict(botId=7), dict(repeat='once'), dict(catchUp='no'), dict(pausedAt='2999-01-01T00:00:00+00:00')):
             self.assertIsNone(clean(**broken))
         self.turn_on_at_b()
         self.minutes(0, '09:29', '09:30', self.a, self.b); self.minutes(1, '08:45', '09:00', self.b)

@@ -286,7 +286,7 @@ def sync_pass(app):
 
     For every item this Mac remembers [digest, when it changed, whether this Mac made that version, the versions it grew from].
     A conversation both Macs wrote in is found by that last list: the newer one wins and the older one is kept as a copy."""
-    store, started = app.store, handover_clock()  # when this round began (handover.py)
+    store, started = app.store, (handover_clock(), time.monotonic())  # when this round began (handover.py)
     with _sync_lock:
         with store.lock:
             state = sync_state(store); folder = state.get('folder')

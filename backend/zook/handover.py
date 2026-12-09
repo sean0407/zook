@@ -39,7 +39,8 @@ def handover_items(store):
         if not item.get('owner'): item['owner'] = own; marked = True  # made here
         if item.get('on', True): item.pop('pauseSeen', None)
         elif not item.get('pauseSeen'): item.update(pausedAt=NOW(), pauseSeen=True); marked = True
-        items['schedules:' + item['id']] = {k: item.get(k) for k in ('botId', 'name', 'content', 'time', 'repeat', 'date', 'day', 'catchUp', 'quiet', 'owner', 'pausedAt', 'createdAt')}
+        items['schedules:' + item['id']] = dict({k: item.get(k) for k in ('botId', 'name', 'content', 'time', 'repeat', 'date', 'day', 'owner', 'pausedAt', 'createdAt')},
+                                                catchUp=item.get('catchUp', True) is not False, quiet=item.get('quiet') is True)
     if marked: store.save()
     return items
 
@@ -47,16 +48,19 @@ def handover_items(store):
 def handover_clean(value):
     """A schedule from another Mac's file, reduced to what a schedule form could have saved, or None. Never its 啟用."""
     try: return _handover_clean(value)
-    except (TypeError, ValueError, AttributeError): return None  # a broken item is skipped, never the whole round
+    except (TypeError, ValueError, AttributeError, KeyError): return None  # a broken item is skipped, never the whole round
 
 
 def _handover_clean(value):
-    if not SYNC_ID.fullmatch(str(value.get('botId') or '')) or not DEVICE_ID.fullmatch(str(value.get('owner') or '')): return None
+    if not isinstance(value.get('botId'), str) or not SYNC_ID.fullmatch(value['botId']) or not isinstance(value.get('owner'), str) or not DEVICE_ID.fullmatch(value['owner']): return None
+    if any(not isinstance(value.get(k, d), bool) for k, d in (('catchUp', True), ('quiet', False))): return None
+    paused = value.get('pausedAt') or ''
+    if paused and not (_text(paused, 40) and datetime.datetime.fromisoformat(paused).tzinfo and paused <= (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)).isoformat()): return None  # never far ahead: it would hide later pauses
     content, at = value.get('content'), value.get('time')
     if not isinstance(content, str) or not content.strip() or len(content) > 30000 or not _text(value.get('name') or '', SCHEDULE_NAME_MAX): return None
     if not isinstance(at, str) or not re.fullmatch(r'([01]\d|2[0-3]):[0-5]\d', at) or not isinstance(value.get('repeat'), str) or value['repeat'] not in SCHEDULE_REPEATS: return None
-    out = dict(botId=value['botId'], name=value.get('name') or '', content=content, time=at, repeat=value['repeat'], catchUp=value.get('catchUp') is not False,
-               quiet=value.get('quiet') is True, owner=value['owner'], pausedAt=value['pausedAt'] if _text(value.get('pausedAt'), 40) else '',
+    out = dict(botId=value['botId'], name=value.get('name') or '', content=content, time=at, repeat=value['repeat'], catchUp=value.get('catchUp', True),
+               quiet=value.get('quiet', False), owner=value['owner'], pausedAt=paused,
                createdAt=value['createdAt'] if _text(value.get('createdAt'), 40) else '')
     if out['repeat'] == 'once':
         out['date'] = datetime.datetime.strptime(value['date'], '%Y-%m-%d').strftime('%Y-%m-%d')  # a date that does not exist raises: None
@@ -118,7 +122,9 @@ def handover_publish(store, others=None, started=None):
     state = sync_state(store); folder, own = state.get('folder'), state['deviceId']
     if not folder: return False
     mem, now = handover_memory(store), handover_clock()
-    back = (started or now) - mem['last'] > HANDOVER_GAP  # from the end of the last round to the start of this one: a long round is not an absence
+    # From the end of the last round to the start of this one: a long round is not an absence, but a sleep in the middle of one is
+    # (the Mac's monotonic clock stops while it sleeps).
+    back = (started[0] if started else now) - mem['last'] > HANDOVER_GAP or bool(started and (now - started[0]) - (time.monotonic() - started[1]) > 60)
     if others is not None:
         for dev, info in others.items():  # when this Mac last saw each one change, by this Mac's clock: never another Mac's clock
             was = mem['others'].get(dev)
@@ -158,7 +164,7 @@ def handover_turn(store, item, due):
         # Back after it came due: once every Mac that might have taken it has seen this Mac back (its file then shows what it took), or has gone quiet.
         return 'run' if all(info['seen'].get(own, 0) >= mem['streak'] or quiet(dev) for dev, info in others.items()) else 'wait'
     if owner not in {o.get('id') for o in state.get('others') or []}: return 'wait'  # that Mac stopped syncing and runs it by itself
-    if not quiet(owner) and (owner not in others or sid in others[owner]['ready']): return 'wait'
+    if not quiet(owner): return 'wait'  # here, even with it off there: its pause may still be on its way
     here = [dev for dev, info in others.items() if dev != owner and not quiet(dev) and sid in info['ready']]
     return 'take' if all(own < dev for dev in here) else 'wait'  # the first of the Macs that are here and have it on
 
