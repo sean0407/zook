@@ -6,8 +6,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / 'backend/server.py'
+os.environ['ZOOK_CLI_DIRS'] = ''  # before loading: the CLI search folders are read once, then (#190) no real CLI here is ever found
 spec = importlib.util.spec_from_file_location('zook_sync_phone_test', SERVER)
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+
+
+CLI = '''#!/usr/bin/env python3
+import json, sys
+sys.stdin.read()
+open(__file__ + '.called', 'a').write('x')
+print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'reply'}}))
+'''
 
 
 class Mac:
@@ -42,10 +51,26 @@ class PhoneSyncTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(); self.root = Path(self.temp.name).resolve()
         self.folder = self.root / 'cloud'; self.folder.mkdir()
+        # Only a pretend codex can be found: a real one on this machine is never called (both Macs share this process).
+        bin_dir = self.root / 'bin'; bin_dir.mkdir(); self.cli = bin_dir / 'codex'; self.cli.write_text(CLI); self.cli.chmod(0o755)
+        self.env = {k: os.environ.get(k) for k in ('PATH', 'ZOOK_NO_INTRO', 'ZOOK_SHELL_ENV')}
+        os.environ.update(PATH=str(bin_dir) + os.pathsep + '/usr/bin:/bin', ZOOK_NO_INTRO='1', ZOOK_SHELL_ENV='0')
         self.a, self.b = Mac(self.root / 'a'), Mac(self.root / 'b')
 
     def tearDown(self):
-        self.a.close(); self.b.close(); self.temp.cleanup()
+        self.a.close(); self.b.close()
+        for k, v in self.env.items():
+            if v is None: os.environ.pop(k, None)
+            else: os.environ[k] = v
+        self.temp.cleanup()
+
+    def wait_idle(self, mac):
+        end = time.time() + 15
+        while time.time() < end:
+            with mac.store.lock:
+                if not any(j['status'] == 'running' for j in mac.store.data['jobs']): return
+            time.sleep(0.1)
+        raise AssertionError('still answering')
 
     def write(self, mac, bot_id, text):
         with mac.store.lock:
@@ -63,6 +88,38 @@ class PhoneSyncTest(unittest.TestCase):
         said = self.b.said(bot['id'])
         self.assertIn('辦公室關機前最後一句', said)
         self.assertLess(said.index('辦公室關機前最後一句'), said.index('從手機接著問'))
+        self.wait_idle(self.b)
+        self.assertTrue(Path(str(self.cli) + '.called').exists(), 'answered by the pretend CLI')
+
+    def test_the_phone_message_goes_into_the_conversation_the_phone_has_open(self):
+        bot = self.a.req('POST', '/api/bots', {'name': '企劃', 'provider': 'codex'})[1]
+        self.write(self.a, bot['id'], 'OLD-topic')
+        for mac, how in ((self.a, 'merge'), (self.b, 'replace')): self.assertEqual(mac.req('POST', '/api/sync', {'folder': str(self.folder), 'join': how})[0], 200)
+        self.assertEqual(self.a.req('POST', '/api/mobile/bots/%s/chats' % bot['id'], {'new': True})[0], 200)  # A starts a new conversation
+        self.write(self.a, bot['id'], 'NEW-topic'); self.a.req('POST', '/api/sync/now', {})
+        with self.a.store.lock: open_on_a = self.a.store.find('bots', bot['id'])['chatId']
+        self.b.phone('POST', '/api/chat', {'botId': bot['id'], 'content': '手機的追問', 'clientId': 'phone-msg-0003', 'chatId': open_on_a})
+        self.wait_idle(self.b)
+        self.assertEqual(self.b.said(bot['id']), ['NEW-topic', '手機的追問', 'reply'])
+        # A conversation the other Mac had open but never synced (still empty) is started here with the same id.
+        self.b.phone('POST', '/api/chat', {'botId': bot['id'], 'content': '新話題', 'clientId': 'c4', 'chatId': 'fresh0123456789'})
+        self.wait_idle(self.b)
+        with self.b.store.lock: self.assertEqual(self.b.store.find('bots', bot['id'])['chatId'], 'fresh0123456789')
+        self.assertEqual(self.b.said(bot['id']), ['新話題', 'reply'])
+        # The same message again (its answer was lost): taken once, nothing switched.
+        status, again = self.b.phone('POST', '/api/chat', {'botId': bot['id'], 'content': '手機的追問', 'clientId': 'phone-msg-0003', 'chatId': open_on_a})
+        self.assertEqual((status, again.get('duplicate')), (202, True))
+        with self.b.store.lock: self.assertEqual(self.b.store.find('bots', bot['id'])['chatId'], 'fresh0123456789')
+        # Still answering in one conversation: a message for another is refused, and nothing is switched.
+        with self.b.store.lock: self.b.store.data['jobs'].append(dict(id='busy1', botId=bot['id'], status='running', createdAt=m.NOW()))
+        status, out = self.b.phone('POST', '/api/chat', {'botId': bot['id'], 'content': '換回去', 'clientId': 'c5', 'chatId': open_on_a})
+        with self.b.store.lock:
+            self.b.store.data['jobs'] = [j for j in self.b.store.data['jobs'] if j['id'] != 'busy1']
+            self.assertEqual(self.b.store.find('bots', bot['id'])['chatId'], 'fresh0123456789')
+        self.assertEqual(status, 409, out)
+        # This Mac's own window names no conversation to open: a chatId from it is ignored.
+        self.b.req('POST', '/api/chat', {'botId': bot['id'], 'content': '視窗', 'clientId': 'c6', 'chatId': open_on_a}); self.wait_idle(self.b)
+        with self.b.store.lock: self.assertEqual(self.b.store.find('bots', bot['id'])['chatId'], 'fresh0123456789')
 
     def test_without_sync_a_phone_message_reads_no_folder(self):
         bot = self.b.req('POST', '/api/bots', {'name': '企劃', 'provider': 'codex'})[1]
@@ -72,13 +129,6 @@ class PhoneSyncTest(unittest.TestCase):
         finally: m.sync_pass = real
         self.assertEqual(rounds, [])
         self.assertNotIn('sync', self.b.store.data)  # nothing about syncing written down either
-
-
-CLI = '''#!/usr/bin/env python3
-import json, sys
-sys.stdin.read()
-print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'reply'}}))
-'''
 
 
 class ClosingSyncTest(unittest.TestCase):

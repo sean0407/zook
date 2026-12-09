@@ -166,14 +166,21 @@ struct ChatView: View {
                 if kind == .bot {
                     var ids: [String] = []
                     for photo in photos { ids.append(try await api.upload(photo: photo)) }
-                    try await api.send(toBot: id, text, photos: ids, clientId: sendId)
+                    try await api.send(toBot: id, text, photos: ids, clientId: sendId, chat: chats.first { $0.open }?.id)
                 } else { try await api.send(toGroup: id, text, clientId: sendId) }
                 model.pin(id, on: target)   // taken in: only what is read from now on can let go
                 sendId = UUID().uuidString  // the next message is a new one
                 draft = ""; photos = []; await refresh()
-            } catch { problem = error.localizedDescription }
+            } catch { failed(error) }
             sending = false
         }
+    }
+
+    /// A message that did not go: the conversation is no longer held by that Mac, so the next try can go to another one.
+    /// Not after a timeout: the Mac may have taken it and still be answering.
+    private func failed(_ error: Error) {
+        if case LinkError.timeout? = error as? LinkError {} else { model.unpin(id) }
+        problem = error.localizedDescription
     }
 
     private func add(_ image: UIImage) {
@@ -212,7 +219,7 @@ struct ChatView: View {
         model.pin(id, on: target)
         sending = true; problem = nil; Haptics.tap()
         Task {
-            do { try await api.send(toBot: id, option); model.pin(id, on: target); await refresh() } catch { problem = error.localizedDescription }
+            do { try await api.send(toBot: id, option, chat: chats.first { $0.open }?.id); model.pin(id, on: target); await refresh() } catch { failed(error) }
             sending = false
         }
     }

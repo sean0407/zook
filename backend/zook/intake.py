@@ -68,6 +68,8 @@ def chat_take_locked(app, body, device, inventory, once):
     send_order_taken(app, body); bot = store.find('bots', body.get('botId'))
     if not bot: return 404, {'error': '找不到機器人。'}
     if device and isinstance(body.get('attachments'), list) and len(body['attachments']) > MOBILE_PHOTOS: return 400, {'error': '手機每則訊息最多 %d 張照片。' % MOBILE_PHOTOS}
+    refused = mobile_chat_for(bot, body, any(j['botId'] == bot['id'] and j['status'] == 'running' for j in store.data['jobs'])) if device and not send_seen(app, once) else None
+    if refused: return 409, {'error': refused}
     sent = send_seen(app, once)
     if sent: return 202, dict(sent, duplicate=True)  # the same message again: its answer was lost on the way
     notice = ''

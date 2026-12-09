@@ -121,6 +121,7 @@ final class AppModel: ObservableObject {
     /// Called as a message is sent: the conversation stays with that Mac until its reply is over.
     /// Called again once the Mac has taken the message, so only what is read after that can let go.
     func pin(_ id: String, on mac: PairedMac?) { if let mac = mac { pins[id] = Pin(mac: mac.id, at: Date()) } }
+    func unpin(_ id: String) { pins[id] = nil }
     /// 「只在 辦公室 Mac」: the Mac a Bot or group lives on, when it is on only one of several.
     func onlyOn(_ id: String) -> String? { mac(MacChoice.onlyOn(id, order: order, holders: holders)).map(name) }
     func name(_ mac: PairedMac) -> String { mac.name.isEmpty ? "Mac \((macs.firstIndex(of: mac) ?? 0) + 1)" : mac.name }
@@ -246,8 +247,10 @@ final class AppModel: ObservableObject {
         home = MacChoice.merge(homes, order: order, online: online)
     }
 
+    /// Compared with what the Mac that would show the conversation has (the one markSeen reads), not the newest of all the
+    /// Macs: a Mac with its own newer time (another conversation open there, not synced) would otherwise keep the dot forever.
     func unread(_ id: String, _ lastAt: String?) -> Bool {
-        guard let lastAt = lastAt, !lastAt.isEmpty else { return false }
+        guard let lastAt = seenMark(id, on: handler(for: id)) ?? lastAt, !lastAt.isEmpty else { return false }
         return seen[id] != lastAt
     }
 

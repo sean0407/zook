@@ -52,7 +52,12 @@ class AppUsesTheRules(unittest.TestCase):
         self.assertIn('withTaskGroup', refresh); self.assertNotIn('for mac in macs', refresh)
         self.assertIn('reading[mac.id] !== link', self.app)
 
+    def test_a_failed_send_lets_go_and_the_open_conversation_goes_along(self):
+        self.assertIn('func failed(_ error: Error)', self.chat); self.assertIn('model.unpin(id)', self.chat)
+        self.assertEqual(self.chat.count('chat: chats.first { $0.open }?.id'), 2, 'both ways of sending name the conversation shown')
+
     def test_seen_is_what_the_shown_mac_has(self):
+        unread = self.app[self.app.index('func unread('):]; self.assertIn('seenMark(id, on: handler(for: id))', unread[:300])
         body = self.chat[self.chat.index('private func refresh()'):]
         self.assertLess(body.index('model.seenMark('), body.index('try await api.'), 'the seen time is taken before the conversation is read')
         self.assertIn('model.markSeen(id, at: seenAt)', body); self.assertIn('MacChoice.lastAt(id, in: homes[$0.id])', self.app)

@@ -342,7 +342,7 @@ struct SettingsView: View {
             }
             .navigationTitle("設定").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarLeading) { Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("關閉") } }
-            .confirmationDialog("解除配對後，要再使用必須在 Mac 上重新產生 QR code。", isPresented: $confirmUnpair, titleVisibility: .visible) {
+            .confirmationDialog(model.macs.count > 1 ? "會解除這支 iPhone 和全部 \(model.macs.count) 台 Mac 的配對。要再使用，每台 Mac 都要重新產生 QR code。" : "解除配對後，要再使用必須在 Mac 上重新產生 QR code。", isPresented: $confirmUnpair, titleVisibility: .visible) {
                 Button("解除配對", role: .destructive) { dismiss(); model.unpair() }
                 Button("取消", role: .cancel) {}
             }
