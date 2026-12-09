@@ -37,43 +37,18 @@ def _folders():
             stack += {'pushd': 1, 'popd': -1}.get(words[0] if words else '', 0)
             if words[:1] in (['cd'], ['pushd'], ['chdir']):
                 rest = [w for w in words[1:] if not re.fullmatch(r'-[LPeq@]+|--', w)]
-                wheres = [_expand(rest[0]) if rest else HOME]
-                if len(rest) == 1 and '$' in wheres[0]: wheres = _literal(wheres[0]) or wheres  # D="/a/b"; cd "$D": what it was set to (#416)
-                for where in wheres:
-                    if len(rest) > 1 or where[:1] in ('-', '+', '', '~') or set(where) & set('$`*?[]{}\\'): return None  # ~-: the folder before
-                    more = [x for f in found for x in (os.path.normpath(os.path.join(f, where)), os.path.realpath(os.path.join(f, where)))]  # cd -P: links first
-                    if not re.match(r'\.\.?(/|$)|/', where):  # a plain name: CDPATH may lead to a folder of that name elsewhere
-                        if any(re.search(r'\bCDPATH\s*\+?=', x) for x in _LINES): return None  # set on this very line: where it leads is not known here
-                        if any('/%s/' % os.path.normpath(where).strip('/') in s.rstrip('/') + '/' for d in SECRET_DIRS + CREDENTIALS + _accounts_folder() for s in (d, os.path.realpath(d))): return None
-                        more += [os.path.normpath(os.path.join(f, _expand(c) or '.', where)) for c in os.environ.get('CDPATH', '').split(':') for f in found]
-                    found = list(dict.fromkeys(found + more))
+                where = _expand(rest[0]) if rest else HOME
+                if len(rest) > 1 or where[:1] in ('-', '+', '', '~') or set(where) & set('$`*?[]{}\\'): return None  # ~-: the folder before
+                more = [x for f in found for x in (os.path.normpath(os.path.join(f, where)), os.path.realpath(os.path.join(f, where)))]  # cd -P: links first
+                if not re.match(r'\.\.?(/|$)|/', where):  # a plain name: CDPATH may lead to a folder of that name elsewhere
+                    if any(re.search(r'\bCDPATH\s*\+?=', x) for x in _LINES): return None  # set on this very line: where it leads is not known here
+                    if any('/%s/' % os.path.normpath(where).strip('/') in s.rstrip('/') + '/' for d in SECRET_DIRS + CREDENTIALS + _accounts_folder() for s in (d, os.path.realpath(d))): return None
+                    more += [os.path.normpath(os.path.join(f, _expand(c) or '.', where)) for c in os.environ.get('CDPATH', '').split(':') for f in found]
+                found = list(dict.fromkeys(found + more))
                 if len(found) > 40: return None  # too many to follow: not known
             elif len(words) == 1 and not set(words[0]) & set('$`*?[]{}\\') and os.path.isabs(_expand(words[0])) and os.path.isdir(_expand(words[0])):
                 found.append(_expand(words[0]))  # zsh's AUTO_CD: a folder alone is a cd
     return list(dict.fromkeys(found))
-
-
-def _literal(word):
-    """Each text a word may be when its only variables were set on this line to plain text before it is read (D="/a/b"; cd "$D",
-    queue #416), never in '…' (that is the text $D) and with spaces only in "…"; None when any cannot be known so: read as before."""
-    names = set(re.findall(r'\$\{?([A-Za-z_]\w*)', word))
-    if not names or re.sub(r'\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)', '', word).count('$') or names & {'PWD', 'OLDPWD', 'CDPATH'}: return None
-    out = [word]
-    for n in names:
-        held = _values(n)
-        if not held or any(not v or v[:1] in '-+~' or set(v) & set('$`\\*?[]{}\'"') for v in held): return None
-        for line in _LINES:  # every place it is read: never in '…'; a value with spaces only in "…"
-            if set(line) & set('\\`') or "$'" in line: return None
-            if re.search(r'\b(?:unset|let|vared)\b|\(\(|(?<![&>|])[&|](?![&>|])|(?:^|[\s;&|(])(?:declare|typeset|local|export|readonly)\s+[-+]|\b%s\[' % n, line): return None  # unset, a name for another (-n), in the background or a pipe, D[0]=…: set otherwise
-            for m in re.finditer(r'(?<![\w$])(?<!\$\{)%s(?!\w)' % n, line):  # its name not read: only NAME=… starting a command (read D, trap 'D=' …, export D D=: not followed)
-                if line[m.end():m.end() + 1] != '=' or not re.search(r'(?:^|;|&&)\s*$', line[:m.start()]): return None
-            for m in re.finditer(r'\$\{?%s(?!\w)' % n, line):
-                quote = ''
-                for c in line[:m.start()]: quote = ('' if quote == c else quote) if quote else c if c in '\'"' else ''
-                if quote == "'" or quote != '"' and any(re.search(r'\s', v) for v in held): return None
-        out = [re.sub(r'\$\{%s\}|\$%s(?!\w)' % (n, n), lambda m, v=v: v, o) for o in out for v in held]
-        if len(out) > 40: return None
-    return out
 
 
 def _in_quotes(text, at):
@@ -307,69 +282,3 @@ def _piped_names(parts, n, piped, words, read, stripped, command):
     if read or any(w.startswith('<<') for w in parts[n]):  # < <( … ), <<< "$( … )": a command inside the line hands the names on
         feeders += [p for x in _all_inner(command) for p in _split(_without_inner(x))[0]]
     return [_hit('secret', '讀取 （另一個指令列出的檔案，範圍包含家目錄）')] if any(map(_reaches, feeders)) else []
-
-
-# ---- queue #415: the text of a here-document handed to a program (python3 - <<'PY') or written to a file (cat > f <<'END') is
-# that program's or that file's, never lines of this shell: one action for all of it, not one for each line that reads oddly
-OWN_TEXT = re.compile(r'''<<(-?)[ \t]*(?:'([\w.-]+)'|"([\w.-]+)"|(\\?)([\w.-]+))(?=[\s;&|<>()]|$)''')
-
-
-def _heredoc_owner(line, op):
-    """Whether the here-document at op is a program's (python3 -, node) or a file's (cat > f): read for sure, on one simple command
-    that does nothing else with what it reads; False when not, or when that cannot be told for sure."""
-    seps = [j for j, c in enumerate(line) if c in ';&|()' and not _in_quotes(line, j) and not (c == '&' and (line[j - 1:j] in ('<', '>') or line[j + 1:j + 2] == '>'))]
-    start = max([j + 1 for j in seps if j < op.start()] or [0]); end = min([j for j in seps if j >= op.end()] or [len(line)])
-    piped_in = re.search(r'(?:^|[^|])\|&?$', line[:start])  # … | or … |& before it
-    piped_out = end < len(line) and line[end] == '|' and line[end + 1:end + 2] != '|'
-    text = line[start:op.start()] + ' ' + line[op.end():end]
-    if '<<' in text or piped_in: return False
-    parts, clear = _split(text)
-    if not clear or len(parts) != 1: return False
-    words, read, written = _redirects(parts[0]); stripped = _strip(words)
-    if not stripped or read or set(stripped[0]) & set('$`*?[]{}') or {'xargs', 'parallel'} & {os.path.basename(w) for w in words}: return False
-    if any(set(w) & set('$`*?[]{}') or '..' in w or _expand(w).startswith('//') or _expand(w) != '/dev/null' and any(x.lower().startswith('/dev') for x in (_expand(w), os.path.realpath(_expand(w)) if os.path.isabs(_expand(w)) else '')) for w in written): return False  # > /dev/tcp/…: out to the network
-    prog, args = os.path.basename(stripped[0]), stripped[1:]
-    if prog == 'cat': return not args and bool(written) and not piped_out  # cat > f <<'END': written, never handed on (cat <<EOF | sh)
-    program = prog in INTERPRETERS or re.fullmatch(r'python[23]?(\.\d+)?', prog)
-    return bool(program) and prog not in SHELLS and all(a.startswith('-') for a in args) and not any(a in INLINE_FLAGS or a == '-m' for a in args)
-
-
-def _program_texts(command):
-    """The line without the text of each here-document that is a program's or a file's (its marker line kept); None when there is
-    none, or when the line cannot be read for sure (a backslash, $( … ), `…`, a comment, quotes over lines, a marker not ended, or
-    ended only as main reads it): then the whole line is read as main reads it."""
-    lines, out, i, cut = command.split('\n'), [], 0, False
-    while i < len(lines):
-        line = lines[i]; out.append(line); i += 1
-        if re.search(r'[\\`#]|\$[(\']|[<>]\(|\(\(', re.sub(r'<<-?[ \t]*\\(?=[\w.-])', '', line)) or _in_quotes(line + ' ', len(line)): return None  # <<\PY: a quoted marker
-        ops, j = [], 0
-        while True:
-            j = line.find('<<', j)
-            if j < 0: break
-            if line[j + 2:j + 3] == '<' or line[j - 1:j] == '<': j += 3; continue  # <<< 'text': not a here-document
-            m = OWN_TEXT.match(line, j)
-            if not m or _in_quotes(line, j): return None
-            ops.append(m); j = m.end()
-        for m in ops:  # each one's text follows in turn, from the next line to the line holding only its marker
-            word, plain = next(g for g in m.groups()[1:] if g and g != '\\'), not (m.group(2) or m.group(3) or m.group(4))
-            ends = [k for k in range(i, len(lines)) if (lines[k].lstrip('\t') if m.group(1) else lines[k]) == word]
-            if not ends or any(lines[k].strip() == word for k in range(i, ends[0])): return None  # not ended, or main ends it before bash
-            body = lines[i:ends[0]]
-            own = _heredoc_owner(line, m) and not (plain and any(set(x) & set('$`\\') for x in body))  # <<PY: $ and ` in it are the shell's
-            out += ([] if own else body) + [lines[ends[0]]]; cut = cut or own and bool(body); i = ends[0] + 1
-    return '\n'.join(out) if cut else None
-
-
-def _one_text(command, found):
-    """What main found on the line, with the 「無法判讀」 its here-documents' text added counted once (queue #415): every other kind
-    (delete, send, a key …) is kept as main found it, and as many 「無法判讀」 as the line without that text has, plus one."""
-    lean = _program_texts(command)
-    if lean is None: return found
-    keep = min(sum(k == 'unclear' for k, _ in found), sum(k == 'unclear' for k, _ in _command_boundaries(lean, 0)) + 1)
-    out = []
-    for hit in found:
-        if hit[0] == 'unclear':
-            if keep <= 0: continue
-            keep -= 1
-        out.append(hit)
-    return out

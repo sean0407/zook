@@ -76,13 +76,11 @@ def _line_folders(whole):
         if words[0] == 'popd': return None
         if words[0] in ('cd', 'pushd', 'chdir'):
             rest = [w for w in words[1:] if not re.fullmatch(r'-[LPe@]+', w)]
-            wheres = [rest[0] if rest else '~']
-            if len(rest) == 1 and '$' in _expand(wheres[0]): wheres = _literal(_expand(wheres[0])) or wheres  # D="/a/b"; cd "$D" (#416)
-            for where in wheres:
-                if where == '-' or set(where) & set('$`*?[]{}\\'): return None
-                where = _expand(where)
-                if not os.path.isabs(where): return None
-                folders.append(where)
+            where = rest[0] if rest else '~'
+            if where == '-' or set(where) & set('$`*?[]{}\\'): return None
+            where = _expand(where)
+            if not os.path.isabs(where): return None
+            folders.append(where)
         elif len(words) == 1 and not set(words[0]) & set('$`*?[]{}\\') and os.path.isabs(_expand(words[0])) and os.path.isdir(_expand(words[0])):
             folders.append(_expand(words[0]))  # zsh's AUTO_CD: a folder alone is a cd
     return folders
@@ -425,11 +423,12 @@ def _remote(arg):
 def command_boundaries(command, depth=0):
     """Every boundary in a shell command line, in order, as (kind, title). The line as a whole (depth 0) gets the card's plain words:
     what its variables hold, and one plain line for what cannot be read through (zook_gate_plain.py); only the words, never the kinds."""
-    if depth or not isinstance(command, str) or not _PLAIN[0]: return _one_text(command, _command_boundaries(command, depth)) if not depth and isinstance(command, str) else _command_boundaries(command, depth)
+    if depth or not isinstance(command, str): return _command_boundaries(command, depth)
+    if not _PLAIN[0]: return _one_text(command, _command_boundaries(command, 0))[0]
     _VARS[0] = line_vars(command)
     try:
-        found = _one_text(command, _command_boundaries(command, 0))  # a here-document's program or file: one action (#415)
-        plain = _unclear_title(command) if any(k == 'unclear' for k, _ in found) else ''
+        found, said = _one_text(command, _command_boundaries(command, 0))  # a here-document's program or file: one action (#415)
+        plain = (said or _unclear_title(command)) if any(k == 'unclear' for k, _ in found) else ''
     finally: _VARS[0] = {}
     return [(k, plain if k == 'unclear' else t) for k, t in found]
 
@@ -819,14 +818,22 @@ def boundary(tool, data, home=''):
 
 
 # ---- asking the user through Zook
-def ask(actions):
-    """True only when the user allowed every one of these on Zook's approval card. Only what is done and where is sent."""
+def _cut(title):
+    """A title too long for the card with each long path's folders cut short, never its file name (#415); still too long: as it was."""
+    if len(title) <= MAX_TITLE: return title
+    short = re.sub(r'[^\s「」、]{2,}(?:/[^\s/「」、]+){3,}', lambda m: m.group()[:24] + '…/' + m.group().rsplit('/', 1)[1] if len(m.group()) > 40 else m.group(), title)
+    return short if len(short) <= MAX_TITLE else title
+
+
+def ask(actions, whole=False):
+    """True only when the user allowed every one of these on Zook's approval card. Only what is done and where is sent. whole: the
+    card is short enough only because a here-document's text was taken as one action (#415): never answered by 「總是同意」."""
     url, token = os.environ.get('ZOOK_WORKER_URL', ''), os.environ.get('ZOOK_WORKER_TOKEN', '')
     if not url.startswith('http://127.0.0.1:') or not token: return False
     try: wait = max(30, int(os.environ.get('ZOOK_TOOL_WAIT') or 660))
     except ValueError: wait = 660
     items = [{'kind': k, 'title': t} for k, t in actions]
-    body = json.dumps({'method': 'gate', 'params': dict({'actions': items}, **({'toolUseId': _TOOL_USE[0]} if _TOOL_USE[0] else {}))}).encode()
+    body = json.dumps({'method': 'gate', 'params': dict({'actions': items}, **({'toolUseId': _TOOL_USE[0]} if _TOOL_USE[0] else {}), **({'merged': True} if whole else {}))}).encode()
     # The token is never sent: the request is signed with it, and only an answer proved with it for this very request counts
     # (another program on that port can neither learn it nor approve in Zook's place).
     nonce, when = os.urandom(16).hex(), str(int(time.time() * 1000))
@@ -898,18 +905,20 @@ def decide(tool, data, home=''):
     """(allowed, why) for one tool call."""
     away = outside_roots(tool, data, home)
     if away: return False, held_refusal(away)
+    _MERGED[0] = False
     raw = boundaries(tool, data, home)
     if not raw: return True, ''
     split = [t for k, t in raw if k == 'split']
     if split: return False, '%s。請拆成幾個指令，每次一個檔案、一個目的地，讓使用者逐一確認。' % split[0]
-    found = [(k, t if len(t) <= MAX_TITLE else t[:MAX_TITLE // 2 - 1] + '…' + t[-(MAX_TITLE // 2):]) for k, t in merged(raw)]  # one long target cut in the middle (#415): its start and its file stay; several targets too long: refused below
+    found = [(k, _cut(t)) for k, t in merged(raw)]  # one long target: its folders cut short, its file name kept (#415)
+    whole = _MERGED[0]
     _PLAIN[0] = False
     try: measured = boundaries(tool, data, home)
     finally: _PLAIN[0] = True
     if [k for k, _ in measured] != [k for k, _ in raw]: return False, '檔案在檢查時變動了，請再試一次。'  # the two readings differ: nothing is asked
-    if len(raw) > MAX_ACTIONS or any(len(t) > MAX_TITLE and ('、' in t or '（共' in t) for _, t in merged(measured) + merged(raw)):  # one card could not show all of it: never approved as a batch
+    if len(raw) > MAX_ACTIONS or any(len(t) > MAX_TITLE and ('、' in t or '（共' in t) for _, t in merged(measured) + merged(raw)) or any(len(t) > MAX_TITLE for _, t in found):  # one card could not show all of it: never approved as a batch
         return False, '這一步同時要做 %d 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。' % len(raw)
-    if ask(found): return True, ''
+    if ask(found, whole): return True, ''
     return False, '使用者沒有允許：%s。不要改用其他方法做這件事，直接告訴使用者沒有做。' % '；'.join(t for _, t in found)
 
 
@@ -952,6 +961,7 @@ def main():
 
 _load('zook_gate_shell.py')  # where a command runs and what it reads: cd, variables, xargs -a (queue #293)
 _load('zook_gate_script.py')  # a script file the command runs is read as the line would be (PR #164)
+_load('zook_gate_heredoc.py')  # a here-document's program or file is one action (#415)
 _load('zook_gate_google.py')  # the built-in Google tools' drafts and Sheet writes (#409)
 
 if __name__ == '__main__':

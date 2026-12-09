@@ -74,6 +74,7 @@ class AlwaysAllowTest(unittest.TestCase):
         for category in ('danger', 'external_write', '', None, 'read'):  # a connector's write may send out
             self.assertFalse(ok(dict(name='x', category=category)), category)
         self.assertTrue(ok(dict(name='zook_native_gate', category='danger', arguments={'actions': [UNCLEAR, UNCLEAR]})))
+        self.assertFalse(ok(dict(name='zook_native_gate', category='danger', arguments={'actions': [UNCLEAR], 'merged': True})))  # #415
         for actions in ([DELETE], [UNCLEAR, DELETE], [], None, [dict(UNCLEAR, kind='send')], [dict(UNCLEAR, kind='secret')], ['unclear']):
             self.assertFalse(ok(dict(name='zook_native_gate', category='danger', arguments={'actions': actions})), actions)
         for name in ('zook_update_bot', 'zook_create_bot', 'zook_create_group', 'zook_start_group_discussion', 'zook_forget'):
