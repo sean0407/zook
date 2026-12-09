@@ -286,7 +286,7 @@ def sync_pass(app):
 
     For every item this Mac remembers [digest, when it changed, whether this Mac made that version, the versions it grew from].
     A conversation both Macs wrote in is found by that last list: the newer one wins and the older one is kept as a copy."""
-    store, started = app.store, (handover_clock(), time.monotonic())  # when this round began (handover.py)
+    store = app.store
     with _sync_lock:
         with store.lock:
             state = sync_state(store); folder = state.get('folder')
@@ -297,9 +297,11 @@ def sync_pass(app):
             others = sync_read_others(folder, own); alive = handover_read(folder, own)
         except RuntimeError as exc:
             with store.lock:
+                handover_memory(store)['tried'] = handover_clock()  # a folder it cannot read: this Mac goes on as it would alone (handover.py)
                 if state.get('lastError') != str(exc): state['lastError'] = str(exc); store.save()
             return dict(on=True, error=str(exc))
         now, took, conflicts = time.time(), 0, 0
+        with store.lock: back = handover_turn(store, dict(botId='x')) == 'wait'  # just back (asleep, closed): it waits for every Mac's file (handover.py)
         with store.lock:
             if sync_state(store) is not state or state.get('folder') != folder: return dict(on=False)  # switched off, moved or put back from a backup meanwhile
             marks = sync_marks(store); stamps, tombs = marks['stamps'], marks['tombs']
@@ -356,10 +358,15 @@ def sync_pass(app):
             changed = _digest([stamps, tombs]) != before
             if changed: sync_marks_save(store)
             names = [d for d, _, _ in others]
+            mem = handover_memory(store); known = {o.get('id') for o in state.get('others') or [] if isinstance(o, dict)} | mem.get('waiting', set())
+            missing = known - {d.get('id') for d in names if isinstance(d, dict)} - {d for d, i in (alive or {}).items() if i['left']}  # a Mac known here whose file is not there now (iCloud still bringing it)
             if took or conflicts or state.get('lastError') or names != state.get('others'):
                 state.update(lastAt=NOW(), lastError='', others=names); store._chat_swept = 0; store.save()  # another Mac's changes can be in any conversation: look at all of them now
             else: state['lastAt'] = NOW()  # nothing to write down: the time is only shown
             held_told(store, held, '從另一台 Mac 同步來的 Bot，或另一台 Mac 換了它的模型')
+            mem.update(waiting=missing, short=(mem.get('short') or now) if missing else 0)
+            if not missing or not back or now - mem['short'] > HANDOVER_SILENT:  # what the others chose is in, or 15 minutes went by: its schedules may run (handover.py)
+                mem.update(tried=handover_clock(), waiting=set(), short=0)
         target = os.path.join(folder, 'zook-sync-%s.json' % own)
         if changed or took or folder in _sync_unwritten or not os.path.exists(target):
             with store.lock:  # written under the lock: a backup put back meanwhile has stopped syncing, and nothing from before it is published
@@ -377,7 +384,7 @@ def sync_pass(app):
                     state['lastError'] = '寫不進同步資料夾。'; store.save()
                     return dict(on=True, error='寫不進同步資料夾。')
         with store.lock:
-            if sync_state(store) is state and state.get('folder') == folder and alive is not None: handover_publish(store, alive, started)  # this Mac is here (handover.py)
+            if sync_state(store) is state and state.get('folder') == folder and alive is not None: handover_publish(store, alive)  # this Mac is here (handover.py)
         if conflicts: log_activity(store, 'backup', '同步時有 %d 個對話兩台都改過，這台的版本另存成副本' % conflicts, by='Zook')
         return dict(on=True, took=took, conflicts=conflicts)
 
@@ -385,7 +392,7 @@ def sync_pass(app):
 def sync_view(store):
     with store.lock:
         state = sync_state(store)
-        return dict(on=bool(state.get('folder')), folder=state.get('folder') or '', deviceId=state['deviceId'], deviceName=state['deviceName'], lastAt=state.get('lastAt') or '', lastError=state.get('lastError') or '', others=list(state.get('others') or []))
+        return dict(on=bool(state.get('folder')), folder=state.get('folder') or '', deviceName=state['deviceName'], lastAt=state.get('lastAt') or '', lastError=state.get('lastError') or '', others=list(state.get('others') or []), schedules=handover_view(store))
 
 
 def sync_route(handler, store, parts, path):
@@ -411,7 +418,8 @@ def sync_route(handler, store, parts, path):
                 if not sync_read_others(folder, own): raise ValueError('這個資料夾裡還沒有其他 Mac 的資料，無法取代。')
             backup_write(store, 'safety', store.data)  # what was here can be put back from 備份與還原
             state = sync_state(store)
-            state.update(folder=folder, lastError='', lastAt=''); sync_marks(store, reset=True)
+            if state.get('folder') and state['folder'] != folder: handover_leave(store)  # another folder: what this Mac runs is handed over in the old one
+            state.update(folder=folder, lastError='', lastAt=''); sync_marks(store, reset=True); handover_join(store)
             if replace:
                 # This Mac's own Bots, knowledge and memories make way; nothing is reported as deleted to the others.
                 for bot in list(store.data['bots']): sync_drop_bot(store, bot)
@@ -423,11 +431,11 @@ def sync_route(handler, store, parts, path):
     if path == '/api/sync' and method == 'DELETE':
         with store.lock:
             state = sync_state(store); folder, own = state.get('folder'), state['deviceId']
+            if folder: handover_leave(store)  # its schedules go to another Mac first (handover.py)
             state.update(folder='', others=[], lastError=''); sync_marks(store, reset=True); store.save()
         if folder:
-            for name in ('zook-sync-%s.json', 'zook-alive-%s.json'):
-                try: os.unlink(os.path.join(folder, name % own))
-                except OSError: pass
+            try: os.unlink(os.path.join(folder, 'zook-sync-%s.json' % own))  # its small file stays: the others learn from it what it gave them
+            except OSError: pass
         log_activity(store, 'backup', '停止同步')
         return handler.respond(200, sync_view(store))
     return handler.error(404, '找不到資源。')
@@ -447,4 +455,8 @@ class Syncing:
         if time.time() - last < float(os.environ.get('ZOOK_SYNC_EVERY') or SYNC_EVERY): return
         self.sync_last = time.time()
         with self.store.lock: on = bool((self.store.data.get('sync') or {}).get('folder'))
-        if on: sync_pass(self)
+        if not on: return
+        try: sync_pass(self)
+        except Exception:
+            handover_memory(self.store)['tried'] = handover_clock()  # a round that broke: this Mac goes on as it would alone (handover.py)
+            raise

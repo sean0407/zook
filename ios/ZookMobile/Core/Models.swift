@@ -38,7 +38,12 @@ struct BotConversation: Codable, Equatable {
     var bot: BotHeader, messages: [ChatMessage], running: Bool, activeJobId: String?, approvals: [Approval], activity: [ActivityItem], chats: [ChatSummary]?, questions: [BotQuestion]?
 }
 
-struct ScheduleItem: Codable, Identifiable, Equatable { var id: String, content: String, when: String, target: String, on: Bool, group: Bool }
+struct ScheduleItem: Codable, Identifiable, Equatable {
+    var id: String, content: String, when: String, target: String, on: Bool, group: Bool
+    /// With 多台 Mac 同步: the Mac that runs it, what is wrong with it (「負責的 Mac 離線」), and the Macs it can be given to.
+    var owner: String?, problem: String?, choices: [MacChoice]?
+}
+struct MacChoice: Codable, Equatable, Identifiable { var id: String, name: String }
 struct ScheduleList: Codable, Equatable { var schedules: [ScheduleItem] }
 struct Notice: Codable, Equatable { var seq: Int, title: String, body: String, targetId: String? }
 struct NoticeList: Codable, Equatable { var seq: Int, items: [Notice] }
@@ -106,6 +111,8 @@ struct ZookAPI {
     func schedules() async throws -> [ScheduleItem] { let list: ScheduleList = try await get("/api/mobile/schedules"); return list.schedules }
     /// `action` is pause, resume or delete. Making and changing schedules stays on the Mac.
     func schedule(_ id: String, _ action: String) async throws { try await post("/api/mobile/schedules/" + id, ["action": action]) }
+    /// Gives a schedule to another Mac (one that has it on and was heard from lately).
+    func schedule(_ id: String, owner: String) async throws { try await post("/api/mobile/schedules/" + id, ["action": "owner", "owner": owner]) }
     func openChat(bot id: String, chat: String) async throws { try await post("/api/mobile/bots/" + id + "/chats", ["chatId": chat]) }
     func newChat(bot id: String) async throws { try await post("/api/mobile/bots/" + id + "/chats", ["new": true]) }
     func notices(after seq: Int) async throws -> NoticeList { try await get("/api/notifications?after=\(seq)") }

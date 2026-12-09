@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The Mac's schedules. They can be paused, resumed or deleted here; making and changing them stays on the Mac.
+/// The Mac's schedules. They can be paused, resumed, deleted or given to another Mac here; making and changing them stays on the Mac.
 struct SchedulesView: View {
     @EnvironmentObject var model: AppModel
     @State private var items: [ScheduleItem]?
@@ -16,6 +16,13 @@ struct SchedulesView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.content).font(.subheadline).lineLimit(2)
                         Text("\(item.when) · \(item.target)").font(.caption).foregroundStyle(.secondary)
+                        if let problem = item.problem, !problem.isEmpty { Text(problem).font(.caption).foregroundStyle(.red) }
+                        if let choices = item.choices, let owner = item.owner, choices.contains(where: { $0.id != owner }) {
+                            Picker("由哪台 Mac 執行", selection: Binding(get: { owner }, set: { mac in setOwner(item, mac) })) {
+                                if !choices.contains(where: { $0.id == owner }) { Text("目前的 Mac").tag(owner) }
+                                ForEach(choices) { Text($0.name).tag($0.id) }
+                            }.pickerStyle(.menu).font(.caption)
+                        }
                     }
                     Spacer()
                     Toggle("啟用", isOn: Binding(get: { item.on }, set: { on in act(item, on ? "resume" : "pause") })).labelsHidden()
@@ -36,6 +43,15 @@ struct SchedulesView: View {
     private func load() async {
         guard let api = model.api else { return }
         do { items = try await api.schedules(); problem = nil } catch { problem = error.localizedDescription }
+    }
+
+    private func setOwner(_ item: ScheduleItem, _ owner: String) {
+        guard let api = model.api, owner != item.owner else { return }
+        Haptics.tap()
+        Task {
+            do { try await api.schedule(item.id, owner: owner) } catch { problem = error.localizedDescription }
+            await load()
+        }
     }
 
     private func act(_ item: ScheduleItem, _ action: String) {

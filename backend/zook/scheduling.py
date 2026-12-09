@@ -59,7 +59,7 @@ class Scheduling:
         def waiting():
             for item in store.data['schedules']:
                 due = item.get('on') and (item.get('trigger') or 'time') == 'time' and schedule_last_due(item, now)
-                if due and due.isoformat() > item.get('since', ''): yield item, due
+                if due and due.isoformat() > item.get('since', '') and handover_turn(store, item) != 'wait': yield item, due  # with 多台 Mac 同步: only on the Mac responsible for it (handover.py)
         with store.lock:
             self.settle_schedule_runs()
             if not list(waiting()): return
@@ -70,17 +70,9 @@ class Scheduling:
             if item.get('repeat') == 'once': item.update(on=False, done=True)  # a one-time schedule is finished either way
         with store.lock:
             for item, due in list(waiting()):
-                turn = handover_turn(store, item, due)  # with 多台 Mac 同步: whose this time is (handover.py)
-                if turn == 'wait': continue
-                if turn == 'skip':  # another Mac took this time and ran it
-                    item.pop('held', None); item['since'] = due.isoformat()
-                    if item.get('repeat') == 'once': item.update(on=False, done=True)
-                    continue
-                if not handover_claim(store, item, due): continue  # told before it runs, so that no other Mac runs it too
                 late = (now - due).total_seconds()
                 missed = None
-                grace = 180 + (HANDOVER_AFTER + HANDOVER_GAP if turn == 'take' else 0)  # handed over late by design: not 「錯過」
-                if late > 86400 or (late > grace and not item.get('catchUp', True) and not item.get('held')): missed = '到時間時 Zook 沒有開著。'
+                if late > 86400 or (late > 180 and not item.get('catchUp', True) and not item.get('held')): missed = '到時間時 Zook 沒有開著。'
                 else:
                     try: problem = self.run_schedule(item, inventory)
                     except Busy:
