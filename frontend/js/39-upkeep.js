@@ -31,6 +31,7 @@
     };
     if (p === 'settings') { fill('backupInfo', 'backups'); fill('sync', 'sync'); fill('botUsage', 'usage/bots'); }  // botUsage: 資料控管's 最近刪除
     if (p === 'usage') fill('budget', 'budget');
+    if (p === 'schedules') fill('sync', 'sync');  // 由哪台 Mac 負責 in the schedule form
     if (p === 'activity') loadActivity();  // 39b-activity.js
   }
 
@@ -133,7 +134,7 @@
   const SYNC_JOIN = [{id: 'replace', name: '換成同步資料夾的內容', hint: '這台現有的 Bot、對話、知識和記憶會先備份再移除'}, {id: 'merge', name: '兩邊合併', hint: '這台現有的資料也會出現在其他 Mac'}];
   function syncSection() {
     const s = state.sync;
-    const note = '<p class="muted small settings-note">選一個每台 Mac 都看得到的資料夾（例如 iCloud 雲碟）。只同步你自己的 Mac：Bot、對話、知識、記憶和自訂指示；密碼、登入、連接器、權限、排程、群組和檔案留在各自的 Mac。</p>';
+    const note = '<p class="muted small settings-note">選一個每台 Mac 都看得到的資料夾（例如 iCloud 雲碟）。只同步你自己的 Mac：Bot、對話、知識、記憶、自訂指示和 Bot 的定時排程；密碼、登入、連接器、權限、群組和檔案留在各自的 Mac。</p>';
     if (!s) return `<h3 class="settings-h">多台 Mac 同步</h3>${note}${loadingBlock('正在讀取…')}`;
     if (!s.on) return `<h3 class="settings-h">多台 Mac 同步</h3>${note}<div class="setting-list">${settingRow('同步資料夾', '尚未設定', '<button class="secondary" data-up="sync-pick">選擇資料夾</button>')}</div>`;
     const others = (s.others || []).map(o => o.name).join('、');

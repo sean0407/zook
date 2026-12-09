@@ -50,7 +50,9 @@
   function scheduleTargetWarn(form) {
     const warn = form?.querySelector('[data-target-warn]');
     if (!warn) return;
-    const [kind, id] = String(form.elements.target?.value || '').split(':'), b = kind === 'bot' ? state.data.bots.find(x => x.id === id) : null;
+    const [kind, id] = String(form.elements.target?.value || '').split(':'), owner = form.querySelector('.mac-owner');
+    if (owner) owner.hidden = kind !== 'bot';  // a group's schedules stay on this Mac
+    const b = kind === 'bot' ? state.data.bots.find(x => x.id === id) : null;
     const t = botTrouble(b), said = t ? troubleText(t, botProvider(b), b.fallbacks, b.nextBackup ?? '') : '';
     warn.textContent = said; warn.hidden = !said;
   }

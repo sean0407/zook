@@ -1724,7 +1724,7 @@ button.group-file-name:hover strong { text-decoration: underline; }
 .budget-bar.over i { background: #c0564f; }
 
 /* Triggered schedules */
-#schedule-form .trig-folder, #schedule-form .trig-mail { display: none; }
+#schedule-form .trig-folder, #schedule-form .trig-mail, #schedule-form:not([data-trigger="time"]) .mac-owner, #schedule-form .mac-owner[hidden] { display: none; }
 #schedule-form[data-trigger="folder"] .trig-folder, #schedule-form[data-trigger="mail"] .trig-mail { display: block; }
 #schedule-form[data-trigger="folder"] .sched-when, #schedule-form[data-trigger="mail"] .sched-when,
 #schedule-form[data-trigger="folder"] .catchup-row, #schedule-form[data-trigger="mail"] .catchup-row { display: none; }

@@ -1,0 +1,149 @@
+# -*- coding: utf-8 -*-
+"""#414: a Bot schedule travels with 多台 Mac 同步. One Mac is responsible for it; when that Mac has been silent too long the next Mac
+that is here runs it, and the first Mac, back again, does not run the same time a second time. Pauses travel, turning on never does.
+Each Mac is its own copy of the backend (its own module), and the two share one temporary folder, as two Macs share iCloud Drive."""
+import datetime, importlib.util, os, shutil, sys, tempfile, unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'backend'))
+START = datetime.datetime(2030, 1, 7, 8, 0).timestamp()  # 08:00 on the Macs' clock, after anything the real clock stamps
+
+
+class Mac:
+    def __init__(self, root, name, folder, clock):
+        spec = importlib.util.spec_from_file_location('zook_handover_' + name, ROOT / 'backend/server.py')
+        self.m = importlib.util.module_from_spec(spec); spec.loader.exec_module(self.m)
+        self.store = self.m.Store(root / name)
+        self.app = self.m.App(('127.0.0.1', 0), self.store, str(root), 'token-' + name)
+        self.m.handover_clock = lambda: clock[0]
+        self.m.inventory_for = lambda store, **k: None
+        self.m.log_activity = lambda *a, **k: None
+        self.runs = []
+        self.app.run_schedule = lambda item, inventory, extra='': self.runs.append(item['id'])  # never a CLI: only who ran what
+        with self.store.lock:
+            state = self.m.sync_state(self.store); state['folder'] = str(folder); self.m.sync_marks(self.store, reset=True); self.store.save()
+        self.id, self.clock = state['deviceId'], clock
+
+    def sync(self): self.m.sync_pass(self.app)
+    def tick(self): self.app.run_schedules(datetime.datetime.fromtimestamp(self.clock[0]))
+    def schedule(self, sid): return self.store.find('schedules', sid)
+
+
+class HandoverTest(unittest.TestCase):
+    def setUp(self):
+        env = mock.patch.dict(os.environ, {'ZOOK_NO_INTRO': '1', 'ZOOK_SKIP_UPDATE_CHECK': '1', 'ZOOK_SHELL_ENV': '0'}); env.start(); self.addCleanup(env.stop)
+        self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup); root = Path(self.temp.name).resolve()
+        os.environ['ZOOK_SECRETS_DIR'] = str(root / 'secrets')
+        self.folder = root / 'cloud'; self.folder.mkdir(); self.clock = [START]
+        self.a, self.b = Mac(root, 'a', self.folder, self.clock), Mac(root, 'b', self.folder, self.clock)
+        for mac in (self.a, self.b): self.addCleanup(mac.app.server_close)
+        with self.a.store.lock:
+            bot = next(b for b in self.a.store.data['bots'] if not b.get('isAdmin'))
+            self.sid = 'sched1'
+            self.a.store.data['schedules'].append(dict(id=self.sid, botId=bot['id'], content='整理今天的信', time='09:00', repeat='daily', on=True, catchUp=True,
+                                                       createdAt=self.a.m.NOW(), since=datetime.datetime.fromtimestamp(START).isoformat()))
+        self.rounds()
+
+    def at(self, hour, minute=0, day=0):
+        self.clock[0] = START + day * 86400 + (hour - 8) * 3600 + minute * 60
+
+    def minutes(self, day, start, end, *macs):
+        """Sync every minute from start to end ('HH:MM'), as a Mac that is open does twice a minute."""
+        t = int(start[:2]) * 60 + int(start[3:])
+        while t <= int(end[:2]) * 60 + int(end[3:]):
+            self.at(t // 60, t % 60, day)
+            for mac in macs: mac.sync()
+            t += 1
+
+    def rounds(self, *macs):
+        for _ in range(2):
+            for mac in macs or (self.a, self.b): mac.sync()
+
+    def turn_on_at_b(self):
+        with self.b.store.lock: self.b.schedule(self.sid)['on'] = True  # the user, in B's window
+        self.rounds()
+
+    def test_arrives_off_and_turning_on_never_travels(self):
+        item = self.b.schedule(self.sid)
+        self.assertEqual((item['content'], item['owner'], item['on']), ('整理今天的信', self.a.id, False))  # A made it: A is responsible
+        self.at(9, 0); self.a.sync(); self.b.sync(); self.b.tick()
+        self.assertEqual(self.b.runs, [])  # off here, so never run here
+        # Paused at A (from its phone or window): it is paused at B too. Turned on again at A: B stays as it was.
+        self.turn_on_at_b()
+        with self.a.store.lock: self.a.schedule(self.sid)['on'] = False
+        self.rounds(); self.assertFalse(self.b.schedule(self.sid)['on'])
+        with self.a.store.lock: self.a.schedule(self.sid)['on'] = True
+        self.rounds(); self.assertFalse(self.b.schedule(self.sid)['on']); self.assertTrue(self.a.schedule(self.sid)['on'])
+        # A forged file that says 「on」 changes nothing: that field is never read.
+        clean = self.b.m.sync_clean('schedules:' + self.sid, dict(botId='x', content='y', time='09:00', repeat='daily', owner=self.b.id, on=True))
+        self.assertNotIn('on', clean)
+
+    def test_b_takes_over_while_a_is_away_and_a_does_not_run_it_again(self):
+        self.turn_on_at_b()
+        # Day 1: both here. Only A runs it.
+        self.minutes(0, '08:58', '09:00', self.a, self.b); self.a.tick(); self.b.tick()
+        self.assertEqual((self.a.runs, self.b.runs), ([self.sid], []))
+        # A closes its lid at 09:30 and stays away. On day 2 B opens at 08:45.
+        self.minutes(0, '09:29', '09:30', self.a, self.b)
+        self.minutes(1, '08:45', '08:59', self.b); self.b.tick()
+        self.minutes(1, '09:00', '09:00', self.b); self.b.tick(); self.b.tick()
+        self.assertEqual(self.b.runs, [self.sid])  # A silent for more than 10 minutes: B runs it, once
+        # 09:20 A opens its lid. Its first look comes before it reads the folder: it waits. Then it sees B ran it.
+        self.at(9, 20, 1); self.a.tick(); self.assertEqual(self.a.runs, [self.sid])
+        self.a.sync(); self.a.tick(); self.minutes(1, '09:21', '09:25', self.a, self.b); self.a.tick()
+        self.assertEqual((self.a.runs, self.b.runs), ([self.sid], [self.sid]))
+        # Day 3: A is back and responsible again; B does not run it.
+        self.minutes(2, '08:58', '09:00', self.a, self.b); self.b.tick(); self.a.tick()
+        self.assertEqual((self.a.runs, self.b.runs), ([self.sid, self.sid], [self.sid]))
+
+    def test_a_back_before_the_folder_catches_up_waits_instead_of_running_twice(self):
+        self.turn_on_at_b()
+        self.minutes(0, '09:29', '09:29', self.a, self.b); self.at(9, 30, 0); self.a.sync()
+        alive = self.folder / ('zook-alive-%s.json' % self.b.id)
+        old = alive.read_bytes()  # what A will still see when it wakes: the very file it last read, iCloud has not brought B's newer ones yet
+        self.b.sync()
+        self.minutes(1, '08:45', '08:59', self.b)
+        self.minutes(1, '09:00', '09:00', self.b); self.b.tick(); self.assertEqual(self.b.runs, [self.sid])
+        new = alive.read_bytes(); alive.write_bytes(old)
+        self.minutes(1, '09:20', '09:24', self.a); self.a.tick()
+        self.assertEqual(self.a.runs, [])  # B might have run it: A waits until B has seen it back
+        alive.write_bytes(new); self.b.sync(); self.a.sync(); self.a.tick()
+        self.assertEqual((self.a.runs, self.b.runs), ([], [self.sid]))
+
+    def test_a_back_when_b_is_gone_too_runs_it_late_but_runs_it(self):
+        self.turn_on_at_b()
+        self.minutes(0, '08:49', '08:50', self.a, self.b)
+        # Both away over 09:00. A comes back at 09:30; B never does.
+        for minute in range(30, 40):
+            self.minutes(0, '09:%02d' % minute, '09:%02d' % minute, self.a); self.a.tick()
+        self.assertEqual(self.a.runs, [])  # B could have run it and its file still be on its way
+        self.minutes(0, '09:40', '09:41', self.a); self.a.tick(); self.a.tick()
+        self.assertEqual(self.a.runs, [self.sid])  # 10 minutes later at most, and once
+
+    def test_b_off_here_or_with_a_still_here_never_takes_over(self):
+        # B never turned it on: with A away, it does not run at B.
+        self.minutes(0, '09:29', '09:30', self.a, self.b)
+        self.minutes(1, '08:45', '09:00', self.b); self.b.tick(); self.assertEqual(self.b.runs, [])
+        # A comes back and runs the time it missed; B turns it on and, with A here, waits.
+        self.minutes(1, '09:05', '09:07', self.a, self.b); self.a.tick(); self.turn_on_at_b()
+        self.minutes(2, '08:45', '09:00', self.a, self.b); self.b.tick(); self.a.tick()
+        self.assertEqual((self.a.runs, self.b.runs), ([self.sid, self.sid], []))
+
+    def test_the_responsible_mac_can_be_chosen_and_a_stopped_mac_is_not_taken_over(self):
+        self.turn_on_at_b()
+        with self.a.store.lock: self.a.m.schedule_fields(self.a.store, dict(owner=self.b.id), self.a.schedule(self.sid))
+        with self.assertRaises(ValueError):
+            with self.a.store.lock: self.a.m.schedule_fields(self.a.store, dict(owner='../x'), self.a.schedule(self.sid))
+        self.minutes(0, '08:58', '09:00', self.a, self.b); self.assertEqual(self.b.schedule(self.sid)['owner'], self.b.id)
+        self.a.tick(); self.b.tick()
+        self.assertEqual((self.a.runs, self.b.runs), ([], [self.sid]))
+        # B stops syncing: its files leave the folder. B goes on running it by itself, so A never runs it beside B.
+        with self.b.store.lock: self.b.m.sync_state(self.b.store)['folder'] = ''
+        for name in os.listdir(self.folder):
+            if self.b.id in name: os.unlink(self.folder / name)
+        self.minutes(1, '08:40', '09:00', self.a); self.a.tick(); self.assertEqual(self.a.runs, [])
+
+if __name__ == '__main__':
+    unittest.main()

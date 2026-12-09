@@ -371,6 +371,7 @@
         const trigger = d.get('trigger') || 'time', repeat = trigger === 'time' ? d.get('repeat') : 'daily';
         const data = {trigger, name: String(d.get('name') || '').trim(), [kind === 'group' ? 'groupId' : 'botId']: targetId, content: d.get('content'), repeat, time: trigger !== 'time' ? '00:00' : (repeat === 'hourly' ? '00' : d.get('hour')) + ':' + d.get('minute'), on: d.get('on') === 'on', catchUp: d.get('catchUp') === 'on', quiet: d.get('quiet') === 'on'};
         if (repeat === 'once') data.date = d.get('date');
+        if (d.get('owner')) data.owner = d.get('owner');
         if (repeat === 'monthly') data.day = Number(d.get('day'));
         if (trigger === 'folder') data.watchFolder = d.get('watchFolder');
         if (trigger === 'mail') { data.mailFrom = d.get('mailFrom'); data.mailSubject = d.get('mailSubject'); }

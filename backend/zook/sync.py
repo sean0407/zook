@@ -1,7 +1,7 @@
 # Keeping several Macs alike through a folder they all see (for example iCloud Drive).
 # Each Mac writes one file of its own there and reads the others'. Newer wins, item by item.
-# Synced: Bots (who they are), their conversations, knowledge, memories, the shared rules and the sidebar groups.
-# Never synced: passwords and keys, sign-ins, connectors, permissions and access (主動性, 存取範圍), schedules, group chats, files.
+# Synced: Bots (who they are), their conversations, knowledge, memories, the shared rules, the sidebar groups and Bot schedules (handover.py).
+# Never synced: passwords and keys, sign-ins, connectors, permissions and access (主動性, 存取範圍), 啟用 of a schedule, triggers, group chats, files.
 # Loaded by backend/server.py into one shared namespace.
 SYNC_EVERY = 30
 SYNC_FILE = re.compile(r'zook-sync-([0-9a-f]{16})\.json')
@@ -32,6 +32,7 @@ def sync_marks(store, reset=False):
         if not reset:
             try: marks = json.loads(path.read_text(encoding='utf-8'))
             except (OSError, ValueError): marks = {}
+        if reset: handover_memory(store, reset=True)  # started, stopped or moved: what was seen of the other Macs says nothing now
         ok = isinstance(marks, dict) and all(isinstance(marks.get(k), dict) for k in ('stamps', 'tombs')) and all(isinstance(v, list) and len(v) == 4 and isinstance(v[3], list) for v in marks['stamps'].values())
         _marks[str(path)] = marks if ok else dict(stamps={}, tombs={})
         if reset: sync_marks_save(store)
@@ -79,6 +80,7 @@ def sync_items(store):
         items['memories:' + memory['id']] = {k: memory.get(k) for k in ('content', 'botId', 'createdBy', 'createdAt') if memory.get(k) is not None}
     settings = store.data['settings']
     items['settings:shared'] = dict(rules=settings.get('rules') or '', sections=list(settings.get('sections') or []))
+    items.update(handover_items(store))
     # What is sent is what would be accepted: both sides then agree on every item, byte for byte.
     return {key: clean for key, clean in ((key, sync_clean(key, value)) for key, value in items.items()) if clean is not None}
 
@@ -140,6 +142,7 @@ def sync_clean(key, value):
     if parts[0] == 'memories' and len(parts) == 2:
         if not _text(value.get('content'), 5000) or not _text(value.get('botId', ''), 100) or not _text(value.get('createdBy', ''), 100): return None
         return dict(content=value['content'], botId=value.get('botId', ''), createdBy=value.get('createdBy', ''), createdAt=str(value.get('createdAt') or '')[:40])
+    if parts[0] == 'schedules' and len(parts) == 2: return handover_clean(value)
     if key == 'settings:shared':
         sections = value.get('sections', [])
         if not _text(value.get('rules', ''), 10000) or not isinstance(sections, list) or len(sections) > 200 or any(not _text(s, 100) for s in sections): return None
@@ -216,6 +219,7 @@ def sync_put(store, key, value, gone=()):
         if found: found.update(value)
         else: items.append(dict(value, id=parts[1]))
         return True
+    if parts[0] == 'schedules': return handover_put(store, parts[1], value, gone)
     if key == 'settings:shared':
         settings = store.data['settings']
         settings['rules'] = value['rules']
@@ -248,6 +252,7 @@ def sync_remove(store, key):
         store.data[parts[0]] = [x for x in store.data.get(parts[0]) or [] if x['id'] != parts[1]]
         if parts[0] == 'knowledge': knowledge_drop_file(store, parts[1])  # its uploaded file goes too (knowledge.py)
         return True
+    if parts[0] == 'schedules': handover_remove(store, parts[1])
     return True
 
 
@@ -289,7 +294,7 @@ def sync_pass(app):
             own = state['deviceId']
         try:
             if not os.path.isdir(folder): raise RuntimeError('找不到同步資料夾。')
-            others = sync_read_others(folder, own)
+            others = sync_read_others(folder, own); alive = handover_read(folder, own)
         except RuntimeError as exc:
             with store.lock:
                 if state.get('lastError') != str(exc): state['lastError'] = str(exc); store.save()
@@ -371,6 +376,8 @@ def sync_pass(app):
                     _sync_unwritten.add(folder)  # written on the next round, whether or not anything else changes
                     state['lastError'] = '寫不進同步資料夾。'; store.save()
                     return dict(on=True, error='寫不進同步資料夾。')
+        with store.lock:
+            if sync_state(store) is state and state.get('folder') == folder and alive is not None: handover_publish(store, alive)  # this Mac is here (handover.py)
         if conflicts: log_activity(store, 'backup', '同步時有 %d 個對話兩台都改過，這台的版本另存成副本' % conflicts, by='Zook')
         return dict(on=True, took=took, conflicts=conflicts)
 
@@ -378,7 +385,7 @@ def sync_pass(app):
 def sync_view(store):
     with store.lock:
         state = sync_state(store)
-        return dict(on=bool(state.get('folder')), folder=state.get('folder') or '', deviceName=state['deviceName'], lastAt=state.get('lastAt') or '', lastError=state.get('lastError') or '', others=list(state.get('others') or []))
+        return dict(on=bool(state.get('folder')), folder=state.get('folder') or '', deviceId=state['deviceId'], deviceName=state['deviceName'], lastAt=state.get('lastAt') or '', lastError=state.get('lastError') or '', others=list(state.get('others') or []))
 
 
 def sync_route(handler, store, parts, path):
@@ -418,8 +425,9 @@ def sync_route(handler, store, parts, path):
             state = sync_state(store); folder, own = state.get('folder'), state['deviceId']
             state.update(folder='', others=[], lastError=''); sync_marks(store, reset=True); store.save()
         if folder:
-            try: os.unlink(os.path.join(folder, 'zook-sync-%s.json' % own))
-            except OSError: pass
+            for name in ('zook-sync-%s.json', 'zook-alive-%s.json'):
+                try: os.unlink(os.path.join(folder, name % own))
+                except OSError: pass
         log_activity(store, 'backup', '停止同步')
         return handler.respond(200, sync_view(store))
     return handler.error(404, '找不到資源。')
