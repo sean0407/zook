@@ -41,6 +41,20 @@ enum PairingList {
     }
 }
 
+/// A conversation held by the Mac a message was sent to, from the moment it is sent until that Mac is seen idle on it
+/// (#414). `heard` is the last time that Mac was known to be up; `since` when the last message was sent; `seenBusy` whether
+/// that Mac has been seen answering since.
+struct Pin: Equatable {
+    var mac: String, heard: Date, since: Date, seenBusy = false
+    init(mac: String, at: Date) { self.mac = mac; heard = at; since = at }
+    /// While the Mac holding it is out of reach for less than this, nothing is sent elsewhere; after it, it counts as gone
+    /// (shut down) and the conversation goes to the next Mac in order, even if that Mac is in fact still answering.
+    static let patience: TimeInterval = 120
+    /// Seen idle without ever being seen answering (a reply too quick to catch, a message refused): let go only this long
+    /// after sending, so a home screen read before the Mac took the message in does not let go of it.
+    static let settle: TimeInterval = 20
+}
+
 enum MacChoice {
     /// The first Mac in the user's order that is on.
     static func first(order: [String], online: Set<String>) -> String? { order.first { online.contains($0) } }
@@ -49,7 +63,13 @@ enum MacChoice {
     /// nil when no Mac that is on has it: nothing is sent, rather than sent to a Mac that does not know it.
     /// A Mac lately seen answering for it (`running`) keeps it: while that Mac is out of reach for a moment nothing is sent
     /// elsewhere, so two Macs never answer for the same Bot at once. The caller lets an answer that long went unseen go.
-    static func route(_ id: String, order: [String], online: Set<String>, holders: [String: Set<String>], running: [String: Set<String>] = [:]) -> String? {
+    /// A pinned conversation stays with its Mac while that Mac is on, and waits while it has been out of reach for less than
+    /// `Pin.patience`; after that the pin no longer counts.
+    static func route(_ id: String, order: [String], online: Set<String>, holders: [String: Set<String>], running: [String: Set<String>] = [:], pin: Pin? = nil, now: Date = Date()) -> String? {
+        if let pin = pin, order.contains(pin.mac) {
+            if online.contains(pin.mac) { return pin.mac }
+            if now.timeIntervalSince(pin.heard) < Pin.patience { return nil }
+        }
         if let busy = order.first(where: { running[$0]?.contains(id) == true }) { return online.contains(busy) ? busy : nil }
         return order.first { online.contains($0) && holders[$0]?.contains(id) == true }
     }
@@ -62,8 +82,26 @@ enum MacChoice {
         return having.count == 1 ? having[0] : nil
     }
 
+    /// The pin after a home screen read from its Mac (asked for at `askedAt`); nil once it is let go: seen idle after having
+    /// been seen answering, or idle `Pin.settle` after the message was sent. A read from another Mac changes nothing.
+    static func update(_ pin: Pin, id: String, home: Home, from mac: String, askedAt: Date) -> Pin? {
+        guard mac == pin.mac, askedAt > pin.since else { return pin }
+        var out = pin; out.heard = max(pin.heard, askedAt)
+        let bot = home.bots.first { $0.id == id }, group = home.groups.first { $0.id == id }
+        let busy = (bot.map { $0.running || $0.pending > 0 } ?? false) || (group.map { $0.running || $0.pending > 0 } ?? false)
+        if busy { out.seenBusy = true; return out }
+        if bot == nil && group == nil { return nil }   // gone from that Mac
+        return pin.seenBusy || askedAt.timeIntervalSince(pin.since) >= Pin.settle ? nil : out
+    }
+
+    /// The newest message time one Mac has for a Bot or group: what is marked as seen after reading it there.
+    static func lastAt(_ id: String, in home: Home?) -> String? {
+        home?.bots.first { $0.id == id }?.lastAt ?? home?.groups.first { $0.id == id }?.lastAt
+    }
+
     /// One home screen from every Mac's last one, in the user's order. A Bot on several Macs shows once, with its newest
-    /// message; what is running or waiting for approval counts only on Macs that are on now.
+    /// message, and so does a group with the same id on several (restored from one backup); what is running or waiting for
+    /// approval counts only on Macs that are on now, added up from every one of them.
     static func merge(_ homes: [String: Home], order: [String], online: Set<String>) -> Home? {
         let present = order.filter { homes[$0] != nil }
         guard !present.isEmpty else { return nil }
@@ -79,9 +117,14 @@ enum MacChoice {
                     out.bots[at] = kept
                 } else { out.bots.append(bot) }
             }
-            for var group in home.groups where !out.groups.contains(where: { $0.id == group.id }) {
+            for var group in home.groups {
                 if !on { group.running = false; group.pending = 0 }
-                out.groups.append(group)
+                if let at = out.groups.firstIndex(where: { $0.id == group.id }) {
+                    var kept = out.groups[at]
+                    if (group.lastAt ?? "") > (kept.lastAt ?? "") { kept.lastAt = group.lastAt; kept.preview = group.preview }
+                    kept.running = kept.running || group.running; kept.pending += group.pending
+                    out.groups[at] = kept
+                } else { out.groups.append(group) }
             }
             for name in home.sections where !out.sections.contains(name) { out.sections.append(name) }
             if on { out.pending += home.pending }

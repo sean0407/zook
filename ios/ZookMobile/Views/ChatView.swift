@@ -141,6 +141,7 @@ struct ChatView: View {
 
     private func refresh() async {
         guard let api = api else { return }
+        let seenAt = model.seenMark(id, on: model.handler(for: id))   // taken before reading, so it is never newer than what is shown
         do {
             if kind == .bot {
                 let view = try await api.bot(id)
@@ -150,13 +151,15 @@ struct ChatView: View {
                 messages = view.messages; approvals = view.approvals; running = view.running; speaking = view.speaking
             }
             loaded = true
-            model.markSeen(id)
+            model.markSeen(id, at: seenAt)
         } catch LinkError.macOffline {} catch { if !loaded { problem = error.localizedDescription } }
     }
 
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !photos.isEmpty, let api = api else { return }
+        let target = model.handler(for: id)
+        model.pin(id, on: target)
         sending = true; problem = nil; Haptics.tap()
         Task {
             do {
@@ -165,6 +168,7 @@ struct ChatView: View {
                     for photo in photos { ids.append(try await api.upload(photo: photo)) }
                     try await api.send(toBot: id, text, photos: ids, clientId: sendId)
                 } else { try await api.send(toGroup: id, text, clientId: sendId) }
+                model.pin(id, on: target)   // taken in: only what is read from now on can let go
                 sendId = UUID().uuidString  // the next message is a new one
                 draft = ""; photos = []; await refresh()
             } catch { problem = error.localizedDescription }
@@ -204,9 +208,11 @@ struct ChatView: View {
     /// Sends one of the Bot's options as the next message, leaving whatever is typed in the box alone.
     private func pick(_ option: String) {
         guard let api = api, !sending else { return }
+        let target = model.handler(for: id)
+        model.pin(id, on: target)
         sending = true; problem = nil; Haptics.tap()
         Task {
-            do { try await api.send(toBot: id, option); await refresh() } catch { problem = error.localizedDescription }
+            do { try await api.send(toBot: id, option); model.pin(id, on: target); await refresh() } catch { problem = error.localizedDescription }
             sending = false
         }
     }

@@ -96,6 +96,10 @@ final class AppModel: ObservableObject {
     private var homes: [String: Home] = [:]
     private var leftAt: Date?
     private var homeTask: Task<Void, Never>?
+    /// Macs whose home screen is being read now: each Mac is read on its own, so one that hangs holds up no other.
+    private var reading: [String: ZookLink] = [:]   // by link: a read still hanging on a link since replaced holds up nothing
+    /// Conversations held by the Mac a message was sent to, until it is seen idle there (MacChoice.route, Pin).
+    private var pins: [String: Pin] = [:]
 
     private var order: [String] { macs.map(\.id) }
     private var online: Set<String> { Set(states.filter { $0.value == .online }.map(\.key)) }
@@ -112,8 +116,11 @@ final class AppModel: ObservableObject {
     var activeMac: PairedMac? { mac(MacChoice.first(order: order, online: online)) }
     var api: ZookAPI? { activeMac.flatMap { links[$0.id] }.map(ZookAPI.init) }
     /// The Mac that handles one Bot or group: the first one that is on and has it; nil when none of those is on.
-    func handler(for id: String) -> PairedMac? { mac(MacChoice.route(id, order: order, online: online, holders: holders, running: running)) }
+    func handler(for id: String) -> PairedMac? { mac(MacChoice.route(id, order: order, online: online, holders: holders, running: running, pin: pins[id])) }
     func api(for id: String) -> ZookAPI? { handler(for: id).flatMap { links[$0.id] }.map(ZookAPI.init) }
+    /// Called as a message is sent: the conversation stays with that Mac until its reply is over.
+    /// Called again once the Mac has taken the message, so only what is read after that can let go.
+    func pin(_ id: String, on mac: PairedMac?) { if let mac = mac { pins[id] = Pin(mac: mac.id, at: Date()) } }
     /// 「只在 辦公室 Mac」: the Mac a Bot or group lives on, when it is on only one of several.
     func onlyOn(_ id: String) -> String? { mac(MacChoice.onlyOn(id, order: order, holders: holders)).map(name) }
     func name(_ mac: PairedMac) -> String { mac.name.isEmpty ? "Mac \((macs.firstIndex(of: mac) ?? 0) + 1)" : mac.name }
@@ -144,7 +151,7 @@ final class AppModel: ObservableObject {
         guard homeTask == nil else { return }
         homeTask = Task { [weak self] in
             while !Task.isCancelled {
-                await self?.refreshHome()
+                self?.readHomes()   // not waited for: a Mac that is slow to answer is read again once it has
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
             }
         }
@@ -160,6 +167,7 @@ final class AppModel: ObservableObject {
         states[id] = new
         if new == .revoked { forget(id); return }   // that Mac revoked this phone: only it leaves the list
         updateState()
+        if new != .online { showHome() }   // what it was running or waiting for no longer counts on the home screen
         if new == .online {
             lastOnline = Date(); UserDefaults.standard.set(lastOnline, forKey: "lastOnline")
             Task { await learnName(id); await refreshHome() }
@@ -174,28 +182,45 @@ final class AppModel: ObservableObject {
     }
 
     private func forget(_ id: String) {
-        links.removeValue(forKey: id)?.stop(); states[id] = nil; homes[id] = nil; noticeSeqs[id] = nil; heardAt[id] = nil
+        links.removeValue(forKey: id)?.stop(); states[id] = nil; homes[id] = nil; noticeSeqs[id] = nil; heardAt[id] = nil; pins = pins.filter { $0.value.mac != id }
         macs.removeAll { $0.id == id }; CredentialStore.save(macs)
         if macs.isEmpty { unpair() } else { updateState(); home = MacChoice.merge(homes, order: order, online: online) }
     }
 
+    /// Reads every Mac that is on, each on its own; returns once those started here are read.
     func refreshHome() async {
-        guard !locked else { return }
+        await withTaskGroup(of: Void.self) { group in for task in readHomes() { group.addTask { await task.value } } }
+    }
+
+    @discardableResult private func readHomes() -> [Task<Void, Never>] {
+        guard !locked else { return [] }
         Notifier.shared.prepare()
-        for mac in macs where states[mac.id] == .online {
-            guard let link = links[mac.id] else { continue }
-            let api = ZookAPI(link: link)
-            guard let fresh = try? await api.home(), links[mac.id] === link else { continue }   // not a Mac forgotten or paired anew meanwhile
-            homes[mac.id] = fresh; heardAt[mac.id] = Date()
-            // Only what the Mac sends for the phone: a reply finished or failed, an approval or a question waits (each can be turned off in the Mac's 設定).
-            let after = noticeSeqs[mac.id] ?? -1
-            if let list = try? await api.notices(after: max(after, 0)), links[mac.id] === link {
-                if after >= 0 {
-                    for item in list.items where !(active && item.targetId != nil && openChat == item.targetId) { Notifier.shared.show(item.title, item.body) }
-                }
-                noticeSeqs[mac.id] = list.seq
-            }
+        return macs.compactMap { mac in
+            guard states[mac.id] == .online, let link = links[mac.id], reading[mac.id] !== link else { return nil }
+            reading[mac.id] = link
+            return Task { await read(mac.id, link); if reading[mac.id] === link { reading[mac.id] = nil } }
         }
+    }
+
+    private func read(_ id: String, _ link: ZookLink) async {
+        let api = ZookAPI(link: link), askedAt = Date()
+        guard let fresh = try? await api.home(), links[id] === link else { return }   // not a Mac forgotten or paired anew meanwhile
+        homes[id] = fresh; heardAt[id] = Date()
+        for (item, pin) in pins where pin.mac == id {
+            pins[item] = MacChoice.update(pin, id: item, home: fresh, from: id, askedAt: askedAt)
+        }
+        // Only what the Mac sends for the phone: a reply finished or failed, an approval or a question waits (each can be turned off in the Mac's 設定).
+        let after = noticeSeqs[id] ?? -1
+        if let list = try? await api.notices(after: max(after, 0)), links[id] === link {
+            if after >= 0 {
+                for item in list.items where !(active && item.targetId != nil && openChat == item.targetId) { Notifier.shared.show(item.title, item.body) }
+            }
+            noticeSeqs[id] = list.seq
+        }
+        showHome()
+    }
+
+    private func showHome() {
         guard let merged = MacChoice.merge(homes, order: order, online: online) else { return }
         if UserDefaults.standard.object(forKey: "seen") == nil {   // first run: nothing counts as unread yet
             for bot in merged.bots { seen[bot.id] = bot.lastAt ?? "" }
@@ -226,9 +251,11 @@ final class AppModel: ObservableObject {
         return seen[id] != lastAt
     }
 
-    /// Called while a conversation is open: what is in it now has been seen.
-    func markSeen(_ id: String) {
-        let lastAt = home?.bots.first { $0.id == id }?.lastAt ?? home?.groups.first { $0.id == id }?.lastAt
+    /// Called while a conversation is open: what is in it now has been seen, as the Mac it was read from has it; a newer
+    /// message only on another Mac stays unread.
+    /// `lastAt` is that Mac's time read before the conversation was: never newer than what is on screen.
+    func seenMark(_ id: String, on mac: PairedMac?) -> String? { mac.flatMap { MacChoice.lastAt(id, in: homes[$0.id]) } }
+    func markSeen(_ id: String, at lastAt: String?) {
         guard let lastAt = lastAt, seen[id] != lastAt else { return }
         seen[id] = lastAt; UserDefaults.standard.set(seen, forKey: "seen")
     }
@@ -245,7 +272,7 @@ final class AppModel: ObservableObject {
     func unpair() {
         homeTask?.cancel(); homeTask = nil
         for link in links.values { link.stop() }
-        links = [:]; states = [:]; homes = [:]; noticeSeqs = [:]; heardAt = [:]
+        links = [:]; states = [:]; homes = [:]; noticeSeqs = [:]; heardAt = [:]; pins = [:]
         CredentialStore.clear(); macs = []; home = nil
     }
 

@@ -41,6 +41,21 @@ class AppUsesTheRules(unittest.TestCase):
     def test_messages_go_through_the_choice(self):
         self.assertIn('MacChoice.route(', self.app); self.assertIn('MacChoice.first(', self.app)
         self.assertNotRegex(self.chat, r'model\.api\b(?!\()', 'a conversation talks to the Mac chosen for it, not just the first one')
+        self.assertIn('pin: pins[id]', self.app)
+        for name in ('private func send()', 'private func pick('):
+            body = self.chat[self.chat.index(name):]; body = body[:body.index('\n    }\n')]
+            self.assertIn('model.pin(id, on: target)', body[:body.index('Task {')], name + ' pins before sending')
+            self.assertIn('model.pin(id, on: target)', body[body.index('Task {'):], name + ' pins again once the Mac took it')
+
+    def test_each_mac_is_read_on_its_own(self):
+        refresh = self.app[self.app.index('func refreshHome()'):]; refresh = refresh[:refresh.index('\n    }\n')]
+        self.assertIn('withTaskGroup', refresh); self.assertNotIn('for mac in macs', refresh)
+        self.assertIn('reading[mac.id] !== link', self.app)
+
+    def test_seen_is_what_the_shown_mac_has(self):
+        body = self.chat[self.chat.index('private func refresh()'):]
+        self.assertLess(body.index('model.seenMark('), body.index('try await api.'), 'the seen time is taken before the conversation is read')
+        self.assertIn('model.markSeen(id, at: seenAt)', body); self.assertIn('MacChoice.lastAt(id, in: homes[$0.id])', self.app)
 
 
 if __name__ == '__main__': unittest.main()
