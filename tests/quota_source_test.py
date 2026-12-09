@@ -151,10 +151,10 @@ class QuotaSourceTest(unittest.TestCase):
     def test_a_bot_never_tries_another_account_of_its_cli(self):  # #358
         self.add_codex_accounts(); m = self.m
         bot = dict(id='b', name='寫手', provider='codex', account='', model='gpt-6', fallbacks=['claude'])
-        self.assertEqual(m.provider_chain(self.store, bot, 'codex', 'gpt-6'), [('codex', 'gpt-6'), ('claude', '')])
-        self.assertEqual(m.provider_chain(self.store, dict(bot, account='w1'), 'codex', 'gpt-6'), [('codex', 'gpt-6'), ('claude', '')])
+        self.assertEqual(m.provider_chain(self.store, bot, 'codex', 'gpt-6'), [('codex', 'gpt-6'), ('claude', 'sonnet')])
+        self.assertEqual(m.provider_chain(self.store, dict(bot, account='w1'), 'codex', 'gpt-6'), [('codex', 'gpt-6'), ('claude', 'sonnet')])
         self.assertEqual(m.provider_chain(self.store, dict(bot, fallbacks=[]), 'codex', 'gpt-6'), [('codex', 'gpt-6')])  # 不自動換: nothing else at all
-        self.assertEqual(m.provider_chain(self.store, dict(bot, autoAssigned=True), 'codex', 'gpt-6'), [('codex', 'gpt-6'), ('claude', '')])  # 自動配 too
+        self.assertEqual(m.provider_chain(self.store, dict(bot, autoAssigned=True), 'codex', 'gpt-6'), [('codex', 'gpt-6'), ('claude', 'sonnet')])  # 自動配 too
         self.store.data['quota']['claude'] = dict(windows=[dict(label='5 小時', usedPercent=90, resetsAt=time.time() + 3600)], updatedAt=iso(10))
         self.store.data['settings']['fallbacks'] = ['grok', 'claude']
         backups = m.backups_with_room(self.store, bot, [(x[0], x[1], None, False) for x in m.provider_chain(self.store, dict(bot, fallbacks=['claude', 'grok']), 'codex', 'gpt-6')[1:]])
@@ -164,11 +164,11 @@ class QuotaSourceTest(unittest.TestCase):
         self.add_codex_accounts(); m, data = self.m, self.store.data
         data['quota']['claude'] = dict(windows=[dict(label='5 小時', usedPercent=40, resetsAt=time.time() + 3600)], updatedAt=iso(10))
         bot = dict(id='b', name='寫手', provider='codex', account='', model='gpt-6', fallbacks=['claude'])
-        self.assertEqual(m.next_backup(self.store, bot), 'Claude')  # never Codex（Home） or Codex（Waifdance）
+        self.assertEqual(m.next_backup(self.store, bot), 'Claude · sonnet')  # never Codex（Home） or Codex（Waifdance）
         data['autoStatus']['claude']['billed'] = True
         self.assertEqual(m.next_backup(self.store, bot), '')  # API billing is never tried
         data['autoStatus']['claude']['billed'] = False; data['bots'].append(dict(bot, messages=[]))
-        self.assertEqual(m.state_view(self.store)['bots'][-1]['nextBackup'], 'Claude')  # sent with every state; the page only shows it
+        self.assertEqual(m.state_view(self.store)['bots'][-1]['nextBackup'], 'Claude · sonnet')  # sent with every state; the page only shows it
         self.assertNotIn('nextBackup', data['bots'][-1])  # never written into the saved Bot
 
     def test_the_default_order_is_the_order_set(self):

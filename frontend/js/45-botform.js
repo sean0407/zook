@@ -64,7 +64,7 @@
   }
   // The text under 備用模型's 預設 line: the order 設定 gives, without the Bot's own CLI, which is never switched to.
   function fallbackDefaultLabel(id) {
-    const chain = state.data.settings.fallbacks || [], left = chain.filter(x => x !== id).map(providerShort);
+    const chain = state.data.settings.fallbacks || [], left = chain.filter(x => x !== id).map(p => backupShort(p, state.data.settings.fallbackModels));
     return '預設（' + (left.length ? '依序換 ' + left.join('、') + '；剩不到 20% 的最後' : '目前是不換') + '）';  // the order in 設定 (#358: never another account of the same CLI)
   }
   document.addEventListener('input', e => {
@@ -89,7 +89,7 @@
     if (note) note.textContent = note.textContent.replace(/^換了一家[^。]*。/, '');
   });
   // #162 (G46): what 編輯 Bot edits, as the Bot was when the window opened; the Mac refuses the save if it changed since (fields.py).
-  const BOT_FORM_KEYS = ['name', 'persona', 'instructions', 'provider', 'model', 'account', 'effort', 'fallbacks', 'features', 'access', 'accessFolder', 'shape', 'color', 'alwaysAllow'];
+  const BOT_FORM_KEYS = ['name', 'persona', 'instructions', 'provider', 'model', 'account', 'effort', 'fallbacks', 'fallbackModels', 'features', 'access', 'accessFolder', 'shape', 'color', 'alwaysAllow'];
   const botBase = b => Object.fromEntries(BOT_FORM_KEYS.map(k => [k, b[k] === undefined ? null : JSON.parse(JSON.stringify(b[k]))]));
   // One of the form's own menus (思考強度…) set from code, as picking it would: the hidden value, the label and the tick.
   function setDropdown(form, name, value) {

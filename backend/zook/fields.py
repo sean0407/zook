@@ -108,6 +108,10 @@ def update(target, body, kind):
         else:
             if not isinstance(value, list) or len(value) > 10 or any(not isinstance(x, str) or not P.spec(_active['data'], x) for x in value): raise ValueError('備用模型無效。')
             changes['fallbacks'] = list(dict.fromkeys(value))
+    if kind in ('settings', 'bot') and 'fallbackModels' in body:  # #425: the model each backup runs on ('' or left out: as provider_chain has it)
+        value = body['fallbackModels']
+        if not isinstance(value, dict) or len(value) > 10 or any(not P.spec(_active['data'], k) or not isinstance(v, str) or v and not clean_model(v) for k, v in value.items()): raise ValueError('備用模型的型號無效。')
+        changes['fallbackModels'] = {k: v for k, v in value.items() if v}
     if kind == 'settings' and 'dirCollapsed' in body:
         value = body['dirCollapsed']
         if not isinstance(value, list) or len(value) > 200 or any(not isinstance(x, str) or len(x) > 200 for x in value): raise ValueError('dirCollapsed 無效。')
@@ -165,7 +169,7 @@ def update(target, body, kind):
 # #162 (G46): two windows (or the Mac and its phone) editing one Bot. 編輯 Bot sends what the Bot was when the window opened (base);
 # when another save changed any of what the form edits since, this one is refused instead of quietly putting the old values back.
 BOT_FORM_KEYS = ('name', 'jobTitle', 'persona', 'instructions', 'provider', 'model', 'account', 'effort', 'section', 'pinned',
-                 'fallbacks', 'features', 'access', 'accessFolder', 'shape', 'color', 'alwaysAllow')
+                 'fallbacks', 'fallbackModels', 'features', 'access', 'accessFolder', 'shape', 'color', 'alwaysAllow')
 EDIT_CONFLICT = '這個 Bot 已在別處修改（另一個視窗或手機）。請按「取消」關閉，重新打開「編輯設定」再改一次。'
 
 

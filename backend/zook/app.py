@@ -426,7 +426,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             with store.lock:
                 before = len(store.find('jobs', job_id).get('toolCalls') or [])
                 # a backup's reply carries its note from the moment it shows as done, not a moment later (store.finish_message)
-                store.find('jobs', job_id)['fallbackNote'] = '這次改用 %s（%s %s）' % (auto_choice_name(p, a or ''), auto_choice_name(first[0], first[2] if first[2] is not None else (bot_account(bot, first[0]) or {}).get('id', '')), why or '無法回覆') if (p, a) != (first[0], first[2]) else None
+                store.find('jobs', job_id)['fallbackNote'] = '這次改用 %s（%s %s）' % (backup_name(p, a or '', m), auto_choice_name(first[0], first[2] if first[2] is not None else (bot_account(bot, first[0]) or {}).get('id', '')), why or '無法回覆') if (p, a) != (first[0], first[2]) else None
             self._run_attempt(job_id, prompt, p, m, run_bot, inventory, final)
             if self.__dict__.get('no_starts'): return  # Zook is closing: no other model is tried, the reply is left as it is now
             with store.lock:
@@ -446,7 +446,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 job = store.find('jobs', job_id)
                 if not job: return
                 if job['status'] == 'completed' and (p, a) != (first[0], first[2]):
-                    note = job.pop('fallbackNote', None) or '這次改用 %s（%s %s）' % (auto_choice_name(p, a or ''), auto_choice_name(first[0], first[2] if first[2] is not None else (bot_account(bot, first[0]) or {}).get('id', '')), why or '無法回覆')
+                    note = job.pop('fallbackNote', None) or '這次改用 %s（%s %s）' % (backup_name(p, a or '', m), auto_choice_name(first[0], first[2] if first[2] is not None else (bot_account(bot, first[0]) or {}).get('id', '')), why or '無法回覆')
                     job['fallback'] = dict(provider=p, original=provider, reason=why or '無法回覆')
                     owner = store.find('groups', job['groupId']) if job.get('groupId') else store.find('bots', job['botId'])
                     message = find_message(owner, job['messageId'])
@@ -665,7 +665,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 kept = kept or bg_turn(proc, kind, feed, job); proc = kept or proc  # a kept CLI's reply taken up after a restart
                 self.processes[job_id] = proc; note_cli_pid(store, job_id, proc, binary)  # resume.py
             bg_ready(self, proc)  # its runner's report is waited for with the lock let go (#290, background.py)
-            with store.lock: stall_switch(store, job, provider, (account or {}).get('id', ''))  # a stalled part: said once its backup has really started, a runner's too (stall.py)
+            with store.lock: stall_switch(store, job, provider, (account or {}).get('id', ''), model)  # a stalled part: said once its backup has really started, a runner's too (stall.py)
             try:
                 # A reply may take as long as it keeps working. It is stopped when nothing has happened for a while (no output from the
                 # CLI, no tool use), or at the overall limit. A 長任務 is given its whole time even when its CLI stays silent.

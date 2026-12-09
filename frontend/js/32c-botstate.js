@@ -43,7 +43,7 @@
     const t = id === 'auto' ? null : modelTrouble(id, a || '');
     if (!t) return '';
     const fb = form.querySelector('input[name="fallbackChoice"]')?.value || '';
-    const b = state.data.bots.find(x => x.id === form.dataset.id), saved = b && (b.provider || '') === (p || '') && (b.account || '') === (a || '') && fb === (!Array.isArray(b.fallbacks) ? '' : b.fallbacks.length ? b.fallbacks[0] : '__none');
+    const b = state.data.bots.find(x => x.id === form.dataset.id), saved = b && (b.provider || '') === (p || '') && (b.account || '') === (a || '') && fb === (!Array.isArray(b.fallbacks) ? '' : b.fallbacks.length ? b.fallbacks[0] : '__none') && (form.querySelector('input[name="fallbackModel"]')?.value || '') === ((b.fallbackModels || {})[fb] || '');
     return troubleText(t, id, fb === '' ? undefined : fb === '__none' ? [] : [fb], saved ? b.nextBackup ?? '' : undefined);  // as saved: what the Mac works out
   }
   // A schedule sent to a Bot that cannot answer says so under 對象, as the Bot form does (#166②).
