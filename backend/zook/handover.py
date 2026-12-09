@@ -26,6 +26,11 @@ def handover_synced(item):
     return bool(item.get('botId')) and not item.get('groupId') and (item.get('trigger') or 'time') == 'time'
 
 
+def handover_known(state):
+    """The other Macs whose own sync file was in the folder on the last round."""
+    return {o.get('id') for o in state.get('others') or [] if isinstance(o, dict)}
+
+
 def handover_memory(store, reset=False):
     if reset: _alive.pop(str(store.dir), None)
     return _alive.setdefault(str(store.dir), dict(others={}, last=0, streak=0, sent=0))
@@ -132,7 +137,7 @@ def handover_publish(store, others=None, started=None):
     # (the Mac's monotonic clock stops while it sleeps).
     back = (started[0] if started else now) - mem['last'] > HANDOVER_GAP or bool(started and (now - started[0]) - (time.monotonic() - started[1]) > 60)
     if others is not None:
-        known = {o.get('id') for o in state.get('others') or []}
+        known = handover_known(state)
         others = {dev: info for dev, info in others.items() if dev in known}  # only Macs whose own sync file is there
         for dev, info in others.items():  # when this Mac last saw each one change, by this Mac's clock: never another Mac's clock
             was = mem['others'].get(dev)
@@ -172,7 +177,7 @@ def handover_turn(store, item, due):
         if mem['streak'] <= due.timestamp(): return 'run'  # here when it came due
         # Back after it came due: once every Mac that might have taken it has seen this Mac back (its file then shows what it took), or has gone quiet.
         return 'run' if all(mem['streak'] <= info['seen'].get(own, 0) <= mem['sent'] or quiet(dev) for dev, info in others.items()) else 'wait'
-    if owner not in {o.get('id') for o in state.get('others') or []}: return 'wait'  # that Mac stopped syncing and runs it by itself
+    if owner not in handover_known(state): return 'wait'  # that Mac stopped syncing and runs it by itself
     if not quiet(owner): return 'wait'  # here, even with it off there: its pause may still be on its way
     here = [dev for dev, info in others.items() if dev != owner and not quiet(dev) and sid in info['ready']]
     return 'take' if all(own < dev for dev in here) else 'wait'  # the first of the Macs that are here and have it on

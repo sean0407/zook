@@ -470,7 +470,7 @@ def schedule_fields(store, body, record):
         record['day'] = body['day']
     if 'owner' in body:  # which Mac is responsible for it, with 多台 Mac 同步 (handover.py)
         sync = store.data.get('sync') or {}
-        if not isinstance(body['owner'], str) or not DEVICE_ID.fullmatch(body['owner']) or (sync.get('folder') and body['owner'] not in {sync.get('deviceId'), record.get('owner')} | {o.get('id') for o in sync.get('others') or []}): raise ValueError('請選擇負責的 Mac。')
+        if not isinstance(body['owner'], str) or not DEVICE_ID.fullmatch(body['owner']) or (sync.get('folder') and body['owner'] not in {sync.get('deviceId'), record.get('owner')} | handover_known(sync)): raise ValueError('請選擇負責的 Mac。')
         record['owner'] = body['owner']
     was_on = record.get('on', True)
     for key in ('on', 'catchUp', 'quiet'):
