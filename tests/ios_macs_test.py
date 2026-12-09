@@ -1,0 +1,46 @@
+# -*- coding: utf-8 -*-
+"""The phone paired with several Macs (#414): the first one in the user's order that is on takes a message, a Bot is only
+sent to a Mac that has it, and the one pairing an older phone kept becomes the first in the list.
+
+The rules are in ios/ZookMobile/Core/MacChoice.swift; ios/MacCheck/main.swift checks them. This test compiles both for the
+Mac with swiftc and runs the check, and reads the App's code to see it goes through those rules."""
+import os, re, shutil, subprocess, tempfile, unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CORE = ROOT / 'ios' / 'ZookMobile' / 'Core'
+CHECK = ROOT / 'ios' / 'MacCheck' / 'main.swift'
+SWIFTC = '/usr/bin/swiftc'
+
+
+class MacChoiceCheck(unittest.TestCase):
+    def test_rules_compile_and_pass(self):
+        files = [CORE / (name + '.swift') for name in ('MacChoice', 'Models', 'ZookLink', 'RemoteCore')]
+        self.assertTrue(CHECK.exists() and all(f.exists() for f in files))
+        if not os.path.exists(SWIFTC) or not shutil.which('xcrun'): self.skipTest('no swiftc on this machine')
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, 'maccheck')
+            env = dict(os.environ, CLANG_MODULE_CACHE_PATH=os.path.join(tmp, 'mc'))
+            made = subprocess.run([SWIFTC, '-swift-version', '5'] + [str(f) for f in files] + [str(CHECK), '-o', out], capture_output=True, text=True, timeout=600, env=env)
+            self.assertEqual(made.returncode, 0, made.stderr[-2000:])
+            ran = subprocess.run([out], capture_output=True, text=True, timeout=60)
+            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+            self.assertIn('mac choice: ok', ran.stdout)
+
+
+class AppUsesTheRules(unittest.TestCase):
+    def setUp(self):
+        self.app = (ROOT / 'ios/ZookMobile/App.swift').read_text(encoding='utf-8')
+        self.chat = (ROOT / 'ios/ZookMobile/Views/ChatView.swift').read_text(encoding='utf-8')
+
+    def test_pairings_stay_in_the_keychain_and_old_ones_upgrade(self):
+        store = self.app[self.app.index('enum CredentialStore'):]; store = store[:store.index('\n}\n')]
+        self.assertIn('PairingList.decode(', store); self.assertIn('kSecAttrAccessibleWhenUnlockedThisDeviceOnly', store)
+        self.assertNotRegex(self.app, r'UserDefaults[^\n]*(privateKey|credentials)', 'keys never leave the Keychain')
+
+    def test_messages_go_through_the_choice(self):
+        self.assertIn('MacChoice.route(', self.app); self.assertIn('MacChoice.first(', self.app)
+        self.assertNotRegex(self.chat, r'model\.api\b(?!\()', 'a conversation talks to the Mac chosen for it, not just the first one')
+
+
+if __name__ == '__main__': unittest.main()

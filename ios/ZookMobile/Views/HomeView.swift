@@ -20,6 +20,9 @@ struct HomeView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if model.state != .online { OfflineBanner().padding(.vertical, 8) }
+                    else if model.macs.count > 1, let mac = model.activeMac {
+                        Label("目前由 \(model.name(mac)) 處理", systemImage: "desktopcomputer").font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 20).padding(.top, 8)
+                    }
                     if let home = model.home { content(home) }
                     else if model.state == .online { HStack { Spacer(); ProgressView("正在讀取…"); Spacer() }.padding(.top, 80) }
                 }
@@ -57,9 +60,8 @@ struct HomeView: View {
     private var anyRunning: Bool { (model.home?.bots.contains { $0.running } ?? false) || (model.home?.groups.contains { $0.running } ?? false) }
 
     private func stopAll() {
-        guard let api = model.api else { return }
         Task {
-            do { try await api.stopAll() } catch { problem = error.localizedDescription }
+            do { try await model.stopAll() } catch { problem = error.localizedDescription }
             await model.refreshHome()
         }
     }
@@ -92,7 +94,7 @@ struct HomeView: View {
                 ForEach(groups) { group in
                     NavigationLink(value: Route.group(group.id, group.name)) {
                         ConversationRow(name: group.name, preview: group.preview.isEmpty ? "開始群組討論" : group.preview, time: group.lastAt, running: group.running,
-                                        pending: group.pending, unread: model.unread(group.id, group.lastAt)) {
+                                        pending: group.pending, unread: model.unread(group.id, group.lastAt), onlyOn: model.onlyOn(group.id)) {
                             GroupAvatar(members: group.botIds.compactMap { id in home.bots.first { $0.id == id } }, extra: max(0, group.botIds.count - 3), size: 52)
                         }
                     }.buttonStyle(.plain)
@@ -106,7 +108,7 @@ struct HomeView: View {
                     ForEach(list) { bot in
                         NavigationLink(value: Route.bot(bot.id, bot.name)) {
                             ConversationRow(name: (bot.jobTitle ?? "").isEmpty ? bot.name : bot.name + " · " + (bot.jobTitle ?? ""), preview: bot.preview.isEmpty ? "開始新的對話" : bot.preview, time: bot.lastAt, running: bot.running,
-                                            pending: bot.pending, unread: model.unread(bot.id, bot.lastAt)) { BotAvatar(color: bot.color, shape: bot.shape, size: 52) }
+                                            pending: bot.pending, unread: model.unread(bot.id, bot.lastAt), onlyOn: model.onlyOn(bot.id)) { BotAvatar(color: bot.color, shape: bot.shape, size: 52) }
                         }.buttonStyle(.plain)
                     }
                 }
@@ -165,6 +167,8 @@ private struct UnreadDot: View {
 
 private struct ConversationRow<Picture: View>: View {
     let name: String, preview: String, time: String?, running: Bool, pending: Int, unread: Bool
+    /// 「只在 辦公室 Mac」: a Bot or group that is on only one of the paired Macs.
+    var onlyOn: String? = nil
     @ViewBuilder let picture: () -> Picture
 
     var body: some View {
@@ -180,6 +184,7 @@ private struct ConversationRow<Picture: View>: View {
                 HStack(spacing: 8) {
                     Text(preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     Spacer(minLength: 0)
+                    if let onlyOn = onlyOn { Text("只在 \(onlyOn)").font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
                     if pending > 0 { Text("待核准").font(.caption2.weight(.semibold)).padding(.horizontal, 7).padding(.vertical, 3).background(Color.orange.opacity(0.2), in: Capsule()).foregroundStyle(.orange) }
                     else if unread { UnreadDot() }
                 }
@@ -283,21 +288,35 @@ struct SettingsView: View {
     @AppStorage("haptics") private var haptics = true
     @State private var settings: MacSettings?
     @State private var confirmUnpair = false
+    @State private var addingMac = false
     private let modes = ["manual": "謹慎", "auto": "自動", "bypass": "全部允許"]
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    HStack(spacing: 14) {
-                        Image(systemName: "desktopcomputer").font(.title2).foregroundStyle(.tint).frame(width: 40)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(settings?.mac ?? "你的 Mac").font(.body.weight(.semibold))
-                            Text(model.state == .online ? "已連線" : model.state == .connecting ? "正在連線…" : "連不到").font(.subheadline).foregroundStyle(model.state == .online ? Color.green : Color.secondary)
-                        }
-                    }.padding(.vertical, 4)
+                    ForEach(model.macs) { mac in
+                        let state = model.state(of: mac)
+                        HStack(spacing: 14) {
+                            Image(systemName: "desktopcomputer").font(.title2).foregroundStyle(.tint).frame(width: 40)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(model.name(mac)).font(.body.weight(.semibold))
+                                Text(state == .online ? "已連線" : state == .connecting ? "正在連線…" : "連不到").font(.subheadline).foregroundStyle(state == .online ? Color.green : Color.secondary)
+                            }
+                        }.padding(.vertical, 4)
+                    }
+                    Button { addingMac = true } label: { Label("加入另一台 Mac", systemImage: "plus.circle") }
                     NavigationLink { UsageView() } label: { Label("用量", systemImage: "chart.bar") }
                     NavigationLink { SchedulesView() } label: { Label("排程", systemImage: "calendar.badge.clock") }
+                }
+                if model.macs.count > 1 {
+                    Section {
+                        ForEach(model.macs.indices, id: \.self) { place in
+                            Picker("第 \(place + 1) 順位", selection: Binding(get: { model.macs[place].id }, set: { model.place($0, at: place) })) {
+                                ForEach(model.macs) { mac in Text(model.name(mac)).tag(mac.id) }
+                            }.pickerStyle(.menu)
+                        }
+                    } header: { Text("Mac 優先順序") } footer: { Text("手機的訊息交給排在最前面、而且開著的 Mac。只在某台 Mac 的 Bot 一律交給那台。") }
                 }
                 Section {
                     NavigationLink { SwitchListView(title: "連接器", items: settings?.connectors, empty: "Mac 上還沒有連接器。") } label: { row("連接器", "puzzlepiece.extension", settings.map { "已開啟 \($0.connectors.filter(\.on).count) 個" }) }
@@ -328,6 +347,7 @@ struct SettingsView: View {
                 Button("取消", role: .cancel) {}
             }
             .task { settings = try? await model.api?.settings() }
+            .sheet(isPresented: $addingMac) { PairView(adding: true) }
         }
     }
 

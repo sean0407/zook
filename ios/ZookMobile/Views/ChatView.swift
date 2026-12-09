@@ -27,13 +27,20 @@ struct ChatView: View {
     @FocusState private var typing: Bool
     static let photoLimit = 4
 
+    /// The Mac that handles this conversation: the first one in 「Mac 優先順序」 that is on and has it (#414).
+    private var api: ZookAPI? { model.api(for: id) }
+
     var body: some View {
         VStack(spacing: 0) {
             OfflineBanner().padding(.top, model.state == .online ? 0 : 8)
+            if model.macs.count > 1 {
+                if let mac = model.handler(for: id) { Text("由 \(model.name(mac)) 處理").font(.caption).foregroundStyle(.secondary).padding(.top, 4) }
+                else if model.state == .online, let only = model.onlyOn(id) { Text("只在 \(only)，那台 Mac 現在連不到。").font(.caption).foregroundStyle(.secondary).padding(.top, 4) }
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
-                        if !loaded && model.state == .online { HStack { Spacer(); ProgressView(); Spacer() }.padding(.top, 40) }
+                        if !loaded && api != nil { HStack { Spacer(); ProgressView(); Spacer() }.padding(.top, 40) }
                         ForEach(messages) { message in Bubble(message: message, showName: kind == .group).id(message.id) }
                         if kind == .bot, !running, !sending, let last = messages.last, last.role != "user", last.status == "completed", let options = last.options, !options.isEmpty {
                             ChoiceRow(options: options) { option in pick(option) }
@@ -120,7 +127,7 @@ struct ChatView: View {
             }
             // Always there: while it answers, Zook decides whether the message joins the reply (已插話) or waits its turn (排在後面).
             Button { send() } label: { Image(systemName: "arrow.up.circle.fill").font(.system(size: 32)) }
-                .disabled((draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty) || sending || model.state != .online).accessibilityLabel("送出")
+                .disabled((draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty) || sending || api == nil).accessibilityLabel("送出")
         }
         .padding(.horizontal).padding(.vertical, 8)
     }
@@ -133,7 +140,7 @@ struct ChatView: View {
     }
 
     private func refresh() async {
-        guard model.state == .online, let api = model.api else { return }
+        guard let api = api else { return }
         do {
             if kind == .bot {
                 let view = try await api.bot(id)
@@ -149,7 +156,7 @@ struct ChatView: View {
 
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || !photos.isEmpty, let api = model.api else { return }
+        guard !text.isEmpty || !photos.isEmpty, let api = api else { return }
         sending = true; problem = nil; Haptics.tap()
         Task {
             do {
@@ -179,7 +186,7 @@ struct ChatView: View {
     }
 
     private func switchChat(_ chat: String?) {
-        guard let api = model.api else { return }
+        guard let api = api else { return }
         Task {
             do { if let chat = chat { try await api.openChat(bot: id, chat: chat) } else { try await api.newChat(bot: id) } } catch { problem = error.localizedDescription }
             await refresh()
@@ -187,7 +194,7 @@ struct ChatView: View {
     }
 
     private func stop() {
-        guard let api = model.api else { return }
+        guard let api = api else { return }
         Task {
             do { if kind == .group { try await api.stop(group: id) } else if let job = activeJob { try await api.stop(job: job) } } catch { problem = error.localizedDescription }
             await refresh()
@@ -196,7 +203,7 @@ struct ChatView: View {
 
     /// Sends one of the Bot's options as the next message, leaving whatever is typed in the box alone.
     private func pick(_ option: String) {
-        guard let api = model.api, !sending else { return }
+        guard let api = api, !sending else { return }
         sending = true; problem = nil; Haptics.tap()
         Task {
             do { try await api.send(toBot: id, option); await refresh() } catch { problem = error.localizedDescription }
@@ -206,7 +213,7 @@ struct ChatView: View {
 
     private func answer(_ question: BotQuestion, _ text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, let api = model.api else { return }
+        guard !text.isEmpty, let api = api else { return }
         deciding.insert(question.id); Haptics.tap()
         Task {
             do { try await api.answer(question.id, text) } catch { problem = error.localizedDescription }
@@ -215,7 +222,7 @@ struct ChatView: View {
     }
 
     private func decide(_ approval: Approval, _ approve: Bool) {
-        guard let api = model.api else { return }
+        guard let api = api else { return }
         deciding.insert(approval.id); Haptics.tap()
         Task {
             do { try await api.decide(approval.id, approve: approve) } catch { problem = error.localizedDescription }

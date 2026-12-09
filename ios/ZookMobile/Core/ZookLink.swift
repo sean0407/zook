@@ -2,10 +2,6 @@
 import CryptoKit
 import Foundation
 
-struct Credentials: Codable, Equatable {
-    var privateKey: String, relay: String, room: String, hostKey: String, device: String
-}
-
 enum LinkState: Equatable { case connecting, online, macOffline, revoked }
 
 enum LinkError: LocalizedError {

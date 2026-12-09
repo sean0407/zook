@@ -1,0 +1,106 @@
+# -*- coding: utf-8 -*-
+"""A phone paired with two Macs (#414): the Mac that takes a phone's message syncs first, so it has what the other Mac wrote
+last, and Zook syncs once more as it closes. With 多台 Mac 同步 off nothing changes."""
+import base64, hashlib, http.client, importlib.util, json, os, subprocess, sys, tempfile, threading, time, unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SERVER = ROOT / 'backend/server.py'
+spec = importlib.util.spec_from_file_location('zook_sync_phone_test', SERVER)
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+
+
+class Mac:
+    """A Zook in this process, reachable as this Mac's window and as a paired phone through the bridge."""
+    def __init__(self, root):
+        root.mkdir()
+        self.store = m.Store(root)
+        self.app = m.App(('127.0.0.1', 0), self.store, str(root), 'local-token'); self.app.bridge_token = 'bridge-token'
+        threading.Thread(target=self.app.serve_forever, daemon=True).start()
+        key = base64.b64encode(os.urandom(32)).decode(); self.device = hashlib.sha256(base64.b64decode(key)).hexdigest()[:32]
+        self.app.pairing = dict(secret='one-time', expiresAt=time.time() + 60, lookups=0)
+        status, out = self.req('POST', '/api/remote/bridge/paired', {'id': self.device, 'publicKey': key, 'name': 'iPhone', 'secret': 'one-time'}, token='bridge-token')
+        assert status == 200, out
+
+    def close(self): self.app.shutdown(); self.app.server_close()
+
+    def req(self, method, path, body=None, token='local-token', device=None):
+        conn = http.client.HTTPConnection('127.0.0.1', self.app.server_address[1], timeout=15)
+        headers = {'Authorization': 'Bearer ' + token}
+        if device is not None: headers['X-Zook-Device'] = device
+        conn.request(method, path, json.dumps(body).encode() if body is not None else None, headers)
+        resp = conn.getresponse(); raw = resp.read(); conn.close()
+        return resp.status, json.loads(raw)
+
+    def phone(self, method, path, body=None): return self.req(method, path, body, token='bridge-token', device=self.device)
+
+    def said(self, bot_id):
+        with self.store.lock: return [x['content'] for x in self.store.find('bots', bot_id)['messages']]
+
+
+class PhoneSyncTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(); self.root = Path(self.temp.name).resolve()
+        self.folder = self.root / 'cloud'; self.folder.mkdir()
+        self.a, self.b = Mac(self.root / 'a'), Mac(self.root / 'b')
+
+    def tearDown(self):
+        self.a.close(); self.b.close(); self.temp.cleanup()
+
+    def write(self, mac, bot_id, text):
+        with mac.store.lock:
+            bot = mac.store.find('bots', bot_id)
+            bot['messages'].append(dict(id=m.ID(), role='user', content=text, status='completed', createdAt=m.NOW())); mac.store.save()
+
+    def test_the_mac_that_takes_a_phone_message_has_the_other_macs_last_words(self):
+        bot = self.a.req('POST', '/api/bots', {'name': '企劃', 'provider': 'codex'})[1]
+        self.write(self.a, bot['id'], '在辦公室說的第一句')
+        for mac, how in ((self.a, 'merge'), (self.b, 'replace')): self.assertEqual(mac.req('POST', '/api/sync', {'folder': str(self.folder), 'join': how})[0], 200)
+        self.write(self.a, bot['id'], '辦公室關機前最後一句')
+        self.a.req('POST', '/api/sync/now', {})  # A wrote it into the folder; B has not had its half-minute round yet
+        self.assertNotIn('辦公室關機前最後一句', self.b.said(bot['id']))
+        self.b.phone('POST', '/api/chat', {'botId': bot['id'], 'content': '從手機接著問', 'clientId': 'c1'})
+        said = self.b.said(bot['id'])
+        self.assertIn('辦公室關機前最後一句', said)
+        self.assertLess(said.index('辦公室關機前最後一句'), said.index('從手機接著問'))
+
+    def test_without_sync_a_phone_message_reads_no_folder(self):
+        bot = self.b.req('POST', '/api/bots', {'name': '企劃', 'provider': 'codex'})[1]
+        rounds = []
+        real = m.sync_pass; m.sync_pass = lambda app: rounds.append(app) or real(app)  # looked up by name when called: count the calls
+        try: self.b.phone('POST', '/api/chat', {'botId': bot['id'], 'content': '你好', 'clientId': 'c2'})
+        finally: m.sync_pass = real
+        self.assertEqual(rounds, [])
+        self.assertNotIn('sync', self.b.store.data)  # nothing about syncing written down either
+
+
+CLI = '''#!/usr/bin/env python3
+import json, sys
+sys.stdin.read()
+print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'reply'}}))
+'''
+
+
+class ClosingSyncTest(unittest.TestCase):
+    def test_zook_syncs_once_more_as_it_closes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve(); folder = root / 'cloud'; folder.mkdir(); (root / 'assets').mkdir(); (root / 'assets/index.html').write_text('x')
+            env = dict(os.environ, ZOOK_SKIP_UPDATE_CHECK='1', ZOOK_NO_INTRO='1', ZOOK_SCHEDULE_TICK='3600', ZOOK_SHELL_ENV='0', ZOOK_SECRETS_DIR=str(root))
+            proc = subprocess.Popen([sys.executable, str(SERVER), '--port', '0', '--data-dir', str(root / 'data'), '--assets', str(root / 'assets')], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+            try:
+                ready = json.loads(proc.stdout.readline())
+                def req(method, path, body=None):
+                    conn = http.client.HTTPConnection('127.0.0.1', ready['port'], timeout=15)
+                    conn.request(method, path, json.dumps(body).encode() if body is not None else None, {'Authorization': 'Bearer ' + ready['token']})
+                    resp = conn.getresponse(); out = json.loads(resp.read()); conn.close(); return resp.status, out
+                self.assertEqual(req('POST', '/api/sync', {'folder': str(folder)})[0], 200)
+                bot = req('POST', '/api/bots', {'name': '關機前才建的', 'provider': 'codex'})[1]
+                self.assertEqual(bot['name'], '關機前才建的')
+            finally:
+                proc.terminate(); proc.wait(timeout=30); proc.stdout.close(); proc.stderr.close()
+            written = [json.loads(p.read_text(encoding='utf-8')) for p in folder.glob('zook-sync-*.json')]
+            self.assertEqual(len(written), 1)
+            self.assertIn('bots:' + bot['id'], written[0]['items'])
+
+
+if __name__ == '__main__': unittest.main()

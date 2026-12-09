@@ -654,7 +654,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(201, self.server.create_team(body))
             if parts[:2] == ['api', 'backups'] and backup_unlocked(self, store, parts): return  # the folder chooser waits on the user: never under the lock
             if path == '/api/privacy-settings' and self.command == 'POST': return privacy_route(self)  # macOS's own privacy page, for a failed reply (errors.py)
-            if path == '/api/chat' and self.command == 'POST': return chat_intake(self, self.body())  # answered at once, taken in beside it (intake.py, #289)
+            if path == '/api/chat' and self.command == 'POST':
+                if self.device: sync_within(self.server, 15)  # a phone's message: first take what another Mac wrote last (#414)
+                return chat_intake(self, self.body())  # answered at once, taken in beside it (intake.py, #289)
             inventory = None
             if (path in ('/api/chat/redo', '/api/chat/resume') and self.command == 'POST') or (parts[:2] == ['api', 'bots'] and self.command in ('POST', 'PATCH')) or (len(parts) == 4 and parts[:2] == ['api', 'schedules']):
                 inventory = inventory_for(store, tokens=path not in ('/api/chat/redo', '/api/chat/resume'))  # a message only checks its Bot's choices; the reply signs in to connectors itself
@@ -941,6 +943,7 @@ def main():
                     app.store.finish_message(job, '', 'failed')
             app.store.save(everything=True)
         live_tidy(app, everything=True, spare=bg_settle(app, spare))  # after the replies are marked as interrupted, so none of them is sent again on the way out
+        sync_within(app, 10)  # the last words reach the other Macs, which a phone turns to now (#414)
         app.stop_remote()
         for flow in list(app.logins.values()) + list(app.installs.values()): flow.cancel()
         for worker in workers:

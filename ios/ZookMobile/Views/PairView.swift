@@ -3,6 +3,9 @@ import SwiftUI
 
 struct PairView: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    /// Opened from 設定 to add another Mac: only a code scanned here pairs; a link opened from elsewhere does not.
+    var adding = false
     @State private var scanning = false
     @State private var working = false
     @State private var problem: String?
@@ -11,7 +14,7 @@ struct PairView: View {
         VStack(spacing: 20) {
             Spacer()
             Image(systemName: "qrcode.viewfinder").font(.system(size: 56)).foregroundStyle(.tint)
-            Text("配對你的 Mac").font(.title2.weight(.semibold))
+            Text(adding ? "加入另一台 Mac" : "配對你的 Mac").font(.title2.weight(.semibold))
             Text("在 Mac 的 Zook 打開「設定 → 遠端連線 → 配對新裝置」，再用這支 iPhone 掃描畫面上的 QR code。")
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 28)
             if working { ProgressView("正在配對…") }
@@ -23,15 +26,15 @@ struct PairView: View {
         .sheet(isPresented: $scanning) {
             ScannerView { code in scanning = false; pair(code) }.ignoresSafeArea()
         }
-        .onAppear { if let code = model.pendingCode { model.pendingCode = nil; pair(code) } }
-        .onChange(of: model.pendingCode) { _, code in if let code = code { model.pendingCode = nil; pair(code) } }
+        .onAppear { if !adding, let code = model.pendingCode { model.pendingCode = nil; pair(code) } }
+        .onChange(of: model.pendingCode) { _, code in if !adding, let code = code { model.pendingCode = nil; pair(code) } }
     }
 
     private func pair(_ code: String) {
         guard !working else { return }
         working = true; problem = nil
         Task {
-            do { try await model.pair(code: code) } catch { problem = error.localizedDescription }
+            do { try await model.pair(code: code); if adding { dismiss() } } catch { problem = error.localizedDescription }
             working = false
         }
     }

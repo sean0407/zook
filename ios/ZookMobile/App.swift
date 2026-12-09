@@ -11,26 +11,29 @@ struct ZookMobileApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(model)
-                .onOpenURL { url in if url.scheme == "zook" { model.pendingCode = url.absoluteString } }
+                .onOpenURL { url in if url.scheme == "zook", model.macs.isEmpty { model.pendingCode = url.absoluteString } }   // once paired, another Mac joins only by scanning in 設定
                 .onChange(of: phase) { _, new in model.scene(active: new == .active, background: new == .background) }
         }
     }
 }
 
-/// The device's pairing, kept in the iPhone Keychain (this device only, never synced).
+/// The device's pairings, one for each Mac, kept in the iPhone Keychain (this device only, never synced).
+/// The same item as before #414: the one pairing an older phone kept becomes the first in the list (PairingList.decode).
 enum CredentialStore {
     private static let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "app.zook.mobile", kSecAttrAccount as String: "pairing"]
 
-    static func load() -> Credentials? {
+    static func load() -> [PairedMac] {
         var q = query; q[kSecReturnData as String] = true
         var out: AnyObject?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
-        return try? JSONDecoder().decode(Credentials.self, from: data)
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return [] }
+        return PairingList.decode(data)
     }
 
-    static func save(_ credentials: Credentials) {
-        guard let data = try? JSONEncoder().encode(credentials) else { return }
-        SecItemDelete(query as CFDictionary)
+    static func save(_ macs: [PairedMac]) {
+        guard !macs.isEmpty else { return clear() }
+        guard let data = PairingList.encode(macs) else { return }
+        // Updated in place: a write that fails (the phone locked meanwhile) leaves the pairings that were there.
+        guard SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary) == errSecItemNotFound else { return }
         var q = query; q[kSecValueData as String] = data; q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         SecItemAdd(q as CFDictionary, nil)
     }
@@ -69,7 +72,10 @@ enum LockSetting {
 
 @MainActor
 final class AppModel: ObservableObject {
-    @Published var credentials: Credentials?
+    /// The paired Macs, in the user's order (「Mac 優先順序」).
+    @Published private(set) var macs: [PairedMac] = []
+    @Published private(set) var states: [String: LinkState] = [:]
+    /// All of them together: online while any Mac is.
     @Published var state: LinkState = .connecting
     @Published var home: Home?
     /// 「打開時要 Face ID」: changed only by `setRequireFaceID` (the switch in 設定).
@@ -83,32 +89,59 @@ final class AppModel: ObservableObject {
     /// The conversation on screen, so finishing there does not also send a notification.
     var openChat: String?
     private var active = true
-    private var noticeSeq = -1
+    private var noticeSeqs: [String: Int] = [:]
     private var background = UIBackgroundTaskIdentifier.invalid
-    private var link: ZookLink?
+    private var links: [String: ZookLink] = [:]
+    /// Each Mac's last home screen, kept while it is off so its Bots can still be told apart.
+    private var homes: [String: Home] = [:]
     private var leftAt: Date?
     private var homeTask: Task<Void, Never>?
 
-    var api: ZookAPI? { link.map(ZookAPI.init) }
+    private var order: [String] { macs.map(\.id) }
+    private var online: Set<String> { Set(states.filter { $0.value == .online }.map(\.key)) }
+    private var holders: [String: Set<String>] { homes.mapValues { Set($0.bots.map(\.id) + $0.groups.map(\.id)) } }
+    /// When each Mac's home was last read. What it was running counts for two minutes after that: a Mac out of reach for a
+    /// moment keeps its Bots (no second answer elsewhere); one gone longer (shut down) lets them go to the next Mac.
+    private var heardAt: [String: Date] = [:]
+    private var running: [String: Set<String>] {
+        homes.filter { Date().timeIntervalSince(heardAt[$0.key] ?? .distantPast) < 120 }
+            .mapValues { Set($0.bots.filter(\.running).map(\.id) + $0.groups.filter(\.running).map(\.id)) }
+    }
+
+    /// The Mac that takes what is not about one conversation (new Bot, schedules, usage, settings): the first one that is on.
+    var activeMac: PairedMac? { mac(MacChoice.first(order: order, online: online)) }
+    var api: ZookAPI? { activeMac.flatMap { links[$0.id] }.map(ZookAPI.init) }
+    /// The Mac that handles one Bot or group: the first one that is on and has it; nil when none of those is on.
+    func handler(for id: String) -> PairedMac? { mac(MacChoice.route(id, order: order, online: online, holders: holders, running: running)) }
+    func api(for id: String) -> ZookAPI? { handler(for: id).flatMap { links[$0.id] }.map(ZookAPI.init) }
+    /// 「只在 辦公室 Mac」: the Mac a Bot or group lives on, when it is on only one of several.
+    func onlyOn(_ id: String) -> String? { mac(MacChoice.onlyOn(id, order: order, holders: holders)).map(name) }
+    func name(_ mac: PairedMac) -> String { mac.name.isEmpty ? "Mac \((macs.firstIndex(of: mac) ?? 0) + 1)" : mac.name }
+    func state(of mac: PairedMac) -> LinkState { states[mac.id] ?? .connecting }
+    private func mac(_ id: String?) -> PairedMac? { id.flatMap { id in macs.first { $0.id == id } } }
 
     init() {
         let required = LockSetting.load()
         requireFaceID = required
         locked = LockPolicy.lockOnLaunch(required: required)
-        credentials = CredentialStore.load()
+        macs = CredentialStore.load()
         lastOnline = UserDefaults.standard.object(forKey: "lastOnline") as? Date
         if ProcessInfo.processInfo.environment["ZOOK_UI_TEST_UNLOCKED"] == "1" { locked = false }   // simulator checks only
         if let code = ProcessInfo.processInfo.environment["ZOOK_UI_TEST_PAIR"] { pendingCode = code }
-        if credentials != nil { connect() }
+        if !macs.isEmpty { connect() }
     }
 
+    /// One lasting connection to every paired Mac (the relay says which ones are on).
     func connect() {
-        link?.stop(); link = nil; home = nil
-        guard let credentials = credentials, let link = try? ZookLink(credentials: credentials) else { return }
-        link.onState = { [weak self] new in Task { @MainActor in self?.apply(new) } }
-        self.link = link; state = .connecting
-        link.start()
-        homeTask?.cancel()
+        for mac in macs where links[mac.id] == nil {
+            guard let link = try? ZookLink(credentials: mac.credentials) else { continue }
+            let id = mac.id
+            link.onState = { [weak self, weak link] new in Task { @MainActor in if let link = link { self?.apply(id, link, new) } } }
+            links[id] = link; states[id] = .connecting
+            link.start()
+        }
+        updateState()
+        guard homeTask == nil else { return }
         homeTask = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.refreshHome()
@@ -117,29 +150,75 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func apply(_ new: LinkState) {
-        state = new
-        if new == .online { lastOnline = Date(); UserDefaults.standard.set(lastOnline, forKey: "lastOnline"); Task { await refreshHome() } }
-        if new == .revoked { unpair() }
+    private func updateState() {
+        let all = macs.map { states[$0.id] ?? .connecting }
+        state = all.contains(.online) ? .online : all.contains(.connecting) ? .connecting : .macOffline
+    }
+
+    private func apply(_ id: String, _ link: ZookLink, _ new: LinkState) {
+        guard links[id] === link else { return }   // a link already replaced (paired anew) or forgotten says nothing any more
+        states[id] = new
+        if new == .revoked { forget(id); return }   // that Mac revoked this phone: only it leaves the list
+        updateState()
+        if new == .online {
+            lastOnline = Date(); UserDefaults.standard.set(lastOnline, forKey: "lastOnline")
+            Task { await learnName(id); await refreshHome() }
+        }
+    }
+
+    /// The Mac's own name, shown in 「目前由 … 處理」 and 「只在 …」.
+    private func learnName(_ id: String) async {
+        guard let link = links[id], let named = try? await ZookAPI(link: link).settings().mac, !named.isEmpty,
+              let at = macs.firstIndex(where: { $0.id == id }), macs[at].name != named else { return }
+        macs[at].name = named; CredentialStore.save(macs)
+    }
+
+    private func forget(_ id: String) {
+        links.removeValue(forKey: id)?.stop(); states[id] = nil; homes[id] = nil; noticeSeqs[id] = nil; heardAt[id] = nil
+        macs.removeAll { $0.id == id }; CredentialStore.save(macs)
+        if macs.isEmpty { unpair() } else { updateState(); home = MacChoice.merge(homes, order: order, online: online) }
     }
 
     func refreshHome() async {
-        guard !locked, state == .online, let api = api else { return }
-        guard let fresh = try? await api.home() else { return }
+        guard !locked else { return }
+        Notifier.shared.prepare()
+        for mac in macs where states[mac.id] == .online {
+            guard let link = links[mac.id] else { continue }
+            let api = ZookAPI(link: link)
+            guard let fresh = try? await api.home(), links[mac.id] === link else { continue }   // not a Mac forgotten or paired anew meanwhile
+            homes[mac.id] = fresh; heardAt[mac.id] = Date()
+            // Only what the Mac sends for the phone: a reply finished or failed, an approval or a question waits (each can be turned off in the Mac's 設定).
+            let after = noticeSeqs[mac.id] ?? -1
+            if let list = try? await api.notices(after: max(after, 0)), links[mac.id] === link {
+                if after >= 0 {
+                    for item in list.items where !(active && item.targetId != nil && openChat == item.targetId) { Notifier.shared.show(item.title, item.body) }
+                }
+                noticeSeqs[mac.id] = list.seq
+            }
+        }
+        guard let merged = MacChoice.merge(homes, order: order, online: online) else { return }
         if UserDefaults.standard.object(forKey: "seen") == nil {   // first run: nothing counts as unread yet
-            for bot in fresh.bots { seen[bot.id] = bot.lastAt ?? "" }
-            for group in fresh.groups { seen[group.id] = group.lastAt ?? "" }
+            for bot in merged.bots { seen[bot.id] = bot.lastAt ?? "" }
+            for group in merged.groups { seen[group.id] = group.lastAt ?? "" }
             UserDefaults.standard.set(seen, forKey: "seen")
         }
-        Notifier.shared.prepare()
-        // Only what the Mac sends for the phone: a reply finished or failed, an approval or a question waits (each can be turned off in the Mac's 設定).
-        if let list = try? await api.notices(after: max(noticeSeq, 0)) {
-            if noticeSeq >= 0 {
-                for item in list.items where !(active && item.targetId != nil && openChat == item.targetId) { Notifier.shared.show(item.title, item.body) }
-            }
-            noticeSeq = list.seq
+        if merged != home { home = merged }
+    }
+
+    /// 全部停止 on every Mac that is on.
+    func stopAll() async throws {
+        var failed: Error?
+        for mac in macs where states[mac.id] == .online {
+            guard let link = links[mac.id] else { continue }
+            do { try await ZookAPI(link: link).stopAll() } catch { failed = error }   // the others are still stopped
         }
-        if fresh != home { home = fresh }
+        if let failed = failed { throw failed }
+    }
+
+    /// 「Mac 優先順序」.
+    func place(_ id: String, at place: Int) {
+        macs = PairingList.placing(id, at: place, in: macs); CredentialStore.save(macs)
+        home = MacChoice.merge(homes, order: order, online: online)
     }
 
     func unread(_ id: String, _ lastAt: String?) -> Bool {
@@ -156,14 +235,18 @@ final class AppModel: ObservableObject {
 
     func pair(code: String) async throws {
         let name = UIDevice.current.name
-        let made = try await ZookLink.pair(code: code, deviceName: name)
-        CredentialStore.save(made); credentials = made
+        let made = PairedMac(credentials: try await ZookLink.pair(code: code, deviceName: name), name: "")
+        links.removeValue(forKey: made.id)?.stop(); states[made.id] = nil; noticeSeqs[made.id] = nil   // the same Mac paired again: reconnect with the new keys
+        macs = PairingList.adding(made, to: macs); CredentialStore.save(macs)
         connect()
     }
 
+    /// Unpairs this phone from every Mac.
     func unpair() {
-        homeTask?.cancel(); link?.stop(); link = nil
-        CredentialStore.clear(); credentials = nil; home = nil
+        homeTask?.cancel(); homeTask = nil
+        for link in links.values { link.stop() }
+        links = [:]; states = [:]; homes = [:]; noticeSeqs = [:]; heardAt = [:]
+        CredentialStore.clear(); macs = []; home = nil
     }
 
     func scene(active: Bool, background: Bool) {
