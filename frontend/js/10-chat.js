@@ -574,7 +574,9 @@
     if (state.page === 'usage' && !$('#account-code-form input:focus')) render(true);
   }
   async function loadAccounts() {
-    state.accounts = await api('accounts');
+    const next = await api('accounts'), done = installDone(state.accounts, next);
+    state.accounts = next;
+    if (done && state.usageBusy !== 'update') toast(done, 4000);  // #424: an install that ended while the page was not polling
     state.providers = (await api('providers')).providers;
     if (state.page === 'usage' && !$('#account-code-form input:focus')) render(true);
     pollAccounts();
@@ -604,7 +606,7 @@
         waited = true;
         await new Promise(r => setTimeout(r, 1500));
         const next = await api('accounts');
-        if (JSON.stringify(next) !== JSON.stringify(state.accounts)) { state.accounts = next; if (state.page === 'usage' && !$('#account-code-form input:focus')) render(true); }
+        if (JSON.stringify(next) !== JSON.stringify(state.accounts)) { const done = installDone(state.accounts, next); state.accounts = next; if (done && state.usageBusy !== 'update') toast(done, 4000); if (state.page === 'usage' && !$('#account-code-form input:focus')) render(true); }
       }
       if (waited) refreshQuota();  // a sign-in or install just finished
       state.providers = (await api('providers')).providers;

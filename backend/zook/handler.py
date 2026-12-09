@@ -186,7 +186,7 @@ class Handler(BaseHTTPRequestHandler):
             if action == 'install':
                 inst = self.server.installs.get(provider)
                 if inst and inst.state == 'running': return self.error(409, '安裝流程已在進行中。')
-                self.server.installs[provider] = LoginFlow(provider, install_args(provider), failure='安裝沒有完成，請確認網路連線後再試。')
+                self.server.installs[provider] = LoginFlow(provider, install_args(provider), failure='安裝沒有完成，請確認網路連線後再試。', kind='update' if find_cli(provider) else 'install')  # #424: for the toast
                 return self.respond(202, self.server.installs[provider].view())
             if action == 'check':  # one tiny request, to learn whether this sign-in can really be used
                 path = find_cli(provider); s = P.spec(self.server.store.data, provider) or {}

@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
 """#316 (with #301): on the usage page every account of every CLI has a card of its own, and every card has the same blocks in
-the same order: the head (CLI, account, sign-in method, 預設), one status badge (可用／快用完／已用完／無法使用), the limit bars
-(the same bars in the same order for every account of a CLI, 不提供 where an account has no figure), the reset times, a 下一步
-line only when one is needed, 綁定 Bot, and at the foot 詳細 (no 自動選用 switch, #359). API keys and CLIs without figures use the same card.
+the same order: the head (account, 預設, one status: 可用／快用完／已用完／無法使用 as a dot and a word), the limit bars
+(the same bars in the same order for every account of a CLI, 不提供 where an account has no figure), and at the foot 詳細
+(no 自動選用 switch, #359). #424: the reset times, Zook 內, 額度重置券, 下一步 and 綁定 Bot are in each bar's tip (pointer or
+keyboard focus); the CLI's title row has its version and 更新; a 列表 view puts every account on one row. API keys and CLIs
+without figures use the same card.
 The cards of one CLI come together under a title row with ＋ 帳號 and a drag handle (#317: no sentence or help text on top;
 the CLIs are put in order by dragging or with the arrow keys on the handle).
 The saved order (usageCardOrder) keeps working and stays a list of the same keys (#242)."""
@@ -41,18 +43,19 @@ state = {{data: {{settings: {{provider: 'codex'}}, bots: [
   {{id: 'b1', name: '寫手', provider: 'codex', account: ''}}, {{id: 'b2', name: '跟著預設', provider: ''}}, {{id: 'b3', name: '工程師', provider: 'codex', account: 'w'}},
   {{id: 'b4', name: '還在配', provider: 'auto'}}, {{id: 'b5', name: '研究員', provider: 'antigravity', account: 'agw'}}]}},
   accounts: {{providers: [
-  {{id: 'codex', name: 'Codex（OpenAI）', installed: true, canAddLogin: true, canAddKey: true, status: 'logged_in', email: 'a@x', method: 'ChatGPT 帳號',
+  {{id: 'codex', name: 'Codex（OpenAI）', installed: true, canAddLogin: true, canAddKey: true, canInstall: true, canUpdate: true, status: 'logged_in', email: 'a@x', method: 'ChatGPT 帳號',
+    version: {{current: '0.142.0', latest: '0.143.1', updateAvailable: true}},
     profiles: [{{id: 'w', name: 'Waifdance', type: 'login', status: 'logged_in', email: 'w@x', method: 'ChatGPT 帳號'}}, {{id: 'k', name: '金鑰', type: 'key', status: 'logged_in'}}, {{id: 'n', name: '新帳號', type: 'login', status: 'not_logged_in'}}]}},
   {{id: 'antigravity', name: 'Antigravity', installed: true, canAddLogin: true, status: 'logged_in', method: 'Google 帳號',
     profiles: [{{id: 'agw', name: 'Waifdance', type: 'login', status: 'logged_in', method: 'Google 帳號'}}]}},
   {{id: 'gemini', name: 'Gemini', installed: true, canAddKey: true, status: 'logged_in', method: 'Google 帳號', issue: {json.dumps(ISSUE, ensure_ascii=False)},
     profiles: [{{id: 'g1', name: 'sean@x', type: 'key', status: 'logged_in'}}]}},
   {{id: 'grok', name: 'Grok', installed: true, status: 'logged_in', profiles: []}},
-  {{id: 'claude', name: 'Claude（Anthropic）', installed: true, status: 'logged_in', email: 'c@x', method: 'Claude 訂閱帳號', profiles: []}},
+  {{id: 'claude', name: 'Claude（Anthropic）', installed: true, canInstall: true, status: 'logged_in', email: 'c@x', method: 'Claude 訂閱帳號', version: {{current: '2.4.3', latest: '2.4.3', updateAvailable: false}}, profiles: []}},
   {{id: 'cursor', name: 'Cursor', installed: true, status: 'logged_in', email: 's@x', profiles: []}}]}},
   quota: {{providers: [
-  {{id: 'codex', autoOn: true, quota: {{windows: [w('5 小時', 5), w('每週', 52)], updatedAt: fresh}}, profiles: [
-    {{id: 'w', autoOn: true, quota: {{windows: [w('5 小時', 100), w('每週', 66)], updatedAt: fresh}}}}, {{id: 'k', apiBilling: true, autoOn: false, autoBilled: true, quota: {{windows: [w('每週', 18)], updatedAt: fresh}}}}, {{id: 'n'}}]}},
+  {{id: 'codex', autoOn: true, zookUsage: {{week: {{replies: 6, tokens: 22358000}}}}, quota: {{windows: [w('5 小時', 5), w('每週', 52)], updatedAt: fresh}}, profiles: [
+    {{id: 'w', autoOn: true, quota: {{windows: [w('5 小時', 100), w('每週', 66)], resetCredits: 1, updatedAt: fresh}}}}, {{id: 'k', apiBilling: true, autoOn: false, autoBilled: true, quota: {{windows: [w('每週', 18)], updatedAt: fresh}}}}, {{id: 'n'}}]}},
   {{id: 'antigravity', autoOn: true, quota: {{windows: [w('Gemini 模型 · 每週', 100), w('Claude 與 GPT 模型 · 每週', 0)], updatedAt: fresh}}, profiles: [
     {{id: 'agw', autoOn: true, quota: {{windows: [w('Claude 與 GPT 模型 · 每週', 0), w('Gemini 模型 · 每週', 90.4), w('Gemini 模型 · 5 小時', 10)], updatedAt: fresh}}}}]}},
   {{id: 'gemini', autoOn: false, quota: {{windows: [], updatedAt: fresh}}, profiles: [{{id: 'g1', apiBilling: true, autoOn: false, autoBilled: true}}]}},
@@ -63,7 +66,8 @@ const P = state.accounts.providers, keysOf = fams => fams.map(f => [f.key, f.row
 const cardOf = (html, key) => {{ const i = html.indexOf('data-row-key="' + key + '"'); if (i < 0) throw new Error('no card ' + key); return html.slice(html.lastIndexOf('<article', i), html.indexOf('</article>', i)); }};
 """
 KEYS = ['codex', 'codex::w', 'codex::k', 'codex::n', 'antigravity', 'antigravity::agw', 'gemini', 'gemini::g1', 'grok', 'claude', 'cursor']
-BLOCKS = ['class="uc-head', 'class="uc-quota', 'class="uc-reset', 'class="uc-bots', 'class="account-foot']
+BLOCKS = ['class="uc-head', 'class="uc-quota', 'class="account-foot']
+TIP = re.compile(r'<div class="bar-tip".*?</div>', re.S)
 
 
 @unittest.skipUnless(shutil.which('node'), 'node is needed to run the page code')
@@ -92,24 +96,83 @@ class Cards(unittest.TestCase):
             self.assertEqual(card.count('role="switch"'), 0, key)  # no 自動選用 switch (#359)
             self.assertEqual(card.count('data-action="account-detail"'), 1, key)
             self.assertNotIn('data-action="profile-add"', card)  # ＋ 帳號 is on the CLI's title row
-            nxt = card.find('class="uc-next')
-            if nxt >= 0: self.assertTrue(card.find('class="uc-reset') < nxt < card.find('class="uc-bots'), key)
 
     def test_status_badges(self):
         badge = {k: re.search(r'class="status-badge [a-z]+"[^>]*>([^<]+)<', c).group(1) for k, c in self.cards.items()}
         self.assertEqual(badge, {'codex': '可用', 'codex::w': '已用完', 'codex::k': '可用', 'codex::n': '無法使用', 'antigravity': '已用完', 'antigravity::agw': '快用完',
                                  'gemini': '無法使用', 'gemini::g1': '可用', 'grok': '已用完', 'claude': '快用完', 'cursor': '可用'})
-        for k in ('codex::w', 'grok', 'codex::n', 'gemini'): self.assertIn('class="uc-next', self.cards[k], k)  # used up: what to do next
-        for k in ('codex', 'claude', 'cursor', 'codex::k'): self.assertNotIn('class="uc-next', self.cards[k], k)  # only when needed
+        for k in ('codex::w', 'grok'): self.assertIn('下一步', ''.join(TIP.findall(self.cards[k])), k)  # used up: what to do next, on the bars
+        for k in ('codex', 'claude', 'cursor', 'codex::k'): self.assertNotIn('下一步', self.cards[k], k)  # only when needed
 
-    def test_head_says_cli_account_method_and_default(self):
+    def test_head_says_account_status_and_default(self):  # #424: the CLI's name is on its title row; the sign-in method is behind 詳細
         c = self.cards
-        self.assertIn('Codex', c['codex::w']); self.assertIn('Waifdance', c['codex::w']); self.assertIn('ChatGPT 帳號', c['codex::w'])
-        self.assertIn('預設', c['codex']); self.assertNotIn('uc-default', c['codex::w'])
-        self.assertIn('API 金鑰', c['codex::k']); self.assertIn('Google 帳號', c['antigravity::agw'])
+        self.assertIn('Waifdance', c['codex::w']); self.assertNotIn('ChatGPT 帳號', c['codex::w'])
+        self.assertIn('✓ 預設', c['codex']); self.assertNotIn('uc-default', c['codex::w'])
+        self.assertNotIn('Google 帳號', c['antigravity::agw'])
+
+    def test_card_keeps_only_account_status_default_and_bars(self):  # #424
+        for key, card in self.cards.items():
+            bare = TIP.sub('', card)
+            for gone in ('重置', 'Zook 內', '綁定 Bot', '下一步', '額度重置券', '安裝／更新完成'): self.assertNotIn(gone, bare, (key, gone))
+        tip = ''.join(TIP.findall(self.cards['codex']))
+        self.assertIn('後重置', tip); self.assertIn('Zook 內：7 天 6 則', tip); self.assertIn('綁定 Bot：2 個（寫手、跟著預設）', tip)
+        self.assertIn('額度重置券 1 張', ''.join(TIP.findall(self.cards['codex::w'])))
+        for row in re.findall(r'<div class="quota-row[^"]*"[^>]*>', self.cards['codex']): self.assertIn('tabindex="0"', row)  # the keyboard reaches the tip too
+        css = (ROOT / 'frontend/style.css').read_text(encoding='utf-8')
+        self.assertRegex(css, r'\.quota-row:hover > \.bar-tip, \.quota-row:focus-visible > \.bar-tip'); self.assertRegex(css, r'\.bar-tip \{ *display:none')
+        badges = re.search(r'/\* #424: the status is a dot.*?(?=\n/\*|\Z)', css, re.S).group(0)
+        self.assertNotRegex(badges, r'\.status-badge\.[a-z]+ \{[^}]*background')  # no coloured boxes, only the dot
+        self.assertEqual(sorted(re.findall(r'\.status-badge\.([a-z]+)::before', badges)), ['ok', 'out'])  # green and red; the rest grey
+
+    def test_version_and_update_on_the_title_row(self):  # #424
+        head = lambda k: part(self.html, f'data-card-key="{k}"', '<article')
+        self.assertIn('0.142.0 → 0.143.1 可更新', head('codex'))
+        self.assertRegex(head('codex'), r'<button class="secondary small-btn cli-update" data-action="provider-install" data-id="codex" data-command="">更新</button>')
+        self.assertIn('已是最新', head('claude')); self.assertNotIn('cli-update', head('claude'))
+        self.assertNotIn('cli-version', head('grok'))  # no version known: nothing said
+        self.assertEqual(self.html.count('cli-update'), 1)
+
+    def test_a_finished_install_is_a_toast_not_a_line_on_the_card(self):  # #424
+        got = run(SETUP + """const before = {providers: [{id: 'codex', install: {state: 'running'}}, {id: 'grok', install: {state: 'running'}}, {id: 'claude', install: {state: 'succeeded'}}]};
+          const after = {providers: [{id: 'codex', name: 'Codex（OpenAI）', install: {state: 'succeeded', kind: 'update'}, version: {current: '0.143.1'}}, {id: 'grok', name: 'Grok', install: {state: 'succeeded', kind: 'install'}},
+            {id: 'claude', name: 'Claude', install: {state: 'succeeded', kind: 'update'}}]};
+          console.log(JSON.stringify({done: installDone(before, after), none: installDone(after, after), card: flowView({state: 'succeeded'}, 'install', 'codex')}))""")
+        self.assertEqual(got['done'], 'Codex 已更新到 0.143.1；已安裝 Grok')  # only what was running before; claude had already finished
+        self.assertEqual(got['none'], ''); self.assertEqual(got['card'], '')
+        chat = (JS / '10-chat.js').read_text(encoding='utf-8'); actions = (JS / '40-actions.js').read_text(encoding='utf-8')
+        self.assertEqual(chat.count('toast(done, 4000)'), 2); self.assertIn('ok.map(installWords)', actions)
+
+    def test_list_view(self):  # #424
+        html = run(SETUP + "globalThis.localStorage = {getItem: () => 'list'}; console.log(JSON.stringify(accountCards()))")
+        self.assertNotIn('<article', html)
+        head = re.findall(r'<span role="columnheader">([^<]*)</span>', html)
+        self.assertEqual(head, ['模型', '帳號', '狀態', '預設', 'Bot', '5 小時', '每週', '詳細'])
+        rows = re.findall(r'<div class="ul-row" role="row" data-row-key="([^"]+)">(.*?)(?=<div class="ul-row"|$)', html, re.S)
+        self.assertEqual([k for k, _ in rows], KEYS)
+        row = dict(rows)
+        names = {'codex': 'Codex', 'antigravity': 'Antigravity', 'gemini': 'Gemini', 'grok': 'Grok', 'claude': 'Claude', 'cursor': 'Cursor'}
+        for k, r in row.items(): self.assertRegex(r, '<span class="ul-prov" role="cell">' + names[k.split('::')[0]], k)  # every row says its model
+        bots = {k: re.search(r'class="ul-bots" role="cell">(\d+)<', r).group(1) for k, r in row.items()}
+        self.assertEqual((bots['codex'], bots['codex::w'], bots['claude']), ('2', '1', '0'))
+        self.assertIn('沒有 5 小時額度', row['claude']); self.assertIn('剩餘 15%', row['claude'])
+        self.assertIn('依用量計費', row['codex::k']); self.assertIn('不提供額度資料', row['cursor'])
+        self.assertIn('cli-update', row['codex']); self.assertNotIn('cli-update', row['codex::w'])
+        self.assertIn('✓ 預設', row['codex']); self.assertNotIn('✓ 預設', row['codex::w'])
+        self.assertIn('class="bar-tip"', row['codex']); self.assertIn('data-action="account-detail"', row['grok'])
+
+    def test_top_of_the_page(self):  # #424: 顯示方式, 偵測使用量, 全部更新, ＋ 新增模型; 全部更新 is no longer under 進階
+        models = (JS / '20-models.js').read_text(encoding='utf-8')
+        top = part(models, '<div class="page-top-actions">', '</div>`:')
+        at = [top.find(x) for x in ("dropdown('usageView'", 'data-action="detect-usage"', 'data-action="update-all"', 'data-action="provider-add"')]
+        self.assertTrue(all(i >= 0 for i in at) and at == sorted(at), at); self.assertIn("'全部更新'", top)
+        self.assertEqual(models.count('data-action="update-all"'), 1)
+        usage = (JS / '32-usage.js').read_text(encoding='utf-8')
+        self.assertIn("localStorage.setItem('zook-usage-view', e.target.value)", usage)
+        got = run(SETUP + "globalThis.localStorage = {getItem: () => null}; const a = usageView(); globalThis.localStorage = {getItem: () => 'list'}; console.log(JSON.stringify([a, usageView(), USAGE_VIEWS.map(v => v.name)]))")
+        self.assertEqual(got, ['cards', 'list', ['顯示方式：卡片', '顯示方式：列表']])
 
     def test_same_bars_in_the_same_order_for_one_cli(self):
-        bars = lambda card: re.findall(r'class="quota-row[^"]*"><div class="quota-label"><span>([^<]+)</span>', card)
+        bars = lambda card: re.findall(r'class="quota-row[^"]*"[^>]*><div class="quota-label"><span>([^<]+)</span>', card)
         self.assertEqual(bars(self.cards['codex']), ['5 小時', '每週']); self.assertEqual(bars(self.cards['codex::w']), ['5 小時', '每週'])
         agy = bars(self.cards['antigravity'])
         self.assertEqual(agy, bars(self.cards['antigravity::agw']))
@@ -134,13 +197,12 @@ class Cards(unittest.TestCase):
 
     def test_add_account_is_on_the_cli_title_row(self):
         head = part(self.html, 'data-card-key="codex"', '<article')
-        self.assertIn('data-action="profile-add" data-id="codex"', head); self.assertIn('4 個帳號', head)
+        self.assertIn('data-action="profile-add" data-id="codex"', head)
         self.assertEqual(self.html.count('data-action="profile-add"'), 3)  # codex, antigravity, gemini can add accounts
 
     def test_bound_bots(self):
         c = self.cards
         self.assertIn('綁定 Bot：2 個', c['codex']); self.assertIn('寫手', c['codex']); self.assertIn('跟著預設', c['codex'])  # a Bot without its own model follows the default
-        self.assertIn('data-action="select-bot" data-id="b1"', c['codex'])
         self.assertIn('綁定 Bot：1 個', c['codex::w']); self.assertIn('綁定 Bot：1 個', c['antigravity::agw'])
         self.assertIn('綁定 Bot：0 個', c['claude']); self.assertNotIn('還在配', self.html)  # 自動選擇 is not bound to an account
 
@@ -191,6 +253,13 @@ class Cards(unittest.TestCase):
         self.assertRegex(css, r'\.usage-family\.drop-before'); self.assertRegex(css, r'\.usage-family\.drop-after')
         cards = (JS / '32b-cards.js').read_text(encoding='utf-8')
         self.assertNotIn('<select', cards); self.assertNotIn('usageCardSort', cards)  # #364: no sort menu
+
+
+class InstallKind(unittest.TestCase):  # #424: the toast says 已安裝 or 已更新到, so the install says which it was
+    def test_the_install_says_whether_it_installs_or_updates(self):
+        handler = (ROOT / 'backend/zook/handler.py').read_text(encoding='utf-8'); accounts = (ROOT / 'backend/zook/accounts.py').read_text(encoding='utf-8')
+        self.assertRegex(handler, r"LoginFlow\(provider, install_args\(provider\), [^\n]*kind='update' if find_cli\(provider\) else 'install'\)")
+        self.assertIn("log=self.lines[-8:], kind=self.kind)", accounts)
 
 
 class BackendBilling(unittest.TestCase):
