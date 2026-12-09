@@ -476,6 +476,7 @@ def schedule_fields(store, body, record):
         if key in body:
             if not isinstance(body[key], bool): raise ValueError('設定無效。')
             record[key] = body[key]
+    if 'on' in body: record.pop('pauseSeen', None)  # turned on or off here: a pause after it reaches the other Macs (handover.py)
     if not (record.get('botId') or record.get('groupId')) or not record.get('content') or not record.get('time'): raise ValueError('請選擇 Bot 或群組、填寫內容和時間。')
     now = datetime.datetime.now()
     if record.get('repeat') == 'monthly' and not record.get('day'): raise ValueError('請選擇每月幾號。')

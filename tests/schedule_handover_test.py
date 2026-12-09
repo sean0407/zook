@@ -74,10 +74,16 @@ class HandoverTest(unittest.TestCase):
         self.turn_on_at_b()
         with self.a.store.lock: self.a.schedule(self.sid)['on'] = False
         self.rounds(); self.assertFalse(self.b.schedule(self.sid)['on'])
-        with self.a.store.lock: self.a.schedule(self.sid)['on'] = True
+        with self.a.store.lock: self.a.m.schedule_fields(self.a.store, dict(on=True), self.a.schedule(self.sid))
         self.rounds(); self.assertFalse(self.b.schedule(self.sid)['on']); self.assertTrue(self.a.schedule(self.sid)['on'])
+        # Turned on at both, then on at A and paused again (from the phone) before any round: the pause still reaches B.
+        self.turn_on_at_b()
+        with self.a.store.lock: self.a.m.schedule_fields(self.a.store, dict(on=False), self.a.schedule(self.sid)); self.a.store.save()
+        self.rounds(); self.turn_on_at_b()
+        with self.a.store.lock: self.a.m.schedule_fields(self.a.store, dict(on=True), self.a.schedule(self.sid)); self.a.m.mobile_schedule_action(self.a.store, self.sid, 'pause')
+        self.rounds(); self.assertFalse(self.b.schedule(self.sid)['on'])
         # A forged file that says 「on」 changes nothing: that field is never read.
-        clean = self.b.m.sync_clean('schedules:' + self.sid, dict(botId='x', content='y', time='09:00', repeat='daily', owner=self.b.id, on=True))
+        clean = self.b.m.sync_clean('schedules:' + self.sid, dict(botId='x', content='y', time='09:00', repeat='daily', owner=self.b.id, catchUp=True, quiet=False, on=True))
         self.assertNotIn('on', clean)
 
     def test_b_takes_over_while_a_is_away_and_a_does_not_run_it_again(self):
@@ -145,8 +151,9 @@ class HandoverTest(unittest.TestCase):
             if self.b.id in name: os.unlink(self.folder / name)
         self.minutes(1, '08:40', '09:00', self.a); self.a.tick(); self.assertEqual(self.a.runs, [])
     def test_a_broken_item_is_skipped_and_a_taken_time_is_kept_when_the_bot_was_busy(self):
-        clean = lambda **k: self.b.m.sync_clean('schedules:s1', dict(dict(botId='x', content='y', time='09:00', repeat='daily', owner=self.b.id), **k))
-        for broken in (dict(repeat=['daily']), dict(repeat={'a': 1}), dict(repeat='once', date='2026-99-99'), dict(time=9), dict(owner='../a'), dict(botId=7), dict(repeat='once'), dict(catchUp='no'), dict(pausedAt='2999-01-01T00:00:00+00:00')):
+        clean = lambda **k: self.b.m.sync_clean('schedules:s1', dict(dict(botId='x', content='y', time='09:00', repeat='daily', owner=self.b.id, catchUp=True, quiet=False), **k))
+        self.assertIsNotNone(clean())
+        for broken in (dict(repeat=['daily']), dict(repeat={'a': 1}), dict(repeat='once', date='2026-99-99'), dict(time=9), dict(owner='../a'), dict(botId=7), dict(repeat='once'), dict(catchUp='no'), dict(pausedAt='2999-01-01T00:00:00+00:00'), dict(content='\ud800'), dict(quiet=None)):
             self.assertIsNone(clean(**broken))
         self.turn_on_at_b()
         self.minutes(0, '09:29', '09:30', self.a, self.b); self.minutes(1, '08:45', '09:00', self.b)

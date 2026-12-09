@@ -28,7 +28,7 @@ def handover_synced(item):
 
 def handover_memory(store, reset=False):
     if reset: _alive.pop(str(store.dir), None)
-    return _alive.setdefault(str(store.dir), dict(others={}, last=0, streak=0))
+    return _alive.setdefault(str(store.dir), dict(others={}, last=0, streak=0, sent=0))
 
 
 def handover_items(store):
@@ -53,14 +53,15 @@ def handover_clean(value):
 
 def _handover_clean(value):
     if not isinstance(value.get('botId'), str) or not SYNC_ID.fullmatch(value['botId']) or not isinstance(value.get('owner'), str) or not DEVICE_ID.fullmatch(value['owner']): return None
-    if any(not isinstance(value.get(k, d), bool) for k, d in (('catchUp', True), ('quiet', False))): return None
+    if any(not isinstance(value.get(k), bool) for k in ('catchUp', 'quiet')): return None
+    if any(isinstance(v, str) and not _sync_encodes(v) for v in value.values()): return None  # text that cannot be written back out
     paused = value.get('pausedAt') or ''
     if paused and not (_text(paused, 40) and datetime.datetime.fromisoformat(paused).tzinfo and paused <= (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)).isoformat()): return None  # never far ahead: it would hide later pauses
     content, at = value.get('content'), value.get('time')
     if not isinstance(content, str) or not content.strip() or len(content) > 30000 or not _text(value.get('name') or '', SCHEDULE_NAME_MAX): return None
     if not isinstance(at, str) or not re.fullmatch(r'([01]\d|2[0-3]):[0-5]\d', at) or not isinstance(value.get('repeat'), str) or value['repeat'] not in SCHEDULE_REPEATS: return None
-    out = dict(botId=value['botId'], name=value.get('name') or '', content=content, time=at, repeat=value['repeat'], catchUp=value.get('catchUp', True),
-               quiet=value.get('quiet', False), owner=value['owner'], pausedAt=paused,
+    out = dict(botId=value['botId'], name=value.get('name') or '', content=content, time=at, repeat=value['repeat'], catchUp=value['catchUp'],
+               quiet=value['quiet'], owner=value['owner'], pausedAt=paused,
                createdAt=value['createdAt'] if _text(value.get('createdAt'), 40) else '')
     if out['repeat'] == 'once':
         out['date'] = datetime.datetime.strptime(value['date'], '%Y-%m-%d').strftime('%Y-%m-%d')  # a date that does not exist raises: None
@@ -142,6 +143,7 @@ def handover_publish(store, others=None, started=None):
         finally:
             if os.path.exists(temp): os.unlink(temp)
     except OSError: return False
+    mem['sent'] = now  # the newest time this Mac has written: another file can echo no later one
     if others is not None:
         if back: mem['streak'] = now  # here again from now on
         mem['last'] = now
@@ -162,7 +164,7 @@ def handover_turn(store, item, due):
     if owner == own:
         if mem['streak'] <= due.timestamp(): return 'run'  # here when it came due
         # Back after it came due: once every Mac that might have taken it has seen this Mac back (its file then shows what it took), or has gone quiet.
-        return 'run' if all(info['seen'].get(own, 0) >= mem['streak'] or quiet(dev) for dev, info in others.items()) else 'wait'
+        return 'run' if all(mem['streak'] <= info['seen'].get(own, 0) <= mem['sent'] or quiet(dev) for dev, info in others.items()) else 'wait'
     if owner not in {o.get('id') for o in state.get('others') or []}: return 'wait'  # that Mac stopped syncing and runs it by itself
     if not quiet(owner): return 'wait'  # here, even with it off there: its pause may still be on its way
     here = [dev for dev, info in others.items() if dev != owner and not quiet(dev) and sid in info['ready']]
