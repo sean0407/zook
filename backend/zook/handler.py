@@ -752,7 +752,7 @@ class Handler(BaseHTTPRequestHandler):
                     candidate = schedule_fields(store, self.body(), copy.deepcopy(item)); candidate.pop('held', None)
                     if not self.device: trigger_fields(store, self.last_body, candidate)
                     if 'runs' in item: candidate['runs'] = item['runs']  # keep the same history entries a running reply may still update
-                    if not self.device and not self.via_bridge: handover_window_switch(candidate)
+                    if not self.device and not self.via_bridge: handover_window_switch(candidate, item.get('on', True) is not False)
                     item.clear(); item.update(candidate); store.save(); return self.respond(200, item)
                 if len(parts) == 4 and parts[:2] == ['api', 'schedules'] and parts[3] == 'run' and self.command == 'POST':
                     item = store.find('schedules', parts[2])

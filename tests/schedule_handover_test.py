@@ -77,11 +77,11 @@ class HandoverTest(unittest.TestCase):
         with self.a.store.lock: self.a.m.schedule_fields(self.a.store, dict(on=True), self.a.schedule(self.sid))  # as zook_update_schedule does
         self.rounds(); self.assertTrue(self.a.schedule(self.sid)['on']); self.assertFalse(self.b.schedule(self.sid)['on'])
         # Turned on in A's window: on at B too.
-        window = lambda mac, on: (mac.schedule(self.sid).update(on=on), mac.m.handover_window_switch(mac.schedule(self.sid)))
+        window = lambda mac, on: mac.m.handover_window_switch(mac.schedule(self.sid), mac.schedule(self.sid).update(on=on) or not on)  # a switch in the window
         with self.a.store.lock: window(self.a, True)
         self.rounds(); self.assertTrue(self.b.schedule(self.sid)['on'])
         # The same moment: on in A's window, paused from B's phone. Off wins, on both.
-        stamp = lambda hours: (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=hours)).isoformat()
+        stamp = lambda minutes: (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=minutes)).isoformat()
         same = stamp(1)
         for mac in (self.a, self.b): mac.m.NOW = lambda: same
         with self.a.store.lock: window(self.a, False)
@@ -182,6 +182,15 @@ class HandoverTest(unittest.TestCase):
         self.at(9, 5, 0); self.a.tick(); self.assertEqual(self.a.runs, [])
         self.a.sync(); self.a.tick(); self.assertEqual(self.a.runs, [])  # B is there now: A waits for B to see it back
         self.b.sync(); self.a.sync(); self.a.tick(); self.assertEqual(self.a.runs, [self.sid])
+
+    def test_turned_on_again_elsewhere_runs_no_time_missed_while_off(self):
+        self.minutes(0, '08:58', '09:00', self.a, self.b); self.a.tick(); self.assertEqual(self.a.runs, [self.sid])
+        with self.a.store.lock: self.a.m.mobile_schedule_action(self.a.store, self.sid, 'pause')
+        self.minutes(0, '09:01', '09:02', self.a, self.b)
+        self.minutes(1, '08:58', '10:00', self.a, self.b); self.a.tick()  # paused over day 2's 09:00
+        with self.b.store.lock: self.b.m.handover_window_switch(self.b.schedule(self.sid), self.b.schedule(self.sid).update(on=True) or False)  # on in B's window at 10:00
+        self.minutes(1, '10:01', '10:03', self.a, self.b); self.a.tick(); self.b.tick()
+        self.assertTrue(self.a.schedule(self.sid)['on']); self.assertEqual((self.a.runs, self.b.runs), ([self.sid], []))  # 09:00 is not made up
 
 
 if __name__ == '__main__':

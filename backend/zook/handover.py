@@ -44,7 +44,8 @@ def handover_items(store):
         if not handover_synced(item): continue
         if not item.get('owner'): item['owner'] = own; marked = True  # made here
         if not isinstance(item.get('switch'), dict):  # first shared: on everywhere only if the user made it on in a window (a Bot's has createdBy)
-            item['switch'] = dict(on=item.get('on', True) is not False and not item.get('createdBy'), at=item.get('createdAt') or NOW()); marked = True
+            item['switch'] = dict(on=item.get('on', True) is not False and not item.get('createdBy'), at=NOW()); marked = True
+        if str(item['switch'].get('at') or '') > NOW(): item['switch'] = dict(item['switch'], at=NOW()); marked = True  # this Mac's clock went back
         if item.get('on', True) is False and item['switch'].get('on'): item['switch'] = dict(on=False, at=NOW()); marked = True  # turned off here, however
         items['schedules:' + item['id']] = dict({k: item.get(k) for k in ('botId', 'name', 'content', 'time', 'repeat', 'date', 'day', 'owner', 'createdAt')},
                                                 catchUp=item.get('catchUp', True) is not False, quiet=item.get('quiet') is True, switch=dict(item['switch']))
@@ -64,7 +65,7 @@ def _handover_clean(value):
     if any(isinstance(v, str) and not _sync_encodes(v) for v in value.values()): return None  # text that cannot be written back out
     switch = value['switch']; when = switch['at']
     if set(switch) != {'on', 'at'} or not isinstance(switch['on'], bool) or not _text(when, 40) or not when.endswith('+00:00') or not datetime.datetime.fromisoformat(when): return None
-    if when > (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)).isoformat(): return None  # never far ahead: it would outlast every later change
+    if when > (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=10)).isoformat(): return None  # never ahead: it would outlast later changes
     content, at = value.get('content'), value.get('time')
     if not isinstance(content, str) or not content.strip() or len(content) > 30000 or not _text(value.get('name') or '', SCHEDULE_NAME_MAX): return None
     if not isinstance(at, str) or not re.fullmatch(r'([01]\d|2[0-3]):[0-5]\d', at) or not isinstance(value.get('repeat'), str) or value['repeat'] not in SCHEDULE_REPEATS: return None
@@ -92,9 +93,10 @@ def handover_put(store, sid, value, gone):
     moved, mine = when(item) != when(value), item.get('switch') if isinstance(item.get('switch'), dict) else dict(on=False, at='')
     item.update({k: v for k, v in value.items() if k != 'switch'})
     if handover_newer(value['switch'], mine):
+        if value['switch']['on'] and item.get('on') is False: item['since'] = max(item.get('since') or '', datetime.datetime.fromtimestamp(handover_clock()).isoformat())  # as the form does: no time missed while off
         item.update(on=value['switch']['on'], switch=dict(value['switch']))
         if not item['on']: item.pop('held', None)
-    if moved: item['since'] = max(item.get('since') or '', datetime.datetime.now().isoformat())  # as the form does: only times from now on
+    if moved: item['since'] = max(item.get('since') or '', datetime.datetime.fromtimestamp(handover_clock()).isoformat())  # as the form does: only times from now on
     return True
 
 
@@ -103,10 +105,11 @@ def handover_newer(theirs, mine):
     return (theirs['at'], not theirs['on']) > (str(mine.get('at') or ''), not mine.get('on'))
 
 
-def handover_window_switch(item):
-    """Lock held. Only the Mac's own window calls this (handler.py): the one place a schedule is turned on for every Mac."""
+def handover_window_switch(item, was=None):
+    """Lock held. Only the Mac's own window calls this (handler.py), when it makes a schedule or switches 啟用: the one place a schedule
+    is turned on for every Mac. Saving other fields changes nothing."""
     on = item.get('on', True) is not False
-    if (item.get('switch') if isinstance(item.get('switch'), dict) else {}).get('on') is not on: item['switch'] = dict(on=on, at=NOW())
+    if was is None or was is not on: item['switch'] = dict(on=on, at=NOW())
 
 
 def handover_remove(store, sid):
