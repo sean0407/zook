@@ -82,6 +82,11 @@ class HandoverTest(unittest.TestCase):
         self.rounds(); self.turn_on_at_b()
         with self.a.store.lock: self.a.m.schedule_fields(self.a.store, dict(on=True), self.a.schedule(self.sid)); self.a.m.mobile_schedule_action(self.a.store, self.sid, 'pause')
         self.rounds(); self.assertFalse(self.b.schedule(self.sid)['on'])
+        # Saving the form of a schedule that is off here, without turning it on, pauses nothing elsewhere.
+        with self.a.store.lock: self.a.m.schedule_fields(self.a.store, dict(on=True), self.a.schedule(self.sid))
+        self.rounds()
+        with self.b.store.lock: self.b.m.schedule_fields(self.b.store, dict(on=False, name='x'), self.b.schedule(self.sid))
+        self.rounds(); self.assertTrue(self.a.schedule(self.sid)['on'])
         # A forged file that says 「on」 changes nothing: that field is never read.
         clean = self.b.m.sync_clean('schedules:' + self.sid, dict(botId='x', content='y', time='09:00', repeat='daily', owner=self.b.id, catchUp=True, quiet=False, on=True))
         self.assertNotIn('on', clean)
@@ -150,6 +155,7 @@ class HandoverTest(unittest.TestCase):
         for name in os.listdir(self.folder):
             if self.b.id in name: os.unlink(self.folder / name)
         self.minutes(1, '08:40', '09:00', self.a); self.a.tick(); self.assertEqual(self.a.runs, [])
+        with self.a.store.lock: self.a.m.schedule_fields(self.a.store, dict(owner=self.b.id, name='改名'), self.a.schedule(self.sid))  # still B's: kept, not refused
     def test_a_broken_item_is_skipped_and_a_taken_time_is_kept_when_the_bot_was_busy(self):
         clean = lambda **k: self.b.m.sync_clean('schedules:s1', dict(dict(botId='x', content='y', time='09:00', repeat='daily', owner=self.b.id, catchUp=True, quiet=False), **k))
         self.assertIsNotNone(clean())
