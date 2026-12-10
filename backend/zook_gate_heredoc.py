@@ -12,11 +12,14 @@ WRITTEN = re.compile(r'(?i)[^/]*[^./][^/]*\.(?:py|js|mjs|cjs|ts|rb|pl|php|lua|r|
 # on a line of the shell around it: what may hand the text on to a shell, run the file written, or make the program's name another
 # program (a function, an alias, PATH, a grouping whose output is piped): then nothing is taken as one action
 NOT_SURE_LINE = re.compile(r'''[\\`#|(){}=$*?\[\]]|(?:^|[\s;&])(?:(?:\S*/)?(?:sh|bash|zsh|dash|ksh|fish|csh|tcsh)|eval|source|\.|exec|alias|function|hash|enable|command|builtin|xargs|parallel|env|sudo|doas|osascript|chmod)(?=[\s;&]|$)''')
-CODE_UNSURE = re.compile(r'''\b(?:exec|eval|compile|getattr|setattr|__import__|importlib|globals|locals|vars|Function|b64decode|a85decode|unhexlify|fromhex|marshal|pickle|ctypes|cffi|codecs)\b|\brequire\s*\(\s*[^'"\s]|\bimport\s*\(|\\x[0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}|\\[0-7]{3}|\bchr\s*\(|\[::-1\]|`|sys\.modules|__subclasses__|__builtins__|__dict__|\brunpy\b|\bimport\s+(?:os|shutil|subprocess|pathlib|sys)\s+as\b|\brequire\s*\(\s*['"][^'"]*['"]\s*\+|\w\s+\.\s*[A-Za-z_]|\w\.\s+[A-Za-z_]|\\\n''')
-CODE_DELETE = re.compile(r'''rmtree|\bos\.(?:remove|unlink|rmdir|removedirs|rename|renames|replace|truncate)\b|\.(?:unlink|rmdir|rename|truncate)\s*\(|\.replace\s*\((?![^()]*,)|shutil\.move|send2trash|\btrash\b|\brm\b|\brmdir\b|\bunlink\b|\bmv\b|rmSync|rmdirSync|unlinkSync|renameSync|\bfs\.(?:rm|rmdir|unlink|rename|promises)|rm_rf|remove_entry|File\.delete|FileUtils|Deno\.remove|remove_(?:file|dir)|Remove-Item|removeItem|\bdelete\b|truncate|file\.remove|\bfrom\s+(?:os|shutil|pathlib)\s+import[^\n]*(?:\b(?:remove|unlink|rmdir|removedirs|rename|renames|replace|truncate|rmtree|move)\b|\*)''', re.I)
+CODE_UNSURE = re.compile(r'''\b(?:exec|eval|compile|getattr|setattr|__import__|importlib|globals|locals|vars|Function|b64decode|a85decode|unhexlify|fromhex|marshal|pickle|ctypes|cffi|codecs)\b|\brequire\s*\(\s*[^'"\s]|\bimport\s*\(|\\x[0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}|\\[0-7]{3}|\bchr\s*\(|\[::-1\]|`|sys\.modules|__subclasses__|__builtins__|__dict__|\brunpy\b|\b(?:os|shutil|subprocess|pathlib|sys|socket|http|urllib|asyncio|ssl)\s+as\b|=\s*\(?\s*(?:os|shutil|subprocess|pathlib|sys|socket|http|urllib|asyncio|ssl|requests)\s*\)?\s*(?:$|[\n;,)])|\(\s*(?:os|shutil|subprocess|pathlib|sys|socket|http|urllib|asyncio|ssl)\s*\)\s*\.|__getattr|getattribute|\brequire\s*\(\s*['"][^'"]*['"]\s*\+|\w\s+\.\s*[A-Za-z_]|\w\.\s+[A-Za-z_]|\\\n''')
+CODE_DELETE = re.compile(r'''rmtree|\bos\.(?:remove|unlink|rmdir|removedirs|rename|renames|replace|truncate)\b|\.(?:unlink|rmdir|rename|truncate)\s*\(|\.replace\s*\((?![^()]*,)|shutil\.move|send2trash|\btrash\b|\brm\b|\brmdir\b|\bunlink\b|\bmv\b|rmSync|rmdirSync|unlinkSync|renameSync|\bfs\.(?:rm|rmdir|unlink|rename|promises)|rm_rf|remove_entry|File\.delete|FileUtils|Deno\.remove|remove_(?:file|dir)|Remove-Item|removeItem|\bdelete\b|truncate|file\.remove''', re.I)
+FROM_IMPORT = re.compile(r'\bfrom\s+(os|shutil|pathlib)\s+import\s+([\w \t,*()]+)')  # what a from-import brings in, read once (linear)
+FROM_DELETE = re.compile(r'\b(?:remove|unlink|rmdir|removedirs|rename|renames|replace|truncate|rmtree|move)\b|\*')
+FROM_RUN = re.compile(r'\b(?:system|popen|exec\w*|spawn\w*|fork\w*)\b|\*')
 DELETE_CALL = re.compile(r'''(?:rmtree|\bos\.(?:remove|unlink|rmdir|removedirs)|send2trash|unlinkSync|rmSync|rmdirSync|\bfs\.(?:rm|unlink|rmdir))\s*\(\s*['"]([^'"\n]+)['"]\s*[,)]|Path\(\s*['"]([^'"\n]+)['"]\s*\)\s*\.(?:unlink|rmdir)\s*\(''')
-CODE_SEND = re.compile(r'''urlopen|urllib|urlretrieve|\brequests\b|httpx|aiohttp|http\.client|httplib|\b(?:https?|ftp|wss?)://|\bsocket\b|smtplib|ftplib|telnetlib|imaplib|poplib|paramiko|sftp|boto|webbrowser|\bfetch\s*\(|XMLHttpRequest|WebSocket|\bnet\.|\bhttps?\.(?:get|request)|\bcurl\b|\bwget\b|\bscp\b|\bssh\b|\brsync\b|Net::|LWP|open-uri|Faraday|open_connection|create_connection''', re.I)
-CODE_RUN = re.compile(r'''subprocess|\bos\.(?:system|popen|exec\w*|spawn\w*|fork\w*|posix_spawn\w*)|\bpty\b|child_process|execSync|execFile|spawnSync|\bspawn\s*\(|IO\.popen|\bsystem\s*\(|%x|Open3|do shell script|Deno\.(?:run|Command)|Bun\.(?:spawn|\$)|\bPopen\b|multiprocessing|create_subprocess|NSTask|ProcessBuilder|getRuntime|\bsystem\s+['"%]|\bqx\b|\bProcess\s*\(|\bfrom\s+os\s+import[^\n]*(?:\b(?:system|popen|exec\w*|spawn\w*|fork\w*)\b|\*)|\b(?:exec[lv]\w*|spawn[lv]\w*|fork|popen|passthru|proc_open|shell_exec|pcntl_exec)\b|pexpect|\bimport\s+sh\b|\bexec\b|\bopen\s*\(\s*\w*\s*,?\s*['"][^'"\n]*\|''', re.I)
+CODE_SEND = re.compile(r'''urlopen|urllib|urlretrieve|\brequests\b|httpx|aiohttp|http\.client|httplib|\b(?:https?|ftp|wss?)://|\bsocket\b|smtplib|ftplib|telnetlib|imaplib|poplib|paramiko|sftp|boto|webbrowser|\bfetch\s*\(|XMLHttpRequest|WebSocket|\bnet\.|\bhttps?\.(?:get|request)|\bcurl\b|\bwget\b|\bscp\b|\bssh\b|\brsync\b|Net::|LWP|open-uri|Faraday|\bfrom\s+(?:http|urllib|socket|ssl|asyncio|email)\b|HTTPS?Connection|open_connection|create_connection''', re.I)
+CODE_RUN = re.compile(r'''subprocess|\bos\.(?:system|popen|exec\w*|spawn\w*|fork\w*|posix_spawn\w*)|\bpty\b|child_process|execSync|execFile|spawnSync|\bspawn\s*\(|IO\.popen|\bsystem\s*\(|%x|Open3|do shell script|Deno\.(?:run|Command)|Bun\.(?:spawn|\$)|\bPopen\b|multiprocessing|create_subprocess|NSTask|ProcessBuilder|getRuntime|\bsystem\s+['"%]|\bqx\b|\bProcess\s*\(|\b(?:exec[lv]\w*|spawn[lv]\w*|fork|popen|passthru|proc_open|shell_exec|pcntl_exec)\b|pexpect|\bimport\s+sh\b|\bexec\b|\bopen\s*\((?:[ \t]*\w+[ \t]*,)?[ \t]*['"][^'"\n]*\|''', re.I)
 CODE_SECRET = re.compile(r'''\.ssh\b|\.aws\b|\.gnupg|\.config/gh|\.netrc|\.docker|\.kube|\.npmrc|\.pypirc|git-credentials|Keychain|keyring|\bsecurity\b|id_rsa|id_ed25519|id_ecdsa|id_dsa|\.pem\b|\.p12\b|\.env\b|password|passwd|credential|secret|token|api[_-]?key|private[_-]?key|cookie|Login Data''', re.I)
 CODE_HOME = re.compile(r'''expanduser|Path\.home|homedir|os\.environ|getenv|\bENV\b|process\.env|\$HOME|~''')
 
@@ -96,9 +99,59 @@ def _program_texts(command):
     try: who = [_heredoc_owner(line, m) for line, m, _ in owned]
     finally: _OUTER[0] = []
     if None in who: return None
-    neutral = list(lines)  # its text with $ as plain text: <<'PY' is never filled in by the shell ('=$B2<$C2' is an Excel formula)
-    for a, b in spans: neutral[a:b] = [x.replace('$', 'S') for x in lines[a:b]]  # (<<PY with a $ in its text was left to main above)
-    return '\n'.join(out), [(w[0], w[1], body) for w, (_, _, body) in zip(who, owned)], '\n'.join(neutral)
+    return '\n'.join(out), [(w[0], w[1], body) for w, (_, _, body) in zip(who, owned)]
+
+
+FORMULA = re.compile(r'''(['"])[^'"\n]*\1''')  # a string, where a cell's $ is Excel's: '=$B2<$C2', "SUM($A$1:B$2)"
+CELL = re.compile(r'\$(?=[A-Z]{1,3}\$?\d)|(?<=[A-Z])\$(?=\d)')
+
+
+def _quoted_neutral(command):
+    """The line with every $ in the text of a quoted here-document (<<'PY') read as text, whatever else is on the line: the shell never
+    fills it in ('=$B2<$C2' is an Excel formula). Only a cell's $ in a string ($B2, B$2), in the text of a program reading it (python3 -,
+    never a file written, which may be run later) that runs nothing itself; None when there is none, or it cannot be read for sure."""
+    lines, i, found = command.split('\n'), 0, []
+    while i < len(lines):
+        line = lines[i]; i += 1; ops, j = [], 0
+        if NOT_SURE_LINE.search(re.sub(r'<<-?[ \t]*\\(?=[\w.-])', '<<', line)) or _in_quotes(line + ' ', len(line)): return None  # a function, an alias…
+        while True:
+            j = line.find('<<', j)
+            if j < 0: break
+            if line[j + 2:j + 3] == '<' or line[j - 1:j] == '<': j += 3; continue
+            m = OWN_TEXT.match(line, j)
+            if not m or _in_quotes(line, j): return None
+            ops.append(m); j = m.end()
+        for m in ops:
+            word = next(g for g in m.groups()[1:] if g and g != '\\')
+            ends = [k for k in range(i, len(lines)) if (lines[k].lstrip('\t') if m.group(1) else lines[k]) == word]
+            if not ends or any(lines[k].strip() == word for k in range(i, ends[0])): return None
+            if m.group(2) or m.group(3) or m.group(4): found.append((line, m, i, ends[0]))
+            i = ends[0] + 1
+    outer = [x for k, x in enumerate(lines) if not any(a <= k <= b for _, _, a, b in found)]
+    neutral, _OUTER[0] = list(lines), outer
+    try:
+        for line, m, a, b in found:
+            who, text = _heredoc_owner(line, m), '\n'.join(lines[a:b])
+            if not who or who[0] == 'cat' or who[1] or CODE_RUN.search(text) or CODE_UNSURE.search(text): continue  # a file: may be run later
+            neutral[a:b] = [FORMULA.sub(lambda f: CELL.sub('S', f.group()), x) for x in lines[a:b]]
+    finally: _OUTER[0] = []
+    changed = [(x, y) for x, y in zip(lines, neutral) if x != y]  # only the lines with a cell's $, each read again alone: cheap
+    return ('\n'.join(x for x, _ in changed), '\n'.join(y for _, y in changed)) if changed else None
+
+
+def _no_formula_keys(command, found):
+    """main's hits less each key that is gone when the cells' $ in quoted here-documents are read as text; every other hit kept."""
+    if not any(k == 'secret' for k, _ in found): return found
+    pair = _quoted_neutral(command)
+    if not pair: return found
+    was, now = _command_boundaries(pair[0], 0), _command_boundaries(pair[1], 0)  # those lines with their $, and as text
+    for h in now:
+        if h in was: was.remove(h)
+    out = []  # a key those lines alone gave only for their $ is left out, as many times as they gave it
+    for h in found:
+        if h[0] == 'secret' and h in was: was.remove(h); continue
+        out.append(h)
+    return out
 
 
 def _code_hits(texts):
@@ -110,13 +163,14 @@ def _code_hits(texts):
     ran = '\n'.join(_used('\n'.join(body)) if py and python.count(True) == 1 else '\n'.join(body) for py, (_, _, body) in zip(python, texts))  # one Python text only: another may import it
     paths = list(dict.fromkeys(p for p in re.findall(r'''['"]((?:~|/)[^'"\n]*)['"]''', text) if p.strip('/~')))
     shown = lambda ps: _names(ps[:3]) + ('等 %d 個位置' % len(ps) if len(ps) > 3 else '')
-    found = []
-    if CODE_DELETE.search(text):  # only what each delete names itself, when every one of them names a full path; else not guessed
+    found, brought = [], ' '.join(m.group(2) for m in FROM_IMPORT.finditer(text) if m.group(1) in ('os', 'shutil', 'pathlib'))
+    deletes, runs = FROM_DELETE.search(brought), FROM_RUN.search(' '.join(m.group(2) for m in FROM_IMPORT.finditer(text) if m.group(1) == 'os'))
+    if deletes or CODE_DELETE.search(text):  # only what each delete names itself, when every one of them names a full path; else not guessed
         calls = list(DELETE_CALL.finditer(text)); head = lambda m: text[text.rfind('\n', 0, m.start()) + 1:m.start()]
         named = [m.group(1) or m.group(2) for m in calls if not (set(head(m)) & set('\'"#`/'))]  # in a string or a comment: not a call
         named = named if len(named) == len(calls) else []
         sure = named and all(n and n.startswith(('/', '~')) for n in named) and len(named) == len(CODE_DELETE.findall(text)) \
-            and not re.search(r'\bimport\b[^\n]*\bas\b|\bfrom\s+\S+\s+import\b', text)  # a delete renamed on import: not named
+            and not deletes and not re.search(r'\bas\b|\bfrom\s+\S+\s+import\b', text)  # a delete renamed on import: not named
         found.append(_hit('delete', _names(list(dict.fromkeys(named))) if sure else '（程式會刪除檔案，目標無法確定）'))
     if CODE_SEND.search(text): found.append(_hit('send', '（程式會連到網路%s）' % ('：' + '、'.join(dict.fromkeys(re.findall(r'\b(?:https?|ftp|wss?)://([\w.-]+)', text))) if re.search(r'\b(?:https?|ftp|wss?)://[\w.-]', text) else '')))
     keys = [p for p in paths if _secret_path(p)]
@@ -125,7 +179,7 @@ def _code_hits(texts):
     own = os.environ.get('ZOOK_SCRATCH', '').rstrip('/')  # the Bot's own folder named in its code (base = Path(…)): its work, not Zook's checks
     guards = [p for p in paths if _guard_path(p) and not (own.endswith('/.zook-scratch') and os.path.realpath(_abs(p)) == os.path.realpath(os.path.dirname(own)))]
     if guards: found.append(_hit('guard', '寫入 ' + shown(guards)))
-    return found, bool(CODE_RUN.search(ran))
+    return found, bool(runs or CODE_RUN.search(ran))
 
 
 def _used(code):
@@ -153,15 +207,21 @@ _MERGED = [False]  # the line being decided was made one card only by reading a 
 def _one_text(command, found):
     """(what main found on the line, its here-documents' 「無法判讀」 counted once and what their text may do added; the card's one
     line for 無法判讀, or '' to keep main's). Every kind main found is kept, and as many 「無法判讀」 as the line without that text has,
-    plus one; when what the text does cannot be read, exactly what main found."""
+    plus one; when what the text does cannot be read, exactly what main found. Only a 「變數指到的位置」 key that is gone when the
+    quoted text's $ is read as text (an Excel formula '=$B2<$C2') is left out, on a card 總是同意 never answers: every other hit main
+    found stays as main found it."""
+    whole, found = len(found), _no_formula_keys(command, found)
+    if len(found) < whole:  # a key main asked is left out: still a card, never answered by 總是同意
+        _MERGED[0] = True
+        if not any(k == 'unclear' for k, _ in found): found = found + [_hit('unclear', '（程式裡有 Excel 公式）')]
     read = _program_texts(command)
     hits, runs = (read and _code_hits(read[1])) or (None, False)
     if hits is None: return found, ''
-    lean, texts, neutral = read
-    found = _command_boundaries(neutral, 0) if neutral != command else found  # main's reading, its text's $ as the text it is
+    lean, texts = read
     rest = sum(k == 'unclear' for k, _ in _command_boundaries(lean, 0))  # 無法判讀 of the line without that text
-    keep = min(sum(k == 'unclear' for k, _ in found), rest + 1)
-    _MERGED[0] = _MERGED[0] or runs or len(found) > MAX_ACTIONS and keep < sum(k == 'unclear' for k, _ in found)  # one card only so, or code that may run commands: never 總是同意
+    was = sum(k == 'unclear' for k, _ in found)
+    keep = min(was, rest + 1)
+    _MERGED[0] = _MERGED[0] or runs or whole > MAX_ACTIONS and keep < was  # one card only so, or code that may run commands: never 總是同意
     out = []
     for hit in found:
         if hit[0] == 'unclear':
@@ -170,6 +230,5 @@ def _one_text(command, found):
         out.append(hit)
     said = ['寫入檔案 %s（%d 行）' % (_names([f]), len(body)) if who == 'cat' else '執行 %s 程式（%d 行）' % (who, len(body)) for who, f, body in texts]
     if runs and not any(k == 'unclear' for k, _ in out): out.append(_hit('unclear', '（程式可能執行其他指令）'))
-    said = '%s：%s%s' % (LABELS['unclear'], '、'.join(said), '，程式可能執行其他指令' if runs else '')
-    return out + [h for h in hits if h not in out], '' if rest else said  # another 無法判讀 on the line: main's words
-
+    said = '%s：%s%s%s' % (LABELS['unclear'], '、'.join(said), '，程式可能執行其他指令' if runs else '', '，Zook 沒有逐行確認內容' if whole > MAX_ACTIONS else '')
+    return out + [h for h in hits if h not in out], '' if rest or not (runs or whole > MAX_ACTIONS) else said  # otherwise main's words

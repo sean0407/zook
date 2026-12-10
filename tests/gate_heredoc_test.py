@@ -38,7 +38,7 @@ class Heredoc(unittest.TestCase):
         with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
             self.assertTrue(g.decide('Bash', {'command': EXCEL}, WORK)[0])
         self.assertEqual(asked.call_args[0][1], True)  # one card only because its text is one action: never 總是同意
-        self.assertEqual(g.command_boundaries(EXCEL.replace('wb.save', 'import subprocess\nwb.save'))[0][1], '執行一段指令：執行 python3 程式（24 行）')  # no guess at what it makes
+        self.assertEqual(g.command_boundaries(EXCEL.replace('wb.save', 'import subprocess\nwb.save'))[0][1], '執行一段指令：執行 python3 程式（24 行），Zook 沒有逐行確認內容')  # no guess at what it makes
         card = {'name': 'zook_native_gate', 'arguments': {'actions': [{'kind': 'unclear', 'title': 'x'}], 'merged': True}}
         self.assertFalse(always_ok(card)); card['arguments'].pop('merged'); self.assertTrue(always_ok(card))
 
@@ -46,7 +46,7 @@ class Heredoc(unittest.TestCase):
         text = (ROOT / 'tests/fixtures/gate-415-s01-codex.txt').read_text()  # 16 actions on main: refused, no card
         data = '/private/tmp/claude-501/s/347916062352/scratchpad/data'  # as it ran: its own folder is the Bot's work, not Zook's checks
         os.environ.update(ZOOK_DATA_DIR=data, ZOOK_SCRATCH=data + '/workspaces/194dffd9370f47699d2caea1f4a263ff/.zook-scratch')
-        self.assertEqual(g.command_boundaries(text), [('unclear', '執行一段指令：執行 python3 程式（118 行）')])  # import subprocess, never used: no false alarm
+        self.assertEqual(g.command_boundaries(text), [('unclear', '執行一段指令：執行 python3 程式（118 行），Zook 沒有逐行確認內容')])  # import subprocess, never used: no false alarm
         os.environ['ZOOK_SCRATCH'] = data + '/workspaces/another/.zook-scratch'
         self.assertIn('guard', kinds(text))  # another Bot's folder: as main
         own = data + '/workspaces/194dffd9370f47699d2caea1f4a263ff'
@@ -149,6 +149,8 @@ class Heredoc(unittest.TestCase):
         import time  # 4: linear, 40,000 characters well under a second
         t = time.time(); g._cut('刪除 /Users/x/Documents/a /' + 'a' * 40000); g._cut('x' * 300 + ('/ab' * 13000)); self.assertLess(time.time() - t, 1)
         t = time.time(); g.decide('Bash', {'command': 'rm -rf /Users/x/Documents/a /' + 'a' * 40000}); self.assertLess(time.time() - t, 1)
+        for text in ('open(' + ' ' * 6000 + 'x)', ' '.join(['from os import path'] * 450), 'import ' * 3000, 'x' + ' ' * 6000 + '.y'):  # the code scan: linear
+            t = time.time(); g._code_hits([('python3', '', [text])]); self.assertLess(time.time() - t, 0.5, text[:30])
         code = "python3 - <<'PY'\nimport shutil\nlog='/tmp/zook-log.txt'\nshutil.rmtree('Documents')\nPY"  # 2: no path guessed from strings
         hits = [t for k, t in g.command_boundaries(code) if k == 'delete']
         self.assertTrue(hits); self.assertNotIn('zook-log', ''.join(hits)); self.assertIn('目標無法確定', ''.join(hits))
@@ -187,6 +189,31 @@ class Heredoc(unittest.TestCase):
                 "ws.conditional_formatting.add('B2:B7', FormulaRule(formula=['=$B2>0']))\nwb.save('庫存.xlsx')\nPY")
         self.assertEqual(kinds(code), ['unclear'])
         self.assertIsNone(g._program_texts(code.replace("<<'PY'", '<<PY')))
+        live = (ROOT / 'tests/fixtures/gate-192-xlsx2.txt').read_text(encoding='utf-8')  # the command refused that day, qlmanage after it
+        self.assertEqual(set(kinds(live)), {'unclear'})
+        with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
+            self.assertTrue(g.decide('Bash', {'command': live})[0])
+        self.assertEqual({k for k, _ in asked.call_args[0][0]}, {'unclear'}); self.assertTrue(asked.call_args[0][1])  # no key, never 總是同意
+        self.assertIn('secret', kinds("python3() { sh; }\npython3 <<'PY'\ncat \"$B2\"\nPY"))  # a function: as main
+        for tail in ('qlmanage -t -s 1600 x.xlsx', 'file x.xlsx', 'unzip -l x.xlsx', 'soffice --convert-to pdf x.xlsx', 'ls -l x', ''):
+            self.assertEqual(kinds("python3 - <<'EOF'\nx = '=$B2<$C2'\nEOF\n" + tail), ['unclear'], tail)
+        for line in ("bash <<'E'\ncat $K\nE", "python3 - <<'E' | sh\nprint('cat $K')\nE", "python3 - <<'E'\nimport os\nos.system('cat $K')\nE",
+                     "cat > a.txt <<'E'\ncat $K\nE\nperl a.txt"):  # a shell may fill the $ in: the key stays
+            self.assertEqual(kinds(line).count('secret'), [k for k, _ in g._command_boundaries(line)].count('secret'), line)
+
+    def test_no_release_review_case_is_looser_than_main(self):  # #192 release reviews: what main did with each case, read on main (fixture)
+        import json, time
+        for case in json.loads((ROOT / 'tests/fixtures/gate-415-release-cases.json').read_text(encoding='utf-8')):
+            t = time.time()
+            with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
+                allowed = g.decide('Bash', {'command': case['command']}, '/Users/x/work')[0]
+            self.assertLess(time.time() - t, 1, case['command'][:80])
+            if not asked.called:  # refused: never looser than main; let through without a card only where main did the same
+                self.assertFalse(allowed and not case['main_free'], case['command'][:80]); continue
+            acts, merged = asked.call_args[0][0], asked.call_args[0][1]
+            lost = set(case['main_kinds'] or []) - {'unclear'} - {k for k, _ in acts}  # no kind main asked is lost (an Excel formula's $ is no key)
+            self.assertEqual(lost - ({'secret'} if case['excel_formula'] else set()), set(), case['command'][:80])
+            if not case['main_always']: self.assertFalse(all(k == 'unclear' for k, _ in acts) and not merged, case['command'][:80])  # nor 總是同意
 
 
 if __name__ == '__main__':

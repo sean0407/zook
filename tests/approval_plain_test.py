@@ -57,7 +57,7 @@ class PlainCards(unittest.TestCase):
         out = titles('PY=python3; $PY mk.py > 報價.xlsx')
         self.assertEqual(len(out), 1); self.assertNotIn('無法判讀', out[0]); self.assertIn('mk.py', out[0]); self.assertIn('報價.xlsx', out[0])
         out = titles("python3 - <<'PY'\nimport openpyxl, subprocess\nwb = openpyxl.load_workbook('/Users/someone/價目.xlsx')\nprint(wb.active['A1'].value)\nPY")
-        self.assertEqual(out, ['執行一段指令：執行 python3 程式（3 行）'])  # #415: no guess at what it makes; subprocess only imported
+        self.assertEqual(len(out), 1); self.assertIn('讀取 Excel', out[0]); self.assertNotIn('無法判讀', out[0])
         out = titles('echo "unbalanced')
         self.assertEqual(len(out), 1); self.assertNotIn('無法判讀', out[0]); self.assertTrue(out[0].startswith(g.LABELS['unclear']))
         self.assertNotIn('無法判讀', ''.join(g.LABELS.values()))
