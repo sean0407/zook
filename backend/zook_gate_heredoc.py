@@ -7,7 +7,8 @@ otherwise the line is read exactly as main reads it. A card made short enough on
 
 OWN_TEXT = re.compile(r'''<<(-?)[ \t]*(?:'([\w.-]+)'|"([\w.-]+)"|(\\?)([\w.-]+))(?=[\s;&<>]|$)''')
 OWN_PROGRAMS = SYSTEM_PROGRAMS + ('/usr/local/bin/', '/opt/homebrew/bin/')
-AROUND = {'cd', 'mkdir', 'echo', 'printf', 'ls', 'pwd', 'true'}  # the only other commands on such a line (besides a program run by an interpreter)
+AROUND = {'cd', 'mkdir', 'echo', 'printf', 'ls', 'pwd', 'true', 'qlmanage', 'file', 'unzip', 'zipinfo', 'soffice', 'libreoffice', 'sips',
+          'wc', 'stat', 'du', 'textutil', 'pdftotext', 'mdls', 'shasum', 'md5'}  # what may sit beside a file written: looks at it, never runs it
 WRITTEN = re.compile(r'(?i)[^/]*[^./][^/]*\.(?:py|js|mjs|cjs|ts|rb|pl|php|lua|r|swift|csv|tsv|txt|md|json|html|css|xml|svg|ya?ml)')  # a plain file: never .zshrc, Makefile, x.sh, x.command
 # on a line of the shell around it: what may hand the text on to a shell, run the file written, or make the program's name another
 # program (a function, an alias, PATH, a grouping whose output is piped): then nothing is taken as one action
@@ -90,16 +91,17 @@ def _program_texts(command):
             if not (m.group(2) or m.group(3) or m.group(4)) and any(set(x) & set('$`\\') for x in body): return None  # <<PY: $ and ` in it are the shell's
             owned.append((line, m, body)); spans.append((i, ends[0])); out.append(lines[ends[0]]); i = ends[0] + 1
     if not any(body for _, _, body in owned): return None
-    for line in [x for k, x in enumerate(lines) if not any(a <= k <= b for a, b in spans)]:  # every other command on the line: only cd, mkdir, echo … or a program run by an interpreter (make, open, at, git: as main)
-        for part in _split(line)[0]:
-            if any(w.startswith('<<') for w in part): continue
-            stripped = _strip(_redirects(part)[0]); prog = os.path.basename(stripped[0]) if stripped else ''
-            if part and not (prog in AROUND or (prog in INTERPRETERS or re.fullmatch(r'python[23]?(\.\d+)?', prog)) and prog not in SHELLS and prog != 'osascript'): return None
     _OUTER[0] = [x for x in out]
     try: who = [_heredoc_owner(line, m) for line, m, _ in owned]
     finally: _OUTER[0] = []
     if None in who: return None
-    return '\n'.join(out), [(w[0], w[1], body) for w, (_, _, body) in zip(who, owned)]
+    if any(w[0] == 'cat' for w in who):  # a file written: every other command only looks at it or is an interpreter (make, open, at, git: as main);
+        for line in [x for k, x in enumerate(lines) if not any(a <= k <= b for a, b in spans)]:  # every other command on the line: only cd, mkdir, echo … or a program run by an interpreter (make, open, at, git: as main)
+            for part in _split(line)[0]:
+                if any(w.startswith('<<') for w in part): continue
+                stripped = _strip(_redirects(part)[0]); prog = os.path.basename(stripped[0]) if stripped else ''
+                if part and not (prog in AROUND or (prog in INTERPRETERS or re.fullmatch(r'python[23]?(\.\d+)?', prog)) and prog not in SHELLS and prog != 'osascript'): return None
+    return '\n'.join(out), [(w[0], w[1], body) for w, (_, _, body) in zip(who, owned)]  # a program's text (python3 -): nothing else on the line reads it
 
 
 FORMULA = re.compile(r'''(['"])[^'"\n]*\1''')  # a string, where a cell's $ is Excel's: '=$B2<$C2', "SUM($A$1:B$2)"
@@ -210,13 +212,13 @@ def _one_text(command, found):
     plus one; when what the text does cannot be read, exactly what main found. Only a 「變數指到的位置」 key that is gone when the
     quoted text's $ is read as text (an Excel formula '=$B2<$C2') is left out, on a card 總是同意 never answers: every other hit main
     found stays as main found it."""
-    whole, found = len(found), _no_formula_keys(command, found)
-    if len(found) < whole:  # a key main asked is left out: still a card, never answered by 總是同意
-        _MERGED[0] = True
-        if not any(k == 'unclear' for k, _ in found): found = found + [_hit('unclear', '（程式裡有 Excel 公式）')]
     read = _program_texts(command)
     hits, runs = (read and _code_hits(read[1])) or (None, False)
-    if hits is None: return found, ''
+    if hits is None: return found, ''  # its text not read: every key main found stays
+    whole, found = len(found), _no_formula_keys(command, found)
+    if len(found) < whole:  # a key main asked is left out (its text was read for keys itself): never answered by 總是同意
+        _MERGED[0] = True
+        if not any(k == 'unclear' for k, _ in found): found = found + [_hit('unclear', '（程式裡有 Excel 公式）')]
     lean, texts = read
     rest = sum(k == 'unclear' for k, _ in _command_boundaries(lean, 0))  # 無法判讀 of the line without that text
     was = sum(k == 'unclear' for k, _ in found)

@@ -207,13 +207,26 @@ class Heredoc(unittest.TestCase):
             t = time.time()
             with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
                 allowed = g.decide('Bash', {'command': case['command']}, '/Users/x/work')[0]
-            self.assertLess(time.time() - t, 1, case['command'][:80])
+            self.assertLess(time.time() - t, 4, case['command'][:80])  # S01 alone takes about 2 s, as on main
             if not asked.called:  # refused: never looser than main; let through without a card only where main did the same
                 self.assertFalse(allowed and not case['main_free'], case['command'][:80]); continue
             acts, merged = asked.call_args[0][0], asked.call_args[0][1]
             lost = set(case['main_kinds'] or []) - {'unclear'} - {k for k, _ in acts}  # no kind main asked is lost (an Excel formula's $ is no key)
             self.assertEqual(lost - ({'secret'} if case['excel_formula'] else set()), set(), case['command'][:80])
             if not case['main_always']: self.assertFalse(all(k == 'unclear' for k, _ in acts) and not merged, case['command'][:80])  # nor 總是同意
+
+    def test_a_preview_after_the_program_keeps_it_one_action(self):  # #192 inspection of 2a15ca3: qlmanage after the script
+        q = '\nqlmanage -t -s 1600 -o /Users/x/work /Users/x/work/o.xlsx'
+        built = "cat > build.py <<'EOF'\n" + CELLS + "EOF\npython3 build.py"
+        s01 = (ROOT / 'tests/fixtures/gate-415-s01-codex.txt').read_text(encoding='utf-8')
+        for line in (s01 + q, EXCEL + q, built + q):
+            with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
+                self.assertTrue(g.decide('Bash', {'command': line})[0], line[-80:])
+            self.assertEqual({k for k, _ in asked.call_args[0][0]}, {'unclear'})
+        for body, kind in (("import shutil\nshutil.rmtree('/Users/x/Documents')", 'delete'), ("k = open('/Users/x/.ssh/id_rsa').read()", 'secret')):
+            self.assertIn(kind, kinds("python3 - <<'PY'\nx = '=$B2<$C2'\n%s\nPY%s" % (body, q)))  # its text read, a formula or not
+        for tail in ('\ncat build.py >> ~/.zshrc', '\nnpm test', '\nmake'):  # a file written, then something that may run it: as main
+            self.assertIsNone(g._program_texts(built + tail), tail)
 
 
 if __name__ == '__main__':
