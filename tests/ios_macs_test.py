@@ -75,8 +75,8 @@ class AppUsesTheRules(unittest.TestCase):
             self.assertIn('ready, let api = model.api(on: target)', body); self.assertIn('try await deliver(api', body)
         deliver = self.chat[self.chat.index('private func deliver('):]; deliver = deliver[:deliver.index('\n    }\n')]
         self.assertIn('clientId: clientId, shown: shown', deliver); self.assertIn('return false', deliver)
-        self.assertIn('catch LinkError.notSent where heard { throw LinkError.macOffline }', deliver, 'once the Mac said 收到, a cut-off ask keeps it held')
-        self.assertLess(deliver.index('catch LinkError.notSent where heard'), deliver.index('heard = true'))
+        self.assertIn('catch LinkError.notSent where heard.contains(clientId) { throw LinkError.macOffline }', deliver, 'once the Mac said 收到, a cut-off ask keeps it held')
+        self.assertLess(deliver.index('catch LinkError.notSent where heard'), deliver.index('heard.insert(clientId)'))
         send = self.chat[self.chat.index('private func send()'):]; send = send[:send.index('\n    }\n')]
         self.assertNotIn('draft = ""', send, 'what is typed while it goes stays'); self.assertIn('draft.hasPrefix(typed)', send)
         schedules = (ROOT / 'ios/ZookMobile/Views/SchedulesView.swift').read_text(encoding='utf-8')

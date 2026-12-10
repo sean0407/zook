@@ -23,6 +23,7 @@ struct ChatView: View {
     @State private var chats: [ChatSummary] = []
     @State private var shownOn: String?  // the Mac what is on the screen came from
     @State private var openChat: String?  // which of its conversations that Mac has open, as shown
+    @State private var heard: Set<String> = []  // messages the Mac has said 收到 to: kept until it is known how they went
     @State private var picks: [String: String] = [:]  // an option still not known to have gone in keeps its id
     @State private var photos: [Data] = []
     @State private var picked: [PhotosPickerItem] = []
@@ -101,7 +102,7 @@ struct ChatView: View {
                         ForEach(Array(photos.enumerated()), id: \.offset) { index, data in
                             ZStack(alignment: .topTrailing) {
                                 if let image = UIImage(data: data) { Image(uiImage: image).resizable().scaledToFill().frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 10)) }
-                                Button { photos.remove(at: index) } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.white, .black.opacity(0.6)) }.accessibilityLabel("移除照片").offset(x: 5, y: -5)
+                                Button { photos.remove(at: index) } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.white, .black.opacity(0.6)) }.disabled(sending).accessibilityLabel("移除照片").offset(x: 5, y: -5)
                             }
                         }
                     }.padding(.horizontal).padding(.top, 6)
@@ -177,7 +178,7 @@ struct ChatView: View {
             do {
                 if kind == .bot {
                     var ids: [String] = []
-                    for photo in photos { ids.append(try await api.upload(photo: photo)) }
+                    for photo in attached { ids.append(try await api.upload(photo: photo)) }
                     guard try await deliver(api, text, photos: ids, clientId: sendId, shown: shown) else { sending = false; await refresh(); return }
                 } else { try await api.send(toGroup: id, text, clientId: sendId) }
                 model.pin(id, on: target)   // taken in: only what is read from now on can let go
@@ -193,13 +194,13 @@ struct ChatView: View {
     /// Sends, and while the Mac has only said 收到, asks again with the same id until it says whether the message went in (#190).
     /// False when it still has not: the draft stays, and pressing send again cannot make it twice.
     private func deliver(_ api: ZookAPI, _ text: String, photos: [String] = [], clientId: String, shown: (chat: String, last: String)?) async throws -> Bool {
-        var heard = false
         for _ in 0..<12 {  // about half a minute
             let pending: Bool
             do { pending = try await api.send(toBot: id, text, photos: photos, clientId: clientId, shown: shown) }
-            catch LinkError.notSent where heard { throw LinkError.macOffline }  // the Mac has it: never let go, so it cannot go to another one too
-            if !pending { return true }
-            heard = true
+            catch LinkError.notSent where heard.contains(clientId) { throw LinkError.macOffline }  // the Mac has it: never let go, so it cannot go to another one too
+            catch LinkError.server(let status, let why) where status != 502 { heard.remove(clientId); throw LinkError.server(status, why) }
+            if !pending { heard.remove(clientId); return true }
+            heard.insert(clientId)  // also for a later press of send with the same id
             try await Task.sleep(nanoseconds: 1_500_000_000)
         }
         problem = "Mac 還在處理這則訊息，稍後看看對話；要再送一次直接按送出，不會重複。"
