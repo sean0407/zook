@@ -135,5 +135,11 @@ class ClosingSyncTest(unittest.TestCase):
             self.assertEqual(len(written), 1)
             self.assertIn('bots:' + bot['id'], written[0]['items'])
 
+    def test_the_phone_is_cut_off_before_the_last_sync(self):
+        # No phone message may come in after the last words went out to the other Macs.
+        code = (SERVER.parent / 'zook/handler.py').read_text(encoding='utf-8')
+        stop, last = code.index('app.stop_remote()'), code.index('sync_within(app, 10)')
+        self.assertLess(stop, last)
+
 
 if __name__ == '__main__': unittest.main()
