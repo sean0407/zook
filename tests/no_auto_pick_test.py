@@ -46,7 +46,7 @@ class NoAutoPickTest(unittest.TestCase):
         bot['fallbacks'] = ['claude']
         with self.store.lock:
             self.assertEqual([x[0] for x in self.m.provider_chain(self.store, bot, 'codex', '')], ['codex', 'claude'])
-            self.assertEqual(self.m.next_backup(self.store, bot), 'Claude')
+            self.assertEqual(self.m.next_backup(self.store, bot), 'Claude · sonnet')
 
     def test_a_bot_matched_automatically_has_no_backups_of_its_own_making(self):
         bot = dict(id='b1', name='工程師', jobTitle='工程師', provider='codex', model='', autoAssigned=True, autoReason='寫程式多，配 Codex', fallbacks=[])

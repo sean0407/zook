@@ -1270,7 +1270,6 @@ button {
 .quota-label small { color: var(--muted); font-size: 11.5px; margin-left: 6px; }
 .quota-reset { display: block; margin-top: 5px; font-size: 11.5px; color: var(--muted); }
 .quota-empty { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.6; }
-.quota-extra { margin: 0; font-size: 12px; color: var(--muted); }
 .zook-usage { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px 12px; background: #fafafa; border-radius: 10px; }
 .zook-usage-title { grid-column: 1 / -1; font-size: 11.5px; color: var(--muted); }
 .zook-usage div { display: grid; gap: 1px; }
@@ -1919,11 +1918,9 @@ html.zoomed .modal { max-height:calc((100vh - 80px) / var(--zoom, 1)); }
 .account-head { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; }
 .account-title { display:flex; flex-direction:column; gap:2px; min-width:0; }
 .account-title span { color:var(--muted); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.new-version { flex:none; font-size:11px; padding:1px 7px; border-radius:99px; background:#fff4dc; color:#8a5a00; white-space:nowrap; }
 .account-body { display:flex; flex-direction:column; gap:10px; flex:1; min-height:0; }
 .account-body .login-flow { margin:0; }
 .card-login { display:flex; flex-direction:column; gap:8px; }
-.quota-coupon-line { margin:0; font-size:12px; color:#8a5a00; }
 .account-foot { margin-top:auto; padding-top:10px; border-top:1px solid var(--line); display:flex; align-items:center; justify-content:space-between; gap:8px; }
 .account-foot .card-actions { margin-left:auto; flex:none; }
 .small-btn { padding:4px 10px; font-size:12px; }
@@ -2186,37 +2183,49 @@ html.zoomed .modal { max-height:calc((100vh - 80px) / var(--zoom, 1)); }
 .usage-card.uc-out, .usage-card.uc-off { background:#fafafa; }
 .uc-main { display:flex; flex-direction:column; gap:10px; flex:1; min-width:0; }
 .uc-head { display:flex; flex-direction:column; gap:2px; min-width:0; }
-.uc-title { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--muted); }
-.uc-family { font-weight:600; }
-.uc-default { padding:0 6px; border-radius:6px; background:#eef3fb; color:#2d5f8a; font-size:11px; }
-.uc-name, .uc-method { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.uc-default { flex:none; font-size:12.5px; font-weight:400; color:#444; white-space:nowrap; }
+.uc-name { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
 .uc-name { font-size:14px; }
-.uc-method { color:var(--muted); font-size:12px; }
 .uc-name-row { display:flex; align-items:center; gap:8px; min-width:0; }
-.uc-note { color:var(--muted); }
-.status-badge { flex:none; padding:1px 9px; border-radius:99px; font-size:11.5px; font-weight:600; }
-.status-badge.ok { background:#e3f4e8; color:#1d6b36; }
-.status-badge.low { background:#fff1d6; color:#8a5300; }
-.status-badge.out { background:#e5484d; color:#fff; }
-.status-badge.off { background:#e6e6e6; color:#444; }
-.status-badge.unknown { background:#eceff3; color:#3d4a5c; border:1px dashed #98a2b3; }
+/* #424: the status is a dot and a word; no coloured boxes */
+.status-badge { flex:none; display:inline-flex; align-items:center; gap:6px; font-size:12.5px; font-weight:400; color:#333; white-space:nowrap; }
+.status-badge::before { content:""; width:7px; height:7px; border-radius:50%; background:#9a9a9a; flex:none; }
+.status-badge.ok::before { background:#1f9d55; }
+.status-badge.out::before { background:#e5484d; }
+.status-badge.out { color:#c0353a; }
 .uc-zook { margin:2px 0 0; font-size:11.5px; color:var(--muted); }
 .usage-stamp { margin:-4px 0 10px; }
 .usage-stamp + .usage-stamp { margin-top:-8px; }
 .uc-quota { display:flex; flex-direction:column; gap:8px; }
 .uc-quota .quota-empty { margin:0; }
 .quota-row.none .quota-label b { color:var(--muted); font-weight:500; }
-.uc-reset { display:flex; flex-direction:column; gap:2px; font-size:12px; color:var(--muted); }
-.uc-reset .uc-label { font-weight:600; color:#444; }
-.uc-reset div { display:grid; grid-template-columns:fit-content(45%) 1fr; gap:0 8px; line-height:1.5; }
-.uc-reset div span:only-child { grid-column:1 / -1; }
-.uc-reset div span:first-child:not(:only-child) { color:#444; }
-.uc-next { margin:0; padding:6px 10px; border-radius:8px; background:#f1f1f1; color:#333; font-size:12px; line-height:1.5; }
-.uc-bots { margin:0; font-size:12px; color:var(--muted); }
-.uc-bots summary { cursor:pointer; }
-.uc-bot-list { display:flex; flex-wrap:wrap; gap:4px 10px; padding-top:4px; }
 .detail-issue { margin:8px 0 0; padding:8px 10px; border-radius:8px; background:#fff4e5; color:#7a3d00; font-size:13px; line-height:1.5; }
 @media (max-width: 640px) { .usage-grid { grid-template-columns:1fr; } }
+/* #424: when a limit resets and the account's other lines, shown while the pointer is on the bar or it has the keyboard focus */
+.quota-row[tabindex] { position:relative; border-radius:6px; outline-offset:3px; }
+.bar-tip { display:none; position:absolute; z-index:20; left:0; top:calc(100% + 4px); width:min(300px, 80vw); padding:9px 12px; border:1px solid #e2e2e2; border-radius:10px; background:#fff; box-shadow:0 8px 24px rgba(0,0,0,.12); font-size:12.5px; line-height:1.6; color:#333; text-align:left; white-space:normal; }
+.bar-tip p { margin:0; }
+.bar-tip .uc-zook { font-size:12.5px; color:#333; }
+.quota-row:hover > .bar-tip, .quota-row:focus-visible > .bar-tip, .quota-row:focus > .bar-tip { display:block; }
+html.dark .bar-tip { box-shadow:none; }
+.cli-version { font-size:12px; color:var(--muted); white-space:nowrap; }
+.cli-update { display:inline-flex; align-items:center; gap:6px; }
+.cli-update::before { content:""; width:6px; height:6px; border-radius:50%; background:#2585f6; flex:none; }
+.usage-view .dd-btn { border:1px solid #e5e5e5; background:#fff; padding:9px 14px; gap:12px; }
+.usage-view .dd-btn:hover { background:#f7f7f7; }
+/* #424 列表 */
+.usage-list { border:1px solid var(--line); border-radius:12px; }
+.ul-row { display:grid; grid-template-columns:minmax(110px, .9fr) minmax(130px, 1.3fr) 76px 64px 40px minmax(120px, 1fr) minmax(120px, 1fr) 64px; align-items:center; gap:12px; padding:10px 14px; border-bottom:1px solid var(--line); font-size:13px; }
+.ul-row:last-child { border-bottom:0; }
+.ul-head { color:var(--muted); font-size:12px; }
+.ul-prov { font-weight:600; display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.ul-acct { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.ul-bots { font-variant-numeric:tabular-nums; }
+.ul-why { grid-column:span 2; }
+.ul-na { color:var(--muted); font-size:12px; }
+.ul-cell + .ul-cell .bar-tip { left:auto; right:0; }  /* 每週 is near the right edge */
+.ul-cell .quota-label { font-size:12px; margin-bottom:4px; }
+.ul-cell .quota-label > span:first-child { font-weight:400; color:var(--muted); }
 
 /* #298: the memory page says first who keeps it */
 .memory-lead { font-weight: 600; margin: 0 0 8px; }

@@ -64,9 +64,10 @@
             await loadAccounts();
             for (let i = 0; i < 400 && state.accounts.providers.some(p => p.install?.state === 'running'); i++) { await new Promise(r => setTimeout(r, 1500)); await loadAccounts(); }
             await detectUsage();
-            const failed = list.filter(p => !started.includes(p.id) || state.accounts.providers.find(x => x.id === p.id)?.install?.state !== 'succeeded').map(p => p.name.split('（')[0]);  // a request that was refused counts as not updated too
+            const now = list.map(p => state.accounts.providers.find(x => x.id === p.id) || p), ok = now.filter(p => started.includes(p.id) && p.install?.state === 'succeeded');
+            const failed = now.filter(p => !ok.includes(p)).map(cliShort);  // a request that was refused counts as not updated too
             const read = detectToast(state.quota?.lastDetect);  // #207: how many accounts were read again, and which were not
-            toast((!list.length ? '全部都是最新版' : failed.length ? `${failed.join('、')} 沒有更新成功，其他 ${list.length - failed.length} 個已更新` : `${list.length} 個 CLI 已更新`) + '；' + read);
+            toast([!list.length ? '全部都是最新版' : '', ...ok.map(installWords), failed.length ? `${failed.join('、')} 沒有更新成功` : '', read].filter(Boolean).join('；'), 4000);  // #424: 已更新到 which version
           } catch (err) { toast(err.message); }
           state.usageBusy = ''; render(true);
           break;

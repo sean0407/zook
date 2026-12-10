@@ -299,6 +299,7 @@ def restore_keep_access(old, new):
         else: settings.pop('provider', None); settings.pop('model', None)  # the built-in default
     own_order = lambda d: d.get('fallbacks') if isinstance(d.get('fallbacks'), list) else []
     if isinstance(settings.get('fallbacks'), list): settings['fallbacks'] = [x for x in settings['fallbacks'] if not custom(x) or x in own_order(here_settings)]
+    clean_fallback_models(settings)  # #425
     for key in ('google', 'googleOthers', 'gmail'):  # sign-ins in this Mac's Keychain are used only as this Mac set them up
         if key in here_settings: settings[key] = copy.deepcopy(here_settings[key])
         else: settings.pop(key, None)
@@ -320,6 +321,7 @@ def restore_keep_access(old, new):
         was = here.get(bot.get('id')) or {}
         if custom(bot.get('provider')) and bot['provider'] != was.get('provider'): bot.update(provider='', model='')
         if isinstance(bot.get('fallbacks'), list): bot['fallbacks'] = [x for x in bot['fallbacks'] if not custom(x) or x in own_order(was)]
+        clean_fallback_models(bot)  # #425
         was = here.get(bot.get('id'))
         if was is None or was.get('recovered'): hold_in(bot); continue  # found in an old copy by an earlier version: never allowed here
         for key in LOCAL_GRANTS:

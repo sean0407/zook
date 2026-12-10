@@ -413,9 +413,9 @@ def codex_account(path, account=None):
 
 class LoginFlow:
     """Runs the provider CLI's own interactive login; Zook never sees credentials."""
-    def __init__(self, provider, args, account=None, failure='登入沒有完成。請重試，或在終端機執行登入指令查看詳細訊息。'):
+    def __init__(self, provider, args, account=None, failure='登入沒有完成。請重試，或在終端機執行登入指令查看詳細訊息。', kind=''):
         self.provider, self.lines, self.state, self.error = provider, [], 'running', ''
-        self.failure = failure
+        self.failure, self.kind = failure, kind  # kind: 'install' or 'update' for an install flow (#424: what the toast says)
         self.started = time.time(); self.lock = threading.Lock()
         self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                      env=provider_env(provider, account), start_new_session=True)
@@ -456,7 +456,7 @@ class LoginFlow:
             code = re.findall(r'\b[A-Z0-9]{4}-[A-Z0-9]{4,5}\b', text)
             needs_code = bool(re.search(r'paste|code', text, re.I)) and self.provider == 'claude'
             return dict(state=self.state, error=self.error, url=urls[0] if urls else '', deviceCode=code[-1] if code else '',
-                        needsCode=needs_code and self.state == 'running', log=self.lines[-8:])
+                        needsCode=needs_code and self.state == 'running', log=self.lines[-8:], kind=self.kind)
 
 
 def cli_issue(text):

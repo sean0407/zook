@@ -9,7 +9,7 @@
       if (kind === 'install') return `<div class="login-flow"><strong>正在安裝／更新…</strong>${l.log?.length ? `<pre class="flow-log">${esc(l.log.slice(-6).join('\n'))}</pre>` : ''}<button class="link" data-action="install-cancel" data-id="${esc(id)}">取消</button></div>`;
       return `<div class="login-flow"><strong>${l.deviceCode ? '請在登入頁輸入這組代碼' : '已在瀏覽器開啟登入頁'}</strong>${l.deviceCode ? `<div class="device-code">${esc(l.deviceCode)}</div>` : ''}${l.url ? `<p class="muted">沒有自動開啟？<a href="${esc(l.url)}" rel="noopener noreferrer">點這裡開啟登入頁</a></p>` : '<p class="muted">正在等待 CLI 提供登入網址…</p>'}${l.needsCode ? `<form class="code-form" id="account-code-form" data-id="${esc(id)}" data-account="${esc(account)}"><input name="code" placeholder="如果頁面顯示授權碼，貼在這裡" aria-label="授權碼" autocomplete="off"><button class="primary">送出</button></form>` : ''}<button class="link" data-action="account-cancel" data-id="${esc(id)}" data-account="${esc(account)}">取消登入</button></div>`;
     }
-    if (l.state === 'succeeded') return `<div class="login-flow done">${kind === 'install' ? '安裝／更新完成。' : '登入完成。'}</div>`;
+    if (l.state === 'succeeded') return kind === 'install' ? '' : '<div class="login-flow done">登入完成。</div>';  // #424: a finished install is a 4-second toast (installDone)
     return `<div class="login-flow error-text">${esc(l.error || (kind === 'install' ? '安裝沒有完成。' : '登入沒有完成。'))}${kind === 'install' && l.log?.length ? `<pre class="flow-log">${esc(l.log.slice(-6).join('\n'))}</pre>` : ''}</div>`;
   }
   // Percent left in one limit; a limit whose reset time has passed is full again (the same rule as the rings).
@@ -115,26 +115,29 @@
     return labels.map((l, i) => ({l, i})).sort((x, y) => groups.indexOf(slotGroup(x.l)) - groups.indexOf(slotGroup(y.l)) || slotRank(x.l) - slotRank(y.l) || x.i - y.i).map(x => x.l);
   }
   // The bars of one account on its card, one per slot of its CLI; a slot it has no figure for says 不提供. A used-up weekly limit
-  // stops the others of the same kind of model, as in quotaRows.
-  function slotRows(slots, windows) {
-    const period = l => l.split(' · ').pop(), rows = (windows || []).map(w => ({label: String(w.label || ''), left: windowLeft(w), resetsAt: w.resetsAt})).filter(r => r.left != null);
+  // stops the others of the same kind of model, as in quotaRows. #424: when it resets and the account's other lines (tip) show
+  // only while the pointer is on the bar or the bar has the keyboard focus.
+  const barRows = windows => (windows || []).map(w => ({label: String(w.label || ''), left: windowLeft(w), resetsAt: w.resetsAt})).filter(r => r.left != null);
+  function barRow(r, rows, shown, tip) {
+    const period = l => l.split(' · ').pop(), stop = rows.find(x => x !== r && x.left <= 0 && period(x.label).includes('週') && slotGroup(x.label) === slotGroup(r.label)), blocked = !!stop && r.left > 0;
+    const when = blocked ? `被${period(stop.label)}額度擋住，${stop.resetsAt == null ? '這家沒有說何時重置' : resetWords(stop.resetsAt)}` : r.left >= 100 ? '額度是滿的' : resetWords(r.resetsAt);
+    return `<div class="quota-row ${blocked ? 'blocked' : ''}" tabindex="0" title=""><div class="quota-label"><span>${esc(shown)}</span><span><b>${blocked ? `被${esc(period(stop.label))}額度擋住` : '剩餘 ' + r.left + '%'}</b></span></div><div class="quota-track left-track"><div class="quota-bar ${blocked ? 'off' : r.left < 20 ? 'warn' : ''}" style="width:${r.left}%"></div></div><div class="bar-tip" role="tooltip"><b>${esc(when)}</b>${tip}</div></div>`;
+  }
+  function slotRows(slots, windows, tip = '') {
+    const rows = barRows(windows);
     return slots.map(label => {
       const r = rows.find(x => x.label === label);
       if (!r) return `<div class="quota-row none"><div class="quota-label"><span>${esc(label)}</span><span><b>不提供</b></span></div><div class="quota-track left-track"></div></div>`;
-      const stop = rows.find(x => x !== r && x.left <= 0 && period(x.label).includes('週') && slotGroup(x.label) === slotGroup(r.label)), blocked = !!stop && r.left > 0;
-      return `<div class="quota-row ${blocked ? 'blocked' : ''}"><div class="quota-label"><span>${esc(label)}</span><span><b>${blocked ? `被${esc(period(stop.label))}額度擋住` : '剩餘 ' + r.left + '%'}</b></span></div><div class="quota-track left-track"><div class="quota-bar ${blocked ? 'off' : r.left < 20 ? 'warn' : ''}" style="width:${r.left}%"></div></div></div>`;
+      return barRow(r, rows, label, tip);
     }).join('');
   }
-  // When each limit is full again; limits that reset at the same time share a line.
-  function slotResets(slots, windows) {
-    const lines = [];
-    for (const label of slots) {
-      const w = (windows || []).find(x => String(x.label || '') === label);
-      if (!w || windowLeft(w) == null) continue;
-      const text = windowLeft(w) >= 100 ? '額度是滿的' : resetWords(w.resetsAt), same = lines.find(x => x.text === text);
-      if (same) same.labels.push(label); else lines.push({labels: [label], text});
-    }
-    return lines.map(x => `<div><span>${esc(x.labels.join('、'))}</span><span>${esc(x.text)}</span></div>`).join('');
+  // #424: what the card no longer shows, in the bar's tip: Zook 內, 額度重置券, a note on the status, 下一步 and 綁定 Bot.
+  function tipLines(p, a, q, lv, st) {
+    const s = q?.quota || {}, bots = boundBots(p, a), next = st.cls === 'out' ? outNext(p, a, lv) : '';
+    return [st.note ? `<p>${esc(st.text + '：' + st.note)}</p>` : '', zookLine(q),
+      s.resetCredits ? `<p>額度重置券 ${esc(s.resetCredits)} 張（在 Codex 中使用）</p>` : '',
+      s.credits && (s.credits.unlimited || (s.credits.balance && s.credits.balance !== '0')) ? `<p>額外額度：${s.credits.unlimited ? '不限' : esc(s.credits.balance)}</p>` : '',
+      next ? `<p>${esc(next)}</p>` : '', `<p>綁定 Bot：${bots.length} 個${bots.length ? '（' + esc(bots.map(b => b.name).join('、')) + '）' : ''}</p>`].join('');
   }
   const issueShort = t => String(t || '').split(/[：，。]/)[0];
   // ② The one status badge: 可用, 快用完 (under 20%), 已用完 or 無法使用, with a short note after it.
@@ -151,35 +154,27 @@
     if (lv.level === 'low') return {cls: 'low', text: '快用完', note: `剩 ${lv.left}%` + (lv.group ? `（${lv.group}）` : '')};
     return {cls: 'ok', text: '可用', note: changed};
   }
-  // ③ and ④: the bars and the reset times, or one line saying why there are none (paid by use, no figures from this CLI, not signed
+  // ③ and ④: the bars (the reset times are in their tips), or one line saying why there are none (paid by use, no figures from this CLI, not signed
   // in, an install or sign-in in progress).
-  function cardQuota(p, a, q, slots) {
+  function cardQuota(p, a, q, slots, tip = '') {
     const who = a || p, flow = a ? a.login : p.login, line = t => `<p class="quota-empty">${esc(t)}</p>`;
-    if (!a && p.install?.state === 'running') return {body: flowView(p.install, 'install', p.id), reset: ''};
-    if (flow?.state === 'running') return {body: flowView(flow, 'login', p.id, a ? a.id : ''), reset: ''};
+    if (!a && p.install?.state === 'running') return {body: flowView(p.install, 'install', p.id), why: '正在安裝／更新'};
+    if (flow?.state === 'running') return {body: flowView(flow, 'login', p.id, a ? a.id : ''), why: '正在登入'};
     const done = (!a && p.install && p.install.state !== 'running' ? flowView(p.install, 'install', p.id) : '') + (flow && flow.state !== 'running' ? flowView(flow, 'login', p.id, a ? a.id : '') : '');
-    if (!p.installed) return {body: done || line('尚未安裝。'), reset: ''};
+    if (!p.installed) return {body: done || line('尚未安裝。'), why: '尚未安裝'};
     if (['not_logged_in', 'not_installed'].includes(who.status)) {
       const buttons = loginButtons(p, a);
-      return {body: done + (buttons ? `<div class="card-actions">${buttons}</div>` : line(p.loginNote || '登入後才能查看額度。')), reset: ''};
+      return {body: done + (buttons ? `<div class="card-actions">${buttons}</div>` : line(p.loginNote || '登入後才能查看額度。')), why: '尚未登入'};
     }
-    if (q?.apiBilling || who.type === 'key') return {body: done + '<div class="quota-billed"><b>依用量計費</b><small>API 金鑰沒有 5 小時、每週額度，用多少付多少。</small></div>', reset: '不適用'};  // #199
-    if (!state.quota) return {body: loadingBlock('正在偵測使用量…'), reset: ''};
-    if (state.quota.error) return {body: `<p class="error-text small">${offlineText(state.quota.error)}</p>`, reset: ''};
-    if (!a && p.issue) return {body: done + line('這個登入目前不能用，沒有額度資料。'), reset: ''};
-    if (q?.noQuotaApi) return {body: line('這個 CLI 不提供額度資料。'), reset: '不提供'};
+    if (q?.apiBilling || who.type === 'key') return {body: done + '<div class="quota-billed"><b>依用量計費</b><small>API 金鑰沒有 5 小時、每週額度，用多少付多少。</small></div>', why: '依用量計費'};  // #199
+    if (!state.quota) return {body: loadingBlock('正在偵測使用量…'), why: '正在偵測…'};
+    if (state.quota.error) return {body: `<p class="error-text small">${offlineText(state.quota.error)}</p>`, why: '讀不到額度'};
+    if (!a && p.issue) return {body: done + line('這個登入目前不能用，沒有額度資料。'), why: '這個登入目前不能用'};
+    if (q?.noQuotaApi) return {body: line('這個 CLI 不提供額度資料。'), why: '不提供額度資料'};
     const s = q?.quota, wins = q?.view ? q.view.windows || [] : s?.windows || [];
-    if (q?.view?.level === 'unknown') return {body: done + `<p class="quota-empty">${esc(q.view.note)}。按右上角「偵測使用量」再讀一次。</p>`, reset: '無法確定'};
-    if (!wins.length) return {body: done + (limitNow(s) ? `<p class="error-text small">${esc(limitWords(s.limitReached))}</p>` : line(q?.quotaUnread ? '讀不到額度。' : '還沒有額度資料，按右上角「偵測使用量」讀取。')), reset: ''};
-    const extra = (s.resetCredits ? `<p class="quota-coupon-line">額度重置券 ${esc(s.resetCredits)} 張（在 Codex 中使用）</p>` : '') + (s.credits && (s.credits.unlimited || (s.credits.balance && s.credits.balance !== '0')) ? `<p class="quota-extra">額外額度：${s.credits.unlimited ? '不限' : esc(s.credits.balance)}</p>` : '');
-    return {body: done + slotRows(slots, wins) + extra, reset: slotResets(slots, wins)};
-  }
-  // ⑤ 下一步, only when the account cannot be used now.
-  function cardNext(p, a, lv, st) {
-    if (st.cls === 'out') return outNext(p, a, lv);
-    if (st.cls !== 'off' || st.note === '正在安裝／更新' || st.note === '正在登入') return '';
-    if (st.note === '尚未登入') return loginButtons(p, a) ? '下一步：按上面的按鈕登入。' : '下一步：照上面的說明登入。';
-    return '下一步：按「詳細」看原因和怎麼處理。';
+    if (q?.view?.level === 'unknown') return {body: done + `<p class="quota-empty">${esc(q.view.note)}。按右上角「偵測使用量」再讀一次。</p>`, why: '額度無法確定'};
+    if (!wins.length) return {body: done + (limitNow(s) ? `<p class="error-text small">${esc(limitWords(s.limitReached))}</p>` : line(q?.quotaUnread ? '讀不到額度。' : '還沒有額度資料，按右上角「偵測使用量」讀取。')), why: limitNow(s) ? '已用完' : '讀不到額度'};
+    return {body: done + slotRows(slots, wins, tip), wins};
   }
   // The Bots that answer with this account: their own model and account, or the default model when they have none.
   // #386: the account the user set as this CLI's 預設 (null: the CLI's own sign-in, also when that account was removed).
@@ -188,31 +183,63 @@
     const dflt = state.data?.settings?.provider || 'codex', acct = a ? a.id : '', own = b => (p.profiles || []).some(x => x.id === b.account) ? b.account : defaultOf(p)?.id || '';
     return (state.data?.bots || []).filter(b => (b.provider || dflt) === p.id && own(b) === acct);
   }
-  document.addEventListener('toggle', e => { if (e.target.dataset?.bound) (state.boundOpen ||= {})[e.target.dataset.bound] = e.target.open; }, true);
-  // #321③: what Zook itself sent through this account, in small type under the bars.
+  // #321③: what Zook itself sent through this account (in the bars' tips since #424).
   function zookLine(q) {
     const z = q?.zookUsage, tok = n => n >= 1e4 ? (n / 1e4).toFixed(1).replace(/\.0$/, '') + ' 萬' : String(n || 0), part = (name, x) => x && x.replies ? `${name} ${x.replies} 則・${tok(x.tokens)} Token` : '';
     if (!z) return '';
     const text = [part('5 小時', z.fiveHour), part('7 天', z.week)].filter(Boolean).join('；');
     return `<p class="uc-zook" title="這個帳號在 Zook 裡回覆用掉的量；在 Zook 外用的不算">Zook 內：${esc(text || '近 7 天沒有用到')}</p>`;
   }
+  // #424: the status is a dot and a word (可用 green, 已用完 red, others grey); its short note is in the title and the tips.
+  const statusDot = st => `<span class="status-badge ${st.cls}" ${st.note ? `title="${esc(st.note)}"` : ''}>${st.text}</span>`;
+  const accountName = (p, a) => a ? a.name : p.email || (!defaultOf(p) ? '預設帳號' : '原本的登入');
+  const isDefaultAccount = (p, a) => (a ? a.id : '') === (defaultOf(p)?.id || '');
+  const detailButton = (p, a) => `<button class="secondary small-btn" data-action="account-detail" data-id="${esc(p.id)}" data-account="${esc(a ? a.id : '')}">詳細</button>`;
+  // #424: a card keeps the account, its status, 預設 and the bars; everything else is in the bars' tips or behind 詳細.
   function usageCard(r, slots, many, st) {
-    const {p, a} = r, who = a || p, q = quotaFor(p.id, a ? a.id : undefined), lv = r.lv, key = r.key;
-    const isDefault = (a ? a.id : '') === (defaultOf(p)?.id || ''), name = a ? a.name : p.email || (isDefault ? '預設帳號' : '原本的登入'), method = a ? (a.type === 'key' ? 'API 金鑰' : a.method || '登入帳號') : p.method || 'CLI 自己的登入';
-    const sub = [method, a && a.email && a.email !== name ? a.email : ''].filter(Boolean).join(' · ');
-    // ② The status badge sits beside the name, so it takes no row of its own; its short note follows the sign-in method.
-    const badge = `<span class="status-badge ${st.cls}" ${st.note ? `title="${esc(st.note)}"` : ''}>${st.text}</span>`;
-    const head = `<header class="uc-head"><div class="uc-title"><span class="uc-family">${esc(cliShort(p))}</span>${isDefault ? '<span class="uc-default">預設</span>' : ''}</div><div class="uc-name-row"><strong class="uc-name" title="${esc(name)}">${esc(name)}</strong>${badge}</div><small class="uc-method" title="${esc([sub, st.note].filter(Boolean).join(' · '))}">${esc(sub)}${st.note ? `<span class="uc-note"> · ${esc(st.note)}</span>` : ''}</small></header>`;
-    const quota = cardQuota(p, a, q, slots), next = cardNext(p, a, lv, st);
-    const bots = boundBots(p, a), bound = bots.length ? `<details class="uc-bots" data-bound="${esc(key)}" ${state.boundOpen?.[key] ? 'open' : ''}><summary>綁定 Bot：${bots.length} 個</summary><div class="uc-bot-list">${bots.map(b => `<button class="link" data-action="select-bot" data-id="${esc(b.id)}">${esc(b.name)}</button>`).join('')}</div></details>` : '<p class="uc-bots none">綁定 Bot：0 個</p>';
-    return `<article class="left-card account-card usage-card uc-${st.cls}${key === state.usageFresh ? ' fresh' : ''}" ${many ? 'draggable="true" title="拖動可以調整同一家帳號的順序" ' : ''}data-row-key="${esc(key)}"><div class="uc-main">${head}<div class="uc-quota">${quota.body}${zookLine(q)}</div><div class="uc-reset"><span class="uc-label">重置時間</span>${quota.reset && quota.reset.startsWith('<') ? quota.reset : `<div><span>${esc(quota.reset || '—')}</span></div>`}</div>${next ? `<p class="uc-next">${esc(next)}</p>` : ''}${bound}</div><footer class="account-foot"><div class="card-actions">${isDefault ? '' : `<button class="secondary small-btn" data-action="set-default-account" data-id="${esc(p.id)}" data-account="${esc(a ? a.id : '')}">設為預設</button>`}<button class="secondary small-btn" data-action="account-detail" data-id="${esc(p.id)}" data-account="${esc(a ? a.id : '')}">詳細</button></div></footer></article>`;
+    const {p, a} = r, q = quotaFor(p.id, a ? a.id : undefined), key = r.key, isDefault = isDefaultAccount(p, a), name = accountName(p, a);
+    const head = `<header class="uc-head"><div class="uc-name-row"><strong class="uc-name" title="${esc(name)}">${esc(name)}</strong>${isDefault ? '<span class="uc-default">✓ 預設</span>' : ''}${statusDot(st)}</div></header>`;
+    const quota = cardQuota(p, a, q, slots, tipLines(p, a, q, r.lv, st));
+    return `<article class="left-card account-card usage-card uc-${st.cls}${key === state.usageFresh ? ' fresh' : ''}" ${many ? 'draggable="true" title="拖動可以調整同一家帳號的順序" ' : ''}data-row-key="${esc(key)}"><div class="uc-main">${head}<div class="uc-quota">${quota.body}</div></div><footer class="account-foot"><div class="card-actions">${isDefault ? '' : `<button class="secondary small-btn" data-action="set-default-account" data-id="${esc(p.id)}" data-account="${esc(a ? a.id : '')}">設為預設</button>`}${detailButton(p, a)}</div></footer></article>`;
   }
-  // One CLI: a title row with ＋ 帳號 across the whole grid, then a card per account. The wrapper takes no room in the grid.
+  // #424: the version beside a CLI's name, and 更新 (the same install as 詳細 and 全部更新) when the vendor has a newer one.
+  const updateButton = p => p.canInstall && p.install?.state !== 'running' ? `<button class="secondary small-btn cli-update" data-action="provider-install" data-id="${esc(p.id)}" data-command="${esc(p.canUpdate ? '' : p.installCommand || '')}">更新</button>` : '';
+  function versionInfo(p) {
+    const v = p.version;
+    if (!v?.current) return '';
+    if (v.updateAvailable) return `<span class="cli-version">${esc(v.current)} → ${esc(v.latest)} 可更新</span>${updateButton(p)}`;
+    return `<span class="cli-version">${v.latest ? '已是最新' : esc(v.current)}</span>`;
+  }
+  // What a finished install or update says, for 4 seconds (#424): 已安裝 Codex / Codex 已更新到 0.143.1.
+  const installWords = p => p.install?.kind === 'update' ? `${cliShort(p)} 已更新到 ${p.version?.current || '最新版'}` : `已安裝 ${cliShort(p)}`;
+  function installDone(before, after) {
+    const was = new Set((before?.providers || []).filter(p => p.install?.state === 'running').map(p => p.id));
+    return (after?.providers || []).filter(p => was.has(p.id) && p.install?.state === 'succeeded').map(installWords).join('；');
+  }
+  // One CLI: a title row with its version, 更新 and ＋ 帳號 across the whole grid, then a card per account. The wrapper takes no room in the grid.
   function familyGroup(f, statuses) {
     const p = f.p, many = f.rows.length > 1, slots = familySlots(f.rows);
     const add = p.installed && (p.canAddLogin || p.canAddKey) ? `<button class="secondary small-btn" data-action="profile-add" data-id="${esc(p.id)}">＋ 帳號</button>` : '';
     const name = cliShort(p), handle = `<span class="drag-handle" role="button" tabindex="0" data-family-handle="${esc(f.key)}" aria-label="調整 ${esc(name)} 的順序：拖動，或按上下鍵移動" title="拖動或按上下鍵調整順序"><svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true"><circle cx="2.5" cy="3" r="1.4"/><circle cx="7.5" cy="3" r="1.4"/><circle cx="2.5" cy="8" r="1.4"/><circle cx="7.5" cy="8" r="1.4"/><circle cx="2.5" cy="13" r="1.4"/><circle cx="7.5" cy="13" r="1.4"/></svg></span>`;
-    return `<div class="usage-family" data-card-key="${esc(f.key)}"><div class="usage-family-head" draggable="true" title="拖動可以調整各家的順序">${handle}<h3>${esc(cliShort(p))}${p.custom ? ' <span class="pill">自訂</span>' : ''}</h3><span class="muted small">${f.rows.length} 個帳號</span><span class="family-tools">${p.version?.updateAvailable ? `<span class="new-version" title="有新版 ${esc(p.version.latest)}">有新版</span>` : ''}${add}</span></div>${f.rows.map(r => usageCard(r, slots, many, statuses.get(r.key))).join('')}</div>`;
+    return `<div class="usage-family" data-card-key="${esc(f.key)}"><div class="usage-family-head" draggable="true" title="拖動可以調整各家的順序">${handle}<h3>${esc(cliShort(p))}${p.custom ? ' <span class="pill">自訂</span>' : ''}</h3>${versionInfo(p)}<span class="family-tools">${add}</span></div>${f.rows.map(r => usageCard(r, slots, many, statuses.get(r.key))).join('')}</div>`;
+  }
+  // #424 列表: every account on one row, in the same order as the cards. A limit an account does not have says so.
+  const USAGE_VIEWS = [{id: 'cards', name: '顯示方式：卡片'}, {id: 'list', name: '顯示方式：列表'}];
+  const usageView = () => { try { return localStorage.getItem('zook-usage-view') === 'list' ? 'list' : 'cards'; } catch (_) { return 'cards'; } };
+  function listCell(rows, pick, none, tip) {
+    const mine = rows.filter(r => pick(r.label)), r = mine.sort((x, y) => x.left - y.left)[0];
+    if (!r) return `<div class="ul-cell" role="cell"><span class="ul-na">${esc(none)}</span></div>`;
+    return `<div class="ul-cell" role="cell">${barRow(r, rows, slotGroup(r.label), tip)}</div>`;
+  }
+  function listRow(r, first, st) {
+    const {p, a} = r, q = quotaFor(p.id, a ? a.id : undefined), quota = cardQuota(p, a, q, []), tip = tipLines(p, a, q, r.lv, st), rows = barRows(quota.wins);
+    const five = l => l.split(' · ').pop().includes('小時');
+    const cells = quota.wins ? listCell(rows, five, '沒有 5 小時額度', tip) + listCell(rows, l => !five(l), '沒有每週額度', tip) : `<div class="ul-cell ul-why" role="cell"><span class="ul-na">${esc(quota.why)}</span></div>`;
+    return `<div class="ul-row" role="row" data-row-key="${esc(r.key)}"><span class="ul-prov" role="cell">${esc(cliShort(p))}${first && p.version?.updateAvailable ? updateButton(p) : ''}</span><span class="ul-acct" role="cell" title="${esc(accountName(p, a))}">${esc(accountName(p, a))}</span><span role="cell">${statusDot(st)}</span><span class="uc-default" role="cell">${isDefaultAccount(p, a) ? '✓ 預設' : ''}</span><span class="ul-bots" role="cell">${boundBots(p, a).length}</span>${cells}<span role="cell">${detailButton(p, a)}</span></div>`;
+  }
+  function usageList(fams, statuses) {
+    const head = ['模型', '帳號', '狀態', '預設', 'Bot', '5 小時', '每週', '詳細'].map(t => `<span role="columnheader">${t}</span>`).join('');
+    return `<div class="usage-list" role="table" aria-label="各帳號的剩餘額度"><div class="ul-row ul-head" role="row">${head}</div>${fams.flatMap(f => f.rows.map((r, i) => listRow(r, i === 0, statuses.get(r.key)))).join('')}</div>`;
   }
   // The order: dragged by the user (自訂), or most left first (自動); kept in the settings so the phone lists them the same way.
   // The setting stays a list of account keys ('codex', 'codex::<id>'), as before the families: a family comes where its first
@@ -282,7 +309,7 @@
     const waiting = list.length - shown.length;
     const fams = usageFamilies(shown), statuses = new Map();
     for (const f of fams) for (const r of f.rows) { r.lv = r.p.installed ? accountLevel(r.p.id, r.a ? r.a.id : '') : {level: ''}; statuses.set(r.key, cardStatus(r.p, r.a, r.lv)); }
-    return `<section class="usage-block"><div class="overview-head"><h2>剩餘額度</h2></div>${detectStamp()}${shown.length ? `<div class="usage-grid">${fams.map(f => familyGroup(f, statuses)).join('')}</div>` : '<div class="blank">還沒有安裝任何模型，按右上角「＋ 新增模型」。</div>'}${waiting ? `<p class="muted small">另有 ${waiting} 個已加入但尚未安裝的模型，可在「＋ 新增模型」安裝。</p>` : ''}</section>`;
+    return `<section class="usage-block"><div class="overview-head"><h2>剩餘額度</h2></div>${detectStamp()}${shown.length ? usageView() === 'list' ? usageList(fams, statuses) : `<div class="usage-grid">${fams.map(f => familyGroup(f, statuses)).join('')}</div>` : '<div class="blank">還沒有安裝任何模型，按右上角「＋ 新增模型」。</div>'}${waiting ? `<p class="muted small">另有 ${waiting} 個已加入但尚未安裝的模型，可在「＋ 新增模型」安裝。</p>` : ''}</section>`;
   }
   // Dragging: a card goes before or after another card of the same CLI; a CLI's title row (its handle) moves all its cards before or
   // after another CLI, and the line above or below the whole CLI shows where it lands (#317). (#364: the only order; no 自動 sort.)

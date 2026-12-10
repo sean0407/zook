@@ -57,6 +57,7 @@
     if (before && !now.running && now.doneAt && now.doneAt !== before.doneAt) { refreshQuota(); return; }
   }, 20000);
   document.addEventListener('change', e => {
+    if (e.target.dataset.usageView !== undefined) { try { localStorage.setItem('zook-usage-view', e.target.value); } catch (_) {} render(true); return; }  // #424 卡片／列表, kept on this Mac
     if (e.target.dataset.overviewMetric !== undefined) { state.overviewMetric = e.target.value; render(true); return; }
     if (e.target.dataset.overviewDays === undefined) return;
     state.overviewDays = Number(e.target.value) || 30; loadOverview();
