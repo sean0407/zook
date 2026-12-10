@@ -59,8 +59,24 @@ class AppUsesTheRules(unittest.TestCase):
         link = (ROOT / 'ios/ZookMobile/Core/ZookLink.swift').read_text(encoding='utf-8')
         request = link[link.index('func request('):]; request = request[:request.index('for frame in frames')]
         self.assertNotIn('LinkError.macOffline', request, 'before anything is written out the error says notSent')
-        send = [l for l in (ROOT / 'ios/ZookMobile/Core/Models.swift').read_text(encoding='utf-8').splitlines() if 'func send(toBot' in l]
-        self.assertEqual(len(send), 1); self.assertNotIn('chat', send[0].replace('/api/chat', ''), 'what you see is what you send: the Mac uses its own open conversation')
+        self.assertIn('sendId = UUID().uuidString  // refused', failed, 'a refused message is a new one when tried again')
+
+    def test_what_you_see_is_what_you_send(self):
+        # #190: the phone names what is on its screen, sends only once it shows the Mac that takes it, and asks again after 收到.
+        models = (ROOT / 'ios/ZookMobile/Core/Models.swift').read_text(encoding='utf-8')
+        self.assertIn('body["chatId"] = shown.chat; body["lastId"] = shown.last', models)
+        self.assertIn('chats.first { $0.open }.map { ($0.id, messages.last?.id ?? "") }', self.chat)
+        self.assertIn('shownOn == model.handler(for: id)?.id', self.chat); self.assertIn('|| sending || !ready)', self.chat)
+        refresh = self.chat[self.chat.index('private func refresh()'):]; refresh = refresh[:refresh.index('\n    }\n')]
+        self.assertEqual(refresh.count('guard model.handler(for: id) == from else { return }'), 2, 'a late read from the Mac before is dropped')
+        self.assertIn('shownOn = from?.id', refresh)
+        for name in ('private func send()', 'private func pick('):
+            body = self.chat[self.chat.index(name):]; body = body[:body.index('\n    }\n')]
+            self.assertIn('ready, let api = model.api(on: target)', body); self.assertIn('try await deliver(api', body)
+        deliver = self.chat[self.chat.index('private func deliver('):]; deliver = deliver[:deliver.index('\n    }\n')]
+        self.assertIn('clientId: clientId, shown: shown', deliver); self.assertIn('return false', deliver)
+        schedules = (ROOT / 'ios/ZookMobile/Views/SchedulesView.swift').read_text(encoding='utf-8')
+        self.assertIn('model.api(on: from)', schedules); self.assertNotIn('model.api else', schedules)
 
     def test_seen_is_what_the_shown_mac_has(self):
         unread = self.app[self.app.index('func unread('):]; self.assertIn('seenMark(id, on: handler(for: id))', unread[:300])

@@ -96,7 +96,17 @@ struct ZookAPI {
     /// 自動偵測使用量: minutes between detections on the Mac, 0 is off.
     func setUsageDetect(every: Int) async throws { try await post("/api/quota/auto", ["every": every]) }
     func usageDetectStatus() async throws -> UsageDetectStatus { try await get("/api/quota/auto") }
-    func send(toBot id: String, _ text: String, photos: [String] = [], clientId: String = UUID().uuidString) async throws { try await post("/api/chat", ["botId": id, "content": text, "attachments": photos, "clientId": clientId]) }
+    /// `shown`: the conversation on the screen and its last message. The Mac takes the message only while its open conversation is
+    /// still that, as shown, and never opens another one (#190). True when the Mac has only said 「收到」: whether it goes in is
+    /// decided after, and sending the same again (same clientId) hears how it went.
+    @discardableResult
+    func send(toBot id: String, _ text: String, photos: [String] = [], clientId: String = UUID().uuidString, shown: (chat: String, last: String)? = nil) async throws -> Bool {
+        var body: [String: Any] = ["botId": id, "content": text, "attachments": photos, "clientId": clientId]
+        if let shown = shown { body["chatId"] = shown.chat; body["lastId"] = shown.last }
+        let (status, data) = try await link.request("POST", "/api/chat", body: try JSONSerialization.data(withJSONObject: body))
+        guard (200..<300).contains(status) else { throw LinkError.server(status, ZookAPI.message(data)) }
+        return ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["accepted"] as? Bool == true
+    }
     /// Sends one photo (already made small) to the Mac and returns its id, to attach to the next message.
     func upload(photo: Data) async throws -> String {
         let (status, data) = try await link.request("POST", "/api/mobile/photos", body: try JSONSerialization.data(withJSONObject: ["data": photo.base64EncodedString()]), timeout: 90)

@@ -21,6 +21,7 @@ struct ChatView: View {
     @State private var showActivity = false
     @State private var loaded = false
     @State private var chats: [ChatSummary] = []
+    @State private var shownOn: String?  // the Mac what is on the screen came from
     @State private var photos: [Data] = []
     @State private var picked: [PhotosPickerItem] = []
     @State private var showCamera = false
@@ -29,6 +30,10 @@ struct ChatView: View {
 
     /// The Mac that handles this conversation: the first one in 「Mac 優先順序」 that is on and has it (#414).
     private var api: ZookAPI? { model.api(for: id) }
+    /// Sending waits until the screen shows what the Mac that would take it has (#190): after a change of Mac, its view comes first.
+    private var ready: Bool { shownOn != nil && shownOn == model.handler(for: id)?.id }
+    /// The conversation on the screen and its last message, for the Mac to compare with its own open one.
+    private var shown: (chat: String, last: String)? { chats.first { $0.open }.map { ($0.id, messages.last?.id ?? "") } }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -42,7 +47,7 @@ struct ChatView: View {
                     LazyVStack(alignment: .leading, spacing: 12) {
                         if !loaded && api != nil { HStack { Spacer(); ProgressView(); Spacer() }.padding(.top, 40) }
                         ForEach(messages) { message in Bubble(message: message, showName: kind == .group).id(message.id) }
-                        if kind == .bot, !running, !sending, let last = messages.last, last.role != "user", last.status == "completed", let options = last.options, !options.isEmpty {
+                        if kind == .bot, ready, !running, !sending, let last = messages.last, last.role != "user", last.status == "completed", let options = last.options, !options.isEmpty {
                             ChoiceRow(options: options) { option in pick(option) }
                         }
                         ForEach(questions) { question in
@@ -83,6 +88,7 @@ struct ChatView: View {
         .onDisappear { if model.openChat == id { model.openChat = nil } }
         .sheet(isPresented: $showActivity) { ActivitySheet(items: activity) }
         .task(id: id) { await poll() }
+        .onChange(of: model.handler(for: id)?.id) { _, _ in Task { await refresh() } }
     }
 
     private var composer: some View {
@@ -127,7 +133,7 @@ struct ChatView: View {
             }
             // Always there: while it answers, Zook decides whether the message joins the reply (已插話) or waits its turn (排在後面).
             Button { send() } label: { Image(systemName: "arrow.up.circle.fill").font(.system(size: 32)) }
-                .disabled((draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty) || sending || api == nil).accessibilityLabel("送出")
+                .disabled((draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty) || sending || !ready).accessibilityLabel("送出")
         }
         .padding(.horizontal).padding(.vertical, 8)
     }
@@ -140,40 +146,56 @@ struct ChatView: View {
     }
 
     private func refresh() async {
-        guard let api = api else { return }
-        let seenAt = model.seenMark(id, on: model.handler(for: id))   // taken before reading, so it is never newer than what is shown
+        let from = model.handler(for: id)
+        guard let api = model.api(on: from) else { return }
+        let seenAt = model.seenMark(id, on: from)   // taken before reading, so it is never newer than what is shown
         do {
             if kind == .bot {
                 let view = try await api.bot(id)
+                guard model.handler(for: id) == from else { return }  // a late read from the Mac it was before
                 messages = view.messages; approvals = view.approvals; activity = view.activity; running = view.running; activeJob = view.activeJobId; chats = view.chats ?? []; questions = view.questions ?? []
             } else {
                 let view = try await api.group(id)
+                guard model.handler(for: id) == from else { return }
                 messages = view.messages; approvals = view.approvals; running = view.running; speaking = view.speaking
             }
-            loaded = true
+            loaded = true; shownOn = from?.id
             model.markSeen(id, at: seenAt)
         } catch LinkError.macOffline {} catch LinkError.notSent {} catch { if !loaded { problem = error.localizedDescription } }
     }
 
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || !photos.isEmpty, let api = api else { return }
         let target = model.handler(for: id)
+        guard !text.isEmpty || !photos.isEmpty, ready, let api = model.api(on: target) else { return }
         model.pin(id, on: target)
         sending = true; problem = nil; Haptics.tap()
+        let shown = shown
         Task {
             do {
                 if kind == .bot {
                     var ids: [String] = []
                     for photo in photos { ids.append(try await api.upload(photo: photo)) }
-                    try await api.send(toBot: id, text, photos: ids, clientId: sendId)
+                    guard try await deliver(api, text, photos: ids, clientId: sendId, shown: shown) else { sending = false; return }
                 } else { try await api.send(toGroup: id, text, clientId: sendId) }
                 model.pin(id, on: target)   // taken in: only what is read from now on can let go
                 sendId = UUID().uuidString  // the next message is a new one
                 draft = ""; photos = []; await refresh()
-            } catch { failed(error) }
+            } catch { failed(error); await refresh() }
             sending = false
         }
+    }
+
+    /// Sends, and while the Mac has only said 收到, asks again with the same id until it says whether the message went in (#190).
+    /// False when it still has not: the draft stays, and pressing send again cannot make it twice.
+    private func deliver(_ api: ZookAPI, _ text: String, photos: [String] = [], clientId: String, shown: (chat: String, last: String)?) async throws -> Bool {
+        for _ in 0..<20 {
+            let pending = try await api.send(toBot: id, text, photos: photos, clientId: clientId, shown: shown)
+            if !pending { return true }
+            try await Task.sleep(nanoseconds: 1_500_000_000)
+        }
+        problem = "Mac 還在處理這則訊息，稍後看看對話；要再送一次直接按送出，不會重複。"
+        return false
     }
 
     /// A message that surely did not go (never written out, or refused by Zook on the Mac): the conversation is no longer held
@@ -182,7 +204,7 @@ struct ChatView: View {
     private func failed(_ error: Error) {
         switch error as? LinkError {
         case .notSent?: model.unpin(id)
-        case .server(let status, _)? where status != 502: model.unpin(id)
+        case .server(let status, _)? where status != 502: model.unpin(id); sendId = UUID().uuidString  // refused: trying again is a new message
         default: break
         }
         problem = error.localizedDescription
@@ -219,12 +241,13 @@ struct ChatView: View {
 
     /// Sends one of the Bot's options as the next message, leaving whatever is typed in the box alone.
     private func pick(_ option: String) {
-        guard let api = api, !sending else { return }
         let target = model.handler(for: id)
+        guard !sending, ready, let api = model.api(on: target) else { return }
         model.pin(id, on: target)
         sending = true; problem = nil; Haptics.tap()
+        let shown = shown, once = UUID().uuidString
         Task {
-            do { try await api.send(toBot: id, option); model.pin(id, on: target); await refresh() } catch { failed(error) }
+            do { if try await deliver(api, option, clientId: once, shown: shown) { model.pin(id, on: target) }; await refresh() } catch { failed(error); await refresh() }
             sending = false
         }
     }

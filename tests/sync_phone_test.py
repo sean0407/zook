@@ -91,18 +91,73 @@ class PhoneSyncTest(unittest.TestCase):
         self.wait_idle(self.b)
         self.assertTrue(Path(str(self.cli) + '.called').exists(), 'answered by the pretend CLI')
 
-    def test_what_you_see_is_what_you_send(self):
-        """The phone shows the conversation open on the Mac that handles it, and its message goes there: a conversation named
-        by the phone (from the other Mac, deleted, any id) never opens or makes one (#190, decided 2026-12-10)."""
+    # What you see is what you send (#190, decided 2026-12-10): the phone names the conversation on its screen and its last message;
+    # the Mac compares them with its open conversation where the message is written in, and refuses when they differ. It never
+    # opens, switches to or makes another conversation.
+    def screen(self, mac, bot_id):
+        view = mac.phone('GET', '/api/mobile/bots/' + bot_id)[1]
+        return dict(chatId=next(c['id'] for c in view['chats'] if c['open']), lastId=view['messages'][-1]['id'] if view['messages'] else '')
+
+    def everywhere(self, mac, bot_id):
+        with mac.store.lock:
+            bot = mac.store.find('bots', bot_id)
+            return bot['chatId'], {c['id']: [x['content'] for x in (bot['messages'] if c['id'] == bot['chatId'] else c.get('messages') or [])] for c in bot['chats']}
+
+    def two_macs(self):
+        bot = self.a.req('POST', '/api/bots', {'name': '企劃', 'provider': 'codex'})[1]
+        self.write(self.a, bot['id'], 'OLD-薪資討論')
+        self.assertEqual(self.a.req('POST', '/api/bots/%s/chats' % bot['id'], {})[0], 201)
+        self.write(self.a, bot['id'], 'NEW-給客戶的信')
+        for mac, how in ((self.a, 'merge'), (self.b, 'replace')): self.assertEqual(mac.req('POST', '/api/sync', {'folder': str(self.folder), 'join': how})[0], 200)
+        with self.a.store.lock: shown = self.a.store.find('bots', bot['id'])['chatId']
+        self.assertEqual(self.b.phone('POST', '/api/mobile/bots/%s/chats' % bot['id'], {'chatId': shown})[0], 200)
+        return bot['id']
+
+    def refused(self, bot_id, body):
+        status, out = self.b.phone('POST', '/api/chat', dict(body, botId=bot_id)); self.wait_idle(self.b)
+        self.assertEqual((status, out.get('error')), (409, m.MOBILE_MOVED))
+        self.assertFalse(any(body['content'] in said for said in self.everywhere(self.b, bot_id)[1].values()), 'written into no conversation')
+
+    def test_the_conversation_deleted_on_the_other_mac_takes_no_message(self):
+        bot_id = self.two_macs(); shown = self.screen(self.b, bot_id)
+        self.assertEqual(self.a.req('DELETE', '/api/bots/%s/chats/%s' % (bot_id, shown['chatId']))[0], 200); self.a.req('POST', '/api/sync/now', {})
+        self.refused(bot_id, dict(shown, content='好，照這樣寄出', clientId='deleted-0001'))  # B syncs first, and its open one is another now
+
+    def test_a_message_never_follows_words_the_phone_has_not_shown(self):
+        bot_id = self.two_macs()
+        self.write(self.b, bot_id, 'B-方案乙'); self.b.req('POST', '/api/sync/now', {}); time.sleep(0.05)
+        shown = self.screen(self.b, bot_id)
+        self.write(self.a, bot_id, 'A-方案甲：全部取消'); self.a.req('POST', '/api/sync/now', {})
+        self.refused(bot_id, dict(shown, content='好，就照這個做', clientId='both-wrote-02'))
+        self.assertEqual(self.everywhere(self.b, bot_id)[1][shown['chatId']][-1], 'A-方案甲：全部取消')  # now on the screen after a refresh
+        status, out = self.b.phone('POST', '/api/chat', dict(self.screen(self.b, bot_id), botId=bot_id, content='看過了，照甲', clientId='both-wrote-03'))
+        self.assertEqual(status, 202, out); self.wait_idle(self.b)
+        self.assertEqual(self.b.said(bot_id)[-3:], ['A-方案甲：全部取消', '看過了，照甲', 'reply'])
+
+    def test_any_other_conversation_named_opens_and_makes_none(self):
         bot = self.b.req('POST', '/api/bots', {'name': '企劃', 'provider': 'codex'})[1]
         self.write(self.b, bot['id'], 'OLD-topic')
         with self.b.store.lock: old = self.b.store.find('bots', bot['id'])['chatId']
         self.assertEqual(self.b.phone('POST', '/api/mobile/bots/%s/chats' % bot['id'], {'new': True})[0], 200)
-        with self.b.store.lock: found = self.b.store.find('bots', bot['id']); shown, chats = found['chatId'], sorted(c['id'] for c in found['chats'])
-        for n, chat in enumerate((old, old.upper(), 'fresh0123456789', 123)):
-            self.b.phone('POST', '/api/chat', {'botId': bot['id'], 'content': '追問%d' % n, 'clientId': 'phone-msg-%04d' % n, 'chatId': chat}); self.wait_idle(self.b)
-        with self.b.store.lock: found = self.b.store.find('bots', bot['id']); self.assertEqual((found['chatId'], sorted(c['id'] for c in found['chats'])), (shown, chats))
-        self.assertEqual(self.b.said(bot['id']), ['追問0', 'reply', '追問1', 'reply', '追問2', 'reply', '追問3', 'reply'])
+        before = self.everywhere(self.b, bot['id'])
+        for n, chat in enumerate((old, old.upper(), 'fresh0123456789', 123, None)):
+            self.refused(bot['id'], dict(chatId=chat, lastId='', content='追問%d' % n, clientId='other-msg-%04d' % n))
+        self.assertEqual(self.everywhere(self.b, bot['id']), before)
+        self.b.phone('POST', '/api/chat', {'botId': bot['id'], 'content': '舊版手機', 'clientId': 'older-phone-01'}); self.wait_idle(self.b)  # names none: as before
+        self.assertEqual(self.b.said(bot['id']), ['舊版手機', 'reply'])
+
+    def test_refused_after_saying_accepted_the_phone_hears_it_did_not_go(self):
+        bot = self.b.req('POST', '/api/bots', {'name': '企劃', 'provider': 'codex'})[1]
+        self.write(self.b, bot['id'], 'TOPIC'); shown = self.screen(self.b, bot['id'])
+        self.write(self.b, bot['id'], '在 Mac 上剛打的')
+        real = m.send_order_wait; m.send_order_wait = lambda app, body: (time.sleep(m.SEND_ANSWER_WAIT + 0.6), real(app, body))[1]
+        try: first = self.b.phone('POST', '/api/chat', dict(shown, botId=bot['id'], content='晚到的', clientId='late-msg-0001'))
+        finally: m.send_order_wait = real
+        self.assertEqual(first, (202, {'accepted': True}))
+        time.sleep(1.0); self.wait_idle(self.b)
+        self.assertEqual(self.b.said(bot['id']), ['TOPIC', '在 Mac 上剛打的'], 'nothing written, not even a note')
+        status, again = self.b.phone('POST', '/api/chat', dict(shown, botId=bot['id'], content='晚到的', clientId='late-msg-0001'))
+        self.assertEqual((status, again.get('error')), (409, m.MOBILE_MOVED))
 
     def test_without_sync_a_phone_message_reads_no_folder(self):
         bot = self.b.req('POST', '/api/bots', {'name': '企劃', 'provider': 'codex'})[1]

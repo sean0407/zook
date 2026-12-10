@@ -117,7 +117,9 @@ final class AppModel: ObservableObject {
     var api: ZookAPI? { activeMac.flatMap { links[$0.id] }.map(ZookAPI.init) }
     /// The Mac that handles one Bot or group: the first one that is on and has it; nil when none of those is on.
     func handler(for id: String) -> PairedMac? { mac(MacChoice.route(id, order: order, online: online, holders: holders, running: running, pin: pins[id])) }
-    func api(for id: String) -> ZookAPI? { handler(for: id).flatMap { links[$0.id] }.map(ZookAPI.init) }
+    func api(for id: String) -> ZookAPI? { api(on: handler(for: id)) }
+    /// One given Mac, for a screen that shows what that Mac sent (#190).
+    func api(on mac: PairedMac?) -> ZookAPI? { mac.flatMap { links[$0.id] }.map(ZookAPI.init) }
     /// Called as a message is sent: the conversation stays with that Mac until its reply is over.
     /// Called again once the Mac has taken the message, so only what is read after that can let go.
     func pin(_ id: String, on mac: PairedMac?) { if let mac = mac { pins[id] = Pin(mac: mac.id, at: Date()) } }
