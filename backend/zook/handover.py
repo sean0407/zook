@@ -9,6 +9,9 @@
 #   It is on everywhere only while no pause is newer than the last turning on, so a pause made at the same time as a turning on wins.
 #   A pause from anywhere (the phone, a Bot, a window, a one-time schedule that is done) is counted. A Bot's tool or a script turning a
 #   schedule on, or a restored backup turning it off, changes only this Mac.
+# - A schedule from another Mac is on here only once the user has turned it on in this Mac's window ('armed', never synced): a file alone
+#   never starts anything here, and only such a Mac can be given it. Pauses from the others count all the same.
+# Stopping 多台 Mac 同步 hands nothing over: that Mac goes on with the schedules it is responsible for, and the others see it 離線.
 # Besides its big file, each Mac writes a small one every round, zook-alive-<id>.json: that it is here, and which schedules it has on.
 # Only Bot schedules at a time; folder and mail triggers and group schedules stay on their own Mac. The Mac that runs one uses its own
 # Bot settings, access, connectors and CLI sign-in: none of those are in the files.
@@ -40,7 +43,8 @@ def handover_on(switch):
 def handover_merge(mine, theirs):
     later = lambda on: (sum(on['seen'].values()), on['n'], on['by']) if on else (-1, -1, '')
     paused = dict(mine['paused'])
-    for dev, n in theirs['paused'].items(): paused[dev] = max(paused.get(dev, 0), n)
+    for dev, n in theirs['paused'].items():
+        if dev in paused or len(paused) < 50: paused[dev] = max(paused.get(dev, 0), n)  # with this Mac's own, never more than a file may carry
     return dict(paused=paused, on=copy.deepcopy(max(mine.get('on'), theirs.get('on'), key=later)))
 
 
@@ -48,10 +52,13 @@ def handover_items(store):
     """Lock held. This Mac's Bot schedules as sync items. A pause made here, however it was made, is counted here."""
     own, items, marked = sync_state(store)['deviceId'], {}, False
     for item in store.data['schedules']:
-        if not handover_synced(item): continue
+        if not handover_synced(item):  # a group or trigger schedule now: if it is a Bot's at a time again, it starts over as made here
+            if 'owner' in item: [item.pop(k, None) for k in ('owner', 'ownerRev', 'switch', 'lastOn')]; marked = True
+            continue
         on = item.get('on', True) is not False
-        if not item.get('owner'): item.update(owner=own, ownerRev=0); marked = True  # made here
-        if not isinstance(item.get('switch'), dict):  # first shared: on everywhere only if made on in a window (a Bot's has createdBy)
+        if not item.get('owner') or not isinstance(item['owner'], str) or not DEVICE_ID.fullmatch(item['owner']): item.update(owner=own, ownerRev=0, armed=True); marked = True  # made here
+        try: item['switch'] = _handover_switch(item['switch'])  # a backup's copy is checked as a file is
+        except (TypeError, ValueError, AttributeError, KeyError):  # first shared: on everywhere only if made on in a window (a Bot's has createdBy)
             item.update(switch=dict(paused={}, on=dict(by=own, n=1, seen={}) if on and not item.get('createdBy') else None), lastOn=on); marked = True
         if item.get('lastOn') and not on:
             item['switch']['paused'][own] = item['switch']['paused'].get(own, 0) + 1; marked = True
@@ -70,17 +77,23 @@ def handover_clean(value):
 
 
 def _handover_counts(value):
-    if not isinstance(value, dict) or len(value) > 50 or any(not DEVICE_ID.fullmatch(k) or type(n) is not int or not 0 < n < 10 ** 9 for k, n in value.items()): raise ValueError()
+    if not isinstance(value, dict) or len(value) > 64 or any(not DEVICE_ID.fullmatch(k) or type(n) is not int or not 0 < n < 10 ** 9 for k, n in value.items()): raise ValueError()
     return dict(value)
+
+
+def _handover_switch(switch):
+    on = switch.get('on')
+    if set(switch) != {'paused', 'on'} or (on is not None and (set(on) != {'by', 'n', 'seen'} or not DEVICE_ID.fullmatch(on['by']) or type(on['n']) is not int or not 0 < on['n'] < 10 ** 9)): raise ValueError()
+    paused, seen = _handover_counts(switch['paused']), _handover_counts(on['seen']) if on else {}
+    if any(n > paused.get(dev, 0) for dev, n in seen.items()): raise ValueError()  # a turning on saw only pauses there were
+    return dict(paused=paused, on=dict(by=on['by'], n=on['n'], seen=seen) if on else None)
 
 
 def _handover_clean(value):
     if not isinstance(value.get('botId'), str) or not SYNC_ID.fullmatch(value['botId']) or not isinstance(value.get('owner'), str) or not DEVICE_ID.fullmatch(value['owner']): return None
     if any(not isinstance(value.get(k), bool) for k in ('catchUp', 'quiet')) or type(value.get('ownerRev')) is not int or not 0 <= value['ownerRev'] < 10 ** 9: return None
     if any(isinstance(v, str) and not _sync_encodes(v) for v in value.values()): return None  # text that cannot be written back out
-    switch, on = value['switch'], value['switch'].get('on')
-    if set(switch) != {'paused', 'on'} or (on is not None and (set(on) != {'by', 'n', 'seen'} or not DEVICE_ID.fullmatch(on['by']) or type(on['n']) is not int or not 0 < on['n'] < 10 ** 9)): return None
-    switch = dict(paused=_handover_counts(switch['paused']), on=dict(by=on['by'], n=on['n'], seen=_handover_counts(on['seen'])) if on else None)
+    switch = _handover_switch(value['switch'])
     content, at = value.get('content'), value.get('time')
     if not isinstance(content, str) or not content.strip() or len(content) > 30000 or not _text(value.get('name') or '', SCHEDULE_NAME_MAX): return None
     if not isinstance(at, str) or not re.fullmatch(r'([01]\d|2[0-3]):[0-5]\d', at) or not isinstance(value.get('repeat'), str) or value['repeat'] not in SCHEDULE_REPEATS: return None
@@ -103,29 +116,25 @@ def handover_put(store, sid, value, gone):
     if not item:
         if len(store.data['schedules']) >= MAX_SCHEDULES: return False
         item = dict(id=sid, on=False, lastOn=False, switch=dict(paused={}, on=None), owner=value['owner'], ownerRev=-1, since=now)
-        if value['owner'] == sync_state(store)['deviceId']: item['fresh'] = True  # said to be this Mac's: off here until turned on in its window
         store.data['schedules'].append(item)
     when = lambda x: (x.get('time'), x.get('repeat'), x.get('date') if x.get('repeat') == 'once' else '', x.get('day') if x.get('repeat') == 'monthly' else '')
     if when(item) != when(value): item['since'] = max(item.get('since') or '', now)  # as the form does: only times from now on
     item.update({k: v for k, v in value.items() if k not in ('switch', 'owner', 'ownerRev')})
-    taken = handover_owner(store, item, value['owner'], value['ownerRev']) is not False
+    handover_owner(store, item, value['owner'], value['ownerRev'])
     merged = handover_merge(item['switch'], value['switch'])
-    if merged != item['switch']:  # turned on in a window or paused, on another Mac: here too
-        item['switch'] = merged; on = handover_on(merged) and not (item.get('fresh') and item['owner'] == sync_state(store)['deviceId'])
+    if merged != item['switch']:  # turned on in a window or paused, on another Mac: here too, once turned on in this Mac's window
+        item['switch'] = merged; on = handover_on(merged) and bool(item.get('armed'))
         if on and item.get('on') is False: item['since'] = max(item.get('since') or '', now)
         item.update(on=on, lastOn=on)
         if not on: item.pop('held', None)
-    return taken  # not taken: asked again next round
+    return True
 
 
-def handover_owner(store, item, owner, rev, user=False):
-    """Lock held. The later choice of 負責的 Mac wins: the higher number, and with the same number the smaller id. A file never gives
-    this Mac a schedule it has off: no Mac offers that (handover_macs), and so a schedule is never started here by a file alone."""
+def handover_owner(store, item, owner, rev):
+    """Lock held. The later choice of 負責的 Mac wins: the higher number, and with the same number the smaller id."""
     if (rev, -int(owner, 16)) <= (item.get('ownerRev') or 0, -int(item.get('owner') or 'f' * 16, 16)): return
-    own, was = sync_state(store)['deviceId'], item.get('owner')
-    if owner == own and was != own and not user and item.get('on', True) is False: return False
     item.update(owner=owner, ownerRev=rev)
-    if owner == own and was != own: item['since'] = max(item.get('since') or '', datetime.datetime.fromtimestamp(handover_clock()).isoformat())  # nothing from before is made up
+    if owner == sync_state(store)['deviceId']: item['since'] = max(item.get('since') or '', datetime.datetime.fromtimestamp(handover_clock()).isoformat())  # nothing from before is made up
 
 
 def handover_remove(store, sid):
@@ -133,12 +142,26 @@ def handover_remove(store, sid):
 
 
 def handover_window_switch(store, item, was=None):
-    """Lock held. Only the Mac's own window calls this (handler.py), when it makes a schedule or switches 啟用. Turning on here turns it on
-    on every Mac, after every pause this Mac has seen; a pause is counted by handover_items, as any other."""
-    if item.get('on', True) is False or was is True or not handover_synced(item) or not (store.data.get('sync') or {}).get('folder'): return
-    item.pop('fresh', None)  # turned on by the user here: from now on it is as the others have it
+    """Lock held. Only the Mac's own window calls this (handler.py), when it saves a schedule. Saved on here, it may run here; turned on
+    here, it is on on every Mac, after every pause this Mac has seen. A pause is counted by handover_items, as any other."""
+    if item.get('on', True) is False or not handover_synced(item): return
+    if not item.get('armed'): item.update(armed=True, since=max(item.get('since') or '', datetime.datetime.fromtimestamp(handover_clock()).isoformat()))  # nothing from before is made up
+    if was is True or not (store.data.get('sync') or {}).get('folder'): return
     own = sync_state(store)['deviceId']; switch = item.get('switch') if isinstance(item.get('switch'), dict) else dict(paused={}, on=None)
+    if item.get('lastOn') and was is False: switch['paused'][own] = switch['paused'].get(own, 0) + 1  # paused since the last round: counted first
     item.update(switch=dict(paused=switch['paused'], on=dict(by=own, n=((switch.get('on') or {}).get('n') or 0) + 1, seen=dict(switch['paused']))), lastOn=True)
+
+
+def handover_pause(item):
+    """Lock held. Paused on the phone or by a Bot while it is on on the other Macs but was never on here: still a pause to send."""
+    if handover_running(item) and not item.get('lastOn'): item['lastOn'] = True  # handover_items counts it on the next round
+
+
+def handover_running(item):
+    """Whether a schedule from another Mac is on there, though never turned on here: shown on the phone, which can pause it."""
+    if item.get('lastOn') and item.get('on') is False: return False  # paused here, counted on the next round
+    try: return handover_synced(item) and handover_on(_handover_switch(item['switch']))
+    except (TypeError, ValueError, AttributeError, KeyError): return False
 
 
 def handover_read(folder, own):
@@ -154,33 +177,25 @@ def handover_read(folder, own):
             if os.path.islink(path) or os.path.getsize(path) > 1024 * 1024: continue
             with open(path, encoding='utf-8') as f: data = json.load(f)
         except (OSError, ValueError, RecursionError): continue
-        if not isinstance(data, dict) or data.get('format') != 1 or not isinstance(data.get('at'), (int, float)) or isinstance(data['at'], bool) or not abs(data['at']) < 1e12 or not isinstance(data.get('ready'), list) or not isinstance(data.get('gave', {}), dict): continue
-        gave = {sid: v for sid, v in data.get('gave', {}).items() if SYNC_ID.fullmatch(sid) and isinstance(v, list) and len(v) == 2 and isinstance(v[0], str) and DEVICE_ID.fullmatch(v[0]) and type(v[1]) is int and 0 < v[1] < 10 ** 9}
-        ids = lambda key: {x for x in data.get(key) or [] if isinstance(x, str) and SYNC_ID.fullmatch(x)} if isinstance(data.get(key, []), list) else set()
-        out[match.group(1)] = dict(at=data['at'], ready=ids('ready'), kept=ids('kept'), gave=gave, left=data.get('left') is True)
+        if not isinstance(data, dict) or data.get('format') != 1 or not isinstance(data.get('at'), (int, float)) or isinstance(data['at'], bool) or not abs(data['at']) < 1e12 or not isinstance(data.get('ready'), list): continue
+        out[match.group(1)] = dict(at=data['at'], ready={x for x in data['ready'] if isinstance(x, str) and SYNC_ID.fullmatch(x)})
     return out
 
 
 def handover_publish(store, others):
-    """Lock held, after a round has read the folder and taken the others' changes. Note when each other Mac's small file last changed (by
-    this Mac's clock), take the schedules a Mac gave away as it stopped syncing, then write this Mac's small file."""
+    """Lock held, after a round has read the folder. Note when each other Mac's small file last changed (by this Mac's clock), then write
+    this Mac's: the schedules it can run, on and turned on in its window."""
     state = sync_state(store); folder, own = state.get('folder'), state['deviceId']
     mem, now = handover_memory(store), handover_clock()
-    for dev, info in (others or {}).items():
-        for sid, (owner, rev) in info['gave'].items():
-            item = store.find('schedules', sid)
-            if item and handover_synced(item) and item.get('owner') == dev: handover_owner(store, item, owner, rev)  # only what was its own
     back = now - mem['last'] > HANDOVER_GAP  # away meanwhile: what was seen before then says nothing about now
     for dev, info in (others or {}).items():
         was = mem['others'].get(dev)
-        mem['others'][dev] = dict(info, changed=now if back or not was or was['at'] != info['at'] else was['changed'])
+        moved = bool(was) and not back and was['at'] != info['at']  # seen writing while this Mac was here: it can be given schedules
+        mem['others'][dev] = dict(info, changed=now if back or not was or was['at'] != info['at'] else was['changed'], moved=moved or bool(was and was['moved'] and not back))
     if back:
-        for info in mem['others'].values(): info['changed'] = max(info['changed'], now)
-    ready = [x['id'] for x in store.data['schedules'] if handover_synced(x) and x.get('on', True) is not False and store.find('bots', x['botId'])]
-    if handover_write(folder, own, dict(format=1, at=now, ready=ready)): mem['last'] = now
-
-
-def handover_write(folder, own, payload):
+        for info in mem['others'].values(): info.update(changed=max(info['changed'], now), moved=False)
+    ready = [x['id'] for x in store.data['schedules'] if handover_ready(x) and store.find('bots', x['botId'])]
+    payload = dict(format=1, at=now, ready=ready)
     try:
         fd, temp = tempfile.mkstemp(prefix='.zook-alive-', dir=folder)
         try:
@@ -189,26 +204,36 @@ def handover_write(folder, own, payload):
             os.replace(temp, os.path.join(folder, 'zook-alive-%s.json' % own))
         finally:
             if os.path.exists(temp): os.unlink(temp)
-        return True
-    except OSError: return False
+        mem['last'] = now
+    except OSError: pass  # said by the round's own write (sync.py)
+
+
+def handover_ready(item): return handover_synced(item) and item.get('on', True) is not False and bool(item.get('armed'))
 
 
 def handover_turn(store, item):
     """Lock held. Whether this Mac runs this schedule now: 'run' or 'wait'."""
     state = store.data.get('sync') or {}
-    if not state.get('folder') or not handover_synced(item): return 'run'
-    if (item.get('owner') or state.get('deviceId')) != state.get('deviceId'): return 'wait'  # another Mac's: never here
+    if not handover_synced(item) or not item.get('owner'): return 'run'  # never synced: as always
+    if item['owner'] != state.get('deviceId') or not item.get('armed'): return 'wait'  # another Mac's, or not turned on in this window: never here
+    if not state.get('folder'): return 'run'  # syncing stopped: this Mac goes on with its own
     # Just back (asleep, closed): look at the folder first, in case the user gave it to another Mac meanwhile. A round that could not
     # read the folder still counts: then this Mac goes on as it would alone.
-    return 'run' if 0 <= handover_clock() - handover_memory(store)['tried'] <= max(HANDOVER_GAP, 3 * float(os.environ.get('ZOOK_SYNC_EVERY') or SYNC_EVERY)) else 'wait'
+    return 'wait' if handover_away(store) else 'run'
 
 
-def handover_macs(store):
-    """Lock held. The Macs that can be responsible for each schedule: {schedule: [Mac ids]}, and which Macs are 離線."""
+def handover_away(store):
+    """Whether no round has read the folder lately: this Mac was asleep or closed, or has just started."""
+    return not 0 <= handover_clock() - handover_memory(store)['tried'] <= max(HANDOVER_GAP, 3 * float(os.environ.get('ZOOK_SYNC_EVERY') or SYNC_EVERY))
+
+
+def handover_macs(store, sure=True):
+    """Lock held. The Macs that have each schedule on and turned on there: {schedule: [Mac ids]}, and which Macs are 離線. sure: only
+    Macs seen writing since this Mac was last away, as those it may be given to."""
     state = sync_state(store); own, mem, now = state['deviceId'], handover_memory(store), handover_clock()
     names = {o.get('id'): o.get('name') for o in state.get('others') or [] if isinstance(o, dict)}
     here = {dev: info['ready'] for dev, info in mem['others'].items() if dev in names and now - info['changed'] <= HANDOVER_SILENT}
-    able = {x['id']: ([own] if x.get('on', True) is not False else []) + sorted(dev for dev, ready in here.items() if x['id'] in ready)
+    able = {x['id']: ([own] if handover_ready(x) else []) + sorted(dev for dev, ready in here.items() if x['id'] in ready and (mem['others'][dev]['moved'] or not sure))
             for x in store.data['schedules'] if handover_synced(x)}
     return able, {dev for dev in names if dev not in here}
 
@@ -216,53 +241,35 @@ def handover_macs(store):
 def handover_view(store):
     """Lock held. For the schedule page and the phone: each schedule's Mac, whether it is 離線 or has it off, and who else could take it."""
     state = store.data.get('sync') or {}
-    if not state.get('folder'): return {}
-    able, away = handover_macs(store); own = state['deviceId']
-    others = handover_memory(store)['others']
+    if not state.get('folder'):  # stopped syncing: what another Mac is responsible for is never run here
+        return {x['id']: dict(owner=x['owner'], ownerName='另一台 Mac', problem='這台已停止同步，由另一台 Mac 執行', choices=[])
+                for x in store.data['schedules'] if handover_synced(x) and x.get('owner') and x['owner'] != state.get('deviceId')}
+    able, away = handover_macs(store); ready = handover_macs(store, False)[0]; own = state['deviceId']
     names = dict({o.get('id'): o.get('name') for o in state.get('others') or [] if isinstance(o, dict)}, **{own: state.get('deviceName') or 'Mac'})
     out = {}
     for x in store.data['schedules']:
         if not handover_synced(x): continue
         owner = x.get('owner') or own
-        if x['id'] in others.get(owner, {}).get('kept', ()):  # it stopped syncing with no other Mac to give this to: it runs it there, alone
-            out[x['id']] = dict(owner=owner, ownerName='已停止同步的 Mac', problem='負責的 Mac 已停止同步，只在那台執行', choices=[]); continue
-        problem = '負責的 Mac 離線' if owner in away or owner not in names else '負責的 Mac 沒有啟用這個排程' if owner not in able[x['id']] and x.get('on', True) is not False else ''
+        problem = '等同步資料夾更新後執行（最多 15 分鐘）' if owner == own and state.get('waiting') and handover_away(store) else '負責的 Mac 離線' if owner in away or owner not in names else '負責的 Mac 還沒開啟這個排程' if owner not in ready[x['id']] and (x.get('on', True) is not False or handover_running(x)) else ''
         out[x['id']] = dict(owner=owner, ownerName=names.get(owner) or '另一台 Mac', problem=problem, choices=[dict(id=d, name=names[d]) for d in able[x['id']]])
     return out
 
 
-def handover_set_owner(store, item, owner):
-    """Lock held. The user (in a Mac's window or on the phone) gives a schedule to another Mac: one that has it on and was heard from lately."""
+def handover_set_owner(store, item, owner, window=False):
+    """Lock held. The user (in a Mac's window or on the phone) gives a schedule to another Mac: one that has it on, turned on in its own
+    window, and was heard from lately. Saved on in this window, it may go to this Mac (handover_window_switch turns it on here)."""
     state = store.data.get('sync') or {}
     if not isinstance(owner, str) or not DEVICE_ID.fullmatch(owner) or not handover_synced(item): raise ValueError('請選擇負責的 Mac。')
     if owner == (item.get('owner') or state.get('deviceId')): return
-    here = owner == state.get('deviceId') and item.get('on', True) is not False  # as the form saves it now
+    here = window and owner == state.get('deviceId') and item.get('on', True) is not False  # as the form saves it now
     if not state.get('folder') or not (here or owner in handover_macs(store)[0].get(item['id'], [])): raise ValueError('這台 Mac 離線或沒有啟用這個排程，請選另一台。')
-    if item['id'] in handover_memory(store)['others'].get(item.get('owner'), {}).get('kept', ()): raise ValueError('負責的 Mac 已停止同步，排程只在那台執行。')
-    handover_owner(store, item, owner, (item.get('ownerRev') or 0) + 1, True)
-
-
-def handover_leave(store, keep=True):
-    """Lock held, before this Mac stops syncing. Each schedule it is responsible for goes to another Mac that has it on, if there is one;
-    the schedules of other Macs stop here. What it could not give away, it goes on running by itself. The others learn it from its small
-    file, which stays in the folder (its big one is removed)."""
-    handover_items(store)  # a pause made since the last round is counted first
-    state = sync_state(store); able, own, gave, kept = handover_macs(store)[0], state['deviceId'], {}, []
-    for x in store.data['schedules']:
-        if not handover_synced(x): continue
-        if (x.get('owner') or own) == own:
-            others = [d for d in able[x['id']] if d != own]
-            if others: x.update(owner=others[0], ownerRev=(x.get('ownerRev') or 0) + 1); gave[x['id']] = [x['owner'], x['ownerRev']]
-            elif keep and x.get('on', True) is not False: kept.append(x['id'])
-        if (x.get('owner') or own) != own:  # another Mac's: off here, and on joining again it is as the others have it
-            x.update(on=False, lastOn=False); x.pop('held', None)
-            if keep: x.pop('switch', None)  # not after a restore: what is put back stays off here
-    if state.get('folder'): handover_write(state['folder'], own, dict(format=1, at=handover_clock(), ready=[], kept=kept, gave=gave, left=True))
+    if (item.get('ownerRev') or 0) + 1 >= 10 ** 9: raise ValueError('這個排程無法再改派。')
+    handover_owner(store, item, owner, (item.get('ownerRev') or 0) + 1)
 
 
 def handover_join(store):
     """Lock held, when syncing starts. Whatever was switched here before (a restored backup turns every schedule off) is not a pause to
     send: it stays on this Mac."""
-    handover_memory(store, reset=True)
+    sync_state(store).update(others=[], waiting=[])  # the Macs of another folder are not waited for
     for x in store.data['schedules']:
         if handover_synced(x): x['lastOn'] = x.get('on', True) is not False

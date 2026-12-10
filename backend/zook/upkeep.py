@@ -151,14 +151,13 @@ def backup_restore(app, name, stop=False):
     return safety, halted, dict(restored=backup_counts(store.data), held=held_names, filesPending=files, stopped=stopped)
 
 
-def sync_halt(store, keep=False):
-    """Lock held. Stop syncing after the data went back in time. True when it was on. keep: this Mac goes on running its own schedules
-    (else they are off in what is put back): either way the others learn it from its small file (handover.py)."""
+def sync_halt(store):
+    """Lock held. Stop syncing after the data went back in time. True when it was on."""
     sync = store.data.get('sync') or {}
     if not sync.get('folder'): return False
-    handover_leave(store, keep)
-    try: os.unlink(os.path.join(sync['folder'], 'zook-sync-%s.json' % sync.get('deviceId')))
-    except OSError: pass
+    for name in ('zook-sync-%s.json', 'zook-alive-%s.json'):  # the small one too (handover.py): this Mac is not to be given schedules
+        try: os.unlink(os.path.join(sync['folder'], name % sync.get('deviceId')))
+        except OSError: pass
     sync.update(folder='', others=[], lastError=''); sync_marks(store, reset=True); store.save()
     return True
 

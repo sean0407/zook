@@ -903,6 +903,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             with store.lock:
                 item = find(args); candidate = apply(schedule_tool_body(store, bot, group_id, args, False), copy.deepcopy(item)); candidate.pop('held', None)
                 if 'runs' in item: candidate['runs'] = item['runs']
+                if args.get('enabled') == 'off': handover_pause(candidate)  # on at another Mac though never here: paused there too (handover.py)
                 item.clear(); item.update(candidate); store.save()
                 return dict(id=item['id'], target=schedule_target_name(store, item), when=schedule_when(item), enabled=bool(item.get('on')), updated=True)
         def delete(args):

@@ -6,7 +6,7 @@ MOBILE_PHOTO_BYTES = 700 * 1024   # the phone shrinks a photo before sending
 
 def mobile_schedules(store):
     macs = handover_view(store)  # with 多台 Mac 同步: which Mac runs each, and whether it is 離線 (handover.py)
-    return dict(schedules=[dict(id=x['id'], name=schedule_title(x), content=(x.get('content') or '')[:120], when=schedule_when(x), target=schedule_target_name(store, x), on=bool(x.get('on', True)),
+    return dict(schedules=[dict(id=x['id'], name=schedule_title(x), content=(x.get('content') or '')[:120], when=schedule_when(x), target=schedule_target_name(store, x), on=bool(x.get('on', True)) or handover_running(x),
                                 group=bool(x.get('groupId')), **macs.get(x['id'], {})) for x in store.data['schedules']])
 
 
@@ -16,7 +16,7 @@ def mobile_schedule_action(store, schedule_id, action, owner=None):
     if not item: raise LookupError('找不到這個排程。')
     if action == 'delete': store.data['schedules'].remove(item)
     elif action == 'owner': handover_set_owner(store, item, owner)
-    elif action == 'pause': item['on'] = False; item.pop('held', None)
+    elif action == 'pause': item['on'] = False; item.pop('held', None); handover_pause(item)  # handover.py
     elif action == 'resume': raise ValueError('排程要在 Mac 上恢復。')  # it starts work by itself later: only the user in the Mac's window turns it on
     else: raise ValueError('動作無效。')
     store.save()
