@@ -7,13 +7,16 @@ otherwise the line is read exactly as main reads it. A card made short enough on
 
 OWN_TEXT = re.compile(r'''<<(-?)[ \t]*(?:'([\w.-]+)'|"([\w.-]+)"|(\\?)([\w.-]+))(?=[\s;&<>]|$)''')
 OWN_PROGRAMS = SYSTEM_PROGRAMS + ('/usr/local/bin/', '/opt/homebrew/bin/')
+AROUND = {'cd', 'mkdir', 'echo', 'printf', 'ls', 'pwd', 'true'}  # the only other commands on such a line (besides a program run by an interpreter)
+WRITTEN = re.compile(r'(?i)[^/]*[^./][^/]*\.(?:py|js|mjs|cjs|ts|rb|pl|php|lua|r|swift|csv|tsv|txt|md|json|html|css|xml|svg|ya?ml)')  # a plain file: never .zshrc, Makefile, x.sh, x.command
 # on a line of the shell around it: what may hand the text on to a shell, run the file written, or make the program's name another
 # program (a function, an alias, PATH, a grouping whose output is piped): then nothing is taken as one action
-NOT_SURE_LINE = re.compile(r'''[\\`#|(){}=]|\$[('{]|(?:^|[\s;&])(?:(?:\S*/)?(?:sh|bash|zsh|dash|ksh|fish|csh|tcsh)|eval|source|\.|exec|alias|function|hash|enable|command|builtin|xargs|parallel|env|sudo|doas|osascript|chmod)(?=[\s;&]|$)''')
-CODE_UNSURE = re.compile(r'''\b(?:exec|eval|compile|getattr|setattr|__import__|importlib|globals|locals|vars|Function|b64decode|a85decode|unhexlify|fromhex|marshal|pickle|ctypes|cffi|codecs)\b|\brequire\s*\(\s*[^'"\s]|\bimport\s*\(|\\x[0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}|\\[0-7]{3}|\bchr\s*\(|\[::-1\]|`|sys\.modules|__subclasses__|__builtins__|__dict__|\brunpy\b''')
-CODE_DELETE = re.compile(r'''rmtree|\bos\.(?:remove|unlink|rmdir|removedirs|rename|renames|replace|truncate)\b|\.(?:unlink|rmdir|rename|truncate)\s*\(|\.replace\s*\((?![^()]*,)|shutil\.move|send2trash|\btrash\b|\brm\b|\brmdir\b|\bunlink\b|\bmv\b|rmSync|rmdirSync|unlinkSync|renameSync|\bfs\.(?:rm|rmdir|unlink|rename|promises)|rm_rf|remove_entry|File\.delete|FileUtils|Deno\.remove|remove_(?:file|dir)|Remove-Item|removeItem|\bdelete\b|truncate''', re.I)
-CODE_SEND = re.compile(r'''urlopen|urllib|urlretrieve|\brequests\b|httpx|aiohttp|http\.client|httplib|\b(?:https?|ftp|wss?)://|\bsocket\b|smtplib|ftplib|telnetlib|imaplib|poplib|paramiko|sftp|boto|webbrowser|\bfetch\s*\(|XMLHttpRequest|WebSocket|\bnet\.|\bhttps?\.(?:get|request)|\bcurl\b|\bwget\b|\bscp\b|\bssh\b|\brsync\b|Net::|LWP|open-uri|Faraday''', re.I)
-CODE_RUN = re.compile(r'''subprocess|\bos\.(?:system|popen|exec\w*|spawn\w*|fork\w*|posix_spawn\w*)|\bpty\b|child_process|execSync|execFile|spawnSync|\bspawn\s*\(|IO\.popen|\bsystem\s*\(|%x|Open3|do shell script|Deno\.(?:run|Command)|Bun\.(?:spawn|\$)|\bPopen\b|multiprocessing|create_subprocess|NSTask|ProcessBuilder|getRuntime|\bfrom\s+os\s+import\b|\b(?:exec[lv]\w*|spawn[lv]\w*|fork|popen|passthru|proc_open|shell_exec|pcntl_exec)\b|pexpect|\bimport\s+sh\b|\bexec\b|\bopen\s*\(\s*\w*\s*,?\s*['"][^'"\n]*\|''', re.I)
+NOT_SURE_LINE = re.compile(r'''[\\`#|(){}=$*?\[\]]|(?:^|[\s;&])(?:(?:\S*/)?(?:sh|bash|zsh|dash|ksh|fish|csh|tcsh)|eval|source|\.|exec|alias|function|hash|enable|command|builtin|xargs|parallel|env|sudo|doas|osascript|chmod)(?=[\s;&]|$)''')
+CODE_UNSURE = re.compile(r'''\b(?:exec|eval|compile|getattr|setattr|__import__|importlib|globals|locals|vars|Function|b64decode|a85decode|unhexlify|fromhex|marshal|pickle|ctypes|cffi|codecs)\b|\brequire\s*\(\s*[^'"\s]|\bimport\s*\(|\\x[0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}|\\[0-7]{3}|\bchr\s*\(|\[::-1\]|`|sys\.modules|__subclasses__|__builtins__|__dict__|\brunpy\b|\bimport\s+(?:os|shutil|subprocess|pathlib|sys)\s+as\b|\brequire\s*\(\s*['"][^'"]*['"]\s*\+|\w\s+\.\s*[A-Za-z_]|\w\.\s+[A-Za-z_]|\\\n''')
+CODE_DELETE = re.compile(r'''rmtree|\bos\.(?:remove|unlink|rmdir|removedirs|rename|renames|replace|truncate)\b|\.(?:unlink|rmdir|rename|truncate)\s*\(|\.replace\s*\((?![^()]*,)|shutil\.move|send2trash|\btrash\b|\brm\b|\brmdir\b|\bunlink\b|\bmv\b|rmSync|rmdirSync|unlinkSync|renameSync|\bfs\.(?:rm|rmdir|unlink|rename|promises)|rm_rf|remove_entry|File\.delete|FileUtils|Deno\.remove|remove_(?:file|dir)|Remove-Item|removeItem|\bdelete\b|truncate|file\.remove|\bfrom\s+(?:os|shutil|pathlib)\s+import[^\n]*(?:\b(?:remove|unlink|rmdir|removedirs|rename|renames|replace|truncate|rmtree|move)\b|\*)''', re.I)
+DELETE_CALL = re.compile(r'''(?:rmtree|\bos\.(?:remove|unlink|rmdir|removedirs)|send2trash|unlinkSync|rmSync|rmdirSync|\bfs\.(?:rm|unlink|rmdir))\s*\(\s*['"]([^'"\n]+)['"]\s*[,)]|Path\(\s*['"]([^'"\n]+)['"]\s*\)\s*\.(?:unlink|rmdir)\s*\(''')
+CODE_SEND = re.compile(r'''urlopen|urllib|urlretrieve|\brequests\b|httpx|aiohttp|http\.client|httplib|\b(?:https?|ftp|wss?)://|\bsocket\b|smtplib|ftplib|telnetlib|imaplib|poplib|paramiko|sftp|boto|webbrowser|\bfetch\s*\(|XMLHttpRequest|WebSocket|\bnet\.|\bhttps?\.(?:get|request)|\bcurl\b|\bwget\b|\bscp\b|\bssh\b|\brsync\b|Net::|LWP|open-uri|Faraday|open_connection|create_connection''', re.I)
+CODE_RUN = re.compile(r'''subprocess|\bos\.(?:system|popen|exec\w*|spawn\w*|fork\w*|posix_spawn\w*)|\bpty\b|child_process|execSync|execFile|spawnSync|\bspawn\s*\(|IO\.popen|\bsystem\s*\(|%x|Open3|do shell script|Deno\.(?:run|Command)|Bun\.(?:spawn|\$)|\bPopen\b|multiprocessing|create_subprocess|NSTask|ProcessBuilder|getRuntime|\bsystem\s+['"%]|\bqx\b|\bProcess\s*\(|\bfrom\s+os\s+import[^\n]*(?:\b(?:system|popen|exec\w*|spawn\w*|fork\w*)\b|\*)|\b(?:exec[lv]\w*|spawn[lv]\w*|fork|popen|passthru|proc_open|shell_exec|pcntl_exec)\b|pexpect|\bimport\s+sh\b|\bexec\b|\bopen\s*\(\s*\w*\s*,?\s*['"][^'"\n]*\|''', re.I)
 CODE_SECRET = re.compile(r'''\.ssh\b|\.aws\b|\.gnupg|\.config/gh|\.netrc|\.docker|\.kube|\.npmrc|\.pypirc|git-credentials|Keychain|keyring|\bsecurity\b|id_rsa|id_ed25519|id_ecdsa|id_dsa|\.pem\b|\.p12\b|\.env\b|password|passwd|credential|secret|token|api[_-]?key|private[_-]?key|cookie|Login Data''', re.I)
 CODE_HOME = re.compile(r'''expanduser|Path\.home|homedir|os\.environ|getenv|\bENV\b|process\.env|\$HOME|~''')
 
@@ -32,7 +35,8 @@ def _heredoc_owner(line, op):
     for w in written:  # > /dev/tcp/…: out to the network; a file named twice on the line (run, sourced) is not only written
         full = _expand(w)
         if set(w) & set('$`*?[]{}') or '..' in w or full.startswith('//') or full != '/dev/null' and any(x.lower().startswith('/dev') for x in (full, os.path.realpath(full) if os.path.isabs(full) else '')): return None
-        if '/dev/null' != full and sum(x.count(os.path.basename(full)) for x in _OUTER[0]) > 1 and not _run_by_program(os.path.basename(full)): return None
+        if not WRITTEN.fullmatch(os.path.basename(full)) or re.search(r'/\.git/|/Launch(?:Agents|Daemons)/|/\.config/|/\.ssh/', full): return None  # .zshrc, Makefile, a hook: run later by something else
+        if sum(x.count(os.path.basename(full)) for x in _OUTER[0]) > 1 and not _run_by_program(os.path.basename(full)): return None
     prog, args = os.path.basename(stripped[0]), stripped[1:]
     if prog == 'cat': return ('cat', written[0]) if not args and len(written) == 1 and '&' not in text else None  # cat >&1 > f: to the output too
     program = prog in INTERPRETERS or re.fullmatch(r'python[23]?(\.\d+)?', prog)
@@ -63,7 +67,7 @@ def _program_texts(command):
     every here-document on it is a program's or a file's; None when there is none, or the line cannot be read for sure (see
     NOT_SURE_LINE, quotes over lines, a marker not ended or ended only as main reads it, <<PY whose text has $ or `): then the
     whole line is read as main reads it."""
-    lines, out, i, owned = command.split('\n'), [], 0, []
+    lines, out, i, owned, spans = command.split('\n'), [], 0, [], []
     while i < len(lines):  # the lines of the shell, every here-document's text left out
         line = lines[i]; out.append(line); i += 1
         if NOT_SURE_LINE.search(re.sub(r'<<-?[ \t]*\\(?=[\w.-])', '<<', line)) or re.search(r'(?:^|[;&])\s*[^\s;&<>]*/', line) or _in_quotes(line + ' ', len(line)): return None  # ./x.sh, /tmp/python3: another program
@@ -81,12 +85,20 @@ def _program_texts(command):
             if not ends or any(lines[k].strip() == word for k in range(i, ends[0])): return None  # not ended, or main ends it before bash
             body = lines[i:ends[0]]
             if not (m.group(2) or m.group(3) or m.group(4)) and any(set(x) & set('$`\\') for x in body): return None  # <<PY: $ and ` in it are the shell's
-            owned.append((line, m, body)); out.append(lines[ends[0]]); i = ends[0] + 1
+            owned.append((line, m, body)); spans.append((i, ends[0])); out.append(lines[ends[0]]); i = ends[0] + 1
     if not any(body for _, _, body in owned): return None
+    for line in [x for k, x in enumerate(lines) if not any(a <= k <= b for a, b in spans)]:  # every other command on the line: only cd, mkdir, echo … or a program run by an interpreter (make, open, at, git: as main)
+        for part in _split(line)[0]:
+            if any(w.startswith('<<') for w in part): continue
+            stripped = _strip(_redirects(part)[0]); prog = os.path.basename(stripped[0]) if stripped else ''
+            if part and not (prog in AROUND or (prog in INTERPRETERS or re.fullmatch(r'python[23]?(\.\d+)?', prog)) and prog not in SHELLS and prog != 'osascript'): return None
     _OUTER[0] = [x for x in out]
     try: who = [_heredoc_owner(line, m) for line, m, _ in owned]
     finally: _OUTER[0] = []
-    return None if None in who else ('\n'.join(out), [(w[0], w[1], body) for w, (_, _, body) in zip(who, owned)])
+    if None in who: return None
+    neutral = list(lines)  # its text with $ as plain text: <<'PY' is never filled in by the shell ('=$B2<$C2' is an Excel formula)
+    for a, b in spans: neutral[a:b] = [x.replace('$', 'S') for x in lines[a:b]]  # (<<PY with a $ in its text was left to main above)
+    return '\n'.join(out), [(w[0], w[1], body) for w, (_, _, body) in zip(who, owned)], '\n'.join(neutral)
 
 
 def _code_hits(texts):
@@ -99,7 +111,13 @@ def _code_hits(texts):
     paths = list(dict.fromkeys(p for p in re.findall(r'''['"]((?:~|/)[^'"\n]*)['"]''', text) if p.strip('/~')))
     shown = lambda ps: _names(ps[:3]) + ('等 %d 個位置' % len(ps) if len(ps) > 3 else '')
     found = []
-    if CODE_DELETE.search(text): found.append(_hit('delete', shown(paths) + '（程式碼會刪除或移動檔案）' if paths else '（程式碼會刪除或移動檔案，位置要執行時才知道）'))
+    if CODE_DELETE.search(text):  # only what each delete names itself, when every one of them names a full path; else not guessed
+        calls = list(DELETE_CALL.finditer(text)); head = lambda m: text[text.rfind('\n', 0, m.start()) + 1:m.start()]
+        named = [m.group(1) or m.group(2) for m in calls if not (set(head(m)) & set('\'"#`/'))]  # in a string or a comment: not a call
+        named = named if len(named) == len(calls) else []
+        sure = named and all(n and n.startswith(('/', '~')) for n in named) and len(named) == len(CODE_DELETE.findall(text)) \
+            and not re.search(r'\bimport\b[^\n]*\bas\b|\bfrom\s+\S+\s+import\b', text)  # a delete renamed on import: not named
+        found.append(_hit('delete', _names(list(dict.fromkeys(named))) if sure else '（程式會刪除檔案，目標無法確定）'))
     if CODE_SEND.search(text): found.append(_hit('send', '（程式會連到網路%s）' % ('：' + '、'.join(dict.fromkeys(re.findall(r'\b(?:https?|ftp|wss?)://([\w.-]+)', text))) if re.search(r'\b(?:https?|ftp|wss?)://[\w.-]', text) else '')))
     keys = [p for p in paths if _secret_path(p)]
     if keys or CODE_SECRET.search(text): found.append(_hit('secret', '讀取 ' + shown(keys) if keys else '（程式碼提到金鑰或密碼）'))
@@ -139,10 +157,11 @@ def _one_text(command, found):
     read = _program_texts(command)
     hits, runs = (read and _code_hits(read[1])) or (None, False)
     if hits is None: return found, ''
-    lean, texts = read
+    lean, texts, neutral = read
+    found = _command_boundaries(neutral, 0) if neutral != command else found  # main's reading, its text's $ as the text it is
     rest = sum(k == 'unclear' for k, _ in _command_boundaries(lean, 0))  # 無法判讀 of the line without that text
     keep = min(sum(k == 'unclear' for k, _ in found), rest + 1)
-    _MERGED[0] = _MERGED[0] or runs or keep < sum(k == 'unclear' for k, _ in found)  # its code may run other commands: never 總是同意
+    _MERGED[0] = _MERGED[0] or runs or len(found) > MAX_ACTIONS and keep < sum(k == 'unclear' for k, _ in found)  # one card only so, or code that may run commands: never 總是同意
     out = []
     for hit in found:
         if hit[0] == 'unclear':

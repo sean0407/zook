@@ -819,10 +819,11 @@ def boundary(tool, data, home=''):
 
 # ---- asking the user through Zook
 def _cut(title):
-    """A title too long for the card with each long path's folders cut short, never its file name (#415); still too long: as it was."""
-    if len(title) <= MAX_TITLE: return title
-    short = re.sub(r'[^\s「」、]{2,}(?:/[^\s/「」、]+){3,}', lambda m: m.group()[:24] + '…/' + m.group().rsplit('/', 1)[1] if len(m.group()) > 40 else m.group(), title)
-    return short if len(short) <= MAX_TITLE else title
+    """A title too long for the card with each long path cut in its middle, its start and its last 60 characters kept (#415), read
+    word by word; still too long, or longer than any card could show: as it was (refused, as main)."""
+    if len(title) <= MAX_TITLE or len(title) > 4 * MAX_TITLE: return title
+    words = re.split(r'([\s「」、]+)', title)
+    return ''.join(w[:20] + '…' + w[-60:] if w.count('/') >= 3 and len(w) > 90 else w for w in words)
 
 
 def ask(actions, whole=False):
@@ -910,13 +911,17 @@ def decide(tool, data, home=''):
     if not raw: return True, ''
     split = [t for k, t in raw if k == 'split']
     if split: return False, '%s。請拆成幾個指令，每次一個檔案、一個目的地，讓使用者逐一確認。' % split[0]
-    found = [(k, _cut(t)) for k, t in merged(raw)]  # one long target: its folders cut short, its file name kept (#415)
+    found = [(k, _cut(t) if k == 'unclear' else t) for k, t in merged(raw)]  # a long 無法判讀 cut short (#415); delete, send, a key…: shown whole or refused
     whole = _MERGED[0]
     _PLAIN[0] = False
     try: measured = boundaries(tool, data, home)
     finally: _PLAIN[0] = True
     if [k for k, _ in measured] != [k for k, _ in raw]: return False, '檔案在檢查時變動了，請再試一次。'  # the two readings differ: nothing is asked
-    if len(raw) > MAX_ACTIONS or any(len(t) > MAX_TITLE and ('、' in t or '（共' in t) for _, t in merged(measured) + merged(raw)) or any(len(t) > MAX_TITLE for _, t in found):  # one card could not show all of it: never approved as a batch
+    cut = [was for (_, t), (_, was) in zip(found, merged(raw)) if t != was]  # cut short: two targets that read alike, or a wildcard, are refused as main
+    if len(raw) > MAX_ACTIONS or any(len(t) > MAX_TITLE and (k != 'unclear' or '、' in t or '（共' in t) for k, t in merged(measured)) \
+            or any(len(t) > MAX_TITLE and ('、' in t or '（共' in t) for k, t in merged(raw) if k == 'unclear') \
+            or any(k == 'unclear' and len(m) > MAX_TITLE and len(f) > MAX_TITLE for (k, f), (_, m) in zip(found, merged(measured))) \
+            or len(set(t for _, t in found)) < len(set(t for _, t in merged(raw))) or any(set(t) & set('*?[') for t in cut):  # one card could not show all of it: never approved as a batch
         return False, '這一步同時要做 %d 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。' % len(raw)
     if ask(found, whole): return True, ''
     return False, '使用者沒有允許：%s。不要改用其他方法做這件事，直接告訴使用者沒有做。' % '；'.join(t for _, t in found)
