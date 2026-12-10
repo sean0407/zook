@@ -43,11 +43,12 @@ struct SchedulesView: View {
     }
 
     private func act(_ item: ScheduleItem, _ action: String) {
-        guard let api = model.api(on: from) else { return }
+        let mac = from  // kept: a read meanwhile may move `from` to another Mac
+        guard let api = model.api(on: mac) else { return }
         Haptics.tap()
         Task {
             do { try await api.schedule(item.id, action) } catch { problem = error.localizedDescription }
-            await load(on: from)
+            await load(on: mac)
         }
     }
 }

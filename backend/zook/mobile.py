@@ -42,7 +42,7 @@ def mobile_sees_open(bot, body):
     it just before). Compared only: another conversation is never opened, switched to or made. An older phone names none."""
     if 'chatId' not in body: return True
     said = bot.get('messages') or []  # read only: nothing is made here
-    return body.get('chatId') == bot.get('chatId') and (body.get('lastId') or '') == (said[-1].get('id') if said else '')
+    return body.get('chatId') == bot.get('chatId') and (body.get('lastId') or '') == ((said[-1].get('id') or '') if said else '')
 
 
 def mobile_chat_switch(store, bot, body):

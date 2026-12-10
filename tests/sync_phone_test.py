@@ -96,7 +96,7 @@ class PhoneSyncTest(unittest.TestCase):
     # opens, switches to or makes another conversation.
     def screen(self, mac, bot_id):
         view = mac.phone('GET', '/api/mobile/bots/' + bot_id)[1]
-        self.assertEqual(view['openChatId'], next(c['id'] for c in view['chats'] if c['open']))
+        with mac.store.lock: self.assertEqual(view['openChatId'], mac.store.find('bots', bot_id)['chatId'])  # said apart from the list of 50
         return dict(chatId=view['openChatId'], lastId=view['messages'][-1]['id'] if view['messages'] else '')
 
     def everywhere(self, mac, bot_id):

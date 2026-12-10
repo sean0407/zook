@@ -76,8 +76,8 @@ class AppUsesTheRules(unittest.TestCase):
         deliver = self.chat[self.chat.index('private func deliver('):]; deliver = deliver[:deliver.index('\n    }\n')]
         self.assertIn('clientId: clientId, shown: shown', deliver); self.assertIn('return false', deliver)
         schedules = (ROOT / 'ios/ZookMobile/Views/SchedulesView.swift').read_text(encoding='utf-8')
-        self.assertIn('model.api(on: from)', schedules); self.assertNotIn('model.api else', schedules); self.assertIn('await load(on: from)', schedules)
-        self.assertIn('openChat = view.openChatId', self.chat); self.assertIn('once = picks[option] ?? UUID().uuidString', self.chat)
+        self.assertIn('let mac = from', schedules); self.assertNotIn('model.api else', schedules); self.assertIn('await load(on: mac)', schedules)
+        self.assertIn('openChat = view.openChatId', self.chat); self.assertIn('once = picks[key] ?? UUID().uuidString', self.chat)
 
     def test_seen_is_what_the_shown_mac_has(self):
         unread = self.app[self.app.index('func unread('):]; self.assertIn('seenMark(id, on: handler(for: id))', unread[:300])

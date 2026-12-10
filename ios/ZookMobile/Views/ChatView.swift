@@ -191,7 +191,7 @@ struct ChatView: View {
     /// Sends, and while the Mac has only said 收到, asks again with the same id until it says whether the message went in (#190).
     /// False when it still has not: the draft stays, and pressing send again cannot make it twice.
     private func deliver(_ api: ZookAPI, _ text: String, photos: [String] = [], clientId: String, shown: (chat: String, last: String)?) async throws -> Bool {
-        for _ in 0..<20 {
+        for _ in 0..<12 {  // about half a minute
             let pending = try await api.send(toBot: id, text, photos: photos, clientId: clientId, shown: shown)
             if !pending { return true }
             try await Task.sleep(nanoseconds: 1_500_000_000)
@@ -247,11 +247,11 @@ struct ChatView: View {
         guard !sending, ready, let api = model.api(on: target) else { return }
         model.pin(id, on: target)
         sending = true; problem = nil; Haptics.tap()
-        let shown = shown, once = picks[option] ?? UUID().uuidString
-        picks[option] = once  // picked again before it is known: the same message, never a second one
+        let shown = shown, key = (shown?.last ?? "") + "|" + option, once = picks[key] ?? UUID().uuidString
+        picks[key] = once  // picked again under the same message before it is known: the same send, never a second one
         Task {
-            do { if try await deliver(api, option, clientId: once, shown: shown) { model.pin(id, on: target); picks[option] = nil }; await refresh() }
-            catch { if case .server(let status, _)? = error as? LinkError, status != 502 { picks[option] = nil }; failed(error); await refresh() }
+            do { if try await deliver(api, option, clientId: once, shown: shown) { model.pin(id, on: target); picks[key] = nil }; await refresh() }
+            catch { if case .server(let status, _)? = error as? LinkError, status != 502 { picks[key] = nil }; failed(error); await refresh() }
             sending = false
         }
     }
