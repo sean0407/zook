@@ -96,7 +96,8 @@ class PhoneSyncTest(unittest.TestCase):
     # opens, switches to or makes another conversation.
     def screen(self, mac, bot_id):
         view = mac.phone('GET', '/api/mobile/bots/' + bot_id)[1]
-        return dict(chatId=next(c['id'] for c in view['chats'] if c['open']), lastId=view['messages'][-1]['id'] if view['messages'] else '')
+        self.assertEqual(view['openChatId'], next(c['id'] for c in view['chats'] if c['open']))
+        return dict(chatId=view['openChatId'], lastId=view['messages'][-1]['id'] if view['messages'] else '')
 
     def everywhere(self, mac, bot_id):
         with mac.store.lock:
@@ -145,6 +146,17 @@ class PhoneSyncTest(unittest.TestCase):
         self.assertEqual(self.everywhere(self.b, bot['id']), before)
         self.b.phone('POST', '/api/chat', {'botId': bot['id'], 'content': '舊版手機', 'clientId': 'older-phone-01'}); self.wait_idle(self.b)  # names none: as before
         self.assertEqual(self.b.said(bot['id']), ['舊版手機', 'reply'])
+
+    def test_messages_waiting_in_line_are_not_the_last_one_shown(self):
+        bot = self.b.req('POST', '/api/bots', {'name': '企劃', 'provider': 'codex'})[1]
+        self.write(self.b, bot['id'], 'TOPIC')
+        with self.b.store.lock: self.b.store.data['jobs'].append(dict(id='busy1', botId=bot['id'], chatId=self.b.store.find('bots', bot['id'])['chatId'], status='running', createdAt=m.NOW()))
+        self.assertEqual(self.b.phone('POST', '/api/chat', dict(self.screen(self.b, bot['id']), botId=bot['id'], content='第一則等待', clientId='queued-msg-01'))[1].get('queued'), True)
+        view = self.b.phone('GET', '/api/mobile/bots/' + bot['id'])[1]
+        self.assertEqual(view['messages'][-1]['status'], 'queued')  # on the screen, but not in the conversation yet: the phone skips it
+        shown = dict(chatId=next(c['id'] for c in view['chats'] if c['open']), lastId=[x for x in view['messages'] if x['status'] != 'queued'][-1]['id'])
+        self.assertEqual(self.b.phone('POST', '/api/chat', dict(shown, botId=bot['id'], content='第二則等待', clientId='queued-msg-02'))[1].get('queued'), True)
+        with self.b.store.lock: self.b.store.data['jobs'] = [j for j in self.b.store.data['jobs'] if j['id'] != 'busy1']
 
     def test_refused_after_saying_accepted_the_phone_hears_it_did_not_go(self):
         bot = self.b.req('POST', '/api/bots', {'name': '企劃', 'provider': 'codex'})[1]

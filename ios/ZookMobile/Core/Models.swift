@@ -35,7 +35,7 @@ struct BotHeader: Codable, Equatable { var id: String, name: String, color: Stri
 struct ChatSummary: Codable, Identifiable, Equatable { var id: String, title: String, updatedAt: String?, open: Bool }
 
 struct BotConversation: Codable, Equatable {
-    var bot: BotHeader, messages: [ChatMessage], running: Bool, activeJobId: String?, approvals: [Approval], activity: [ActivityItem], chats: [ChatSummary]?, questions: [BotQuestion]?
+    var bot: BotHeader, messages: [ChatMessage], running: Bool, activeJobId: String?, approvals: [Approval], activity: [ActivityItem], chats: [ChatSummary]?, questions: [BotQuestion]?, openChatId: String?
 }
 
 struct ScheduleItem: Codable, Identifiable, Equatable { var id: String, content: String, when: String, target: String, on: Bool, group: Bool }

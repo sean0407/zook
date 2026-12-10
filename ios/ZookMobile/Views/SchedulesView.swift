@@ -35,8 +35,9 @@ struct SchedulesView: View {
         } message: { Text("刪除後無法復原。新增和修改排程請在 Mac 上操作。") }
     }
 
-    private func load() async {
-        let mac = model.activeMac
+    /// `on`: after pausing or deleting, the same Mac is read again, not whichever is first now.
+    private func load(on chosen: PairedMac? = nil) async {
+        let mac = chosen ?? model.activeMac
         guard let api = model.api(on: mac) else { return }
         do { items = try await api.schedules(); from = mac; problem = nil } catch { problem = error.localizedDescription }
     }
@@ -46,7 +47,7 @@ struct SchedulesView: View {
         Haptics.tap()
         Task {
             do { try await api.schedule(item.id, action) } catch { problem = error.localizedDescription }
-            await load()
+            await load(on: from)
         }
     }
 }

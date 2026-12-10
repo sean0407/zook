@@ -22,6 +22,8 @@ struct ChatView: View {
     @State private var loaded = false
     @State private var chats: [ChatSummary] = []
     @State private var shownOn: String?  // the Mac what is on the screen came from
+    @State private var openChat: String?  // which of its conversations that Mac has open, as shown
+    @State private var picks: [String: String] = [:]  // an option still not known to have gone in keeps its id
     @State private var photos: [Data] = []
     @State private var picked: [PhotosPickerItem] = []
     @State private var showCamera = false
@@ -32,8 +34,8 @@ struct ChatView: View {
     private var api: ZookAPI? { model.api(for: id) }
     /// Sending waits until the screen shows what the Mac that would take it has (#190): after a change of Mac, its view comes first.
     private var ready: Bool { shownOn != nil && shownOn == model.handler(for: id)?.id }
-    /// The conversation on the screen and its last message, for the Mac to compare with its own open one.
-    private var shown: (chat: String, last: String)? { chats.first { $0.open }.map { ($0.id, messages.last?.id ?? "") } }
+    /// The conversation on the screen and its last message (not one still waiting in line), for the Mac to compare with its open one.
+    private var shown: (chat: String, last: String)? { openChat.map { ($0, messages.last { $0.status != "queued" }?.id ?? "") } }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -153,7 +155,7 @@ struct ChatView: View {
             if kind == .bot {
                 let view = try await api.bot(id)
                 guard model.handler(for: id) == from else { return }  // a late read from the Mac it was before
-                messages = view.messages; approvals = view.approvals; activity = view.activity; running = view.running; activeJob = view.activeJobId; chats = view.chats ?? []; questions = view.questions ?? []
+                messages = view.messages; approvals = view.approvals; activity = view.activity; running = view.running; activeJob = view.activeJobId; chats = view.chats ?? []; questions = view.questions ?? []; openChat = view.openChatId
             } else {
                 let view = try await api.group(id)
                 guard model.handler(for: id) == from else { return }
@@ -176,7 +178,7 @@ struct ChatView: View {
                 if kind == .bot {
                     var ids: [String] = []
                     for photo in photos { ids.append(try await api.upload(photo: photo)) }
-                    guard try await deliver(api, text, photos: ids, clientId: sendId, shown: shown) else { sending = false; return }
+                    guard try await deliver(api, text, photos: ids, clientId: sendId, shown: shown) else { sending = false; await refresh(); return }
                 } else { try await api.send(toGroup: id, text, clientId: sendId) }
                 model.pin(id, on: target)   // taken in: only what is read from now on can let go
                 sendId = UUID().uuidString  // the next message is a new one
@@ -245,9 +247,11 @@ struct ChatView: View {
         guard !sending, ready, let api = model.api(on: target) else { return }
         model.pin(id, on: target)
         sending = true; problem = nil; Haptics.tap()
-        let shown = shown, once = UUID().uuidString
+        let shown = shown, once = picks[option] ?? UUID().uuidString
+        picks[option] = once  // picked again before it is known: the same message, never a second one
         Task {
-            do { if try await deliver(api, option, clientId: once, shown: shown) { model.pin(id, on: target) }; await refresh() } catch { failed(error); await refresh() }
+            do { if try await deliver(api, option, clientId: once, shown: shown) { model.pin(id, on: target); picks[option] = nil }; await refresh() }
+            catch { if case .server(let status, _)? = error as? LinkError, status != 502 { picks[option] = nil }; failed(error); await refresh() }
             sending = false
         }
     }

@@ -41,8 +41,8 @@ def mobile_sees_open(bot, body):
     it; its message goes in only while this Mac's open conversation is still that one, as shown (another Mac's sync may have changed
     it just before). Compared only: another conversation is never opened, switched to or made. An older phone names none."""
     if 'chatId' not in body: return True
-    ensure_chats(bot)
-    return body.get('chatId') == bot['chatId'] and (body.get('lastId') or '') == (bot['messages'][-1].get('id') if bot['messages'] else '')
+    said = bot.get('messages') or []  # read only: nothing is made here
+    return body.get('chatId') == bot.get('chatId') and (body.get('lastId') or '') == (said[-1].get('id') if said else '')
 
 
 def mobile_chat_switch(store, bot, body):
