@@ -943,8 +943,8 @@ def main():
                     app.store.finish_message(job, '', 'failed')
             app.store.save(everything=True)
         live_tidy(app, everything=True, spare=bg_settle(app, spare))  # after the replies are marked as interrupted, so none of them is sent again on the way out
+        app.stop_remote()  # first: no phone message comes in while the last words go out
         sync_within(app, 10)  # the last words reach the other Macs, which a phone turns to now (#414)
-        app.stop_remote()
         for flow in list(app.logins.values()) + list(app.installs.values()): flow.cancel()
         for worker in workers:
             if worker: worker['session'].close()

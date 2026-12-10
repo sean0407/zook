@@ -166,7 +166,7 @@ struct ChatView: View {
                 if kind == .bot {
                     var ids: [String] = []
                     for photo in photos { ids.append(try await api.upload(photo: photo)) }
-                    try await api.send(toBot: id, text, photos: ids, clientId: sendId, chat: chats.first { $0.open }?.id)
+                    try await api.send(toBot: id, text, photos: ids, clientId: sendId)
                 } else { try await api.send(toGroup: id, text, clientId: sendId) }
                 model.pin(id, on: target)   // taken in: only what is read from now on can let go
                 sendId = UUID().uuidString  // the next message is a new one
@@ -176,12 +176,13 @@ struct ChatView: View {
         }
     }
 
-    /// A message that surely did not go (never written out, or refused by the Mac): the conversation is no longer held by that
-    /// Mac, so the next try can go to another one. Any other failure (cut off after it went, a timeout) keeps it held: the Mac
-    /// may have taken it and still be answering, and Pin.patience decides.
+    /// A message that surely did not go (never written out, or refused by Zook on the Mac): the conversation is no longer held
+    /// by that Mac, so the next try can go to another one. Any other failure (cut off after it went, a timeout, a 502 from the
+    /// Mac's relay program when Zook did not answer it) keeps it held: the Mac may have taken it, and Pin.patience decides.
     private func failed(_ error: Error) {
         switch error as? LinkError {
-        case .notSent?, .server?: model.unpin(id)
+        case .notSent?: model.unpin(id)
+        case .server(let status, _)? where status != 502: model.unpin(id)
         default: break
         }
         problem = error.localizedDescription
@@ -223,7 +224,7 @@ struct ChatView: View {
         model.pin(id, on: target)
         sending = true; problem = nil; Haptics.tap()
         Task {
-            do { try await api.send(toBot: id, option, chat: chats.first { $0.open }?.id); model.pin(id, on: target); await refresh() } catch { failed(error) }
+            do { try await api.send(toBot: id, option); model.pin(id, on: target); await refresh() } catch { failed(error) }
             sending = false
         }
     }

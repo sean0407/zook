@@ -45,21 +45,6 @@ def mobile_chat_switch(store, bot, body):
     store.save()
 
 
-def mobile_chat_for(bot, body, busy):
-    """Store lock held. #414: a phone's message goes into the conversation the phone has open, which another Mac may have
-    opened last: when that conversation is here (the very same id), it is opened, as switching it from the phone does. The
-    phone's id never makes a conversation: one not here (not synced yet, or deleted) is refused. An error, or None."""
-    chat_id = body.get('chatId')
-    if chat_id is None or chat_id == '': return None
-    if not isinstance(chat_id, str): return '這個對話還沒同步到這台 Mac，請稍後再試。'
-    ensure_chats(bot)
-    if chat_id == bot['chatId']: return None
-    if not any(c['id'] == chat_id for c in bot['chats']): return '這個對話還沒同步到這台 Mac，請稍後再試。'
-    if busy: return '這個 Bot 還在回覆另一個對話，等它回完再傳。'
-    open_chat(bot, chat_id)
-    return None
-
-
 MOBILE_PHOTOS_PER_HOUR = 60
 
 

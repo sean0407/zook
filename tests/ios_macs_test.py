@@ -54,11 +54,13 @@ class AppUsesTheRules(unittest.TestCase):
 
     def test_a_failed_send_lets_go_and_the_open_conversation_goes_along(self):
         failed = self.chat[self.chat.index('func failed(_ error: Error)'):]; failed = failed[:failed.index('\n    }\n')]
-        self.assertIn('case .notSent?, .server?: model.unpin(id)', failed); self.assertEqual(failed.count('unpin'), 1, 'only a message that surely did not go lets go')
+        self.assertIn('case .notSent?: model.unpin(id)', failed); self.assertIn('where status != 502: model.unpin(id)', failed)
+        self.assertEqual(failed.count('unpin'), 2, 'only a message that surely did not go lets go')
         link = (ROOT / 'ios/ZookMobile/Core/ZookLink.swift').read_text(encoding='utf-8')
         request = link[link.index('func request('):]; request = request[:request.index('for frame in frames')]
         self.assertNotIn('LinkError.macOffline', request, 'before anything is written out the error says notSent')
-        self.assertEqual(self.chat.count('chat: chats.first { $0.open }?.id'), 2, 'both ways of sending name the conversation shown')
+        send = [l for l in (ROOT / 'ios/ZookMobile/Core/Models.swift').read_text(encoding='utf-8').splitlines() if 'func send(toBot' in l]
+        self.assertEqual(len(send), 1); self.assertNotIn('chat', send[0].replace('/api/chat', ''), 'what you see is what you send: the Mac uses its own open conversation')
 
     def test_seen_is_what_the_shown_mac_has(self):
         unread = self.app[self.app.index('func unread('):]; self.assertIn('seenMark(id, on: handler(for: id))', unread[:300])

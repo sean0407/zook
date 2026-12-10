@@ -96,12 +96,7 @@ struct ZookAPI {
     /// 自動偵測使用量: minutes between detections on the Mac, 0 is off.
     func setUsageDetect(every: Int) async throws { try await post("/api/quota/auto", ["every": every]) }
     func usageDetectStatus() async throws -> UsageDetectStatus { try await get("/api/quota/auto") }
-    /// `chat`: the conversation shown on the phone, so a Mac that takes over (#414) answers in it, not in the one it had open.
-    func send(toBot id: String, _ text: String, photos: [String] = [], clientId: String = UUID().uuidString, chat: String? = nil) async throws {
-        var body: [String: Any] = ["botId": id, "content": text, "attachments": photos, "clientId": clientId]
-        if let chat = chat { body["chatId"] = chat }
-        try await post("/api/chat", body)
-    }
+    func send(toBot id: String, _ text: String, photos: [String] = [], clientId: String = UUID().uuidString) async throws { try await post("/api/chat", ["botId": id, "content": text, "attachments": photos, "clientId": clientId]) }
     /// Sends one photo (already made small) to the Mac and returns its id, to attach to the next message.
     func upload(photo: Data) async throws -> String {
         let (status, data) = try await link.request("POST", "/api/mobile/photos", body: try JSONSerialization.data(withJSONObject: ["data": photo.base64EncodedString()]), timeout: 90)
