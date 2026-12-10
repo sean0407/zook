@@ -172,7 +172,7 @@ struct ChatView: View {
         guard !text.isEmpty || !photos.isEmpty, ready, let api = model.api(on: target) else { return }
         model.pin(id, on: target)
         sending = true; problem = nil; Haptics.tap()
-        let shown = shown
+        let shown = shown, typed = draft, attached = photos  // what is typed or added while it goes stays
         Task {
             do {
                 if kind == .bot {
@@ -182,7 +182,9 @@ struct ChatView: View {
                 } else { try await api.send(toGroup: id, text, clientId: sendId) }
                 model.pin(id, on: target)   // taken in: only what is read from now on can let go
                 sendId = UUID().uuidString  // the next message is a new one
-                draft = ""; photos = []; await refresh()
+                if draft.hasPrefix(typed) { draft = String(draft.dropFirst(typed.count)) }
+                if photos.starts(with: attached) { photos.removeFirst(attached.count) }
+                await refresh()
             } catch { failed(error); await refresh() }
             sending = false
         }
@@ -191,9 +193,13 @@ struct ChatView: View {
     /// Sends, and while the Mac has only said 收到, asks again with the same id until it says whether the message went in (#190).
     /// False when it still has not: the draft stays, and pressing send again cannot make it twice.
     private func deliver(_ api: ZookAPI, _ text: String, photos: [String] = [], clientId: String, shown: (chat: String, last: String)?) async throws -> Bool {
+        var heard = false
         for _ in 0..<12 {  // about half a minute
-            let pending = try await api.send(toBot: id, text, photos: photos, clientId: clientId, shown: shown)
+            let pending: Bool
+            do { pending = try await api.send(toBot: id, text, photos: photos, clientId: clientId, shown: shown) }
+            catch LinkError.notSent where heard { throw LinkError.macOffline }  // the Mac has it: never let go, so it cannot go to another one too
             if !pending { return true }
+            heard = true
             try await Task.sleep(nanoseconds: 1_500_000_000)
         }
         problem = "Mac 還在處理這則訊息，稍後看看對話；要再送一次直接按送出，不會重複。"
