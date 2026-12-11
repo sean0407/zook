@@ -16,11 +16,13 @@ struct SchedulesView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.content).font(.subheadline).lineLimit(2)
                         Text("\(item.when) · \(item.target)").font(.caption).foregroundStyle(.secondary)
+                        if let note = item.note { Text(note).font(.caption).foregroundStyle(note.hasSuffix("離線") ? .red : .secondary) }
                     }
                     Spacer()
-                    Toggle("啟用", isOn: Binding(get: { item.on }, set: { on in act(item, on ? "resume" : "pause") })).labelsHidden()
+                    if item.readOnly != true { Toggle("啟用", isOn: Binding(get: { item.on }, set: { on in act(item, on ? "resume" : "pause") })).labelsHidden() }
+                    else { Text(item.on ? "已啟用" : "已關閉").font(.caption).foregroundStyle(.secondary) }
                 }
-                .swipeActions { Button(role: .destructive) { deleting = item } label: { Label("刪除", systemImage: "trash") } }
+                .swipeActions { if item.readOnly != true { Button(role: .destructive) { deleting = item } label: { Label("刪除", systemImage: "trash") } } }
             }
         }
         .overlay { if items == nil && problem == nil { ProgressView() } }
