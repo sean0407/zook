@@ -231,6 +231,13 @@ class Heredoc(unittest.TestCase):
                      "python3 - <<'PY'\np = [ '/Users/sean/.s''sh/id_rsa' , '=$B2', '=$A$1' ]\nprint(open(p[0]).read())\nPY\nqlmanage -t a.xlsx"):
             self.assertEqual(g.command_boundaries(line), [(k, t) for k, t in g.command_boundaries(line) if t != g.LIKE_FORMULA], line)
             self.assertNotIn(g.LIKE_FORMULA, [t for _, t in g.command_boundaries(line)], line)
+        for head in ("(( 0 && python3 - <<'PY' ))", "[[ 0 ]] && python3 - <<'PY'", "true; python3 - <<'PY'", "(python3 - <<'PY')", "python3 - <<'PY' &",
+                     "cd $(pwd) && python3 - <<'PY'", "false || python3 - <<'PY'"):  # not a plain python3 - <<'X' line: the shell may run the lines below, as main
+            for n in (1, 13):
+                line = head + '\n' + '\n'.join('cat "$B%d"' % k for k in range(1, n + 1)) + '\nPY'
+                self.assertNotIn(g.LIKE_FORMULA, [t for _, t in g.command_boundaries(line)], line)
+        for head in ("python3 <<'PY'", "cd /tmp && python3 - <<'PY'", "mkdir -p out && cd 'My Dir' && python3 - <<\"PY\""):  # plain: the formula words
+            self.assertIn(g.LIKE_FORMULA, [t for _, t in g.command_boundaries(head + "\nx = '=$B2'\nPY")], head)
         import time
         for quote in ('"', "'"):  # many << in a quoted word beside it: linear, as main
             line = py("x = '=A1<$C2'", 'echo %s%s%s' % (quote, "<<'a' " * 3000, quote))
@@ -238,6 +245,23 @@ class Heredoc(unittest.TestCase):
         for n in (2000, 8000):  # many formula strings on one line: the wording check is linear
             line = "python3 - <<'PY'\nx = [" + "'=$B2', " * n + "]\nPY"
             t = time.time(); g._formula_words(line, [('secret', '%s 指令裡變數指到的位置' % g.LABELS['secret'])]); self.assertLess(time.time() - t, 0.5 if n == 2000 else 1.5)
+
+    def test_a_usual_sheet_is_one_card(self):  # #192 release review of 5224e07: comments with ', division, decimals, f-strings, a preview after
+        G1 = "python3 - <<'PY'\n# it's\nws['D2'] = '=$B2*C2'\nws['D3'] = '=$B3*C3'\nws.add(formula=['=$B2<$C2'])\nPY"
+        G2 = "python3 - <<'PY'\n# it's\n" + '\n'.join("ws['D%d'] = '=IF($C%d<1,0,$B%d/$C%d)'" % (n, n, n, n) for n in range(2, 13)) + "\nPY"
+        G3 = "python3 - <<'PY'\n" + '\n'.join("ws['E%d'] = '=$B%d*1.05'" % (n, n) for n in range(2, 14)) + "\nPY\nqlmanage -t -s 1600 a.xlsx"
+        G4 = "python3 - <<'PY'\nfor r in range(2, 15):\n    ws[f'D{r}'] = f'=$B{r}*C{r}'\n" + '\n'.join("ws['F%d'] = (\n    '=SUM($A$1:A%d)'\n)" % (n, n) for n in range(2, 13)) + "\nPY\nsoffice --headless --convert-to pdf a.xlsx"
+        GOOD = [G1, G2, G3, G4]
+        BADM = ["read K1 < list.txt\ncat <<'!'\npython3 - <<'PY'\n!\ncat \"$K1\"\nPY", "cat <<'a b'\npython3 - <<'PY'\na b\ncat \"$K1\"\nPY",
+                "cat <<'E'F\npython3 - <<'PY'\nEF\ncat \"$K1\"\nPY", "cat <<'!'\npython3 - <<'PY'\n!\n" + '\n'.join('cat "$K%d"' % k for k in range(1, 14)) + "\nPY"]
+        for line in GOOD + [(ROOT / 'tests/fixtures/gate-192-xlsx2.txt').read_text(encoding='utf-8'), (ROOT / 'tests/fixtures/gate-415-s01-codex.txt').read_text(encoding='utf-8'), EXCEL]:
+            with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
+                ok, why = g.decide('Bash', {'command': line}, '/Users/x/work')
+            self.assertTrue(ok and asked.called, (why, line[:60]))  # one card, never refused nor 「檔案在檢查時變動了」
+            self.assertLessEqual(sum(k == 'secret' for k, _ in asked.call_args[0][0]), 1, line[:60])
+        for line in BADM + ["python3 - <<'PY'\nopen('/Users/x/.s' 's' 'h/id_' 'rsa').read()\nx = '=$B2'\nPY",  # strings joined may spell a key: as main
+                            "python3 - <<'PY'\nk = open('/Users/x/.s' + 'sh/id_rsa').read()\nx = '=$B2'\nPY"]:  # a marker the shell reads otherwise (<<'!'): as main
+            self.assertNotIn(g.LIKE_FORMULA, [t for _, t in g.command_boundaries(line)], line)
 
     def test_a_sheet_of_formulas_is_as_quick_as_main(self):  # #192 release review of 415c1d4: 100 formulas took 10 s
         import time

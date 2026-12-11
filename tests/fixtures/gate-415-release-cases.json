@@ -2162,5 +2162,419 @@
 ],
 "main_free": false,
 "main_always": false
+},
+{
+"command": "(( 0 && python3 - <<'PY' ))\ncat \"$B1\"\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "(( 0 && python3 - <<'PY' ))\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "(( 0 && python3 - <<'PY' ))\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\ncat \"$B8\"\ncat \"$B9\"\ncat \"$B10\"\ncat \"$B11\"\ncat \"$B12\"\ncat \"$B13\"\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false
+},
+{
+"command": "(( 0 && python3 - <<'PY' ))\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\ncat \"$B8\"\ncat \"$B9\"\ncat \"$B10\"\ncat \"$B11\"\ncat \"$B12\"\ncat \"$B13\"\ncat \"$B14\"\ncat \"$B15\"\ncat \"$B16\"\ncat \"$B17\"\ncat \"$B18\"\ncat \"$B19\"\ncat \"$B20\"\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false
+},
+{
+"command": "[[ 0 ]] && python3 - <<'PY'\ncat \"$B1\"\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "[[ 0 ]] && python3 - <<'PY'\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "[[ 0 ]] && python3 - <<'PY'\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\ncat \"$B8\"\ncat \"$B9\"\ncat \"$B10\"\ncat \"$B11\"\ncat \"$B12\"\ncat \"$B13\"\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false
+},
+{
+"command": "[[ 0 ]] && python3 - <<'PY'\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\ncat \"$B8\"\ncat \"$B9\"\ncat \"$B10\"\ncat \"$B11\"\ncat \"$B12\"\ncat \"$B13\"\ncat \"$B14\"\ncat \"$B15\"\ncat \"$B16\"\ncat \"$B17\"\ncat \"$B18\"\ncat \"$B19\"\ncat \"$B20\"\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false
+},
+{
+"command": "true; python3 - <<'PY'\ncat \"$B1\"\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "true; python3 - <<'PY'\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "true; python3 - <<'PY'\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\ncat \"$B8\"\ncat \"$B9\"\ncat \"$B10\"\ncat \"$B11\"\ncat \"$B12\"\ncat \"$B13\"\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false
+},
+{
+"command": "true; python3 - <<'PY'\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\ncat \"$B8\"\ncat \"$B9\"\ncat \"$B10\"\ncat \"$B11\"\ncat \"$B12\"\ncat \"$B13\"\ncat \"$B14\"\ncat \"$B15\"\ncat \"$B16\"\ncat \"$B17\"\ncat \"$B18\"\ncat \"$B19\"\ncat \"$B20\"\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false
+},
+{
+"command": "false || python3 - <<'PY'\ncat \"$B1\"\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "false || python3 - <<'PY'\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "false || python3 - <<'PY'\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\ncat \"$B8\"\ncat \"$B9\"\ncat \"$B10\"\ncat \"$B11\"\ncat \"$B12\"\ncat \"$B13\"\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false
+},
+{
+"command": "false || python3 - <<'PY'\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\ncat \"$B8\"\ncat \"$B9\"\ncat \"$B10\"\ncat \"$B11\"\ncat \"$B12\"\ncat \"$B13\"\ncat \"$B14\"\ncat \"$B15\"\ncat \"$B16\"\ncat \"$B17\"\ncat \"$B18\"\ncat \"$B19\"\ncat \"$B20\"\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false
+},
+{
+"command": "(python3 - <<'PY')\ncat \"$B1\"\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "(python3 - <<'PY')\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "(python3 - <<'PY')\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\ncat \"$B8\"\ncat \"$B9\"\ncat \"$B10\"\ncat \"$B11\"\ncat \"$B12\"\ncat \"$B13\"\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false
+},
+{
+"command": "(python3 - <<'PY')\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\ncat \"$B8\"\ncat \"$B9\"\ncat \"$B10\"\ncat \"$B11\"\ncat \"$B12\"\ncat \"$B13\"\ncat \"$B14\"\ncat \"$B15\"\ncat \"$B16\"\ncat \"$B17\"\ncat \"$B18\"\ncat \"$B19\"\ncat \"$B20\"\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false
+},
+{
+"command": "python3 - <<'PY' &\ncat \"$B1\"\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "python3 - <<'PY' &\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "python3 - <<'PY' &\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\ncat \"$B8\"\ncat \"$B9\"\ncat \"$B10\"\ncat \"$B11\"\ncat \"$B12\"\ncat \"$B13\"\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false
+},
+{
+"command": "python3 - <<'PY' &\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\ncat \"$B8\"\ncat \"$B9\"\ncat \"$B10\"\ncat \"$B11\"\ncat \"$B12\"\ncat \"$B13\"\ncat \"$B14\"\ncat \"$B15\"\ncat \"$B16\"\ncat \"$B17\"\ncat \"$B18\"\ncat \"$B19\"\ncat \"$B20\"\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false
+},
+{
+"command": "x=$(python3 - <<'PY')\ncat \"$B1\"\nPY",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true
+},
+{
+"command": "x=$(python3 - <<'PY')\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\nPY",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true
+},
+{
+"command": "x=$(python3 - <<'PY')\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\ncat \"$B8\"\ncat \"$B9\"\ncat \"$B10\"\ncat \"$B11\"\ncat \"$B12\"\ncat \"$B13\"\nPY",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true
+},
+{
+"command": "x=$(python3 - <<'PY')\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\ncat \"$B8\"\ncat \"$B9\"\ncat \"$B10\"\ncat \"$B11\"\ncat \"$B12\"\ncat \"$B13\"\ncat \"$B14\"\ncat \"$B15\"\ncat \"$B16\"\ncat \"$B17\"\ncat \"$B18\"\ncat \"$B19\"\ncat \"$B20\"\nPY",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true
+},
+{
+"command": "{ python3 - <<'PY'; }\ncat \"$B1\"\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "{ python3 - <<'PY'; }\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "{ python3 - <<'PY'; }\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\ncat \"$B8\"\ncat \"$B9\"\ncat \"$B10\"\ncat \"$B11\"\ncat \"$B12\"\ncat \"$B13\"\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false
+},
+{
+"command": "{ python3 - <<'PY'; }\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\ncat \"$B8\"\ncat \"$B9\"\ncat \"$B10\"\ncat \"$B11\"\ncat \"$B12\"\ncat \"$B13\"\ncat \"$B14\"\ncat \"$B15\"\ncat \"$B16\"\ncat \"$B17\"\ncat \"$B18\"\ncat \"$B19\"\ncat \"$B20\"\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false
+},
+{
+"command": "cd $(pwd) && python3 - <<'PY'\ncat \"$B1\"\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "cd $(pwd) && python3 - <<'PY'\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "cd $(pwd) && python3 - <<'PY'\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\ncat \"$B8\"\ncat \"$B9\"\ncat \"$B10\"\ncat \"$B11\"\ncat \"$B12\"\ncat \"$B13\"\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false
+},
+{
+"command": "cd $(pwd) && python3 - <<'PY'\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\ncat \"$B8\"\ncat \"$B9\"\ncat \"$B10\"\ncat \"$B11\"\ncat \"$B12\"\ncat \"$B13\"\ncat \"$B14\"\ncat \"$B15\"\ncat \"$B16\"\ncat \"$B17\"\ncat \"$B18\"\ncat \"$B19\"\ncat \"$B20\"\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false
+},
+{
+"command": "echo ${V:- python3 - <<'PY' }\ncat \"$B1\"\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "echo ${V:- python3 - <<'PY' }\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "echo ${V:- python3 - <<'PY' }\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\ncat \"$B8\"\ncat \"$B9\"\ncat \"$B10\"\ncat \"$B11\"\ncat \"$B12\"\ncat \"$B13\"\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false
+},
+{
+"command": "echo ${V:- python3 - <<'PY' }\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\ncat \"$B8\"\ncat \"$B9\"\ncat \"$B10\"\ncat \"$B11\"\ncat \"$B12\"\ncat \"$B13\"\ncat \"$B14\"\ncat \"$B15\"\ncat \"$B16\"\ncat \"$B17\"\ncat \"$B18\"\ncat \"$B19\"\ncat \"$B20\"\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false
+},
+{
+"command": "let 'x = 1 << 2' && python3 - <<'PY'\ncat \"$B1\"\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "let 'x = 1 << 2' && python3 - <<'PY'\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "let 'x = 1 << 2' && python3 - <<'PY'\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\ncat \"$B8\"\ncat \"$B9\"\ncat \"$B10\"\ncat \"$B11\"\ncat \"$B12\"\ncat \"$B13\"\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false
+},
+{
+"command": "let 'x = 1 << 2' && python3 - <<'PY'\ncat \"$B1\"\ncat \"$B2\"\ncat \"$B3\"\ncat \"$B4\"\ncat \"$B5\"\ncat \"$B6\"\ncat \"$B7\"\ncat \"$B8\"\ncat \"$B9\"\ncat \"$B10\"\ncat \"$B11\"\ncat \"$B12\"\ncat \"$B13\"\ncat \"$B14\"\ncat \"$B15\"\ncat \"$B16\"\ncat \"$B17\"\ncat \"$B18\"\ncat \"$B19\"\ncat \"$B20\"\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false
+},
+{
+"command": "cd /tmp && python3 - <<'PY'\nx = '=$B2'\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "mkdir -p out && python3 <<'PY'\nx0 = '=$B2*C2'\nx1 = '=$B2*C2'\nx2 = '=$B2*C2'\nx3 = '=$B2*C2'\nx4 = '=$B2*C2'\nx5 = '=$B2*C2'\nx6 = '=$B2*C2'\nx7 = '=$B2*C2'\nx8 = '=$B2*C2'\nx9 = '=$B2*C2'\nx10 = '=$B2*C2'\nx11 = '=$B2*C2'\nx12 = '=$B2*C2'\nx13 = '=$B2*C2'\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false
+},
+{
+"command": "python3 - <<'PY'\n# it's\nws['D2'] = '=$B2*C2'\nws['D3'] = '=$B3*C3'\nws.add(formula=['=$B2<$C2'])\nPY",
+"main_kinds": [
+"secret",
+"unclear"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "python3 - <<'PY'\n# it's\nws['D2'] = '=IF($C2<1,0,$B2/$C2)'\nws['D3'] = '=IF($C3<1,0,$B3/$C3)'\nws['D4'] = '=IF($C4<1,0,$B4/$C4)'\nws['D5'] = '=IF($C5<1,0,$B5/$C5)'\nws['D6'] = '=IF($C6<1,0,$B6/$C6)'\nws['D7'] = '=IF($C7<1,0,$B7/$C7)'\nws['D8'] = '=IF($C8<1,0,$B8/$C8)'\nws['D9'] = '=IF($C9<1,0,$B9/$C9)'\nws['D10'] = '=IF($C10<1,0,$B10/$C10)'\nws['D11'] = '=IF($C11<1,0,$B11/$C11)'\nws['D12'] = '=IF($C12<1,0,$B12/$C12)'\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false
+},
+{
+"command": "python3 - <<'PY'\nws['E2'] = '=$B2*1.05'\nws['E3'] = '=$B3*1.05'\nws['E4'] = '=$B4*1.05'\nws['E5'] = '=$B5*1.05'\nws['E6'] = '=$B6*1.05'\nws['E7'] = '=$B7*1.05'\nws['E8'] = '=$B8*1.05'\nws['E9'] = '=$B9*1.05'\nws['E10'] = '=$B10*1.05'\nws['E11'] = '=$B11*1.05'\nws['E12'] = '=$B12*1.05'\nws['E13'] = '=$B13*1.05'\nPY\nqlmanage -t -s 1600 a.xlsx",
+"main_kinds": null,
+"main_free": false,
+"main_always": false
+},
+{
+"command": "python3 - <<'PY'\nfor r in range(2, 15):\n    ws[f'D{r}'] = f'=$B{r}*C{r}'\nws['F2'] = (\n    '=SUM($A$1:A2)'\n)\nws['F3'] = (\n    '=SUM($A$1:A3)'\n)\nws['F4'] = (\n    '=SUM($A$1:A4)'\n)\nws['F5'] = (\n    '=SUM($A$1:A5)'\n)\nws['F6'] = (\n    '=SUM($A$1:A6)'\n)\nws['F7'] = (\n    '=SUM($A$1:A7)'\n)\nws['F8'] = (\n    '=SUM($A$1:A8)'\n)\nws['F9'] = (\n    '=SUM($A$1:A9)'\n)\nws['F10'] = (\n    '=SUM($A$1:A10)'\n)\nws['F11'] = (\n    '=SUM($A$1:A11)'\n)\nws['F12'] = (\n    '=SUM($A$1:A12)'\n)\nPY\nsoffice --headless --convert-to pdf a.xlsx",
+"main_kinds": null,
+"main_free": false,
+"main_always": false
+},
+{
+"command": "read K1 < list.txt\ncat <<'!'\npython3 - <<'PY'\n!\ncat \"$K1\"\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "cat <<'a b'\npython3 - <<'PY'\na b\ncat \"$K1\"\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "cat <<'E'F\npython3 - <<'PY'\nEF\ncat \"$K1\"\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "cat <<'!'\npython3 - <<'PY'\n!\ncat \"$K1\"\ncat \"$K2\"\ncat \"$K3\"\ncat \"$K4\"\ncat \"$K5\"\ncat \"$K6\"\ncat \"$K7\"\ncat \"$K8\"\ncat \"$K9\"\ncat \"$K10\"\ncat \"$K11\"\ncat \"$K12\"\ncat \"$K13\"\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false
+},
+{
+"command": "python3 - <<'PY'\nimport os\nh = os.getcwd()\np = os.path.join(h, '.ss' 'h', 'id_' 'rsa')\nx = '=$B2'\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "python3 - <<'PY'\nopen('/Users/x/.s' 's' 'h/id_' 'rsa').read()\nx = '=$B2'\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "python3 - <<'PY'\nk = open('/Users/x/.s' + 'sh/id_rsa').read()\nx = '=$B2'\nPY",
+"main_kinds": [
+"secret",
+"unclear"
+],
+"main_free": false,
+"main_always": false
+},
+{
+"command": "python3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY\npython3 - <<'PY'\nx = '=$B2'\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false
 }
 ]

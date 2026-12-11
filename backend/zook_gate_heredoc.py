@@ -95,7 +95,8 @@ def _program_texts(command):
             ops.append(m); j = m.end()
         for m in ops:  # each one's text follows in turn, from the next line to the line holding only its marker
             word = next(g for g in m.groups()[1:] if g and g != '\\')
-            ends = [k for k in range(i, len(lines)) if (lines[k].lstrip('\t') if m.group(1) else lines[k]) == word]
+            end = next((k for k in range(i, len(lines)) if (lines[k].lstrip('\t') if m.group(1) else lines[k]) == word), None)  # its first end only:
+            ends = [end] if end is not None else []  # linear over many here-documents
             if not ends or any(lines[k].strip() == word for k in range(i, ends[0])): return None  # not ended, or main ends it before bash
             body = lines[i:ends[0]]
             if not (m.group(2) or m.group(3) or m.group(4)) and any(set(x) & set('$`\\') for x in body): return None  # <<PY: $ and ` in it are the shell's
@@ -116,54 +117,69 @@ def _program_texts(command):
 
 CELL_DOLLAR = re.compile(r'\$(?=[A-Z]{1,3}\$?\d)|(?<=[A-Z])\$(?=\d)')  # a cell's $ in an Excel formula: $B2, $A$1, B$2
 SHELL_FILLS = re.compile(r'''expandvars|environ|getenv|Template|substitute|envsubst|format_map|\bsh\b|bash|zsh|osascript|getoutput|getstatusoutput|\.replace\s*\(|\.format\s*\(|\bsub\s*\(|%\s*[({\w]''')
+PLAIN_PY = re.compile(r'''[ \t]*(?:(?:cd|mkdir[ \t]+-p)[ \t]+(?:[\w./~@+,:=-]+|'[^'\n]*'|"[^"$`\\\n]*")[ \t]*&&[ \t]*)*'''
+                      r'''python[23]?(?:\.\d+)?(?:[ \t]+-)?[ \t]+<<-?[ \t]*(?:'[\w.-]+'|"[\w.-]+")[ \t]*''')  # a plain line handing the text to Python
+PATHLIKE = re.compile(r'''(?:^|[\s=(,])[/~]|/\.|\.[A-Za-z]|~|/[\w.-]+/''')  # a string naming a place: /Users/…, ~/…, a/.ssh, x.pem
 LIKE_FORMULA = '%s（可能只是 Excel 公式裡的 $B2 這類儲存格，請確認）' % LABELS['secret']
 
 
+_FOLD = [None, ()]  # (the line, the places of its keys said as maybe a formula) as the card's words read it: the measured reading folds the same
+
+
 def _formula_words(command, found):
-    """main's hits, every kind kept: when every $ on the line is a cell's ($B2, $A$1) inside the quoted text (<<'PY') of a Python program
-    read by python3 - (never a file written, which a shell may run later),
-    which the shell never fills in, the keys main asked only for where a variable points ($B2 read as a variable) are said once, in
-    plain words, as maybe an Excel formula: a sheet of formulas is one card, not one per cell (refused). Every other hit stays as
-    main found it (a key path beside it: 讀取 ~/.ssh/id_rsa); when the text does anything itself (sends, deletes, reads a key, runs) or
-    the commands around it give a key of their own, the card is main's. Words only, and the same on both readings; linear."""
-    if '$' not in command or not any(k == 'secret' and ('$' in t or '變數' in t) for k, t in found): return found
-    generic = lambda t: re.fullmatch(r'%s (?:指令裡變數指到的位置|(?:「\$[A-Z]{1,3}\$?\d*」指向的位置(?:、(?=「)|$))+)' % LABELS['secret'], t)
-    if any(k == 'secret' and ('$' in t or '變數' in t) and not generic(t) for k, t in found): return found  # a path or a name on it: as main
+    """main's hits, every kind kept: the keys main asked only for where a variable points, when that variable is a cell's $ of an Excel
+    formula ('=$B2<$C2') in the text of a plain python3 - <<'PY', are said once, in plain words: a sheet of formulas is one card, not
+    one per cell (refused). The same places are folded on both readings (decide() compares them), so they never differ."""
+    if _PLAIN[0]: _FOLD[:] = [command, _formula_keys(command, found)]
+    at = _FOLD[1] if _FOLD[0] == command else _formula_keys(command, found)
+    if not at or any(n >= len(found) or found[n][0] != 'secret' for n in at): return found
+    out = [(k, LIKE_FORMULA if n == at[0] else t) for n, (k, t) in enumerate(found) if n == at[0] or n not in at]
+    if len(out) < len(found): _MERGED[0] = True  # made one card only so: never 總是同意
+    return out
+
+
+def _formula_keys(command, found):
+    """The places of main's keys that are only a cell's $ in a formula: every $ on the line is a cell's ($B2, $A$1) in a string with no
+    path in it, inside the quoted text of a plain python3 - <<'PY' (an identifier for its end), which does nothing itself (no send,
+    delete, key, command, nor fills a $ in), and the shell around it gives no key of its own; each such key's words name no path.
+    () when not: the card is main's. Linear."""
+    if '$' not in command: return ()
+    at = tuple(n for n, (k, t) in enumerate(found) if k == 'secret' and ('$' in t or '變數' in t))
+    generic = r'%s (?:指令裡變數指到的位置(?:、指令裡變數指到的位置)*|「\$[A-Z]{1,3}\$?\d*」指向的位置(?:、「\$[A-Z]{1,3}\$?\d*」指向的位置)*)' % LABELS['secret']
+    if not at or any(not re.fullmatch(generic, found[n][1]) for n in at): return ()  # a path or a name on it: as main
     lines, body, i, owned = command.split('\n'), set(), 0, []
     while i < len(lines):
         line = lines[i]; i += 1
         quoted = _quote_map(line)  # once a line: linear
-        if quoted[-1] or '\\' in line: return found  # a quote left open, or \" that may hide one: which lines are the text is not sure
+        if quoted[-1] or '\\' in line: return ()  # a quote left open, or \" that may hide one: which lines are the text is not sure
         ops = [m for m in OWN_TEXT.finditer(line) if not quoted[m.start()]]
+        if sum(1 for m in re.finditer(r'<<(?!<)', line) if not quoted[m.start()] and line[m.start() - 1:m.start()] != '<') != len(ops): return ()  # <<'!', <<'a b'
         for m in ops:
-            if not (m.group(2) or m.group(3)) or '#' in line: return found  # <<PY: its $ are the shell's; : # ; python3 - <<'PY' is a comment
+            word = m.group(2) or m.group(3)
+            if not word or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', word) or '#' in line: return ()  # <<PY: the shell's $; : # ; python3 - <<'PY': a comment
             owned.append((line, m))
-            end = next((k for k in range(i, len(lines)) if (lines[k].lstrip('\t') if m.group(1) else lines[k]) == (m.group(2) or m.group(3))), None)
-            if end is None: return found
+            end = next((k for k in range(i, len(lines)) if (lines[k].lstrip('\t') if m.group(1) else lines[k]) == word), None)
+            if end is None: return ()
             body.update(range(i, end)); i = end + 1
     _OUTER[0] = [x for k, x in enumerate(lines) if k not in body]
     try: who = [_heredoc_owner(line, m) for line, m in owned]
     finally: _OUTER[0] = []
-    if not who or any(not w or w[1] or not re.fullmatch(r'python[23]?(\.\d+)?', w[0]) for w in who): return found  # cat > x.sh, ruby, a pipe: main's words
-    if any(not re.search(r'(?:^|[\s;&])python[23]?(?:\.\d+)?\s+-\s*$', line[:m.start()]) for line, m in owned): return found  # only python3 - reads it
+    if not who or any(not w or w[1] or not re.fullmatch(r'python[23]?(\.\d+)?', w[0]) for w in who): return ()  # cat > x.sh, ruby, a pipe: as main
+    if any(not PLAIN_PY.fullmatch(line) for line, m in owned): return ()  # only a plain python3 - <<'X' line ((( 0 && python3 - <<'PY' )): as main
     text = '\n'.join(lines[k] for k in sorted(body))
     hits = _code_hits([(w[0], '', text.split('\n')) for w in who[:1]])
-    if hits is None or hits[0] or hits[1] or SHELL_FILLS.search(text): return found  # what the text does (sends, deletes, reads a key, runs): as main
+    if hits is None or hits[0] or hits[1] or SHELL_FILLS.search(text): return ()  # what the text does (sends, deletes, reads a key, runs): as main
+    for line in text.split('\n'):  # strings joined ('/Users/x/.s' 's' 'h/id_' 'rsa', 'a' + 'b'): a place may be spelled across them, as main
+        spans = [(t.start(), t.end()) for t in re.finditer(r'"[^"\n]*"|\'[^\'\n]*\'', line)]
+        if any(re.fullmatch(r'\s*\+?\s*', line[a[1]:b[0]]) for a, b in zip(spans, spans[1:])): return ()
     for k, line in enumerate(lines):
-        texts = [(t.start(), t.end()) for t in re.finditer(r'''"[^"\n]*"|'[^'\n]*'|"[^"\n]*$|'[^'\n]*$''', line) if not re.search(r'[/~]|\.\w', t.group())]
+        texts = [(t.start(), t.end()) for t in re.finditer(r'''"[^"\n]*"|'[^'\n]*'|"[^"\n]*$|'[^'\n]*$''', line) if not PATHLIKE.search(t.group()[1:])]
         n = 0
-        for m in re.finditer(r'\$', line):  # each in a string with no path in it ('=$B2<$C2', never '/Users/x/.ssh/id_$B2')
+        for m in re.finditer(r'\$', line):  # each in a string with no path in it ('=$B2/$C2', never '/Users/x/.ssh/id_$B2' nor '$B2.pem')
             while n < len(texts) and texts[n][1] <= m.start(): n += 1  # both in order: one walk over the line
-            if k not in body or not CELL_DOLLAR.match(line, m.start()) or n >= len(texts) or not texts[n][0] < m.start(): return found
-    if any(k == 'secret' for k, _ in _command_boundaries('\n'.join(x for k, x in enumerate(lines) if k not in body), 0)): return found  # a key the shell
-    out, said = [], False  # around the text gives itself (cat ~/.ss`echo h`/id_rsa): the whole card as main
-    for k, t in found:
-        if k == 'secret' and generic(t):
-            if said: continue
-            said, t = True, LIKE_FORMULA
-        out.append((k, t))
-    if len(out) < len(found): _MERGED[0] = True  # made one card only so: never 總是同意
-    return out
+            if k not in body or not CELL_DOLLAR.match(line, m.start()) or n >= len(texts) or not texts[n][0] < m.start(): return ()
+    if any(k == 'secret' for k, _ in _command_boundaries('\n'.join(x for k, x in enumerate(lines) if k not in body), 0)): return ()  # a key of the
+    return at  # shell around the text itself (cat ~/.ss`echo h`/id_rsa): as main
 
 
 def _code_hits(texts):
