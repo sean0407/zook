@@ -128,7 +128,9 @@ class Cards(unittest.TestCase):
         head = lambda k: part(self.html, f'data-card-key="{k}"', '<article')
         self.assertIn('0.142.0 → 0.143.1 可更新', head('codex'))
         self.assertRegex(head('codex'), r'<button class="secondary small-btn cli-update" data-action="provider-install" data-id="codex" data-command="">更新</button>')
-        self.assertIn('已是最新', head('claude')); self.assertNotIn('cli-update', head('claude'))
+        self.assertIn('<span class="cli-version">2.4.3（已是最新）</span>', head('claude')); self.assertNotIn('cli-update', head('claude'))  # #428
+        got = run(SETUP + "console.log(JSON.stringify(versionInfo({version: {current: '0.175.0', latest: '', updateAvailable: false}})))")
+        self.assertEqual(got, '<span class="cli-version">0.175.0</span>')  # #428: no newest version found, the current one as it is
         self.assertNotIn('cli-version', head('grok'))  # no version known: nothing said
         self.assertEqual(self.html.count('cli-update'), 1)
 
@@ -159,6 +161,14 @@ class Cards(unittest.TestCase):
         self.assertIn('cli-update', row['codex']); self.assertNotIn('cli-update', row['codex::w'])
         self.assertIn('✓ 預設', row['codex']); self.assertNotIn('✓ 預設', row['codex::w'])
         self.assertIn('class="bar-tip"', row['codex']); self.assertIn('data-action="account-detail"', row['grok'])
+
+    def test_list_fits_a_1024_window(self):  # #427: at 1024 wide the content area is 688px; below 1280 the list's columns shrink to fit it
+        css = (ROOT / 'frontend/style.css').read_text(encoding='utf-8')
+        self.assertIn('.ul-row { display:grid; grid-template-columns:minmax(110px, .9fr) minmax(130px, 1.3fr) 76px 64px 40px minmax(120px, 1fr) minmax(120px, 1fr) 64px; align-items:center; gap:12px; padding:10px 14px;', css)  # 1280 and wider unchanged
+        narrow = re.search(r'@media \(max-width: 1279px\) \{ \.ul-row \{ grid-template-columns:([^;]+); gap:(\d+)px; padding:\d+px (\d+)px; \} \.ul-prov \{ min-width:0; overflow-wrap:anywhere; \} \}', css)
+        cols = re.findall(r'(?:minmax\()?(\d+)px', narrow.group(1))
+        self.assertEqual(len(cols), 8)
+        self.assertLessEqual(sum(map(int, cols)) + 7 * int(narrow.group(2)) + 2 * int(narrow.group(3)) + 2, 688)
 
     def test_top_of_the_page(self):  # #424: 顯示方式, 偵測使用量, 全部更新, ＋ 新增模型; 全部更新 is no longer under 進階
         models = (JS / '20-models.js').read_text(encoding='utf-8')
