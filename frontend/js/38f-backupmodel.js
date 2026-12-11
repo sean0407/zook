@@ -21,8 +21,8 @@
   }
   document.addEventListener('change', async e => {
     const form = e.target.closest?.('#bot-form');
-    if (form && e.target.name === 'fallbackChoice') {  // another CLI: its own list, starting from its default
-      const box = form.querySelector('[data-backup-model]'), p = e.target.value, html = backupModelPick('fallbackModel', p, '');
+    if (form && e.target.name === 'fallbackChoice') {  // another CLI: its own list, starting from the model 設定 gives it, else its default (#429)
+      const box = form.querySelector('[data-backup-model]'), p = e.target.value, html = backupModelPick('fallbackModel', p, (state.data.settings.fallbackModels || {})[p] || '');
       if (box) box.outerHTML = html; else e.target.closest('.dd').insertAdjacentHTML('afterend', html);
       return;
     }

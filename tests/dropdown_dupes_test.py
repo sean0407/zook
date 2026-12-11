@@ -40,9 +40,9 @@ class Medium(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')
 class NoDuplicates(unittest.TestCase):
-    def with_default(self, options, current, own, label=None):
+    def with_default(self, options, current, own, label=None, keep=False):
         fn = snippet('20-models.js', r'const withDefault = .*?\n')
-        return run_js(fn + 'console.log(JSON.stringify(withDefault(%s, %s, %s, %s)))' % (json.dumps(options), json.dumps(current), json.dumps(own), json.dumps(label)))
+        return run_js(fn + 'console.log(JSON.stringify(withDefault(%s, %s, %s, %s, %s)))' % (json.dumps(options), json.dumps(current), json.dumps(own), json.dumps(label), json.dumps(keep)))
 
     def names(self, items): return [x['name'] for x in items]
 
@@ -65,6 +65,34 @@ class NoDuplicates(unittest.TestCase):
     def test_chain_default_hides_nothing(self):
         got = self.with_default([{'id': '__none', 'name': '不自動換'}, {'id': 'claude', 'name': 'Claude'}], None, '', 'Claude → Grok')
         self.assertEqual(self.names(got), ['預設（目前是 Claude → Grok）', '不自動換', 'Claude'])
+
+    def test_backup_default_cli_can_be_picked_with_another_model(self):  # #429
+        options = [{'id': '__none', 'name': '不自動換'}, {'id': 'claude', 'name': 'Claude'}, {'id': 'grok', 'name': 'Grok'}]
+        for own in ('__none', 'grok', '', 'claude'):  # 'claude': opened again after saving it
+            got = self.with_default(options, 'claude', own, 'Claude · Sonnet', True)
+            self.assertEqual([x['id'] for x in got], ['', '__none', 'claude', 'grok'])
+            self.assertEqual(got[2]['name'], 'Claude（固定）')
+        self.assertIn("fallbackValue, fallbackDefault, (st.fallbacks || []).length === 1)", JS['20-models.js'])  # only one backup in 設定 names a CLI to keep
+        self.assertEqual(self.names(self.with_default([{'id': 'on', 'name': '開啟'}, {'id': 'off', 'name': '關閉'}], 'on', '')), ['預設（目前是 開啟）', '關閉'])  # other settings unchanged
+
+    def test_backup_picked_starts_from_the_settings_model_and_saves_it(self):  # #429: 設定 runs Claude · Opus; the Bot picks Claude（固定）
+        stubs = """const state = {data: {settings: {provider: 'codex', fallbacks: ['claude'], fallbackModels: {claude: 'opus'}}}, modelLists: {claude: {models: [{id: 'sonnet', name: 'Sonnet'}, {id: 'opus', name: 'Opus'}, {id: 'haiku', name: 'Haiku'}]}}, modelNames: {}};
+const esc = x => String(x), modelWords = m => m, providerShort = p => p, dropdown = (name, value) => '<dd ' + name + '=' + value + '>';
+let handler; const document = {addEventListener: (k, f) => { if (k === 'change') handler = f; }};
+"""
+        drawn = run_js(stubs + JS['38f-backupmodel.js'] + """
+let html = ''; const box = {set outerHTML(v) { html = v; }}, form = {querySelector: () => box};
+handler({target: {name: 'fallbackChoice', value: 'claude', closest: s => s === '#bot-form' ? form : null}}).then(() => console.log(JSON.stringify([html, backupModelOptions('claude', 'opus').map(o => o.id)])));""")
+        self.assertIn('<dd fallbackModel=opus>', drawn[0])
+        self.assertEqual(drawn[1], ['', 'opus', 'haiku'])  # Sonnet (Claude's backup default), Opus, Haiku: any of them can be picked
+        lines = [snippet('50-forms.js', r'const firstFallback = .*?\n'), snippet('50-forms.js', r"if \(d\.has\('fallbackChoice'\).*?\n"), snippet('50-forms.js', r"if \(d\.has\('fallbackModel'\).*?\n")]
+        def save(base, fields):
+            return run_js('const form = {botBase: %s}, f = %s, d = {has: k => k in f, get: k => f[k]}, data = {};\n%sconsole.log(JSON.stringify(data))' % (json.dumps(base), json.dumps(fields), ''.join(lines)))
+        self.assertEqual(save({'fallbacks': ['grok']}, {'fallbackChoice': 'claude', 'fallbackModel': 'opus'}), {'fallbacks': ['claude'], 'fallbackModels': {'claude': 'opus'}})
+        self.assertEqual(save({'fallbacks': ['grok']}, {'fallbackChoice': 'claude', 'fallbackModel': ''}), {'fallbacks': ['claude'], 'fallbackModels': {}})  # Sonnet: Claude's backup default
+        self.assertEqual(save({'fallbacks': ['claude'], 'fallbackModels': {'claude': 'opus'}}, {'fallbackChoice': 'claude', 'fallbackModel': 'opus'}), {})
+        self.assertEqual(save({'fallbacks': ['grok']}, {'fallbackChoice': 'grok', 'fallbackModel': ''}), {})  # saved Bots left as they were
+        self.assertEqual(save({'fallbacks': None}, {}), {})
 
     def provider_choice(self, provider, account, accounts, main=None):
         fn = snippet('10-chat.js', r'const choiceOptions = .*?\n  \};\n')
