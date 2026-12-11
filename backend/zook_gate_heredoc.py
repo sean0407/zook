@@ -120,16 +120,19 @@ LIKE_FORMULA = '%s（可能只是 Excel 公式裡的 $B2 這類儲存格，請�
 
 
 def _formula_words(command, found):
+    import bisect
     """main's hits, every kind kept: when every $ on the line is a cell's ($B2, $A$1) inside the quoted text (<<'PY') of a Python program
     read by python3 - (never a file written, which a shell may run later),
     which the shell never fills in, the keys main asked only for where a variable points ($B2 read as a variable) are said once, in
     plain words, as maybe an Excel formula: a sheet of formulas is one card, not one per cell (refused). Every other hit stays as
-    main found it (a key path beside it: 讀取 ~/.ssh/id_rsa). Words only, and the same on both readings: one pass over the line."""
+    main found it (a key path beside it: 讀取 ~/.ssh/id_rsa); when the text does anything itself (sends, deletes, reads a key, runs) or
+    the commands around it give a key of their own, the card is main's. Words only, and the same on both readings; linear."""
     if '$' not in command or not any(k == 'secret' and ('$' in t or '變數' in t) for k, t in found): return found
     lines, body, i, owned = command.split('\n'), set(), 0, []
     while i < len(lines):
         line = lines[i]; i += 1
-        ops = [m for m in OWN_TEXT.finditer(line) if not _quote_map(line)[m.start()]]
+        quoted = _quote_map(line) if '<<' in line else ()  # once a line: linear
+        ops = [m for m in OWN_TEXT.finditer(line) if not quoted[m.start()]]
         for m in ops:
             if not (m.group(2) or m.group(3)): return found  # <<PY: its $ are the shell's
             owned.append((line, m))
@@ -143,12 +146,15 @@ def _formula_words(command, found):
     if any(not re.search(r'(?:^|[\s;&])python[23]?(?:\.\d+)?\s+-\s*$', line[:m.start()]) for line, m in owned): return found  # only python3 - reads it
     text = '\n'.join(lines[k] for k in sorted(body))
     hits = _code_hits([(w[0], '', text.split('\n')) for w in who[:1]])
-    if hits is None or hits[1] or SHELL_FILLS.search(text): return found  # os.system('cat $K1'), expandvars, Template: the $ may be filled in
+    if hits is None or hits[0] or hits[1] or SHELL_FILLS.search(text): return found  # what the text does (sends, deletes, reads a key, runs): as main
     for k, line in enumerate(lines):
         texts = [(t.start(), t.end()) for t in re.finditer(r'''"[^"\n]*"|'[^'\n]*'|"[^"\n]*$|'[^'\n]*$''', line) if not re.search(r'[/~]|\.\w', t.group())]
+        starts = [a for a, _ in texts]
         for m in re.finditer(r'\$', line):  # each in a string with no path in it ('=$B2<$C2', never '/Users/x/.ssh/id_$B2')
-            if k not in body or not CELL_DOLLAR.match(line, m.start()) or not any(a < m.start() < b for a, b in texts): return found
-    out, said = [], False
+            n = bisect.bisect_left(starts, m.start()) - 1  # the string before it, found by halving: linear in all
+            if k not in body or not CELL_DOLLAR.match(line, m.start()) or n < 0 or not m.start() < texts[n][1]: return found
+    if any(k == 'secret' for k, _ in _command_boundaries('\n'.join(x for k, x in enumerate(lines) if k not in body), 0)): return found  # a key the shell
+    out, said = [], False  # around the text gives itself (cat ~/.ss`echo h`/id_rsa): the whole card as main
     for k, t in found:
         if k == 'secret' and ('$' in t or '變數' in t):
             if said: continue
