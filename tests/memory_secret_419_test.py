@@ -86,6 +86,18 @@ BLOCK = [
     '帳密：王小明/「Abc123」',
     '帳密：王小明/Abc12345請記得',
     '***密碼***：884102',
+    # #445: what main blocked stays blocked: a Chinese account with Chinese in the password
+    '帳密：王小明/一二三四',
+    '帳密：王小明/密碼abcd',
+    '帳密 張三a／總務部門處理',
+    'login: 王小明 / 一二三四',
+    '帳號密碼是王小明/Ab中cd',
+    '帳密：王小明/HR處理2',
+    '帳密問題請找IT/HR12',
+    '帳密：問題/一二三四',
+    '帳密問題請找sean/密碼12',
+    '帳密請找王/一二三四五',
+    '帳密請找IT/總務部門處理abc123',
 ]
 
 KEEP = [

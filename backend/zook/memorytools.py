@@ -20,10 +20,6 @@ _KEY = r'(?:金鑰|密鑰|密钥|%s)' % _W(r'token|api[ _-]?key|secret')
 SECRET_RES = [re.compile(p, re.I) for p in (
     # a password, PIN or card-number word, then 4+ digits or 6+ letters and digits with a digit in it
     r'(?:密碼|密码|卡號|卡号|%s)' % _W(r'password|passwd|passcode|pin') + _BOLD + _GAP + r'(?:\d(?:[ \-]?\d){3,}|(?=[A-Za-z!@#$%^&*_.\-]*\d)[A-Za-z0-9!@#$%^&*_.\-]{6,})',
-    # an account and its password together: 「帳密：sean/Abc12345」
-    # an ASCII account, or a password whose first 4 are no Chinese character: 「帳密問題請找IT/總務部門處理」 is no password (#445)
-    r'(?:帳密|账密|帳號密碼|账号密码|%s)' % _W(r'login') + _BOLD + _GAP
-    + r'(?:[A-Za-z0-9_.@\-]+\s*[/／]\s*\S{4,}|[\w.@\-]+\s*[/／]\s*[^\s\u3400-\u9fff\uf900-\ufaff]{4,})',
     # a token, key or secret word, then 8+ letters and digits mixed (a bare number there is a count, not a key)
     _KEY + _GAP + r'(?=[A-Za-z0-9_\-]*\d)(?=[A-Za-z0-9_\-]*[A-Za-z])[A-Za-z0-9_\-]{8,}',
     # the same words written as a setting (「token: 123456」), whatever the value looks like
@@ -32,6 +28,20 @@ SECRET_RES = [re.compile(p, re.I) for p in (
     r'(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_\-]{16,}', r'(?<![A-Za-z0-9_])(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}',
     r'(?<![A-Za-z0-9_])AKIA[0-9A-Z]{16}(?![A-Za-z0-9_])', r'(?<![A-Za-z0-9_])xox[abprs]-[A-Za-z0-9_\-]{10,}',
     r'-----BEGIN [A-Z ]*PRIVATE KEY-----')]
+
+
+# an account and its password together: 「帳密：sean/Abc12345」; but 「帳密問題請找IT/總務部門處理」 asks where to go (#445):
+# the part before the slash ends in 請找／洽／聯絡… and a department name, and only Chinese characters follow up to a stop
+ACCOUNT_RE = re.compile(r'(?:帳密|账密|帳號密碼|账号密码|%s)' % _W(r'login') + _BOLD + _GAP + r'([\w.@\-]+)\s*[/／]\s*(\S{4,})', re.I)
+_HAN = r'[\u3400-\u9fff\uf900-\ufaff]'
+_ASK_RE = re.compile(r'(?:找|洽|聯絡|联络|詢問|询问)[A-Za-z]{0,10}$')
+
+
+def _account_pair(text):
+    for start in (m.start() for m in re.finditer(r'帳密|账密|帳號密碼|账号密码|__login__|login', text, re.I)):
+        m = ACCOUNT_RE.match(text, start)
+        if m and not (_ASK_RE.search(m.group(1)) and re.match(_HAN + '{4,}(?:[，。、；！？]|$)', m.group(2))): return True
+    return False
 
 
 def _luhn(digits):
@@ -45,6 +55,7 @@ CARD_RE = re.compile(r'(?<!\d)(?:\d{4}([ \-])\d{4}\1\d{4}\1\d{4}|\d{4}([ \-])\d{
 
 def looks_secret(text):
     if any(r.search(text) for r in SECRET_RES): return True
+    if _account_pair(text): return True
     for m in CARD_RE.finditer(text):
         digits = re.sub(r'\D', '', m.group())
         if digits[0] in '3456' and _luhn(digits): return True
