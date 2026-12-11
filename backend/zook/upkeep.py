@@ -104,7 +104,7 @@ def backup_restore(app, name, stop=False):
             job.update(status='failed', error='備份當時這則回覆還沒完成。')
     safety = backup_write(store, 'safety', store.data); held = held_marks(store)
     stopped = backup_stop_busy(app, store) if busy else []  # 停止後還原: only once the copy of what is there now is safely written
-    hosted = {x['id'] for x in store.data['schedules'] if x.get('hosted')}  # what the 排程主機 runs, even if the copy is from before (schedhost.py)
+    hosted = {x['id'] for x in store.data['schedules'] if x.get('hosted')}; was = store.data.get('sync') or {}; was = bool(was.get('host')) and was.get('host') == was.get('deviceId')  # schedhost.py
     halted = sync_halt(store)  # saved first: if Zook stops halfway, the older data is never sent to the other Macs
     # This Mac's own pairing, sign-ins and sync stay as they are: they belong to the machine, not to the copy.
     keep = {key: copy.deepcopy(store.data.get(key)) for key in ('remoteDevices', 'sync') if key in store.data}
@@ -139,7 +139,7 @@ def backup_restore(app, name, stop=False):
     shutil.rmtree(str(aside), ignore_errors=True)
     restore_keep_access(here, fresh.data)  # and after the upgrades the loaded file got
     store.data = fresh.data; _active['data'] = store.data
-    host_leave(store, hosted)  # what the 排程主機 runs is switched off here, so it never runs twice (schedhost.py)
+    host_keep_all(store) if was else host_leave(store, hosted)  # the 排程主機 keeps them; elsewhere the copies go, so nothing runs twice
     store.chat_forget()  # the files on disk are the copy's now
     auto_migrate(store, tell=False)  # a copy from before #359 may have Bots on 自動選擇: fixed now, told below with the rest
     store.save(everything=True)
@@ -153,13 +153,12 @@ def backup_restore(app, name, stop=False):
     return safety, halted, dict(restored=backup_counts(store.data), held=held_names, filesPending=files, stopped=stopped)
 
 
-def sync_halt(store):
+def sync_halt(store, damaged=False):
     """Lock held. Stop syncing after the data went back in time. True when it was on."""
     sync = store.data.get('sync') or {}
     if not sync.get('folder'): return False
-    try: os.unlink(os.path.join(sync['folder'], 'zook-sync-%s.json' % sync.get('deviceId')))
-    except OSError: pass
-    host_leave(store); sync.update(folder='', others=[], lastError=''); sync_marks(store, reset=True); store.save()  # host_leave: schedhost.py
+    if damaged: host_leave(store, marks=True)  # judged by this Mac's file in the folder before it goes (schedhost.py)
+    host_bye(store, sync['folder']); host_leave(store); sync.update(folder='', others=[], lastError=''); sync_marks(store, reset=True); store.save()  # host_leave: schedhost.py
     return True
 
 

@@ -271,7 +271,8 @@ def sync_read_others(folder, own):
         except (OSError, ValueError, RecursionError, MemoryError): continue
         if not isinstance(data, dict) or data.get('format') != 1 or not isinstance(data.get('items'), dict) or not isinstance(data.get('tombs', {}), dict): continue
         device = data.get('device') if isinstance(data.get('device'), dict) else {}
-        out.append((dict(id=match.group(1), name=str(device.get('name') or 'Mac')[:40], at=str(data.get('at') or '')[:40], host=host_claim(data.get('host')), end=host_claim(data.get('hostEnd'))), data['items'], data.get('tombs') or {}))
+        out.append((dict(id=match.group(1), name=str(device.get('name') or 'Mac')[:40], at=str(data.get('at') or '')[:40], host=host_claim(data.get('host')), end=host_claim(data.get('hostEnd')),
+                        kept=[k for k in data.get('hostKept') or [] if isinstance(k, str) and SYNC_ID.fullmatch(k)][:1000] + [k.split(':')[1] for k in data.get('tombs') or {} if isinstance(k, str) and k.startswith('schedules:') and SYNC_ID.fullmatch(k[10:])]), data['items'], data.get('tombs') or {}))
     return out
 
 
@@ -356,7 +357,7 @@ def sync_pass(app):
                 elif old[1] == 0: old[1] = now
             for key in list(tombs):
                 if now - tombs[key] > 180 * 86400: tombs.pop(key)  # a Mac that has been away for half a year starts over
-            payload = dict(format=1, device=dict(id=own, name=state['deviceName']), at=NOW(), host=state.get('hostSince') or '', hostEnd=state.get('hostSeen') or '',
+            payload = dict(format=1, device=dict(id=own, name=state['deviceName']), at=NOW(), host=state.get('hostSince') or '', hostEnd=state.get('hostSeen') or '', hostKept=list(state.get('hostKept') or []) if not state.get('hostSince') else [],
                            items={k: dict(t=stamps[k][1], h=stamps[k][0], p=stamps[k][3], v=v) for k, v in final.items()}, tombs=dict(tombs))
             changed = _digest([stamps, tombs]) != before
             if changed: sync_marks_save(store)
@@ -434,11 +435,9 @@ def sync_route(handler, store, parts, path):
         return handler.respond(200, sync_view(store))
     if path == '/api/sync' and method == 'DELETE':
         with store.lock:
-            state = sync_state(store); folder, own = state.get('folder'), state['deviceId']; off = host_leave(store)
-            state.update(folder='', others=[], lastError=''); sync_marks(store, reset=True); store.save()
-        if folder:
-            try: os.unlink(os.path.join(folder, 'zook-sync-%s.json' % own))
-            except OSError: pass
+            state = sync_state(store); folder = state.get('folder')
+            if folder: host_bye(store, folder)  # this Mac's file goes; the 排程主機's says it has left (schedhost.py)
+            off = host_leave(store); state.update(folder='', others=[], lastError=''); sync_marks(store, reset=True); store.save()
         log_activity(store, 'backup', '停止同步' + ('；由排程主機執行的 %d 個排程已從這台移除，主機照常執行' % off if off else ''))
         return handler.respond(200, sync_view(store))
     return handler.error(404, '找不到資源。')

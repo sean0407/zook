@@ -35,7 +35,7 @@ def host_switch(store, on):
         if not state.get('folder'): raise ValueError('請先設定同步資料夾。')
         since, seen = host_claim(NOW()), state.get('hostSeen') or ''
         if since <= seen: since = (datetime.datetime.fromisoformat(seen) + datetime.timedelta(microseconds=1)).isoformat(timespec='microseconds')  # a clock behind
-        state.update(hostSince=since, hostFrom=host_now().isoformat()); store._host_woke = host_now().timestamp()  # times from now; run once the old host heard
+        state.update(hostSince=since, hostFrom=host_now().isoformat(), hostKept=[]); store._host_woke = host_now().timestamp()  # times from now; run once the old host heard
         for x in store.data['schedules']:
             if host_shared(x): x.setdefault('madeOn', state['deviceId']); x.pop('hosted', None)
     else: state.pop('hostSince', None)
@@ -59,8 +59,10 @@ def host_follow(store, devices):
         if host: backup_write(store, 'safety', store.data); host_mark(store)  # another Mac's list takes the place of this one: a copy first
         elif top == state.get('hostEpoch'): host_keep_all(store)  # switched off here: they stay here
         else: host_mark(store); host_drop(store)  # replaced while away, and that one has left too: they stay with it
-    elif last and last != own and not host: host_drop(store)  # the host is gone: its schedules stay with it
+    elif last and last != own and not host:  # the host is gone: its schedules stay with it, with what it kept or deleted
+        was = next((d for d in devices if d['id'] == last), {}); host_drop(store, set(was.get('kept') or ()))
     if host != own: state.pop('hostSince', None)
+    elif host_waiting(dict(state, others=devices)): state['hostFrom'] = max(state.get('hostFrom') or '', host_now().isoformat())  # it runs until it hears
     state.update(host=host, hostEpoch=top if host else '', hostSeen=top, hostAt=next((d.get('at') for d in devices if d['id'] == host), state.get('hostAt') if host == last else ''))
 
 
@@ -80,10 +82,12 @@ def host_mark(store):
 
 
 def host_keep_all(store):
-    """Lock held. The host leaves host mode: every shared schedule is its own now, and goes on from what it ran."""
-    own = sync_state(store)['deviceId']
+    """Lock held. The host leaves host mode: every shared schedule is its own now, and goes on from what it ran. Its file says which
+    (hostKept), so a Mac that made one and had not heard yet that the host has it drops it too."""
+    state = sync_state(store); own = state['deviceId']; kept = []
     for x in store.data['schedules']:
-        if host_shared(x): x.pop('hosted', None); x['madeOn'] = own
+        if host_shared(x): x.pop('hosted', None); x['madeOn'] = own; kept.append(x['id'])
+    state['hostKept'] = kept[:MAX_SCHEDULES * 4]
 
 
 def host_drop(store, also=()):
@@ -93,14 +97,32 @@ def host_drop(store, also=()):
     return len(gone)
 
 
-def host_leave(store, also=()):
+def host_leave(store, also=(), marks=False):
     """Lock held. This Mac stops syncing (停止同步, a backup put back, or damaged data replaced by a copy). The host keeps its schedules
-    and runs them; any other Mac drops its copies, also those the copy has without a mark (what this Mac last synced). Returns how many."""
-    state = sync_state(store)
-    if state.get('host') and state.get('host') == state['deviceId']: host_keep_all(store); count = 0
-    else: count = host_drop(store, set(also) | {k.split(':')[1] for k in sync_marks(store)['stamps'] if k.startswith('schedules:')})
+    and runs them; any other Mac drops its copies (also: ids the copy has without a mark; marks: what this Mac last synced, for damaged
+    data). Returns how many."""
+    state = sync_state(store); host = state.get('host') and state['host'] == state['deviceId']
+    if marks:  # damaged data put back from a copy: whether this Mac is the host is what its file in the folder says now
+        try:
+            with open(os.path.join(state.get('folder') or '', 'zook-sync-%s.json' % state['deviceId']), encoding='utf-8') as f: now = json.load(f)
+            host = isinstance(now, dict) and bool(host_claim(now.get('host')))
+        except (OSError, ValueError, RecursionError, MemoryError): host = False
+    if host: host_keep_all(store); count = 0
+    else: count = host_drop(store, set(also) | ({k.split(':')[1] for k in sync_marks(store)['stamps'] if k.startswith('schedules:')} if marks else set()))
     for k in ('hostSince', 'host', 'hostEpoch', 'hostAt'): state.pop(k, None)
     return count
+
+
+def host_bye(store, folder):
+    """Lock held. This Mac stops syncing: its file goes. The host's stays, saying only that it has left and what it keeps, so the
+    others drop their copies now rather than show it 離線 for a day."""
+    state = sync_state(store); path = os.path.join(folder, 'zook-sync-%s.json' % state['deviceId'])
+    try:
+        if not (state.get('host') and state['host'] == state['deviceId']): os.unlink(path); return
+        host_keep_all(store)
+        with open(path + '.tmp', 'w', encoding='utf-8') as f: json.dump(dict(format=1, device=dict(id=state['deviceId'], name=state['deviceName']), at=NOW(), items={}, tombs={}, host='', hostEnd=state.get('hostSeen') or '', hostKept=state['hostKept']), f)
+        os.replace(path + '.tmp', path)
+    except OSError: pass
 
 
 def host_items(store):
@@ -201,7 +223,13 @@ def host_heard(store):
     now, state = host_now().timestamp(), store.data.get('sync') or {}
     if not state.get('folder') or not 0 <= now - store.__dict__.get('_host_read', -1e18) <= 120: return '這台讀不到同步資料夾，排程不會執行'
     if (store.__dict__.get('_host_wrote') or ('',))[0] != (state.get('hostSince') or ''): return '還沒寫進同步資料夾，排程先不執行'
+    if host_waiting(state): return '等前一台排程主機停下，排程先不執行'
     return '' if now - store.__dict__.get('_host_woke', now) >= HOST_SETTLE else '正在讀取同步資料夾，稍後執行'
+
+
+def host_waiting(state):
+    """Whether another Mac, heard from lately, still says it is the host, not having read yet that this one is: it may still run."""
+    return any(isinstance(o, dict) and o.get('host') and (o.get('end') or '') < (state.get('hostSince') or '') and host_fresh(o.get('at'), HOST_SILENT) for o in state.get('others') or [])
 
 
 def host_written(store, target, payload):
@@ -209,8 +237,9 @@ def host_written(store, target, payload):
     mark = (payload['host'], payload['hostEnd'])
     if mark == store.__dict__.get('_host_wrote'): return
     try:
-        with open(target, encoding='utf-8') as f: ok = not mark[0] or json.load(f).get('host') == mark[0]
-    except (OSError, ValueError): ok = False
+        with open(target, encoding='utf-8') as f: back = json.load(f)
+        ok = not mark[0] or isinstance(back, dict) and back.get('host') == mark[0]
+    except (OSError, ValueError, RecursionError, MemoryError): ok = False
     if ok: store._host_wrote = mark
 
 

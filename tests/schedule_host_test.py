@@ -254,13 +254,33 @@ class HostTest(unittest.TestCase):
         self.a.host(False); self.rounds(); self.a.route('DELETE')
         self.day(0, self.a, self.b); self.assertEqual((self.a.runs, self.b.runs), ([self.sid], []))
         self.assertTrue(self.a.schedule(self.sid)['on'])
+        self.a.route('POST', dict(folder=str(self.folder))); self.a.host(True); self.rounds(); self.a.route('DELETE'); self.rounds(self.b)  # the host itself stops: the others hear it at once
+        self.assertEqual((self.b.view()['host'], self.b.schedule(self.sid)), ('', None))
+        new = self.b.form(None, botId=self.bot, content='B 的', time='09:00'); self.day(1, self.a, self.b); self.assertEqual(self.b.runs, [new])
 
     def test_damaged_data_from_an_older_copy_never_runs_twice(self):  # #195 87cd785 中 8: no marks in the copy
         mine = self.b.form(None, botId=self.bot, content='B 的', time='09:00'); self.rounds()
         with self.b.store.lock:
             for x in self.b.store.data['schedules']: x.pop('hosted', None)
-            self.b.m.sync_halt(self.b.store)  # as Store() does when it falls back to a copy
+            self.b.m.sync_halt(self.b.store, True)  # as Store() does when it falls back to a copy
         self.day(0, self.a, self.b); self.assertEqual(self.b.runs, [])
+
+    def test_switched_off_before_the_maker_heard_the_host_has_it(self):  # ff6a6b7 Sonnet 中 1
+        made = self.b.form(None, botId=self.bot, content='B 剛建的', time='09:00'); gone = self.b.form(None, botId=self.bot, content='B 建、A 刪', time='09:00')
+        self.b.sync(); self.a.sync(); self.a.phone(gone, 'delete'); self.a.sync(); self.a.host(False); self.b.sync()  # B never read A while A was the host
+        self.day(0, self.a, self.b); self.assertEqual((self.a.runs, self.b.runs), ([self.sid, made] if self.a.runs[0] == self.sid else [made, self.sid], []))
+        self.assertEqual((self.b.schedule(made), self.b.schedule(gone), self.a.schedule(gone)), (None, None, None))
+
+    def test_the_host_putting_back_a_copy_keeps_them_all(self):  # ff6a6b7 Sonnet 中 2
+        mine = self.b.form(None, botId=self.bot, content='B 的', time='09:00'); self.rounds()
+        with self.a.store.lock: self.a.m.backup_restore(self.a.app, self.a.m.backup_write(self.a.store, 'manual', json.loads(json.dumps(self.a.store.data))))
+        self.assertEqual({x['id'] for x in self.a.store.data['schedules']}, {self.sid, mine})  # kept (a copy put back is off until switched on)
+        self.rounds(); self.assertEqual((self.b.schedule(self.sid), self.b.schedule(mine)), (None, None))
+        self.a.form(mine, on=True); self.day(0, self.a, self.b); self.assertEqual((self.a.runs, self.b.runs), ([mine], []))
+
+    def test_stopping_sync_keeps_what_the_host_has_not_got(self):  # ff6a6b7 Sonnet 中 3
+        new = self.b.form(None, botId=self.bot, content='還沒傳到主機', time='09:00'); self.b.sync(); self.b.route('DELETE')
+        self.assertIsNotNone(self.b.schedule(new)); self.day(0, self.b); self.assertEqual(self.b.runs, [new])
 
     def test_more_than_fifty_still_run_on_the_host(self):  # #195 87cd785 中 6
         with self.b.store.lock: self.b.m.MAX_SCHEDULES = 1
@@ -322,12 +342,30 @@ class HostTest(unittest.TestCase):
         self.assertEqual((self.b.runs, self.b.view()['host'], self.b.view()['hostAway']), ([], self.a.id, True))
         path.write_text(keep)
 
-    def test_a_new_host_list_leaves_a_copy_first(self):  # #195 v2 B3: even a file that only says it is the host
+    def test_a_host_replaced_keeps_a_copy_first(self):  # #195 v2 B3, 87cd785 中 4: even by a file that only says it is the host
         fake = 'e' * 16; claim = datetime.datetime.fromtimestamp(self.clock[0] + 5, datetime.timezone.utc).isoformat()
         (self.folder / ('zook-sync-%s.json' % fake)).write_text(json.dumps(dict(format=1, device=dict(name='假的'), at=claim, host=claim, items={}, tombs={})))
-        self.clock[0] += 10; self.b.sync(); self.assertIsNone(self.b.schedule(self.sid))
-        self.assertTrue(any('safety' in p.name for p in (Path(self.temp.name) / 'b').rglob('*') if p.is_file()))
+        self.clock[0] += 10
+        with mock.patch.object(self.a.m, 'backup_write', wraps=self.a.m.backup_write) as copy: self.a.sync()
+        self.assertIsNone(self.a.schedule(self.sid)); self.assertEqual(copy.call_args[0][1], 'safety')
 
+    def test_a_new_host_waits_for_the_old_one_to_stop(self):  # ff6a6b7 Codex 1: A has not read B's word yet
+        mine = self.folder / ('zook-sync-%s.json' % self.b.id); aside = self.folder / 'aside'
+        self.at(12, 0); self.b.host(True)
+        for minute in range(55, 71):  # A is awake and writing, but iCloud has not brought it B's file yet
+            self.at(8 + minute // 60, minute % 60, 1); mine.rename(aside); self.a.sync(); self.a.tick(); aside.rename(mine); self.b.sync(); self.b.tick()
+        self.assertEqual(self.b.runs, [])
+        self.assertEqual(self.b.view()['scheduleLines'][self.sid], '等前一台排程主機停下，排程先不執行')
+        ran = len(self.a.runs); self.assertGreater(ran, 0)  # A ran them meanwhile: B never makes them up
+        self.a.sync(); self.day(1, self.a, self.b, start='09:11', end='09:15'); self.assertEqual((len(self.a.runs), self.b.runs), (ran, []))
+        self.day(2, self.a, self.b); self.assertEqual((len(self.a.runs), self.b.runs), (ran, [self.sid]))
+
+    def test_damaged_data_from_a_copy_made_while_host(self):  # ff6a6b7 Codex 2: the copy says B is the host, the folder says A
+        mine = self.b.form(None, botId=self.bot, content='B 的', time='09:00'); self.rounds()
+        with self.b.store.lock:
+            for x in self.b.store.data['schedules']: x.pop('hosted', None)
+            self.b.store.data['sync']['host'] = self.b.id; self.b.m.sync_halt(self.b.store, True)
+        self.day(0, self.a, self.b); self.assertEqual(self.b.runs, [])
 
 if __name__ == '__main__':
     unittest.main()
