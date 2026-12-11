@@ -749,7 +749,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not item: return self.error(404, '找不到這個排程。')
                     if self.command == 'DELETE': store.data['schedules'].remove(item); store.save(); return self.respond(200, {'ok': True})
                     candidate = schedule_fields(store, self.body(), copy.deepcopy(item)); candidate.pop('held', None)
-                    if not self.device: trigger_fields(store, self.last_body, candidate)
+                    if not self.device: trigger_fields(store, self.last_body, candidate); host_keep(store, item, candidate)  # schedhost.py
                     if 'runs' in item: candidate['runs'] = item['runs']  # keep the same history entries a running reply may still update
                     item.clear(); item.update(candidate); store.save(); return self.respond(200, item)
                 if len(parts) == 4 and parts[:2] == ['api', 'schedules'] and parts[3] == 'run' and self.command == 'POST':

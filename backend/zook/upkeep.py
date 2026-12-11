@@ -104,6 +104,7 @@ def backup_restore(app, name, stop=False):
             job.update(status='failed', error='備份當時這則回覆還沒完成。')
     safety = backup_write(store, 'safety', store.data); held = held_marks(store)
     stopped = backup_stop_busy(app, store) if busy else []  # 停止後還原: only once the copy of what is there now is safely written
+    hosted = {x['id'] for x in store.data['schedules'] if x.get('hosted')}  # what the 排程主機 runs, even if the copy is from before (schedhost.py)
     halted = sync_halt(store)  # saved first: if Zook stops halfway, the older data is never sent to the other Macs
     # This Mac's own pairing, sign-ins and sync stay as they are: they belong to the machine, not to the copy.
     keep = {key: copy.deepcopy(store.data.get(key)) for key in ('remoteDevices', 'sync') if key in store.data}
@@ -138,7 +139,7 @@ def backup_restore(app, name, stop=False):
     shutil.rmtree(str(aside), ignore_errors=True)
     restore_keep_access(here, fresh.data)  # and after the upgrades the loaded file got
     store.data = fresh.data; _active['data'] = store.data
-    host_leave(store)  # a copy made while syncing: what the 排程主機 runs is switched off here (schedhost.py)
+    host_leave(store, hosted)  # what the 排程主機 runs is switched off here, so it never runs twice (schedhost.py)
     store.chat_forget()  # the files on disk are the copy's now
     auto_migrate(store, tell=False)  # a copy from before #359 may have Bots on 自動選擇: fixed now, told below with the rest
     store.save(everything=True)

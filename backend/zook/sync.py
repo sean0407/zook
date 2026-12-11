@@ -271,7 +271,7 @@ def sync_read_others(folder, own):
         except (OSError, ValueError, RecursionError, MemoryError): continue
         if not isinstance(data, dict) or data.get('format') != 1 or not isinstance(data.get('items'), dict) or not isinstance(data.get('tombs', {}), dict): continue
         device = data.get('device') if isinstance(data.get('device'), dict) else {}
-        out.append((dict(id=match.group(1), name=str(device.get('name') or 'Mac')[:40], at=str(data.get('at') or '')[:40], host=host_claim(data.get('host'))), data['items'], data.get('tombs') or {}))
+        out.append((dict(id=match.group(1), name=str(device.get('name') or 'Mac')[:40], at=str(data.get('at') or '')[:40], host=host_claim(data.get('host')), end=host_claim(data.get('hostEnd'))), data['items'], data.get('tombs') or {}))
     return out
 
 
@@ -356,7 +356,7 @@ def sync_pass(app):
                 elif old[1] == 0: old[1] = now
             for key in list(tombs):
                 if now - tombs[key] > 180 * 86400: tombs.pop(key)  # a Mac that has been away for half a year starts over
-            payload = dict(format=1, device=dict(id=own, name=state['deviceName']), at=NOW(), host=state.get('hostSince') or '',
+            payload = dict(format=1, device=dict(id=own, name=state['deviceName']), at=NOW(), host=state.get('hostSince') or '', hostEnd=state.get('hostSeen') or '',
                            items={k: dict(t=stamps[k][1], h=stamps[k][0], p=stamps[k][3], v=v) for k, v in final.items()}, tombs=dict(tombs))
             changed = _digest([stamps, tombs]) != before
             if changed: sync_marks_save(store)
@@ -375,7 +375,7 @@ def sync_pass(app):
                     try:
                         os.fchmod(fd, 0o600)
                         with os.fdopen(fd, 'w', encoding='utf-8') as f: json.dump(payload, f, ensure_ascii=False)
-                        os.replace(temp, target); _sync_unwritten.discard(folder)
+                        os.replace(temp, target); _sync_unwritten.discard(folder); store._host_wrote = (payload['host'], payload['hostEnd'])
                     finally:
                         if os.path.exists(temp): os.unlink(temp)
                 except OSError:
@@ -401,6 +401,7 @@ def sync_route(handler, store, parts, path):
         on = handler.body().get('on')
         if not isinstance(on, bool): raise ValueError('請選擇開或關。')
         with store.lock: host_switch(store, on); store.save()
+        sync_pass(handler.server)  # written now: the old host hears of it before this one starts
         log_activity(store, 'backup', '這台%s排程主機' % ('當' if on else '不再當'))
         return handler.respond(200, sync_view(store))
     if path == '/api/sync/now' and method == 'POST':
@@ -421,6 +422,7 @@ def sync_route(handler, store, parts, path):
                 if not sync_read_others(folder, own): raise ValueError('這個資料夾裡還沒有其他 Mac 的資料，無法取代。')
             backup_write(store, 'safety', store.data)  # what was here can be put back from 備份與還原
             state = sync_state(store)
+            if state.get('folder') != folder: host_leave(store)  # another folder: the 排程主機 there is not known yet (schedhost.py)
             state.update(folder=folder, lastError='', lastAt=''); sync_marks(store, reset=True)
             if replace:
                 # This Mac's own Bots, knowledge and memories make way; nothing is reported as deleted to the others.

@@ -186,8 +186,12 @@ class HostTest(unittest.TestCase):
         data['items']['schedules:x1'] = dict(data['items'].get('schedules:' + self.sid) or dict(t=1, h='', p=[]), v=dict(good, botId=12345), t=self.clock[0] + 5)
         (self.folder / ('zook-sync-%s.json' % self.b.id)).write_text(json.dumps(data)); self.a.sync()  # no TypeError: the item is skipped
         self.assertIsNone(self.a.schedule('x1')); self.assertEqual(self.a.store.data['sync']['lastError'], '')
-        with self.b.store.lock: next(o for o in self.b.store.data['sync']['others'] if o['id'] == self.a.id)['at'] = '2099-01-01T00:00:00+00:00'
+        with self.b.store.lock: self.b.store.data['sync']['hostAt'] = '2099-01-01T00:00:00+00:00'
         self.assertTrue(self.b.view()['hostAway'])  # a time ahead says nothing
+        for claim in ('2030-02-31T00:00:00+00:00', '2030-01-07T08:00:00.5+00:00'):  # #195 v2 B1: looks like a time, is not one
+            data = json.loads((self.folder / ('zook-sync-%s.json' % self.b.id)).read_text()); data['host'] = data['hostEnd'] = claim
+            (self.folder / ('zook-sync-%s.json' % self.b.id)).write_text(json.dumps(data)); self.a.sync()
+            self.assertEqual((self.a.store.data['sync']['lastError'], self.a.view()['hostOn']), ('', True))
 
     def test_a_file_never_makes_this_mac_the_host(self):  # #195 高 2: a file from nowhere, with a schedule for 管理員
         self.a.host(False); self.rounds()
@@ -254,9 +258,47 @@ class HostTest(unittest.TestCase):
         self.at(12, 0); self.b.form(self.sid, time='10:00', catchUp=False); self.rounds()
         self.assertNotIn('held', self.a.schedule(self.sid))
 
-    def test_a_shared_schedule_is_not_turned_into_a_group_one(self):  # #195 低 7
+    def test_a_shared_schedule_is_not_turned_into_a_group_one(self):  # #195 低 7, v2 B5
         self.b.store.data['groups'].append(dict(id='g1', name='群組', members=[]))
         with self.assertRaises(ValueError): self.b.form(self.sid, groupId='g1')
+        with self.b.store.lock, self.assertRaises(ValueError): self.b.m.host_keep(self.b.store, self.b.schedule(self.sid), dict(self.b.schedule(self.sid), trigger='folder'))
+
+    def test_a_host_switched_off_is_gone_and_an_old_one_never_comes_back(self):  # #195 v2 B2, B6
+        self.at(9, 30); self.b.host(True); self.rounds()  # B the host, then asleep with its file saying so
+        self.at(10, 0); self.a.host(True); self.rounds(self.a)
+        late = self.a.form(None, botId=self.bot, content='新的', time='11:00'); self.a.phone(self.sid, 'pause'); self.rounds(self.a)
+        self.a.host(False); self.rounds(self.a)  # switched off: nobody is the host, B's old word included
+        self.assertEqual((self.a.view()['host'], self.a.schedule(self.sid)['on'], self.a.schedule(late) is not None), ('', False, True))
+        self.at(10, 30); self.rounds()  # B wakes: it hears it was replaced
+        self.assertEqual((self.a.view()['host'], self.b.view()['host'], self.b.view()['hostOn']), ('', '', False))
+        self.day(1, self.a, self.b, start='10:55', end='11:05'); self.assertEqual((set(self.a.runs), self.b.runs), ({late}, []))
+        # Switched on later on a Mac whose clock is behind: it is still the newest.
+        self.at(9, 0, 1); self.b.host(True); self.rounds(); self.assertEqual((self.a.view()['host'], self.b.view()['hostOn']), (self.b.id, True))
+
+    def test_an_older_backup_never_runs_twice(self):  # #195 v2 Codex 5: a copy from before the host marks
+        mine = self.b.form(None, botId=self.bot, content='B 的', time='09:00'); self.rounds()
+        with self.b.store.lock:
+            copy_ = json.loads(json.dumps(self.b.store.data))
+            for x in copy_['schedules']: x.pop('hosted', None)
+            self.b.m.backup_restore(self.b.app, self.b.m.backup_write(self.b.store, 'manual', copy_))
+        self.day(0, self.a, self.b); self.assertEqual((sorted(self.a.runs), self.b.runs), (sorted([self.sid, mine]), []))
+
+    def test_a_text_that_cannot_be_written_is_skipped(self):  # #195 v2 Codex 6
+        good = self.a.m.sync_items(self.a.store)['schedules:' + self.sid]
+        self.assertIsNone(self.a.m.sync_clean('schedules:' + self.sid, dict(good, content='a\ud800')))
+
+    def test_the_host_file_missing_a_moment_is_not_no_host(self):  # #195 v2 B4: iCloud is fetching it again
+        mine = self.b.form(None, botId=self.bot, content='B 的', time='09:00'); self.rounds()
+        path = self.folder / ('zook-sync-%s.json' % self.a.id); keep = path.read_text()
+        self.at(8, 59); path.unlink(); self.b.sync(); self.at(9, 0); self.b.tick()
+        self.assertEqual((self.b.runs, self.b.view()['host'], self.b.view()['hostAway']), ([], self.a.id, True))
+        path.write_text(keep)
+
+    def test_a_new_host_list_leaves_a_copy_first(self):  # #195 v2 B3: even a file that only says it is the host
+        fake = 'e' * 16; claim = datetime.datetime.fromtimestamp(self.clock[0] + 5, datetime.timezone.utc).isoformat()
+        (self.folder / ('zook-sync-%s.json' % fake)).write_text(json.dumps(dict(format=1, device=dict(name='假的'), at=claim, host=claim, items={}, tombs={})))
+        self.clock[0] += 10; self.b.sync(); self.assertIsNone(self.b.schedule(self.sid))
+        self.assertTrue(any('safety' in p.name for p in (Path(self.temp.name) / 'b').rglob('*') if p.is_file()))
 
 
 if __name__ == '__main__':

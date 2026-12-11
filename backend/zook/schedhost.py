@@ -9,7 +9,7 @@ HOST_BEAT = 300    # the host writes its file at least this often, changed or no
 HOST_SETTLE = 120  # just back (asleep, closed): the host reads the folder this long before running, while iCloud brings the new files
 host_now = datetime.datetime.now  # tests set the clock here
 HOST_FIELDS = ('botId', 'name', 'content', 'time', 'repeat', 'date', 'day', 'on', 'catchUp', 'quiet', 'done', 'createdAt', 'madeOn', 'editedAt')
-HOST_STAMP = re.compile(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?\+00:00')
+HOST_STAMP = re.compile(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{6})?\+00:00')
 
 
 def host_of(store):
@@ -20,7 +20,11 @@ def host_of(store):
 def host_shared(item): return bool(item.get('botId')) and not item.get('groupId') and (item.get('trigger') or 'time') == 'time'
 
 
-def host_claim(value): return value if isinstance(value, str) and HOST_STAMP.fullmatch(value) else ''
+def host_claim(value):
+    """A time from a Mac's file (when it became the host, or the newest such time it knows of), always in one form, or ''."""
+    if not isinstance(value, str) or not HOST_STAMP.fullmatch(value): return ''
+    try: return datetime.datetime.fromisoformat(value).isoformat(timespec='microseconds')
+    except ValueError: return ''
 
 
 def host_switch(store, on):
@@ -28,7 +32,9 @@ def host_switch(store, on):
     state = sync_state(store)
     if on:
         if not state.get('folder'): raise ValueError('請先設定同步資料夾。')
-        state.update(hostSince=NOW(), hostFrom=host_now().isoformat())
+        since, seen = host_claim(NOW()), state.get('hostSeen') or ''
+        if since <= seen: since = (datetime.datetime.fromisoformat(seen) + datetime.timedelta(microseconds=1)).isoformat(timespec='microseconds')  # a clock behind
+        state.update(hostSince=since, hostFrom=(host_now() + datetime.timedelta(seconds=HOST_SETTLE)).isoformat())  # the old host hears of it first
         for x in store.data['schedules']:
             if host_shared(x): x.setdefault('madeOn', state['deviceId']); x.pop('hosted', None)
     else: state.pop('hostSince', None)
@@ -36,14 +42,26 @@ def host_switch(store, on):
 
 
 def host_follow(store, devices):
-    """Lock held. Who the host is, from what each Mac's own file says about that Mac. The newest wins: an older host stops, in case another
-    Mac was made the host meanwhile. A time more than a day ahead of this Mac's clock is not taken (as for any synced item)."""
+    """Lock held. Who the host is, from what each Mac's own file says about that Mac (host) and the newest such time each one knows of
+    (end). The newest wins, and only while nothing newer is known: an older host stops, and a host switched off is gone everywhere.
+    A host whose file is missing just now (iCloud) stays the host, 離線, for a day. A time more than a day ahead is not taken."""
     state = sync_state(store); own, ahead = state['deviceId'], host_now().timestamp() + 86400
-    claims = [(d['host'], d['id']) for d in devices if isinstance(d, dict) and host_claim(d.get('host')) and datetime.datetime.fromisoformat(d['host']).timestamp() < ahead and d.get('id') != own]
+    fine = lambda t: bool(t) and datetime.datetime.fromisoformat(t).timestamp() < ahead
+    devices = [d for d in devices if isinstance(d, dict) and d.get('id') != own]
+    claims = [(host_claim(d.get('host')), d['id']) for d in devices if fine(host_claim(d.get('host')))]
+    last, there = state.get('host') or '', {d['id'] for d in devices}
+    if last and last != own and last not in there and state.get('hostEpoch') and host_fresh(state.get('hostAt'), 86400): claims.append((state['hostEpoch'], last))
     if state.get('hostSince'): claims.append((state['hostSince'], own))
-    since, host = max(claims) if claims else ('', '')
-    if host != own: state.pop('hostSince', None); host_mark(store)
-    state.update(host=host, hostEpoch=since)
+    top = max([c for c, _ in claims] + [e for e in [host_claim(d.get('end')) for d in devices] + [state.get('hostSeen') or ''] if fine(e)] + [''])
+    host = max((h for c, h in claims if c == top), default='') if top else ''
+    if host != own: host_mark(store); state.pop('hostSince', None)
+    state.update(host=host, hostEpoch=top if host else '', hostSeen=top, hostAt=next((d.get('at') for d in devices if d['id'] == host), state.get('hostAt') if host == last else ''))
+
+
+def host_fresh(at, within):
+    """Whether a time another Mac's file gave is within that many seconds before now."""
+    try: return 0 <= host_now().timestamp() - datetime.datetime.fromisoformat(at).timestamp() <= within
+    except (TypeError, ValueError): return False
 
 
 def host_mark(store):
@@ -55,15 +73,15 @@ def host_mark(store):
             if host_shared(x): x.setdefault('hosted', state['hostEpoch'])
 
 
-def host_leave(store):
+def host_leave(store, also=()):
     """Lock held. This Mac stops syncing (停止同步, or a backup put back). The host stops being one; on the others, what the host runs
     (marked hosted) is switched off here, so that it never runs twice; it can be switched on again here. Returns how many."""
     state = sync_state(store); count = 0
     if state.get('host') == state['deviceId']: host_mark(store)  # the host keeps running its own
     else:
         for x in store.data['schedules']:
-            if host_shared(x) and x.get('hosted') and x.get('on', True) is not False: x['on'] = False; x.pop('held', None); count += 1
-    for k in ('hostSince', 'host', 'hostEpoch'): state.pop(k, None)
+            if host_shared(x) and (x.get('hosted') or x.get('id') in also) and x.get('on', True) is not False: x['on'] = False; x.pop('held', None); count += 1
+    for k in ('hostSince', 'host', 'hostEpoch', 'hostAt'): state.pop(k, None)
     return count
 
 
@@ -84,6 +102,7 @@ def host_clean(key, value):
     if not isinstance(value.get('botId'), str) or not SYNC_ID.fullmatch(value['botId']) or not _text(value.get('content'), 30000) or not value['content'].strip(): return None
     if not isinstance(value.get('time'), str) or not re.fullmatch(r'([01]\d|2[0-3]):[0-5]\d', value['time']) or not isinstance(value.get('repeat'), str) or value['repeat'] not in SCHEDULE_REPEATS: return None
     if any(not isinstance(value.get(k), bool) for k in ('on', 'catchUp', 'quiet', 'done')) or not _text(value.get('name'), SCHEDULE_NAME_MAX): return None
+    if not all(_sync_encodes(value[k]) for k in ('name', 'content', 'botId')) or not _text(value.get('createdAt', ''), 40) or not _sync_encodes(value.get('createdAt') or ''): return None
     if not isinstance(value.get('madeOn'), str) or not re.fullmatch(r'[0-9a-f]{16}', value['madeOn']) or not host_claim(value.get('epoch')): return None
     out = {k: value[k] for k in ('botId', 'name', 'content', 'time', 'repeat', 'on', 'catchUp', 'quiet', 'done', 'madeOn', 'epoch')}
     out.update(createdAt=value['createdAt'] if _text(value.get('createdAt'), 40) else '', date=None, day=None, editedAt='')
@@ -117,7 +136,10 @@ def host_mirror(store, others, stamps, tombs):
         key, mine = 'schedules:' + x['id'], x.get('hosted') == epoch or not x.get('hosted') and x.get('madeOn', own) == own
         if key in theirs and mine: x['hosted'] = epoch
         elif key not in theirs and not x.get('hosted') and x.get('madeOn', own) == own: pass  # added here, not on the host yet
-        else: store.data['schedules'].remove(x); stamps.pop(key, None); tombs.pop(key, None)
+        else:
+            if state.get('hostBacked') != epoch:  # a new host's list takes the place of this one: first a copy, in 備份與還原
+                backup_write(store, 'safety', store.data); state['hostBacked'] = epoch
+            store.data['schedules'].remove(x); stamps.pop(key, None); tombs.pop(key, None)
 
 
 def host_put(store, key, value, gone):
@@ -168,17 +190,24 @@ def host_heard(store):
 
 
 def host_beat(store, target):
-    """Whether the host should write its file now even with nothing changed, so the others can tell it is there."""
-    try: return host_of(store) == sync_state(store)['deviceId'] and host_now().timestamp() - os.path.getmtime(target) > HOST_BEAT
+    """Whether this Mac should write its file now even with nothing changed: what it says about the host changed, or it is the host and
+    the others should hear from it."""
+    state = sync_state(store)
+    if (state.get('hostSince') or '', state.get('hostSeen') or '') != store.__dict__.get('_host_wrote'): return True
+    try: return host_of(store) == state['deviceId'] and host_now().timestamp() - os.path.getmtime(target) > HOST_BEAT
     except OSError: return True
+
+
+def host_keep(store, before, after):
+    """Lock held. A schedule the 排程主機 runs stays a Bot's timed one: made into a group or trigger one here, it would be deleted there."""
+    if host_of(store) and host_shared(before) and not host_shared(after): raise ValueError('這個排程由排程主機執行，不能改成群組或其他觸發方式；請另建一個。')
 
 
 def host_view(store):
     """Lock held. For 設定, the schedule page and the phone: the host, and the line shown under each schedule run elsewhere."""
     state = sync_state(store); own, host = state['deviceId'], host_of(store)
     other = next((o for o in state.get('others') or [] if isinstance(o, dict) and o.get('id') == host), {}) if host != own else {}
-    try: away = bool(other) and not 0 <= host_now().timestamp() - datetime.datetime.fromisoformat(other.get('at')).timestamp() <= HOST_SILENT
-    except (TypeError, ValueError): away = True
+    away = bool(host) and host != own and not host_fresh(state.get('hostAt'), HOST_SILENT)
     note = host_heard(store) if host == own else '' if not host else '排程主機離線' if away else '由「%s」執行' % (other.get('name') or 'Mac')
     lines = {x['id']: note if host else '在建立它的 Mac 執行；這裡的修改不會同步' for x in store.data['schedules'] if host_shared(x) and (host or x.get('madeOn', own) != own)}
     return dict(host=host, hostOn=bool(host) and host == own, hostName=other.get('name') or '', hostAway=away, scheduleLines={k: v for k, v in lines.items() if v})
