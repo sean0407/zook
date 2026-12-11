@@ -78,7 +78,7 @@ class GeminiWords(unittest.TestCase):
         self.assertIn('這個 Google 登入不能用', said); self.assertIn('用量頁 Gemini 卡片按「＋ 帳號」', said)
         cards = (JS / '32b-cards.js').read_text(encoding='utf-8')
         self.assertIn("if (!a && p.issue) return {cls: 'off', text: '無法使用', note: issueShort(p.issue)}", cards)  # only the CLI's own sign-in, in one line (#316)
-        self.assertIn('<b>依用量計費</b>', cards)
+        self.assertIn('<b>API計費</b>', cards)
 
 
 if __name__ == '__main__': unittest.main()

@@ -166,7 +166,7 @@
       const buttons = loginButtons(p, a);
       return {body: done + (buttons ? `<div class="card-actions">${buttons}</div>` : line(p.loginNote || '登入後才能查看額度。')), why: '尚未登入'};
     }
-    if (q?.apiBilling || who.type === 'key') return {body: done + '<div class="quota-billed"><b>依用量計費</b><small>API 金鑰沒有 5 小時、每週額度，用多少付多少。</small></div>', why: '依用量計費'};  // #199
+    if (q?.apiBilling || who.type === 'key') return {body: done + '<div class="quota-billed"><b>API計費</b><small>API 金鑰沒有 5 小時、每週額度，用多少付多少。</small></div>', why: 'API計費'};  // #199 #437
     if (!state.quota) return {body: loadingBlock('正在偵測使用量…'), why: '正在偵測…'};
     if (state.quota.error) return {body: `<p class="error-text small">${offlineText(state.quota.error)}</p>`, why: '讀不到額度'};
     if (!a && p.issue) return {body: done + line('這個登入目前不能用，沒有額度資料。'), why: '這個登入目前不能用'};

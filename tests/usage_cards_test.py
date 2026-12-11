@@ -155,7 +155,7 @@ class Cards(unittest.TestCase):
         bots = {k: re.search(r'class="ul-bots" role="cell">(\d+)<', r).group(1) for k, r in row.items()}
         self.assertEqual((bots['codex'], bots['codex::w'], bots['claude']), ('2', '1', '0'))
         self.assertIn('沒有 5 小時額度', row['claude']); self.assertIn('剩餘 15%', row['claude'])
-        self.assertIn('依用量計費', row['codex::k']); self.assertIn('不提供額度資料', row['cursor'])
+        self.assertIn('API計費', row['codex::k']); self.assertNotIn('quota-row', row['codex::k']); self.assertNotIn('依用量計費', row['codex::k']); self.assertIn('不提供額度資料', row['cursor'])
         self.assertIn('cli-update', row['codex']); self.assertNotIn('cli-update', row['codex::w'])
         self.assertIn('✓ 預設', row['codex']); self.assertNotIn('✓ 預設', row['codex::w'])
         self.assertIn('class="bar-tip"', row['codex']); self.assertIn('data-action="account-detail"', row['grok'])
@@ -182,10 +182,17 @@ class Cards(unittest.TestCase):
 
     def test_api_keys_and_cursor_use_the_same_card(self):
         key = self.cards['codex::k']
-        self.assertIn('依用量計費', key); self.assertNotIn('quota-row', key)
+        self.assertIn('<b>API計費</b>', key); self.assertNotIn('quota-row', key); self.assertNotIn('依用量計費', key)  # #437
         cur = self.cards['cursor']
         self.assertIn('這個 CLI 不提供額度資料', cur); self.assertNotIn('quota-row', cur)
-        self.assertIn('依用量計費', self.cards['gemini::g1'])
+        self.assertIn('API計費', self.cards['gemini::g1'])
+
+    def test_one_thin_bar_and_one_type_in_cards_and_list(self):  # #437: 4–6px bars; 剩餘 x% the same size and weight in both views
+        css = (ROOT / 'frontend/style.css').read_text(encoding='utf-8')
+        rule = lambda sel: re.search(re.escape(sel) + r' \{([^}]*)\}', css).group(1)
+        self.assertRegex(rule('.uc-quota .quota-track, .ul-cell .quota-track'), r'height:[4-6]px')
+        self.assertIn('font-size:12px', rule('.uc-quota .quota-label, .ul-cell .quota-label'))
+        self.assertIn('font-weight:600', rule('.uc-quota .quota-label b, .ul-cell .quota-label b'))
 
     def test_gemini_says_one_line_and_explains_in_detail(self):
         g = self.cards['gemini']
