@@ -224,6 +224,13 @@ class Heredoc(unittest.TestCase):
             with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
                 g.decide('Bash', {'command': line})
             self.assertTrue(not asked.called or {'send', 'delete', 'secret'} & {k for k, _ in asked.call_args[0][0]}, code)
+        for line in (": # ; python3 - <<'PY'\ncat '/Users/sean/.ss''h/k1' '=$B2'\nPY", "true # python3 - <<'PY'\ncat ~/.ssh/id_rsa '=$B2'\nPY",  # # or an open quote
+                     "echo 'x\n: ; python3 - <<'PY'\ncat '/Users/sean/.ss''h/k1' '=$B2'\nPY", ": '\npython3 - <<'PY'\n'\ncat ~/.ssh/id_rsa '=$B2'\nPY",  # by the heredoc: main's words
+                     'cat "x\\"\npython3 - <<\'PY\'\nx = \'=$B2\'\nPY\n\\""',  # \" hides a quote: main's words
+                     "python3 - <<'PY'\np = [ '/Users/sean/.a''ws/c''redentials' , '=$B2' ]\nprint(open(p[0]).read())\nPY",  # a path on the key: main's words
+                     "python3 - <<'PY'\np = [ '/Users/sean/.s''sh/id_rsa' , '=$B2', '=$A$1' ]\nprint(open(p[0]).read())\nPY\nqlmanage -t a.xlsx"):
+            self.assertEqual(g.command_boundaries(line), [(k, t) for k, t in g.command_boundaries(line) if t != g.LIKE_FORMULA], line)
+            self.assertNotIn(g.LIKE_FORMULA, [t for _, t in g.command_boundaries(line)], line)
         import time
         for quote in ('"', "'"):  # many << in a quoted word beside it: linear, as main
             line = py("x = '=A1<$C2'", 'echo %s%s%s' % (quote, "<<'a' " * 3000, quote))
