@@ -10,8 +10,8 @@ FORGET_LIST = 5
 # 「記住…」 refuses what plainly looks like a password or a key (#419): a Bot once said it would not keep a card PIN and saved it
 # to shared memory anyway. Few, precise rules, so ordinary memories (an extension, an order number, a date) still save.
 _W = lambda w: r'(?<![A-Za-z0-9_])(?:%s)(?![A-Za-z0-9_])' % w  # a whole word: max_token or 1Password is not one
-# between the word and its value only a mark or a linking word (「密碼為」「PIN code is」), so 「忘記密碼請打分機 1234」 is no password
-_GAP = r'(?:[\s:：=＝]|is|was|code|碼|码|為|为|是|設為|設成|改為|改成){0,8}?'
+# between the word and its value only a mark, a quote or a linking word (「密碼為」「PIN code is」「密碼已改為「…」」), so 「忘記密碼請打分機 1234」 is no password
+_GAP = r'(?:[\s:：=＝「」『』"\'“”‘’]|is|was|code|碼|码|為|为|是|已|設為|設成|設定為|設定成|改為|改成|換為|換成){0,8}?'
 _KEY = r'(?:金鑰|密鑰|密钥|%s)' % _W(r'token|api[ _-]?key|secret')
 SECRET_RES = [re.compile(p, re.I) for p in (
     # a password, PIN or card-number word, then 4+ digits or 6+ letters and digits with a digit in it
@@ -19,10 +19,12 @@ SECRET_RES = [re.compile(p, re.I) for p in (
     # an account and its password together: 「帳密：sean/Abc12345」
     r'(?:帳密|账密|帳號密碼|账号密码|%s)' % _W(r'login') + _GAP + r'[\w.@\-]+\s*[/／]\s*\S{4,}',
     # a token, key or secret word, then 8+ letters and digits mixed (a bare number there is a count, not a key)
-    _KEY + _GAP + r'(?=[\w\-]*\d)(?=[\w\-]*[A-Za-z])[\w\-]{8,}',
+    _KEY + _GAP + r'(?=[A-Za-z0-9_\-]*\d)(?=[A-Za-z0-9_\-]*[A-Za-z])[A-Za-z0-9_\-]{8,}',
     # the same words written as a setting (「token: 123456」), whatever the value looks like
-    _KEY + r'\s*[:=：＝]\s*(?=[\w\-]*\d)[\w\-]{4,}',
-    r'(?<![\w-])sk-[\w\-]{16,}', r'(?<!\w)(?:gh[pousr]_|github_pat_)\w{20,}', r'(?<!\w)AKIA[0-9A-Z]{16}(?!\w)', r'(?<!\w)xox[abprs]-[\w\-]{10,}',
+    _KEY + r'\s*[:=：＝]\s*(?=[A-Za-z0-9_\-]*\d)[A-Za-z0-9_\-]{4,}',
+    # key formats; ASCII edges, since Python's \w counts Chinese and 「權杖是ghp_…」 must still match
+    r'(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_\-]{16,}', r'(?<![A-Za-z0-9_])(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}',
+    r'(?<![A-Za-z0-9_])AKIA[0-9A-Z]{16}(?![A-Za-z0-9_])', r'(?<![A-Za-z0-9_])xox[abprs]-[A-Za-z0-9_\-]{10,}',
     r'-----BEGIN [A-Z ]*PRIVATE KEY-----')]
 
 
