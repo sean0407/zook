@@ -760,7 +760,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.body()
                     try: problem = self.server.run_schedule(item, inventory)
                     except Busy as exc: return self.error(409, str(exc))
-                    if problem: return self.error(400, problem)
+                    if problem: store.save(); return self.error(400, problem)  # a Bot gone pauses it (#440)
                     item.update(lastAt=NOW(), lastStatus='sent', lastError=''); store.save(); return self.respond(202, item)
                 if path == '/api/groups' and self.command == 'POST':
                     body = self.body(); group = dict(id=ID(), name='', botIds=[], messages=[], status='idle', runId=None, activeJobId=None, createdAt=NOW())

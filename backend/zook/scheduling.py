@@ -15,7 +15,9 @@ class Scheduling:
                 run['messageId'] = next(m['id'] for m in reversed(group['messages']) if m['role'] == 'user')
             else:
                 bot = self.store.find('bots', item.get('botId'))
-                if not bot: raise RuntimeError('找不到這個 Bot。')
+                if not bot:  # #440: deleted here or on another Mac. Paused, so it is said once and not each time it comes due; turned on again by hand
+                    item['on'] = False
+                    raise RuntimeError('Bot 已刪除，排程「%s」已暫停。' % schedule_title(item))
                 run['chatId'] = schedule_chat(bot)
                 run['jobId'] = self.send_to_bot(bot, item['content'] + extra + (QUIET_NOTE if item.get('quiet') else ''), inventory, author='排程', chat_id=run['chatId'], origin='trigger' if extra else 'schedule')['id']
                 run['messageId'] = next(m['id'] for m in reversed(chat_messages(bot, run['chatId'])) if m['role'] == 'user')
@@ -67,7 +69,7 @@ class Scheduling:
         def handled(item, due, status, error=''):
             item.pop('held', None)
             item.update(since=due.isoformat(), lastAt=NOW(), lastStatus=status, lastError=error)
-            if item.get('repeat') == 'once': item.update(on=False, done=True)  # a one-time schedule is finished either way
+            if item.get('repeat') == 'once': item.update(on=False, **({} if status == 'failed' else dict(done=True)))  # finished either way; one that failed shows why (#440)
         with store.lock:
             for item, due in list(waiting()):
                 late = (now - due).total_seconds()

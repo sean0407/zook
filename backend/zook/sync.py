@@ -150,7 +150,7 @@ def sync_clean(key, value):
 
 def sync_drop_bot(store, bot):
     """Lock held. Remove a Bot for a deletion from another Mac or a 取代 join: its group seats go, its knowledge becomes shared.
-    This Mac's schedules stay as they are (#414b): only this Mac changes them; one whose Bot is gone reports 找不到這個 Bot when it is due."""
+    This Mac's schedules stay as they are (#414b): only this Mac changes them; one whose Bot is gone is paused here when it is due, with one notice (#440)."""
     for group in store.data['groups']:
         if bot['id'] in group['botIds']:
             was_host = group_host(store, group) == bot['id']
