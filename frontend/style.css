@@ -2224,8 +2224,11 @@ html.dark .bar-tip { box-shadow:none; }
 .ul-why { grid-column:span 2; }
 .ul-na { color:var(--muted); font-size:12px; }
 .ul-cell + .ul-cell .bar-tip { left:auto; right:0; }  /* 每週 is near the right edge */
-.ul-cell .quota-label { font-size:12px; margin-bottom:4px; }
-.ul-cell .quota-label > span:first-child { font-weight:400; color:var(--muted); }
+/* #437: the same thin bar and small type in the cards and the list */
+.uc-quota .quota-track, .ul-cell .quota-track { height:5px; }
+.uc-quota .quota-label, .ul-cell .quota-label { font-size:12px; margin-bottom:4px; }
+.uc-quota .quota-label > span:first-child, .ul-cell .quota-label > span:first-child { font-weight:400; color:var(--muted); }
+.uc-quota .quota-label b, .ul-cell .quota-label b { font-weight:600; }
 
 /* #298: the memory page says first who keeps it */
 .memory-lead { font-weight: 600; margin: 0 0 8px; }
