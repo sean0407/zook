@@ -380,7 +380,7 @@
         try { saved = await post(id ? 'schedules/' + encodeURIComponent(id) : 'schedules', data, id ? 'PATCH' : 'POST'); }
         catch (error) { if (!err) throw error; err.textContent = error.message; err.hidden = false; err.scrollIntoView({block: 'nearest'}); return; }
         closeModal();
-        await refresh();
+        await refresh(); loadUpkeep('schedules');  // 由哪台 Mac 執行 as it is now (39-upkeep.js)
         const next = scheduleNext(saved || {});
         const renamed = !id && saved?.name && saved.name !== data.name ? `已有相同的排程，這筆叫「${saved.name}」。` : '';  // #299
         toast(renamed + (next ? `已儲存排程，下次執行：${nextLabel(next)}` : '已儲存排程'));

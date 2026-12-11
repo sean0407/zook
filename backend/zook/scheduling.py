@@ -66,7 +66,7 @@ class Scheduling:
         inventory = inventory_for(store)
         def handled(item, due, status, error=''):
             item.pop('held', None)
-            item.update(since=due.isoformat(), lastAt=NOW(), lastStatus=status, lastError=error)
+            item.update(since=due.isoformat(), ran=due.isoformat(), lastAt=NOW(), lastStatus=status, lastError=error)  # ran: with 多台 Mac 同步 (handover.py)
             if item.get('repeat') == 'once': item.update(on=False, done=True)  # a one-time schedule is finished either way
         with store.lock:
             for item, due in list(waiting()):

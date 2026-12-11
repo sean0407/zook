@@ -903,7 +903,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             with store.lock:
                 item = find(args); candidate = apply(schedule_tool_body(store, bot, group_id, args, False), copy.deepcopy(item)); candidate.pop('held', None)
                 if 'runs' in item: candidate['runs'] = item['runs']
-                if args.get('enabled') == 'off': handover_pause(candidate)  # on at another Mac though never here: paused there too (handover.py)
+                if args.get('enabled') == 'on' and item.get('on') is False and handover_synced(item) and (item.get('owner') or (store.data.get('sync') or {}).get('folder')): raise RuntimeError('多台 Mac 同步的排程只能由使用者在 Mac 視窗開啟。')  # handover.py
                 item.clear(); item.update(candidate); store.save()
                 return dict(id=item['id'], target=schedule_target_name(store, item), when=schedule_when(item), enabled=bool(item.get('on')), updated=True)
         def delete(args):

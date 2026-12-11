@@ -443,6 +443,7 @@ SCHEDULE_REPEATS = set(SCHEDULE_WEEKLY) | {'once', 'hourly', 'monthly'}
 
 def schedule_fields(store, body, record):
     """Check and apply what the schedule form sends. Times are the Mac's local time."""
+    times, was_on = [record.get(k) for k in ('time', 'repeat', 'date', 'day')], record.get('on', True) is not False
     # A schedule talks to one Bot or one group, never both.
     if body.get('groupId'):
         if not store.find('groups', body['groupId']): raise ValueError('找不到這個群組。')
@@ -472,7 +473,6 @@ def schedule_fields(store, body, record):
         if key in body:
             if not isinstance(body[key], bool): raise ValueError('設定無效。')
             record[key] = body[key]
-    if 'owner' in body: handover_set_owner(store, record, body['owner'], window=True)  # which Mac runs it, with 多台 Mac 同步 (handover.py)
     if not (record.get('botId') or record.get('groupId')) or not record.get('content') or not record.get('time'): raise ValueError('請選擇 Bot 或群組、填寫內容和時間。')
     now = datetime.datetime.now()
     if record.get('repeat') == 'monthly' and not record.get('day'): raise ValueError('請選擇每月幾號。')
@@ -482,6 +482,8 @@ def schedule_fields(store, body, record):
             raise ValueError('這個時間已經過了，請改日期或時間。')
     if record.get('on'): record.pop('done', None)
     record['since'] = now.isoformat()  # only times after this moment count
+    if record.get('ran') and (times != [record.get(k) for k in ('time', 'repeat', 'date', 'day')] or not was_on and record.get('on')): record['ran'] = record['since']  # new times, or on again: for 多台 Mac 同步 too (handover.py)
+    if 'owner' in body: handover_set_owner(store, record, body['owner'], window=True, was_on=was_on)  # which Mac runs it (handover.py)
     return record
 
 

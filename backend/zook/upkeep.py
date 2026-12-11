@@ -158,7 +158,7 @@ def sync_halt(store):
     for name in ('zook-sync-%s.json', 'zook-alive-%s.json'):  # the small one too (handover.py): this Mac is not to be given schedules
         try: os.unlink(os.path.join(sync['folder'], name % sync.get('deviceId')))
         except OSError: pass
-    sync.update(folder='', others=[], lastError=''); sync_marks(store, reset=True); store.save()
+    sync.update(folder='', others=[], lastError='', rewound=True); sync_marks(store, reset=True); store.save()  # rewound: handover_join
     return True
 
 

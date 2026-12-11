@@ -297,7 +297,7 @@ def sync_pass(app):
             others = sync_read_others(folder, own); alive = handover_read(folder, own)
         except RuntimeError as exc:
             with store.lock:
-                handover_memory(store)['tried'] = handover_clock()  # a folder it cannot read: this Mac goes on as it would alone (handover.py)
+                handover_heard(store, {''} if handover_away(store) else set())  # a folder it cannot read: alone, after 15 minutes if just back (handover.py)
                 if state.get('lastError') != str(exc): state['lastError'] = str(exc); store.save()
             return dict(on=True, error=str(exc))
         now, took, conflicts = time.time(), 0, 0
@@ -358,15 +358,15 @@ def sync_pass(app):
             changed = _digest([stamps, tombs]) != before
             if changed: sync_marks_save(store)
             names = [d for d, _, _ in others]
-            mem = handover_memory(store); known = {o.get('id') for o in state.get('others') or [] if isinstance(o, dict)} | set(state.get('waiting') or [])
-            missing = known - {d.get('id') for d in names if isinstance(d, dict)}  # a Mac known here whose file is not there now (iCloud still bringing it)
+            # Just back: every Mac known here is heard from anew first, or 15 minutes go by (handover.py).
+            known = {o.get('id') for o in list(state.get('others') or []) + names if isinstance(o, dict)} | set(state.get('waiting') or [])
+            seen = handover_seen(store, alive) if alive is not None else set()
+            missing = known - seen if back else set()
             if took or conflicts or state.get('lastError') or names != state.get('others'):
                 state.update(lastAt=NOW(), lastError='', others=names); store._chat_swept = 0; store.save()  # another Mac's changes can be in any conversation: look at all of them now
             else: state['lastAt'] = NOW()  # nothing to write down: the time is only shown
             held_told(store, held, '從另一台 Mac 同步來的 Bot，或另一台 Mac 換了它的模型')
-            mem['short'] = (mem.get('short') or handover_clock()) if missing else 0
-            if not missing or not back or handover_clock() - mem['short'] > HANDOVER_SILENT:  # what the others chose is in, or 15 minutes went by: its schedules may run (handover.py)
-                mem.update(tried=handover_clock(), short=0); missing = set()
+            missing = handover_heard(store, missing)
             if sorted(missing) != (state.get('waiting') or []): state['waiting'] = sorted(missing); store.save()  # kept over a restart of Zook
         target = os.path.join(folder, 'zook-sync-%s.json' % own)
         if changed or took or folder in _sync_unwritten or not os.path.exists(target):
@@ -385,7 +385,7 @@ def sync_pass(app):
                     state['lastError'] = '寫不進同步資料夾。'; store.save()
                     return dict(on=True, error='寫不進同步資料夾。')
         with store.lock:
-            if sync_state(store) is state and state.get('folder') == folder and alive is not None: handover_publish(store, alive)  # this Mac is here (handover.py)
+            if sync_state(store) is state and state.get('folder') == folder: handover_publish(store)  # this Mac is here (handover.py)
         if conflicts: log_activity(store, 'backup', '同步時有 %d 個對話兩台都改過，這台的版本另存成副本' % conflicts, by='Zook')
         return dict(on=True, took=took, conflicts=conflicts)
 
@@ -458,5 +458,5 @@ class Syncing:
         if not on: return
         try: sync_pass(self)
         except Exception:
-            handover_memory(self.store)['tried'] = handover_clock()  # a round that broke: this Mac goes on as it would alone (handover.py)
+            with self.store.lock: handover_heard(self.store, {''} if handover_away(self.store) else set())  # a round that broke: as a folder it cannot read
             raise
