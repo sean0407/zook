@@ -967,6 +967,9 @@ button {
 #toast.show {
   opacity: 1
 }
+#toast.with-action.show { pointer-events: auto; }
+.toast-btn { margin-left: 12px; background: none; border: 0; padding: 0; color: #9ecbff; font: inherit; font-weight: 600; cursor: pointer; }
+.side-none { padding: 10px 9px; margin: 0; }
 
 @media(max-width:1100px) {
   .sidebar {

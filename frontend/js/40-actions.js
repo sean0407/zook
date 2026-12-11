@@ -421,10 +421,10 @@
           knowReupload(id);  // 36c-knowledge.js
           break;
         case 'delete-bot': {
-          if (await askDeleteBots([$('#bot-form').dataset.id])) {  // the same question as the sidebar's right-click 刪除 (34f-multiselect.js)
+          const gone = $('#bot-form').dataset.id;
+          if (await askDeleteBots([gone])) {  // the same question as the sidebar's right-click 刪除 (34f-multiselect.js)
             closeModal();
-            await refresh();
-            toast('已刪除 Bot')
+            await afterDeleteBots([gone]);
           }
           break;
         }

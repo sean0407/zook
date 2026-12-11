@@ -40,7 +40,7 @@ class ConfirmDialog(unittest.TestCase):
         bot = source('34f-multiselect.js')  # #366: one question for the Bot form and the sidebar's right-click 刪除
         self.assertIn('ask(', bot)
         self.assertIn('在這些群組裡', bot); self.assertIn('會只剩 ${n} 位', bot)  # kept from #217
-        self.assertIn('喚回', bot); self.assertIn('各模型使用量', bot)  # can be brought back, and where
+        self.assertIn('喚回', bot); self.assertIn('設定 > 資料控管 > 最近刪除的 Bot', bot)  # can be brought back, and where (#422)
         self.assertIn('排程', bot)  # its schedules go with it
 
     def test_other_deletes_say_what_happens(self):
