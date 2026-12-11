@@ -198,8 +198,8 @@ def parse_cli_output(provider, text, model=''):
                 for change in (item.get('changes') or [])[:20]:
                     if isinstance(change, dict) and change.get('path'): out['web'].append(native_action('write', change['path']))
             elif kind == 'turn.completed' and isinstance(d.get('usage'), dict):
-                u = d['usage']; seen_usage = True
-                totals['input'] += _int(u.get('input_tokens')); totals['cachedInput'] += _int(u.get('cached_input_tokens')); totals['output'] += _int(u.get('output_tokens'))
+                u = d['usage']; seen_usage = True  # a running total for the thread (#430): the last one counts
+                totals = {'input': _int(u.get('input_tokens')), 'cachedInput': _int(u.get('cached_input_tokens')), 'output': _int(u.get('output_tokens'))}
             elif kind in ('error', 'turn.failed'):
                 err = d.get('error') if isinstance(d.get('error'), dict) else d
                 out['error'] += str(err.get('message') or '')[:2000] + '\n'; out['isError'] = True

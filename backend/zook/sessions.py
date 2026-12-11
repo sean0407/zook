@@ -30,6 +30,23 @@ def cli_session(kind, text):
     return str(found) if re.fullmatch(r'[A-Za-z0-9_.:-]{1,200}', str(found)) else ''
 
 
+def codex_turn_usage(store, thread, usage):
+    """Lock held. A continued Codex conversation reports the whole thread's tokens so far (#430): this reply's own part is
+    what grew since the last reply in that thread. A thread not seen before, or one whose input went down (reset or
+    compacted), counts what it reported. The totals are kept in the data file, so a restart does not start them from 0."""
+    if not thread or not isinstance(usage, dict): return usage
+    keys = ('input', 'cachedInput', 'output'); now = {k: _int(usage.get(k)) for k in keys}
+    seen = store.data.setdefault('codexTotals', {}); before = seen.pop(thread, None)
+    if not isinstance(before, dict) or now['input'] < _int(before.get('input')): seen[thread] = now; mine = usage
+    else:  # a figure missing this time is not taken as a reset: it adds nothing and the last total stays
+        seen[thread] = {k: max(now[k], _int(before.get(k))) for k in keys}
+        mine = dict(usage, **{k: max(0, now[k] - _int(before.get(k))) for k in keys})
+    if len(seen) > 500:  # only threads no conversation can continue any more are forgotten
+        open_ = {str((c.get('native') or {}).get('session') or '') for b in store.data['bots'] for c in b.get('chats') or []}
+        for old in [t for t in seen if t != thread and t not in open_][:len(seen) - 500]: seen.pop(old)
+    return mine
+
+
 # Exactly what each CLI prints on stderr when asked to continue a conversation it no longer has (checked on the real CLIs).
 _SESSION_LOST = re.compile(r'no rollout found for thread id|no conversation found with session id|no saved copy of session', re.I)
 
