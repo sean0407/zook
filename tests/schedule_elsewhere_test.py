@@ -159,7 +159,18 @@ class ElsewhereTest(unittest.TestCase):
         self.assertTrue(shown_on_b())  # B has not written it: only A's own file says so, on A's next round
         self.assertEqual([x['id'] for x in self.b.store.data['schedules']], [self.mine])
         self.rounds(self.a, self.b); self.assertFalse(shown_on_b())
-        self.a.form(self.sid, on=True); self.assertTrue(self.a.schedule(self.sid)['on'])  # turned on again by the user, here
+        with self.assertRaisesRegex(ValueError, 'Bot 已刪除'): self.a.form(self.sid, on=True)  # not turned on again while its Bot is gone
+        other = next(b for b in self.a.store.data['bots'] if not b.get('isAdmin'))['id']
+        self.a.form(self.sid, botId=other, on=True); self.assertTrue(self.a.schedule(self.sid)['on'])  # another Bot chosen, by the user, here
+
+    def test_a_one_time_schedule_whose_bot_is_gone_shows_why(self):
+        self.real(self.a)
+        with self.a.store.lock: self.a.store.data['schedules'].clear()
+        sid = self.a.form(None, botId=self.bot, content='一次', time='09:00', repeat='once', date='2030-01-07')
+        with self.a.store.lock: self.a.m.sync_drop_bot(self.a.store, self.a.store.find('bots', self.bot)); self.a.store.save()
+        self.day(0, self.a, sync=False); item = self.a.schedule(sid)
+        self.assertEqual((item['on'], item.get('done'), item['lastStatus'], len([n for n in self.a.notes if n.startswith('失敗')])), (False, None, 'failed', 1))
+        self.assertIn('Bot 已刪除', item['lastError'])
 
     def test_a_schedule_whose_bot_is_there_runs_as_before(self):
         self.real(self.a)

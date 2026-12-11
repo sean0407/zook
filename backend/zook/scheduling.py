@@ -69,7 +69,7 @@ class Scheduling:
         def handled(item, due, status, error=''):
             item.pop('held', None)
             item.update(since=due.isoformat(), lastAt=NOW(), lastStatus=status, lastError=error)
-            if item.get('repeat') == 'once': item.update(on=False, done=True)  # a one-time schedule is finished either way
+            if item.get('repeat') == 'once': item.update(on=False, **({} if status == 'failed' else dict(done=True)))  # finished either way; one that failed shows why (#440)
         with store.lock:
             for item, due in list(waiting()):
                 late = (now - due).total_seconds()
