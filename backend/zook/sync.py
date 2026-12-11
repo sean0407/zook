@@ -375,7 +375,7 @@ def sync_pass(app):
                     try:
                         os.fchmod(fd, 0o600)
                         with os.fdopen(fd, 'w', encoding='utf-8') as f: json.dump(payload, f, ensure_ascii=False)
-                        os.replace(temp, target); _sync_unwritten.discard(folder); store._host_wrote = (payload['host'], payload['hostEnd'])
+                        os.replace(temp, target); _sync_unwritten.discard(folder); host_written(store, target, payload)
                     finally:
                         if os.path.exists(temp): os.unlink(temp)
                 except OSError:
@@ -439,7 +439,7 @@ def sync_route(handler, store, parts, path):
         if folder:
             try: os.unlink(os.path.join(folder, 'zook-sync-%s.json' % own))
             except OSError: pass
-        log_activity(store, 'backup', '停止同步' + ('；由排程主機執行的 %d 個排程在這台先關閉' % off if off else ''))
+        log_activity(store, 'backup', '停止同步' + ('；由排程主機執行的 %d 個排程已從這台移除，主機照常執行' % off if off else ''))
         return handler.respond(200, sync_view(store))
     return handler.error(404, '找不到資源。')
 

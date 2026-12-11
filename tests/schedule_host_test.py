@@ -137,19 +137,23 @@ class HostTest(unittest.TestCase):
         self.assertEqual(self.a.route('PATCH', dict(on=True), '/api/sync/host', device=dict(id='p'))[0], 403)
         with self.assertRaises(ValueError): self.b.route('PATCH', dict(host=self.a.id), '/api/sync/host')
 
-    def test_with_no_host_each_mac_runs_only_its_own(self):
+    def test_switched_off_the_host_keeps_them_and_goes_on(self):  # #195 87cd785 高 1: what ran today does not run again
         mine = self.b.form(None, botId=self.bot, content='B 的', time='09:00'); self.rounds()
-        self.a.host(False); self.rounds()
-        self.day(0, self.a, self.b); self.assertEqual((self.a.runs, self.b.runs), ([self.sid], [mine]))
-        self.assertEqual(self.b.view()['scheduleLines'][self.sid], '在建立它的 Mac 執行；這裡的修改不會同步')
-        self.a.phone(self.sid, 'pause'); self.rounds()  # no longer synced: nothing is deleted or changed elsewhere
-        self.assertTrue(self.b.schedule(self.sid)['on']); self.assertIsNotNone(self.a.schedule(mine))
+        self.day(0, self.a, self.b); self.assertEqual((sorted(self.a.runs), self.b.runs), (sorted([self.sid, mine]), []))
+        self.at(10, 0); self.a.host(False); self.rounds()
+        self.assertEqual((self.b.schedule(self.sid), self.b.schedule(mine)), (None, None))  # the copies go: A runs them
+        self.assertEqual(self.a.schedule(mine)['madeOn'], self.a.id)
+        self.day(0, self.a, self.b, start='10:01', end='10:05'); self.assertEqual((len(self.a.runs), self.b.runs), (2, []))  # not again today
+        self.day(1, self.a, self.b); self.assertEqual((len(self.a.runs), self.b.runs), (4, []))
+        new = self.b.form(None, botId=self.bot, content='沒有主機時建的', time='09:00'); self.rounds()  # no host: each Mac its own
+        self.day(2, self.a, self.b); self.assertEqual((len(self.a.runs), self.b.runs), (6, [new]))
+        self.assertIsNone(self.a.schedule(new))
 
-    def test_deleted_here_while_no_host_never_deletes_it_elsewhere(self):  # Sonnet 1
-        self.a.host(False); self.rounds()
-        self.b.phone(self.sid, 'delete'); self.rounds()
-        self.a.host(True); self.rounds()
-        self.assertIsNotNone(self.a.schedule(self.sid)); self.assertIsNotNone(self.b.schedule(self.sid))  # A's list is the list
+    def test_deleted_or_paused_while_b_sleeps_stays_so(self):  # #195 87cd785 中 5
+        mine = self.b.form(None, botId=self.bot, content='B 的', time='09:00'); self.rounds()
+        self.a.phone(mine, 'pause'); self.a.phone(self.sid, 'delete'); self.rounds(self.a); self.a.host(False); self.rounds(self.a)  # B asleep
+        self.day(1, self.a, self.b); self.assertEqual((self.a.runs, self.b.runs), ([], []))
+        self.assertEqual((self.b.schedule(mine), self.a.schedule(mine)['on']), (None, False))
 
     def test_host_again_its_list_is_the_list(self):  # #195 高 1, GitHub Codex 3: deleted, paused, changed meanwhile never come back
         paused = self.a.form(None, botId=self.bot, content='暫停的', time='09:00'); edited = self.a.form(None, botId=self.bot, content='舊內容', time='09:00')
@@ -160,9 +164,10 @@ class HostTest(unittest.TestCase):
         self.assertEqual((self.a.schedule(paused)['on'], self.b.schedule(paused)['on']), (False, False))
         self.assertEqual((self.a.schedule(edited)['content'], self.b.schedule(edited)['content']), ('新內容', '新內容'))
         self.day(0, self.a, self.b); self.assertEqual((self.a.runs, self.b.runs), ([edited], []))
-        # Made the host in B's window instead: B's list is the list.
-        self.b.form(edited, content='B 的內容'); self.a.host(False); self.rounds(); self.b.host(True); self.rounds()
+        # Made the host in B's window instead: B's list is the list, a copy of A's kept first.
+        self.at(12, 0); self.b.form(edited, content='B 的內容'); self.rounds(); self.b.host(True); self.rounds()
         self.assertEqual(self.a.schedule(edited)['content'], 'B 的內容')
+        self.assertTrue(any('safety' in p.name for p in (Path(self.temp.name) / 'a').rglob('*') if p.is_file()))
 
     def test_an_old_host_back_from_sleep_reads_the_folder_first(self):  # Sonnet 3
         self.day(0, self.a, self.b, start='08:00', end='08:05'); self.at(20, 0)
@@ -218,7 +223,7 @@ class HostTest(unittest.TestCase):
             copy_ = json.loads(json.dumps(self.b.store.data)); next(x for x in copy_['schedules'] if x['id'] == self.sid)['on'] = False
             name = self.b.m.backup_write(self.b.store, 'manual', copy_)
             self.b.m.backup_restore(self.b.app, name)
-        self.assertEqual((self.b.view()['host'], self.b.schedule(self.sid)['on']), ('', False))  # stopped syncing: what A runs is off here
+        self.assertEqual((self.b.view()['host'], self.b.schedule(self.sid)), ('', None))  # stopped syncing: what A runs is not kept here
         self.b.route('POST', dict(folder=str(self.folder))); self.rounds()
         self.assertEqual((self.a.schedule(self.sid)['on'], self.b.schedule(self.sid)['on']), (True, True))
         self.day(0, self.a, self.b); self.assertEqual((self.a.runs, self.b.runs), ([self.sid], []))
@@ -235,16 +240,39 @@ class HostTest(unittest.TestCase):
             self.assertIsNone(self.a.m.sync_clean('schedules:' + self.sid, bad))
 
 
-    def test_stopping_sync_elsewhere_never_runs_twice_nor_brings_back(self):  # #195 中 3, 5
+    def test_stopping_sync_elsewhere_never_runs_twice_nor_brings_back(self):  # #195 中 3, 5; 87cd785 高 3
         mine = self.b.form(None, botId=self.bot, content='B 的', time='09:00'); self.rounds()
         self.b.route('DELETE')
-        self.assertEqual((self.b.schedule(self.sid)['on'], self.b.schedule(mine)['on']), (False, False))  # A runs them: off here, not 離線
-        self.assertNotIn('排程主機離線', self.b.view()['scheduleLines'].values())
+        self.assertEqual((self.b.schedule(self.sid), self.b.schedule(mine)), (None, None))  # A runs them: gone here, never on and idle
         self.day(0, self.a, self.b); self.assertEqual((sorted(self.a.runs), self.b.runs), (sorted([self.sid, mine]), []))
         self.a.phone(self.sid, 'delete'); self.rounds(self.a)
         self.b.route('POST', dict(folder=str(self.folder))); self.rounds()  # back: what was deleted meanwhile stays deleted
         self.assertEqual((self.a.schedule(self.sid), self.b.schedule(self.sid)), (None, None))
         self.assertEqual((self.a.schedule(mine)['on'], self.b.schedule(mine)['on']), (True, True))
+
+    def test_the_host_stopping_sync_keeps_running(self):  # #195 87cd785 高 2: also after the host was switched off first
+        self.a.host(False); self.rounds(); self.a.route('DELETE')
+        self.day(0, self.a, self.b); self.assertEqual((self.a.runs, self.b.runs), ([self.sid], []))
+        self.assertTrue(self.a.schedule(self.sid)['on'])
+
+    def test_damaged_data_from_an_older_copy_never_runs_twice(self):  # #195 87cd785 中 8: no marks in the copy
+        mine = self.b.form(None, botId=self.bot, content='B 的', time='09:00'); self.rounds()
+        with self.b.store.lock:
+            for x in self.b.store.data['schedules']: x.pop('hosted', None)
+            self.b.m.sync_halt(self.b.store)  # as Store() does when it falls back to a copy
+        self.day(0, self.a, self.b); self.assertEqual(self.b.runs, [])
+
+    def test_more_than_fifty_still_run_on_the_host(self):  # #195 87cd785 中 6
+        with self.b.store.lock: self.b.m.MAX_SCHEDULES = 1
+        mine = self.b.form(None, botId=self.bot, content='B 的', time='09:00'); self.rounds()
+        self.day(0, self.a, self.b); self.assertIn(mine, self.a.runs)
+
+    def test_a_new_host_runs_what_falls_due_meanwhile_once_written(self):  # #195 87cd785 中 7, GitHub Codex P1, P2
+        self.at(8, 59); self.b.host(True); self.rounds()
+        self.day(0, self.a, self.b, start='09:00', end='09:05'); self.assertEqual((self.a.runs, self.b.runs), ([], [self.sid]))  # 09:00 not skipped
+        self.at(12, 0); os.chmod(self.folder, 0o555); self.addCleanup(os.chmod, self.folder, 0o755)  # A can read the folder, not write to it
+        self.a.host(True); self.assertEqual(self.a.view()['scheduleLines'][self.sid], '還沒寫進同步資料夾，排程先不執行')
+        self.day(1, self.a, start='08:55', end='09:10'); self.assertEqual(self.a.runs, [])
 
     def test_a_host_just_back_waits_for_the_new_files(self):  # #195 中 6: iCloud brings B's file a little after A wakes
         path = self.folder / ('zook-sync-%s.json' % self.b.id); old = path.read_text()
