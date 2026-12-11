@@ -10,8 +10,10 @@ FORGET_LIST = 5
 # 「記住…」 refuses what plainly looks like a password or a key (#419): a Bot once said it would not keep a card PIN and saved it
 # to shared memory anyway. Few, precise rules, so ordinary memories (an extension, an order number, a date) still save.
 _W = lambda w: r'(?<![A-Za-z0-9_])(?:%s)(?![A-Za-z0-9_])' % w  # a whole word: max_token or 1Password is not one
-# between the word and its value only a mark, a quote or a linking word (「密碼為」「PIN code is」「密碼已改為「…」」), so 「忘記密碼請打分機 1234」 is no password
-_GAP = r'(?:[\s:：=＝「」『』"\'“”‘’]|is|was|code|碼|码|為|为|是|已|設為|設成|設定為|設定成|改為|改成|換為|換成){0,8}?'
+# Between the word and its value, within 12, only marks, brackets, quotes, spaces or linking characters (「密碼已更改為（…）」
+# 「PIN code is」); one ordinary verb or noun in between (「忘記密碼請打分機 1234」) and it is no password.
+_GAP = (r'(?:[\s:：=＝,，.。、;；~～\-_()（）\[\]［］{}｛｝【】〔〕「」『』《》〈〉<>"\'`“”‘’]'
+        r'|[為为是已更改成設设定置換换了修經经變变新碼码]|is|was|code|number){0,12}?')
 _KEY = r'(?:金鑰|密鑰|密钥|%s)' % _W(r'token|api[ _-]?key|secret')
 SECRET_RES = [re.compile(p, re.I) for p in (
     # a password, PIN or card-number word, then 4+ digits or 6+ letters and digits with a digit in it
@@ -32,17 +34,16 @@ def _luhn(digits):
     return sum(sum(divmod(int(d) * 2, 10)) if i % 2 else int(d) for i, d in enumerate(reversed(digits))) % 10 == 0
 
 
+# a card number: 4-4-4-4 or 4-6-5 (spaces or hyphens) or 13–19 digits in a row, starting 3–6 and passing the checksum;
+# what comes before or after it does not matter (「4111 1111 1111 1111 12/28」), and no two numbers are joined into one
+CARD_RE = re.compile(r'(?<!\d)(?:\d{4}([ \-])\d{4}\1\d{4}\1\d{4}|\d{4}([ \-])\d{6}\2\d{5}|\d{13,19})(?!\d)')
+
+
 def looks_secret(text):
     if any(r.search(text) for r in SECRET_RES): return True
-    # a card number: 13–19 digits in a row of digit groups (「4111 1111 1111 1111 12/28」), whatever comes before or after it
-    for run in re.findall(r'\d+(?:[\s\-]{1,2}\d+)*', text):
-        groups = re.findall(r'\d+', run)
-        for i in range(len(groups)):
-            digits = ''
-            for g in groups[i:]:
-                digits += g
-                if len(digits) > 19: break
-                if len(digits) >= 13 and _luhn(digits): return True
+    for m in CARD_RE.finditer(text):
+        digits = re.sub(r'\D', '', m.group())
+        if digits[0] in '3456' and _luhn(digits): return True
     return False
 
 
