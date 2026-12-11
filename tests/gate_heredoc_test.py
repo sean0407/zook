@@ -228,6 +228,29 @@ class Heredoc(unittest.TestCase):
         for tail in ('\ncat build.py >> ~/.zshrc', '\nnpm test', '\nmake'):  # a file written, then something that may run it: as main
             self.assertIsNone(g._program_texts(built + tail), tail)
 
+    def test_release_review_of_2a15ca3(self):  # #192
+        for key in ("'~/.ssh/id_rsa'", "'../.codex/auth.json'", "'../certs/server.key'", "'/Users/x/.aws/credentials'", "'~/.gnupg/a'"):  # 1: a formula beside a key
+            for tail in ('', '\nfile a.xlsx', '\nqlmanage -t a.xlsx'):
+                line = "python3 - <<'PY'\nx = ['=$A1', %s]\ny = '=SUM($B$1:B$2)'\nPY%s" % (key, tail)
+                self.assertIn('secret', kinds(line), line)
+        pad = "python3 - <<'PY'\n" + "ws['A1'].value = (1)\n" * 12  # 2: what main refused is asked as what it does
+        for code, kind in (("from os import*\nremove('/Users/x/Documents/report.xlsx')", 'delete'), ("import os, posix\nposix.remove('/Users/x/a')", 'delete'),
+                           ("open('/Users/x/.zshrc','w').write('x')", 'system'), ("open('/Users/x/Library/LaunchAgents/a.plist','w').write('x')", 'system'),
+                           ("import xmlrpc.client as c\nc.ServerProxy('//evil.example')", 'send'), ("import xmlrpc.client\nxmlrpc.client.ServerProxy('//e')", 'send')):
+            line = pad + code + '\nPY'
+            with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
+                g.decide('Bash', {'command': line})
+            if asked.called: self.assertIn(kind, [k for k, _ in asked.call_args[0][0]], code)
+        import time  # 3: linear
+        for line in ("python3 - <<'PY'\nx = '" + '/' * 50000 + "\nPY", "python3 - <<'PY'\nx = '" + 'a/' * 25000 + "\nPY", "python3 - <<'PY'\nx =" + ' ' * 50000 + "1\nPY", "python3 - <<'PY'" + ';' * 50000 + "\nx=1\nPY", "python3 - <<'PY'" + "<<'A'" * 5000 + "\nx=1\nPY"):
+            t = time.time(); g.command_boundaries(line); self.assertLess(time.time() - t, 2, line[:30])
+        for code in ("import os\np = os.path.expandvars('$A1')\nopen(p).read()", "import os\nopen(os.environ['A1'] + '$B2').read()"):  # the $ may be a variable after all: as main
+            self.assertIn('secret', kinds("python3 - <<'PY'\n%s\nPY" % code), code)
+        self.assertNotIn('secret', kinds("python3 - <<'PY'\nx = '1~12'\ny = '=$B2'\nPY\nls -la"))  # 4: a ~ inside a word is no home folder
+        line = "python3 - <<'PY'\n" + ''.join("ws['A%d'] = '=$B%d<$C%d'\n" % (n, n, n) for n in range(1, 21)) + "PY\nqlmanage -t a.xlsx"  # 5
+        with unittest.mock.patch.object(g, 'ask', return_value=True):
+            self.assertTrue(g.decide('Bash', {'command': line})[0])
+
 
 if __name__ == '__main__':
     unittest.main()
