@@ -47,6 +47,43 @@ def looks_secret(text):
     return False
 
 
+def remember_tool(store, bot_id, runtime, origin):
+    """「記住…」; with replaces (#433) it corrects a memory: the old one goes and the new one is saved, so a fact the user changed
+    (交貨日 4/18 → 5/2) does not stay behind for the Bot to answer from once the conversation is compacted. The memory list in the
+    prompt shows each memory's short id (memory_block); only one the Bot may read, and only in a turn the user sent, like forgetting."""
+    S = lambda d: {'type': 'string', 'description': d}
+    def remember(args):
+        content, scope, old = args['content'].strip(), args.get('scope'), str(args.get('replaces') or '').strip()
+        if not content or len(content) > 2000: raise RuntimeError('記憶內容需為 1–2000 字。')
+        if scope not in (None, '', 'bot', 'shared'): raise RuntimeError('scope 只能是 bot 或 shared。')
+        if scope == 'shared' and origin != 'user': raise RuntimeError('這個回合是由%s啟動的，不能寫入所有 Bot 共用的記憶。只記在自己這裡（scope 用 bot）。' % ORIGIN_NAMES.get(origin, '其他來源'))
+        if old and origin != 'user': raise RuntimeError('這個回合是由%s啟動的，不能取代記憶。' % ORIGIN_NAMES.get(origin, '其他來源'))
+        if looks_secret(content): return {'saved': False, 'reason': '這看起來是密碼或金鑰，沒有記下。'}  # #419; a replaced one stays
+        with store.lock:
+            mems = store.data['memories']
+            gone = None
+            if old:
+                hits = [m for m in mems if (not m.get('botId') or m.get('botId') == bot_id) and old in (m.get('id'), (m.get('id') or '')[:8])]
+                if len(hits) != 1: raise RuntimeError('找不到 id 為 %s 的記憶，請用記憶清單裡 [ ] 中的 id。' % old[:40])
+                gone = hits[0]
+                if not scope: scope = 'shared' if not gone.get('botId') else 'bot'
+            scope = scope or 'bot'
+            owner = '' if scope == 'shared' else bot_id
+            if gone: mems.remove(gone)
+            if not any(m['content'] == content and m.get('botId', '') == owner for m in mems):
+                item = dict(id=ID(), botId=owner, content=content, createdBy=bot_id, createdAt=NOW())
+                if origin != 'user': item['origin'] = origin  # written while nobody was watching: shown as such, and told apart in the prompt
+                mems.append(item); del mems[:-500]
+            elif not gone: return {'saved': False, 'reason': '已經記過了'}
+            store.save()
+        return dict({'saved': True, 'scope': scope}, **({'replaced': gone['content']} if gone else {}))
+    return (runtime._schema('zook_remember', 'Save a long-term memory for future conversations (user preferences, facts, decisions). Never store secrets. '
+                            'When the user corrects or changes something a memory says, give that memory\'s id in replaces instead of saving a second one.',
+                            {'content': S('What to remember, one concise statement'), 'scope': S('bot (only you) or shared (all Bots); default bot, or the replaced memory\'s'),
+                             'replaces': S('Id of the memory this corrects, shown in [ ] before it in the memory list; it is deleted')}, ['content'], False),
+            remember, lambda a: bool(str(a.get('replaces') or '').strip()))  # replacing deletes one: it follows 主動性, like forgetting
+
+
 def forget_tool(store, bot_id, runtime, origin):
     S = lambda d: {'type': 'string', 'description': d}
     def forget(args):
@@ -64,5 +101,5 @@ def forget_tool(store, bot_id, runtime, origin):
             gone = {id(m) for m in hits}
             mems[:] = [m for m in mems if id(m) not in gone]; store.save()
         return {'forgotten': [m['content'] for m in hits]}
-    return (runtime._schema('zook_forget', 'Forget (delete) a long-term memory when the user asks you to. Give the memory\'s exact text, or a part that only one memory has.',
+    return (runtime._schema('zook_forget', 'Forget (delete) a long-term memory that is out of date, wrong or that the user asks you to forget. Give the memory\'s exact text, or a part that only one memory has.',
                             {'content': S('The memory to forget, as it is written')}, ['content'], False), forget, True)

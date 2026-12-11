@@ -544,7 +544,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 if bot.get('isAdmin') and not resume: prompt += '\n你是團隊總管：可以用 zook_list_team 查看所有 Bot 和群組，用 zook_create_bot 新增 Bot，用 zook_update_bot 修改既有 Bot（名稱、工作、模型、帳號、思考強度；要改的 Bot 放在同一次呼叫，合成一張核准卡；送出卡片就結束回覆，使用者按允許後 Zook 會自己改），用 zook_create_group 把 Bot 拉成群組，用 zook_start_group_discussion 在群組發起討論。新增前先確認沒有重複的 Bot。'
                 if not resume: prompt += feature_note(features, kind)
                 if not planning and not resume: prompt += schedule_instructions()
-                if not planning and not resume: prompt += '\n記憶：使用者告訴你值得長期記住的偏好、事實或決定時，用 zook_remember 記下（scope=bot 只給你自己，scope=shared 給所有 Bot）；使用者要你忘掉某則記憶時，用 zook_forget。不要記錄密碼、金鑰或一次性的內容。'
+                if not planning and not resume: prompt += '\n記憶：使用者告訴你值得長期記住的偏好、事實或決定時，用 zook_remember 記下（scope=bot 只給你自己，scope=shared 給所有 Bot）；使用者更正先前說過的事時，用 zook_remember 的 replaces 帶舊記憶的 id 取代它，不要另記一筆；記憶過時或使用者要你忘掉時，用 zook_forget。不要記錄密碼、金鑰或一次性的內容。'
                 if choices_for(store, job): prompt += ASK_NOTE
                 if 'zook_browser_open' in [t.get('name') for t in tools]: prompt += BROWSER_PROMPT
                 if kind == 'grok': prompt += '\nZook 工具在這裡的完整名稱是 zook__ 加上工具名，例如 zook__zook_create_schedule。'
@@ -805,22 +805,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
         The third item says whether a call needs approval: False (never), True (depends on 主動性), 'always'."""
         store, bot_id = self.store, bot['id']
         S = lambda d: {'type': 'string', 'description': d}
-        def remember(args):
-            content, scope = args['content'].strip(), args.get('scope') or 'bot'
-            if not content or len(content) > 2000: raise RuntimeError('記憶內容需為 1–2000 字。')
-            if scope not in ('bot', 'shared'): raise RuntimeError('scope 只能是 bot 或 shared。')
-            if scope == 'shared' and origin != 'user': raise RuntimeError('這個回合是由%s啟動的，不能寫入所有 Bot 共用的記憶。只記在自己這裡（scope 用 bot）。' % ORIGIN_NAMES.get(origin, '其他來源'))
-            if looks_secret(content): return {'saved': False, 'reason': '這看起來是密碼或金鑰，沒有記下。'}  # #419 (memorytools.py)
-            with store.lock:
-                mems = store.data['memories']
-                if any(m['content'] == content and m.get('botId', '') == ('' if scope == 'shared' else bot_id) for m in mems): return {'saved': False, 'reason': '已經記過了'}
-                item = dict(id=ID(), botId='' if scope == 'shared' else bot_id, content=content, createdBy=bot_id, createdAt=NOW())
-                if origin != 'user': item['origin'] = origin  # written while nobody was watching: shown as such, and told apart in the prompt
-                mems.append(item); del mems[:-500]; store.save()
-            return {'saved': True, 'scope': scope}
-        tools = [(runtime._schema('zook_remember', 'Save a long-term memory for future conversations (user preferences, facts, decisions). Never store secrets.',
-                                  {'content': S('What to remember, one concise statement'), 'scope': S('bot (only you) or shared (all Bots); default bot')}, ['content'], False), remember, False)]
-        tools.append(forget_tool(store, bot_id, runtime, origin))  # 「忘掉…」 (memorytools.py, #298)
+        tools = [remember_tool(store, bot_id, runtime, origin), forget_tool(store, bot_id, runtime, origin)]  # 「記住…／忘掉…」 (memorytools.py, #298 #433)
         tools += self.schedule_tools(bot, runtime, group_id, origin)
         if group_id: tools.append(group_file_tool(store, group_id, runtime))
         if not bot.get('isAdmin'): return tools
