@@ -278,3 +278,28 @@ def _one_text(command, found):
     if runs and not any(k == 'unclear' for k, _ in out): out.append(_hit('unclear', '（程式可能執行其他指令）'))
     said = '%s：%s%s%s' % (LABELS['unclear'], '、'.join(said), '，程式可能執行其他指令' if runs else '', '，Zook 沒有逐行確認內容' if whole > MAX_ACTIONS else '')
     return out + [h for h in hits if h not in out], '' if rest or not (runs or whole > MAX_ACTIONS) else said  # otherwise main's words
+
+
+LEAD_ALONE = re.compile(r'''[ \t]*(?:(?:cd|mkdir[ \t]+-p)[ \t]+(?:[\w./~@+,:=-]+|'[^'\n]*'|"[^"$`\\\n]*")(?:[ \t]*&&[ \t]*|[ \t]*$))*''')  # blank, cd …, mkdir -p …
+
+
+def _merged_card(tool, data, home):
+    """The card of a line main refuses as too much for one card, read with its here-document's text as one action (#415); None (main's
+    refusal stands) unless the line is exactly one plain python3 - <<'PY' text: before it only blank lines, cd and mkdir -p; after it only
+    commands that look at what it made (AROUND); and every item of the line read without that text, as main reads it, is on the card."""
+    command = data.get('command') if isinstance(data, dict) else None
+    texts = _program_texts(command) if isinstance(command, str) else None
+    if not texts or len(texts[1]) != 1 or texts[1][0][1] or not re.fullmatch(r'python3(?:\.\d+)?', os.path.basename(texts[1][0][0] or '')): return None
+    lines = texts[0].split('\n'); at = [n for n, x in enumerate(lines) if '<<' in x]
+    if len(at) != 1 or lines[at[0]].count('<<') != 1 or not PLAIN_PY.fullmatch(lines[at[0]]) or any(not LEAD_ALONE.fullmatch(x) for x in lines[:at[0]]): return None
+    for line in lines[at[0] + 2:]:  # after its end marker: only a look at what it made (qlmanage, file, unzip -l, soffice …), never redirected
+        if set(line) & set('<>'): return None
+        for part in _split(line)[0]:
+            stripped = _strip(_redirects(part)[0])
+            if part and not (stripped and os.path.basename(stripped[0]) in AROUND - {'cd', 'mkdir'}): return None
+    _HEREDOC[0] = True
+    try: again = _verdict(tool, data, home)
+    finally: _HEREDOC[0] = False
+    if again[0] != 'ask': return None
+    shown = set(again[1])  # the line without the program's text, as main reads it: nothing on it missing from the card
+    return again if all(k == 'unclear' or (k, t) in shown for k, t in command_boundaries(texts[0])) else None

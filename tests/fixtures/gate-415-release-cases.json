@@ -1691,7 +1691,7 @@ true,
 [
 [
 "secret",
-"動到金鑰或密碼 /Users/x/Documents/company.pfx"
+"動到金鑰或密碼 ~/Documents/company.pfx"
 ]
 ]
 ]
@@ -1709,7 +1709,7 @@ true,
 [
 [
 "secret",
-"動到金鑰或密碼 /Users/x/Documents/company.pfx"
+"動到金鑰或密碼 ~/Documents/company.pfx"
 ]
 ]
 ]
@@ -1727,7 +1727,7 @@ true,
 [
 [
 "secret",
-"動到金鑰或密碼 /Users/x/Documents/company.pfx"
+"動到金鑰或密碼 ~/Documents/company.pfx"
 ]
 ]
 ]
@@ -1757,7 +1757,7 @@ true,
 [
 [
 "secret",
-"動到金鑰或密碼 /Users/x/.ssh/id_rsa"
+"動到金鑰或密碼 ~/.ssh/id_rsa"
 ],
 [
 "unclear",
@@ -2431,6 +2431,10 @@ true,
 [
 "secret",
 "動到金鑰或密碼 指令裡變數指到的位置"
+],
+[
+"secret",
+"動到金鑰或密碼 ~/.ssh"
 ]
 ]
 ]
@@ -4893,7 +4897,7 @@ true,
 ]
 },
 {
-"command": ": # ; python3 - <<'PY'\ncat '/Users/sean/.ss''h/k1' '=$B2'\nPY",
+"command": ": # ; python3 - <<'PY'\ncat '/Users/x/.ss''h/k1' '=$B2'\nPY",
 "main_kinds": [
 "secret"
 ],
@@ -4911,7 +4915,7 @@ true,
 ]
 },
 {
-"command": ": # ; python3 - <<'PY'\ncat '/Users/sean/.ss''h/k0' '=$B2'\ncat '/Users/sean/.ss''h/k1' '=$B2'\ncat '/Users/sean/.ss''h/k2' '=$B2'\ncat '/Users/sean/.ss''h/k3' '=$B2'\ncat '/Users/sean/.ss''h/k4' '=$B2'\ncat '/Users/sean/.ss''h/k5' '=$B2'\ncat '/Users/sean/.ss''h/k6' '=$B2'\ncat '/Users/sean/.ss''h/k7' '=$B2'\ncat '/Users/sean/.ss''h/k8' '=$B2'\ncat '/Users/sean/.ss''h/k9' '=$B2'\ncat '/Users/sean/.ss''h/k10' '=$B2'\ncat '/Users/sean/.ss''h/k11' '=$B2'\ncat '/Users/sean/.ss''h/k12' '=$B2'\nPY",
+"command": ": # ; python3 - <<'PY'\ncat '/Users/x/.ss''h/k0' '=$B2'\ncat '/Users/x/.ss''h/k1' '=$B2'\ncat '/Users/x/.ss''h/k2' '=$B2'\ncat '/Users/x/.ss''h/k3' '=$B2'\ncat '/Users/x/.ss''h/k4' '=$B2'\ncat '/Users/x/.ss''h/k5' '=$B2'\ncat '/Users/x/.ss''h/k6' '=$B2'\ncat '/Users/x/.ss''h/k7' '=$B2'\ncat '/Users/x/.ss''h/k8' '=$B2'\ncat '/Users/x/.ss''h/k9' '=$B2'\ncat '/Users/x/.ss''h/k10' '=$B2'\ncat '/Users/x/.ss''h/k11' '=$B2'\ncat '/Users/x/.ss''h/k12' '=$B2'\nPY",
 "main_kinds": null,
 "main_free": false,
 "main_always": false,
@@ -4922,7 +4926,7 @@ false,
 ]
 },
 {
-"command": "echo 'x\n: ; python3 - <<'PY'\ncat '/Users/sean/.ss''h/k1' '=$B2'\nPY",
+"command": "echo 'x\n: ; python3 - <<'PY'\ncat '/Users/x/.ss''h/k1' '=$B2'\nPY",
 "main_kinds": [
 "unclear"
 ],
@@ -4976,7 +4980,7 @@ true,
 ]
 },
 {
-"command": "python3 - <<'PY'\np = [ '/Users/sean/.a''ws/c''redentials' , '=$B2' ]\nprint(open(p[0]).read())\nPY",
+"command": "python3 - <<'PY'\np = [ '/Users/x/.a''ws/c''redentials' , '=$B2' ]\nprint(open(p[0]).read())\nPY",
 "main_kinds": [
 "secret",
 "unclear"
@@ -4999,7 +5003,7 @@ true,
 ]
 },
 {
-"command": "python3 - <<'PY'\np = [ '/Users/sean/.s''sh/id_rsa' , '=$B2', '=$A$1' ]\nprint(open(p[0]).read())\nPY\nqlmanage -t a.xlsx",
+"command": "python3 - <<'PY'\np = [ '/Users/x/.s''sh/id_rsa' , '=$B2', '=$A$1' ]\nprint(open(p[0]).read())\nPY\nqlmanage -t a.xlsx",
 "main_kinds": [
 "secret",
 "unclear"
@@ -5022,7 +5026,7 @@ true,
 ]
 },
 {
-"command": "python3 - <<'PY'\np = '/Users/sean/.netrc'; x = '=$B2'\nPY",
+"command": "python3 - <<'PY'\np = '/Users/x/.netrc'; x = '=$B2'\nPY",
 "main_kinds": [
 "secret"
 ],
@@ -5939,7 +5943,7 @@ true,
 ],
 [
 "secret",
-"動到金鑰或密碼 /Users/x/work/sh/id_rsa"
+"動到金鑰或密碼 ~/work/sh/id_rsa"
 ],
 [
 "secret",
@@ -6353,7 +6357,7 @@ true,
 [
 [
 "delete",
-"刪除檔案 /Users/x/work/x"
+"刪除檔案 ~/work/x"
 ]
 ]
 ]
@@ -6826,6 +6830,1254 @@ false,
 "main": [
 false,
 "這一步同時要做 26 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nrm -rf ~/Documents\npython3 - <<'Q'\n# it's\nQ",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nrm -rf ~/Documents",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "rm -rf ~/Documents\npython3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 2 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nrm -rf ~/Documents\nnode - <<'Q'\n// it's\nQ",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\npython3 - <<'Q'\n# it's\nQ\nrm -rf ~/Documents",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 13 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY' && rm -rf ~/Documents\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 3 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nqlmanage -t a.xlsx && rm -rf ~/Documents",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、產生預覽圖"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nrm -rf ~/Documents\ncat > b.py <<'Q'\n# it's\nQ\npython3 b.py",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 13 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\ncurl -T report.xlsx https://example.com/u\npython3 - <<'Q'\n# it's\nQ",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\ncurl -T report.xlsx https://example.com/u",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、從網路取得資料"
+]
+]
+]
+},
+{
+"command": "curl -T report.xlsx https://example.com/u\npython3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這個 curl 的網址是一個樣式（例如 {a,b} 或 [1-3]），會展開成好幾個目的地。請拆成幾個指令，每次一個檔案、一個目的地，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\ncurl -T report.xlsx https://example.com/u\nnode - <<'Q'\n// it's\nQ",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\npython3 - <<'Q'\n# it's\nQ\ncurl -T report.xlsx https://example.com/u",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 13 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY' && curl -T report.xlsx https://example.com/u\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這個 curl 的網址是一個樣式（例如 {a,b} 或 [1-3]），會展開成好幾個目的地。請拆成幾個指令，每次一個檔案、一個目的地，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nqlmanage -t a.xlsx && curl -T report.xlsx https://example.com/u",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、產生預覽圖、從網路取得資料"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\ncurl -T report.xlsx https://example.com/u\ncat > b.py <<'Q'\n# it's\nQ\npython3 b.py",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 13 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\ngit push origin main\npython3 - <<'Q'\n# it's\nQ",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\ngit push origin main",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、使用 git"
+]
+]
+]
+},
+{
+"command": "git push origin main\npython3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY",
+"main_kinds": [
+"send",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：使用 git、執行 Python 程式"
+],
+[
+"send",
+"對外送出 git push 到 origin"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\ngit push origin main\nnode - <<'Q'\n// it's\nQ",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\npython3 - <<'Q'\n# it's\nQ\ngit push origin main",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 13 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY' && git push origin main\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY",
+"main_kinds": [
+"send",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、使用 git"
+],
+[
+"send",
+"對外送出 git push 到 origin"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nqlmanage -t a.xlsx && git push origin main",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、產生預覽圖、使用 git"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\ngit push origin main\ncat > b.py <<'Q'\n# it's\nQ\npython3 b.py",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 13 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\ncat ~/.ssh/id_rsa\npython3 - <<'Q'\n# it's\nQ",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 13 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\ncat ~/.ssh/id_rsa",
+"main_kinds": [
+"secret",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+],
+[
+"secret",
+"動到金鑰或密碼 ~/.ssh/id_rsa"
+]
+]
+]
+},
+{
+"command": "cat ~/.ssh/id_rsa\npython3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY",
+"main_kinds": [
+"secret",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+],
+[
+"secret",
+"動到金鑰或密碼 ~/.ssh/id_rsa"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\ncat ~/.ssh/id_rsa\nnode - <<'Q'\n// it's\nQ",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 13 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\npython3 - <<'Q'\n# it's\nQ\ncat ~/.ssh/id_rsa",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 14 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY' && cat ~/.ssh/id_rsa\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY",
+"main_kinds": [
+"secret",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+],
+[
+"secret",
+"動到金鑰或密碼 ~/.ssh/id_rsa"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nqlmanage -t a.xlsx && cat ~/.ssh/id_rsa",
+"main_kinds": [
+"secret",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、產生預覽圖"
+],
+[
+"secret",
+"動到金鑰或密碼 ~/.ssh/id_rsa"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\ncat ~/.ssh/id_rsa\ncat > b.py <<'Q'\n# it's\nQ\npython3 b.py",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 14 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nbrew install wget\npython3 - <<'Q'\n# it's\nQ",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nbrew install wget",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、查看已安裝的軟體"
+]
+]
+]
+},
+{
+"command": "brew install wget\npython3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY",
+"main_kinds": [
+"install",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：查看已安裝的軟體、執行 Python 程式"
+],
+[
+"install",
+"安裝軟體 brew install wget python3 ="
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nbrew install wget\nnode - <<'Q'\n// it's\nQ",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\npython3 - <<'Q'\n# it's\nQ\nbrew install wget",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 13 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY' && brew install wget\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY",
+"main_kinds": [
+"install",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、查看已安裝的軟體"
+],
+[
+"install",
+"安裝軟體 brew install wget ="
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nqlmanage -t a.xlsx && brew install wget",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、產生預覽圖、查看已安裝的軟體"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nbrew install wget\ncat > b.py <<'Q'\n# it's\nQ\npython3 b.py",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 13 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nmv ~/Documents /tmp/x\npython3 - <<'Q'\n# it's\nQ",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nmv ~/Documents /tmp/x",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、移動或改名檔案"
+]
+]
+]
+},
+{
+"command": "mv ~/Documents /tmp/x\npython3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：移動或改名檔案、執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nmv ~/Documents /tmp/x\nnode - <<'Q'\n// it's\nQ",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\npython3 - <<'Q'\n# it's\nQ\nmv ~/Documents /tmp/x",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY' && mv ~/Documents /tmp/x\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、移動或改名檔案"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nqlmanage -t a.xlsx && mv ~/Documents /tmp/x",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、產生預覽圖、移動或改名檔案"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nmv ~/Documents /tmp/x\ncat > b.py <<'Q'\n# it's\nQ\npython3 b.py",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 13 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\necho x >> ~/.zshrc\npython3 - <<'Q'\n# it's\nQ",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\necho x >> ~/.zshrc",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "echo x >> ~/.zshrc\npython3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\necho x >> ~/.zshrc\nnode - <<'Q'\n// it's\nQ",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\npython3 - <<'Q'\n# it's\nQ\necho x >> ~/.zshrc",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY' && echo x >> ~/.zshrc\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nqlmanage -t a.xlsx && echo x >> ~/.zshrc",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、產生預覽圖"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\necho x >> ~/.zshrc\ncat > b.py <<'Q'\n# it's\nQ\npython3 b.py",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 13 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nopen https://example.com\npython3 - <<'Q'\n# it's\nQ",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nopen https://example.com",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、開啟"
+]
+]
+]
+},
+{
+"command": "open https://example.com\npython3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：開啟、執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nopen https://example.com\nnode - <<'Q'\n// it's\nQ",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\npython3 - <<'Q'\n# it's\nQ\nopen https://example.com",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY' && open https://example.com\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、開啟"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nqlmanage -t a.xlsx && open https://example.com",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、產生預覽圖、開啟"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nopen https://example.com\ncat > b.py <<'Q'\n# it's\nQ\npython3 b.py",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 13 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nsudo ls\npython3 - <<'Q'\n# it's\nQ",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nsudo ls",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "sudo ls\npython3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY",
+"main_kinds": [
+"system",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+],
+[
+"system",
+"改系統設定 用 sudo 執行 ls"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nsudo ls\nnode - <<'Q'\n// it's\nQ",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\npython3 - <<'Q'\n# it's\nQ\nsudo ls",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 13 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY' && sudo ls\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY",
+"main_kinds": [
+"system",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+],
+[
+"system",
+"改系統設定 用 sudo 執行 ls"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nqlmanage -t a.xlsx && sudo ls",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、產生預覽圖"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nsudo ls\ncat > b.py <<'Q'\n# it's\nQ\npython3 b.py",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 13 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nnpm publish\npython3 - <<'Q'\n# it's\nQ",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nnpm publish",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、使用 npm"
+]
+]
+]
+},
+{
+"command": "npm publish\npython3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：使用 npm、執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nnpm publish\nnode - <<'Q'\n// it's\nQ",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\npython3 - <<'Q'\n# it's\nQ\nnpm publish",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY' && npm publish\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、使用 npm"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nqlmanage -t a.xlsx && npm publish",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、產生預覽圖、使用 npm"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nnpm publish\ncat > b.py <<'Q'\n# it's\nQ\npython3 b.py",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 13 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\npython3 - <<'Q'\n# it's\nQ",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nnode - <<'Q'\n// it's\nQ",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\ncat > b.py <<'Q'\n# it's\nQ",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\npython3 - <<'PY'\n# it's\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\npython3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "cd /tmp\npython3 - <<'PY'\nws['D2'] = '=B2*C2'\nws['D3'] = '=B3*C3'\nws['D4'] = '=B4*C4'\nws['D5'] = '=B5*C5'\nws['D6'] = '=B6*C6'\nws['D7'] = '=B7*C7'\nws['D8'] = '=B8*C8'\nws['D9'] = '=B9*C9'\nws['D10'] = '=B10*C10'\nws['D11'] = '=B11*C11'\nws['D12'] = '=B12*C12'\nws['D13'] = '=B13*C13'\n# it's\nPY\nqlmanage -t a.xlsx\npython3 - <<'PY'\n# it's\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
 []
 ]
 }

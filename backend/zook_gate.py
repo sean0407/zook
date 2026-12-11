@@ -921,9 +921,7 @@ def decide(tool, data, home=''):
     was, _HEREDOC[0], _SEEN[0] = _HEREDOC[0], False, {}
     try:
         said = _verdict(tool, data, home)
-        if said[0] == 'full':
-            _HEREDOC[0] = True; again = _verdict(tool, data, home)
-            if again[0] == 'ask': said = again
+        if said[0] == 'full': said = _merged_card(tool, data, home) or said  # exactly one plain python3 - <<'PY' text, nothing else risky
     finally: _HEREDOC[0], _SEEN[0] = was, None
     if said[0] != 'ask': return said[1]
     if (ask(said[1], True) if said[2] else ask(said[1])): return True, ''
