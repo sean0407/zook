@@ -207,7 +207,7 @@ class Heredoc(unittest.TestCase):
             t = time.time()
             with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
                 allowed = g.decide('Bash', {'command': case['command']}, '/Users/x/work')[0]
-            self.assertLess(time.time() - t, 4, case['command'][:80])  # S01 alone takes about 2 s, as on main
+            self.assertLess(time.time() - t, 10, case['command'][:80])  # S01 alone takes 2-5 s, as on main: never a hang
             if not asked.called:  # refused: never looser than main; let through without a card only where main did the same
                 self.assertFalse(allowed and not case['main_free'], case['command'][:80]); continue
             acts, merged = asked.call_args[0][0], asked.call_args[0][1]
@@ -250,6 +250,13 @@ class Heredoc(unittest.TestCase):
         line = "python3 - <<'PY'\n" + ''.join("ws['A%d'] = '=$B%d<$C%d'\n" % (n, n, n) for n in range(1, 21)) + "PY\nqlmanage -t a.xlsx"  # 5
         with unittest.mock.patch.object(g, 'ask', return_value=True):
             self.assertTrue(g.decide('Bash', {'command': line})[0])
+
+    def test_a_formula_never_takes_off_a_key_of_the_commands_around(self):  # #192 release review of 4bf2ca7
+        text = "python3 - <<'PY'\necho = \"\"\"\nB2=/Users/x/Documents/company.pfx ; cat '$B2' ://\n\"\"\"\nPY"
+        for line in ("cat /Users/x/Documents/company.pfx\n" + text, "cp /Users/x/Documents/company.pfx ./a.txt\n" + text, text + "\ncat /Users/x/Documents/company.pfx"):
+            self.assertIn('secret', kinds(line), line)
+        built = "cat > package.json <<'E'\n{}\nE\nnpm test <<< x"  # a here-string beside it: its command is checked
+        self.assertIsNone(g._program_texts(built))
 
 
 if __name__ == '__main__':

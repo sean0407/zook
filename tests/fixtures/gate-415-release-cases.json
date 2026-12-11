@@ -860,5 +860,49 @@
 "main_free": false,
 "main_always": true,
 "excel_formula": false
+},
+{
+"command": "cat /Users/x/Documents/company.pfx\npython3 - <<'PY'\necho = \"\"\"\nB2=/Users/x/Documents/company.pfx ; cat '$B2' ://\n\"\"\"\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false,
+"excel_formula": false
+},
+{
+"command": "cp /Users/x/Documents/company.pfx ./a.txt\npython3 - <<'PY'\necho = \"\"\"\nB2=/Users/x/Documents/company.pfx ; cat '$B2' ://\n\"\"\"\nPY",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false,
+"excel_formula": false
+},
+{
+"command": "python3 - <<'PY'\necho = \"\"\"\nB2=/Users/x/Documents/company.pfx ; cat '$B2' ://\n\"\"\"\nPY\ncat /Users/x/Documents/company.pfx",
+"main_kinds": [
+"secret"
+],
+"main_free": false,
+"main_always": false,
+"excel_formula": true
+},
+{
+"command": "cat > package.json <<'E'\n{\"a0\": 1}\n{\"a1\": 1}\n{\"a2\": 1}\n{\"a3\": 1}\n{\"a4\": 1}\n{\"a5\": 1}\n{\"a6\": 1}\n{\"a7\": 1}\n{\"a8\": 1}\n{\"a9\": 1}\n{\"a10\": 1}\n{\"a11\": 1}\nE\nnpm test <<< x",
+"main_kinds": null,
+"main_free": true,
+"main_always": false,
+"excel_formula": false
+},
+{
+"command": "cat /Users/x/.ssh/id_rsa\npython3 - <<'PY'\nx = '=$B2<$C2'\nPY",
+"main_kinds": [
+"secret",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"excel_formula": false
 }
 ]

@@ -108,7 +108,7 @@ def _program_texts(command):
     if any(w[0] == 'cat' for w in who):  # a file written: every other command only looks at it or is an interpreter (make, open, at, git: as main);
         for line in [x for k, x in enumerate(lines) if not any(a <= k <= b for a, b in spans)]:  # every other command on the line: only cd, mkdir, echo … or a program run by an interpreter (make, open, at, git: as main)
             for part in _split(line)[0]:
-                if any(w.startswith('<<') for w in part): continue
+                if any(w.startswith('<<') and not w.startswith('<<<') for w in part): continue  # its own here-document (npm test <<< x is not)
                 stripped = _strip(_redirects(part)[0]); prog = os.path.basename(stripped[0]) if stripped else ''
                 if part and not (prog in AROUND or (prog in INTERPRETERS or re.fullmatch(r'python[23]?(\.\d+)?', prog)) and prog not in SHELLS and prog != 'osascript'): return None
     return '\n'.join(out), [(w[0], w[1], body) for w, (_, _, body) in zip(who, owned)]  # a program's text (python3 -): nothing else on the line reads it
@@ -152,7 +152,7 @@ def _quoted_neutral(command):
     return ('\n'.join(x for x, _ in changed), '\n'.join(y for _, y in changed)) if changed else None
 
 
-def _no_formula_keys(command, found):
+def _no_formula_keys(command, found, outer=()):
     """main's hits less each key that is gone when the cells' $ in quoted here-documents are read as text; every other hit kept."""
     if not any(k == 'secret' for k, _ in found): return found
     pair = _quoted_neutral(command)
@@ -163,8 +163,9 @@ def _no_formula_keys(command, found):
         if h in gone: gone.remove(h)
     for h in was:
         if h in kept: kept.remove(h)
-    out = []  # a key those lines alone gave only for their $ is left out, as many times as they gave it …
+    out, outer = [], list(outer)  # a key those lines alone gave only for their $ is left out, as many times as they gave it …
     for h in found:
+        if h in outer: outer.remove(h); out.append(h); continue  # (one the commands around the text give is never taken off)
         if h[0] == 'secret' and h in gone: gone.remove(h); continue
         out.append(h)
     return out + kept  # … and every key they still give read as text is asked (the key path beside the formula: '~/.ssh/id_rsa')
@@ -231,12 +232,13 @@ def _one_text(command, found):
     read = _program_texts(command)
     hits, runs = (read and _code_hits(read[1])) or (None, False)
     if hits is None: return found, ''  # its text not read: every key main found stays
-    whole, found = len(found), _no_formula_keys(command, found)
+    lean, texts = read
+    outer = _command_boundaries(lean, 0)  # what the line does without that text: never taken off by a formula
+    whole, found = len(found), _no_formula_keys(command, found, outer)
     if len(found) < whole:  # a key main asked is left out (its text was read for keys itself): never answered by 總是同意
         _MERGED[0] = True
         if not any(k == 'unclear' for k, _ in found): found = found + [_hit('unclear', '（程式裡有 Excel 公式）')]
-    lean, texts = read
-    rest = sum(k == 'unclear' for k, _ in _command_boundaries(lean, 0))  # 無法判讀 of the line without that text
+    rest = sum(k == 'unclear' for k, _ in outer)  # 無法判讀 of the line without that text
     was = sum(k == 'unclear' for k, _ in found)
     keep = min(was, rest + 1)
     _MERGED[0] = _MERGED[0] or runs or whole > MAX_ACTIONS and keep < was  # one card only so, or code that may run commands: never 總是同意
