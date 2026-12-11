@@ -903,7 +903,7 @@ def mobile_bot(store, bot):
                          + [dict(id=e['id'], role='user', content=e['content'], status='queued', createdAt=e.get('createdAt'), note='排隊中，Bot 回覆完就會送出') for e in bot.get('queue') or [] if e.get('chatId') == bot.get('chatId')],
                 running=bool(active), activeJobId=active,
                 chats=[dict(id=c['id'], title=c.get('title') or '新對話', updatedAt=c.get('updatedAt'), open=c['id'] == bot.get('chatId')) for c in sorted(ensure_chats(bot), key=lambda c: c.get('updatedAt') or '', reverse=True)][:50],
-                approvals=mobile_approvals(store, direct, names), activity=mobile_activity(own, names, groups, False),
+                approvals=mobile_approvals(store, direct, names), activity=mobile_activity(own, names, groups, False), openChatId=bot.get('chatId'),  # #190: even past the 50 listed
                 questions=[dict(id=q['id'], botName=bot['name'], question=q['question'], options=q.get('options') or []) for j in direct if j.get('status') == 'running' for q in j.get('questions') or [] if q.get('status') == 'pending'])
 
 

@@ -552,7 +552,8 @@ def send_seen(app, key):
 
 
 def send_remember(app, key, result, seconds=SEND_ONCE_SECONDS):
-    """Lock held. Only an accepted send is remembered: one that was refused can simply be tried again."""
+    """Lock held. Only an accepted send is remembered: one that was refused can simply be tried again (unless it was refused after the
+    answer 'accepted', intake.py: then asking again hears why)."""
     if key: app.__dict__.setdefault('recent_sends', {})[key] = (time.monotonic() + seconds, result)
 
 

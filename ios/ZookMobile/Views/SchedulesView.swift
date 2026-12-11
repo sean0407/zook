@@ -6,10 +6,12 @@ struct SchedulesView: View {
     @State private var items: [ScheduleItem]?
     @State private var problem: String?
     @State private var deleting: ScheduleItem?
+    @State private var from: PairedMac?  // the Mac these are on: pausing or deleting goes to it, never to another (#414)
 
     var body: some View {
         List {
             if let problem = problem { Text(problem).font(.footnote).foregroundStyle(.red) }
+            if model.macs.count > 1, let from = from { Text("\(model.name(from)) 的排程").font(.caption).foregroundStyle(.secondary) }
             if let items = items, items.isEmpty { Text("Mac 上還沒有排程。").foregroundStyle(.secondary) }
             ForEach(items ?? []) { item in
                 HStack(alignment: .top, spacing: 12) {
@@ -33,17 +35,20 @@ struct SchedulesView: View {
         } message: { Text("刪除後無法復原。新增和修改排程請在 Mac 上操作。") }
     }
 
-    private func load() async {
-        guard let api = model.api else { return }
-        do { items = try await api.schedules(); problem = nil } catch { problem = error.localizedDescription }
+    /// `on`: after pausing or deleting, the same Mac is read again, not whichever is first now.
+    private func load(on chosen: PairedMac? = nil) async {
+        let mac = chosen ?? model.activeMac
+        guard let api = model.api(on: mac) else { return }
+        do { items = try await api.schedules(); from = mac; problem = nil } catch { problem = error.localizedDescription }
     }
 
     private func act(_ item: ScheduleItem, _ action: String) {
-        guard let api = model.api else { return }
+        let mac = from  // kept: a read meanwhile may move `from` to another Mac
+        guard let api = model.api(on: mac) else { return }
         Haptics.tap()
         Task {
             do { try await api.schedule(item.id, action) } catch { problem = error.localizedDescription }
-            await load()
+            await load(on: mac)
         }
     }
 }

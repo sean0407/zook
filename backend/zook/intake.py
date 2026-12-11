@@ -15,13 +15,13 @@ def chat_intake(handler, body):
     app, device = handler.server, handler.device
     key = send_key('bot:' + str(body.get('botId')), body)
     seen = app.__dict__.get('recent_sends', {}).get(key) if key else None  # read without the lock: one lookup, never changed in place
-    if seen and seen[0] > time.monotonic(): return handler.respond(202, dict(seen[1], duplicate=True))  # sent again after its answer was lost
+    if seen and seen[0] > time.monotonic(): return handler.respond(*send_again(seen[1]))  # sent again after its answer was lost
     guard = app.__dict__.setdefault('intake_lock', threading.Lock()); taking = app.__dict__.setdefault('intake_taking', {})
     with guard:
         box = taking.get(key) if key else None  # the same message sent again while it is still being taken in: one of them
         fresh = box is None
         if fresh:
-            box = dict(done=threading.Event(), answer=None, told=False, body=body, stops=handler.stops)
+            box = dict(done=threading.Event(), answer=None, told=False, body=body, stops=handler.stops, phone=bool(device))
             if key: taking[key] = box
     if fresh: threading.Thread(target=chat_take, args=(app, body, device, key, box), daemon=True).start()
     box['done'].wait(SEND_ANSWER_WAIT)
@@ -56,7 +56,9 @@ def chat_take_answer(app, key, box, status, out):
     with app.__dict__['intake_lock']:
         box['answer'] = (status, out); told = box['told']
         app.__dict__['intake_taking'].pop(key, None); box['done'].set()
-    if told and status >= 300:
+    if told and status >= 300 and not out.get('duplicate'):
+        if box.get('phone'): send_remember(app, key, dict(out, refused=status))  # the phone asks again with the same id to hear it did not go in (#190)
+        if out.get('moved'): return True  # its conversation is not the one open here: written into none
         try: chat_take_refused(app.store, box.get('body') or {}, out.get('error'))
         except Exception: traceback.print_exc()
     return True
@@ -69,7 +71,8 @@ def chat_take_locked(app, body, device, inventory, once):
     if not bot: return 404, {'error': '找不到機器人。'}
     if device and isinstance(body.get('attachments'), list) and len(body['attachments']) > MOBILE_PHOTOS: return 400, {'error': '手機每則訊息最多 %d 張照片。' % MOBILE_PHOTOS}
     sent = send_seen(app, once)
-    if sent: return 202, dict(sent, duplicate=True)  # the same message again: its answer was lost on the way
+    if sent: return send_again(sent)  # the same message again: its answer was lost on the way
+    if device and not mobile_sees_open(bot, body): return 409, {'error': MOBILE_MOVED, 'moved': True}  # here, where it is written in
     notice = ''
     busy = any(j['botId'] == bot['id'] and j['status'] == 'running' for j in store.data['jobs'])
     if busy and interject_wanted(body.get('content')):  # a correction or addition: into the reply that is running, when its CLI can take it
@@ -99,6 +102,12 @@ def chat_take_locked(app, body, device, inventory, once):
         return 202, waiting
     send_remember(app, once, {'jobId': job['id']})
     return 202, {'jobId': job['id']}
+
+
+def send_again(first):
+    """(status, answer) for a message sent again: what the first send was told, or how it was refused after 'accepted'."""
+    if first.get('refused'): return first['refused'], {'error': first.get('error'), 'duplicate': True}
+    return 202, dict(first, duplicate=True)
 
 
 def chat_take_refused(store, body, why):

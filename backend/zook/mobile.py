@@ -33,6 +33,18 @@ def mobile_photo(store, body):
     return meta
 
 
+MOBILE_MOVED = '對話已在別台更新，請重新整理後再送。'
+
+
+def mobile_sees_open(bot, body):
+    """Lock held. What you see is what you send (#190): a paired phone names the conversation on its screen and the last message in
+    it; its message goes in only while this Mac's open conversation is still that one, as shown (another Mac's sync may have changed
+    it just before). Compared only: another conversation is never opened, switched to or made. An older phone names none."""
+    if 'chatId' not in body: return True
+    said = bot.get('messages') or []  # read only: nothing is made here
+    return body.get('chatId') == bot.get('chatId') and (body.get('lastId') or '') == ((said[-1].get('id') or '') if said else '')
+
+
 def mobile_chat_switch(store, bot, body):
     """Open another of the Bot's conversations, or start a new one."""
     ensure_chats(bot)

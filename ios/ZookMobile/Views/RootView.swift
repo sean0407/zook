@@ -7,7 +7,7 @@ struct RootView: View {
     var body: some View {
         Group {
             if model.locked { LockView() }
-            else if model.credentials == nil { PairView() }
+            else if model.macs.isEmpty { PairView() }
             else { HomeView() }
         }
         .tint(Color(red: 0.15, green: 0.52, blue: 0.96))
