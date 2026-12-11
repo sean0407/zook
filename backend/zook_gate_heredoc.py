@@ -19,7 +19,7 @@ FROM_IMPORT = re.compile(r'\bfrom\s+(os|posix|nt|shutil|pathlib)\s+import\s*([\w
 FROM_DELETE = re.compile(r'\b(?:remove|unlink|rmdir|removedirs|rename|renames|replace|truncate|rmtree|move)\b|\*')
 FROM_RUN = re.compile(r'\b(?:system|popen|exec\w*|spawn\w*|posix_spawn\w*|fork\w*)\b|\*')
 DELETE_CALL = re.compile(r'''(?:rmtree|\b(?:os|posix|nt)\.(?:remove|unlink|rmdir|removedirs)|send2trash|unlinkSync|rmSync|rmdirSync|\bfs\.(?:rm|unlink|rmdir))\s*\(\s*['"]([^'"\n]+)['"]\s*[,)]|Path\(\s*['"]([^'"\n]+)['"]\s*\)\s*\.(?:unlink|rmdir)\s*\(''')
-CODE_SEND = re.compile(r'''urlopen|urllib|urlretrieve|\brequests\b|httpx|aiohttp|http\.client|httplib|\b(?:https?|ftp|wss?)://|\bsocket\b|smtplib|ftplib|telnetlib|imaplib|poplib|paramiko|sftp|boto|webbrowser|\bfetch\s*\(|XMLHttpRequest|WebSocket|\bnet\.|\bhttps?\.(?:get|request)|\bcurl\b|\bwget\b|\bscp\b|\bssh\b|\brsync\b|Net::|LWP|open-uri|Faraday|\bfrom\s+(?:http|urllib|socket|ssl|asyncio|email)\b|HTTPS?Connection|open_connection|create_connection|xmlrpc|jsonrpc|ServerProxy|grpc|\bzmq\b|pycurl|mechanize|selenium|playwright|urllib3|\bftp\b|['"]//[\w-]''', re.I)
+CODE_SEND = re.compile(r'''urlopen|urllib|urlretrieve|\brequests\b|httpx|aiohttp|http\.client|httplib|\b(?:https?|ftp|wss?)://|\bsocket\b|smtplib|ftplib|telnetlib|imaplib|poplib|paramiko|sftp|boto|webbrowser|\bfetch\s*\(|XMLHttpRequest|WebSocket|\bnet\.|\bhttps?\.(?:get|request)|\bcurl\b|\bwget\b|\bscp\b|(?<!\.)\bssh\b|\brsync\b|Net::|LWP|open-uri|Faraday|\bfrom\s+(?:http|urllib|socket|ssl|asyncio|email)\b|HTTPS?Connection|open_connection|create_connection|xmlrpc|jsonrpc|ServerProxy|grpc|\bzmq\b|pycurl|mechanize|selenium|playwright|urllib3|\bftp\b|['"]//[\w-]''', re.I)
 CODE_RUN = re.compile(r'''subprocess|posix_spawn|\b(?:os|posix|nt)\.(?:system|popen|exec\w*|spawn\w*|fork\w*|posix_spawn\w*)|\bpty\b|child_process|execSync|execFile|spawnSync|\bspawn\s*\(|IO\.popen|\bsystem\s*\(|%x|Open3|do shell script|Deno\.(?:run|Command)|Bun\.(?:spawn|\$)|\bPopen\b|multiprocessing|create_subprocess|NSTask|ProcessBuilder|getRuntime|\bsystem\s+['"%]|\bqx\b|\bProcess\s*\(|\b(?:exec[lv]\w*|spawn[lv]\w*|fork|popen|passthru|proc_open|shell_exec|pcntl_exec)\b|pexpect|\bimport\s+sh\b|\bexec\b|\bopen\s*\((?:[ \t]*\w+[ \t]*,)?[ \t]*['"][^'"\n]*\|''', re.I)
 CODE_SECRET = re.compile(r'''\.ssh\b|\.aws\b|\.gnupg|\.config/gh|\.netrc|\.docker|\.kube|\.npmrc|\.pypirc|git-credentials|Keychain|keyring|\bsecurity\b|id_rsa|id_ed25519|id_ecdsa|id_dsa|\.pem\b|\.p12\b|\.env\b|password|passwd|credential|secret|token|api[_-]?key|private[_-]?key|cookie|Login Data|\.key\b|auth\.json|oauth_creds|service-account|\.(?:codex|gemini|grok|claude|cursor)/''', re.I)
 CODE_STARTUP = re.compile(r'''\.(?:zshrc|zprofile|zshenv|zlogin|zlogout|bashrc|bash_profile|bash_login|profile|cshrc|tcshrc|kshrc|inputrc)\b|Launch(?:Agents|Daemons)|LoginItems|StartupItems|crontab|\.plist\b''')
@@ -184,6 +184,19 @@ def _formula_keys(command, found):
         for m in re.finditer(r'\$', line):  # each in a string with no path in it ('=$B2/$C2', never '/Users/x/.ssh/id_$B2' nor '$B2.pem')
             while n < len(texts) and texts[n][1] <= m.start(): n += 1  # both in order: one walk over the line
             if k not in body or not CELL_DOLLAR.match(line, m.start()) or n >= len(texts) or not texts[n][0] < m.start(): return ()
+    def near(where):  # a key's folder, or one holding a key's folder (~, ~/.config): a path built in the program may reach a key from there
+        where = os.path.normpath(where).rstrip(os.sep) + os.sep  # '/' too
+        return _secret_path(where) or any((p + os.sep).startswith(where) for p in SECRET_DIRS + CREDENTIALS)
+    cwd = _CWD[0]
+    if near(cwd): return ()
+    for line in (x for k, x in enumerate(lines) if k not in body):  # where the text runs: each cd before it; into or above a key's folder: as main
+        for m in re.finditer(r'''(?:^|&&)[ \t]*cd[ \t]+([\w./~@+,:=-]+|'[^'\n]*'|"[^"$`\\\n]*")''', line):
+            cwd = os.path.join(cwd, _expand(m.group(1)))
+            if near(cwd): return ()
+    for t in re.finditer(r'"([^"\n]*)"|\'([^\'\n]*)\'', text):  # every string of the program read from there: a key's name or place
+        word = t.group(1) if t.group(1) is not None else t.group(2)  # (service_account.json, company.pfx, gh/hosts.yml after cd ~/.config): as main
+        if word.strip() and not word.startswith('=') and near(os.path.join(cwd, _expand(word))): return ()  # or a folder above one (os.chdir('~/.config'))
+    if re.search(r'chdir|getcwd|\bcwd\b|\bhome\b|\bparent\b', text): return ()  # moves or names a folder of its own: as main
     if any(k == 'secret' for k, _ in _command_boundaries('\n'.join(x for k, x in enumerate(lines) if k not in body), 0)): return ()  # a key of the
     return at  # shell around the text itself (cat ~/.ss`echo h`/id_rsa): as main
 
@@ -303,3 +316,75 @@ def _merged_card(tool, data, home):
     if again[0] != 'ask': return None
     shown = set(again[1])  # the line without the program's text, as main reads it: nothing on it missing from the card
     return again if all(k == 'unclear' or (k, t) in shown for k, t in command_boundaries(texts[0])) else None
+
+
+def _quote_after(text, quote=''):
+    """The quote left open after text, read as the shell (and shlex) reads it: \\ escapes outside '…', and in "…" only before " \\ $ `."""
+    j = 0
+    while j < len(text):
+        c = text[j]
+        if quote == "'": quote = '' if c == "'" else quote
+        elif c == '\\': j += 1
+        elif quote == '"': quote = '' if c == '"' else quote
+        elif c in '\'"': quote = c
+        j += 1
+    return quote
+
+
+def _fenced(command):
+    """The line as its shell splits it into commands (#443): a here-document's text is only text, so a quote it leaves open (# it's) never
+    runs on past its end marker and swallows the commands after it (git push, curl -T, rm) as quoted words. Such a text's ' and " are read
+    as the letters they are; a text whose quotes close, and every line without a here-document, are read exactly as before."""
+    if '<<' not in command or not set(command) & set('\'"'): return command
+    lines, out, i, quote = command.split('\n'), [], 0, ''
+    last = max((k for k, x in enumerate(lines) if x.strip()), default=0)
+    fence, hides = [], False  # the texts whose quotes stay open; whether a line follows one of them
+    while i < len(lines):
+        line = lines[i]; i += 1; out.append(line); ops, j = [], 0
+        while j < len(line):  # the shell's own words on this line: where each <<WORD outside quotes is
+            c = line[j]
+            if quote == "'": quote = '' if c == "'" else quote
+            elif c == '\\': j += 1
+            elif quote == '"': quote = '' if c == '"' else quote
+            elif c in '\'"': quote = c
+            elif c == '#' and line[j - 1:j] in ('', ' ', '\t', ';', '&', '|', '('): break  # a comment: the rest of the line is not read
+            elif line.startswith('<<', j) and line[j - 1:j] != '<' and line[j + 2:j + 3] != '<':
+                m = re.match(HEREDOC, line[j:])
+                if not m: return command
+                ops.append((next(g for g in m.groups() if g).lstrip('\\'), line[j + 2:j + 3] == '-', not m.group(3) or '\\' in m.group(0))); j += m.end() - 1
+            j += 1
+        if ops and quote: return command  # a here-document on a line whose quote runs on: as before
+        for word, dash, sure in ops:  # each one's text, in turn, up to the line holding only its marker
+            end = next((k for k in range(i, len(lines)) if (lines[k].lstrip('\t') if dash else lines[k]) == word), None)
+            if end is None: return command  # never ended: as before
+            body = lines[i:end]
+            if not sure and any(x.endswith('\\') for x in body): return command  # <<PY joins a line ending in \ to the next: as before
+            if _quote_after('\n'.join(body)): fence.append((len(out), len(out) + len(body))); hides = hides or end < last  # nothing after it: hides nothing
+            out += body; out.append(lines[end]); i = end + 1
+    for a, b in fence if hides else (): out[a:b] = [re.sub('[\'"]|\\\\$', '_', x) for x in out[a:b]]  # and its \ at a line's end: a letter too
+    return '\n'.join(out)
+
+
+_unfenced = _command_boundaries
+
+
+def _command_boundaries(command, depth=0):
+    """What main reads on the line, and (#443) what it reads with each here-document's text fenced off (_fenced) when that differs: the
+    commands a quote in the text hid are asked too. Never less than main: main's items, then only the new ones."""
+    old = _unfenced(command, depth)
+    if not isinstance(command, str) or depth > 4 or _fenced(command) == command: return old
+    seen = _fenced(command)  # read as main reads it, the texts fenced off: only the new items it gives are added
+    new, was = _read_fenced(seen, depth), _PLAIN[0]
+    _PLAIN[0] = False  # which are new is told in the measured words, so both readings decide() compares keep the same ones
+    try: same, also = _read_fenced(command, depth), _read_fenced(seen, depth)
+    finally: _PLAIN[0] = was
+    if len(also) != len(new): return old + new
+    return old + [hit for hit, said in zip(new, also) if said not in same]
+
+
+def _read_fenced(command, depth):
+    """_unfenced, read once a decide() for each wording (_SEEN)."""
+    key = ('fence', command, depth, _PLAIN[0], repr(_VARS[0]))
+    if _SEEN[0] is None: return _unfenced(command, depth)
+    if key not in _SEEN[0]: _SEEN[0][key] = _unfenced(command, depth)
+    return list(_SEEN[0][key])

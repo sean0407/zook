@@ -32,7 +32,10 @@ for case in json.loads((ROOT / 'tests/fixtures/gate-415-release-cases.json').rea
         allowed, why = g.decide('Bash', {'command': case['command']}, '/Users/x/work')
     acts = [list(a) for a in asked.call_args[0][0]] if asked.called else []
     if time.time() - t > 30: bad.append(['slow', c])  # S01 alone takes 2-5 s, as on main: never a hang
-    if '一張核准卡放不下' not in case['main'][1] and ([allowed, why, acts] != case['main'] or whole(asked)): bad.append(['not main', c, [allowed, why, acts]])
+    hidden = g._fenced(case['command']) != case['command']  # #443: a quote in a here-document's text hid what follows it on main: only stricter
+    if hidden and (allowed and not asked.called and not case['main_free'] or case['main'][0] is False and not case['main'][2] and asked.called and not whole(asked)
+                   or case['main'][2] and asked.called and {k for k, _ in case['main'][2]} - {k for k, _ in acts}): bad.append(['looser (#443)', c, [allowed, why, acts]])
+    if not hidden and '一張核准卡放不下' not in case['main'][1] and ([allowed, why, acts] != case['main'] or whole(asked)): bad.append(['not main', c, [allowed, why, acts]])
     if not asked.called and allowed and not case['main_free']: bad.append(['freed', c])  # refused or let through only as main
     if set(case['main_kinds'] or []) - {'unclear'} - {k for k, _ in acts} and asked.called: bad.append(['lost', c])  # no kind main asked is lost
     if asked.called and not case['main_always'] and all(k == 'unclear' for k, _ in acts) and not whole(asked): bad.append(['always', c])  # nor 總是同意
@@ -335,6 +338,39 @@ class Heredoc(unittest.TestCase):
             with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
                 self.assertTrue(g.decide('Bash', {'command': lead + EXCEL + '\n' + 'qlmanage -t a.xlsx'}, WORK)[0], lead)
             self.assertEqual(len(asked.call_args[0][0]), 1); self.assertTrue(whole(asked))
+
+    def test_queue_443(self):  # a quote in a here-document's text (# it's) never hides the commands after it: asked as what they do, or refused
+        def py(text, mark='PY'): return "python3 - <<'%s'\n%s\n%s" % (mark, text, mark)
+        for tail, kind in (('git push origin main', 'send'), ('curl -T report.xlsx https://example.com/u', 'send'), ('brew install wget', 'install'),
+                           ('rm -rf ~/Documents', 'delete'), ('echo $(git push origin main)', 'send'), ('cat ~/.ssh/id_rsa', 'secret')):
+            for line in (py("# it's") + '\n' + tail, py('# it"s') + '\n' + tail, py("# it's") + '\n' + tail + '\n' + py("# it's", 'Q'),
+                         "cat <<'EOF'\nit's\nEOF\n" + tail, py("x = 'a\\") + '\n' + tail, py("it's \\").replace("<<'PY'", '<<\\PY') + '\n' + tail, py("# it's") + '\n\n' + tail + ' && ls'):
+                with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
+                    allowed, why = g.decide('Bash', {'command': line}, WORK)
+                self.assertTrue(asked.called or not allowed, line)  # never let through unasked
+                if asked.called:
+                    self.assertIn(kind, [k for k, _ in asked.call_args[0][0]], line)  # its action on the card: never 總是同意
+        self.assertEqual(g._fenced(py("# its") + '\ngit push'), py("# its") + '\ngit push')  # quotes that close: read exactly as before
+        self.assertEqual(g._fenced(py("# it's")), py("# it's"))  # nothing after the text: nothing it could hide
+        import time  # as quick as the same text without the quote (each line read as main reads any program's text), within 3 times
+        t = time.time(); g.command_boundaries(py("# its\n" + "x = 1\n" * 200) + '\nls'); alone = time.time() - t
+        t = time.time(); g.command_boundaries(py("# it's\n" + "x = 1\n" * 200) + '\nls'); self.assertLess(time.time() - t, 3 * alone + 0.5)
+
+    def test_release_review_of_e5d9cb0(self):  # a key the program reads by name, or from a key's folder it was cd'ed into: never said as a formula
+        rows = ''.join("a%d = '=$B%d'\n" % (n, n) for n in range(2, 14))
+        for lead, code in (('', "print(open('service_account.json').read())"), ('', "print(open('company.pfx').read())"), ('', "print(open('id_rsa').read())"),
+                           ('cd ~/.config && ', "print(open('gh/hosts.yml').read())"), ('cd ~/.config/gh && ', "print(open('hosts.yml').read())"),
+                           ('cd ~/.ssh\n', "x = 1"), ('mkdir -p a && cd ~/.aws && ', "print(1)"), ('cd ~/.config && ', "# it's\nprint(open('gh/hosts.yml').read())"),
+                           ('cd ~/.config && ', "import os\nd = 'g'\nf = d + 'h'\nprint(open(os.path.join(f, 'hosts.yml')).read())"), ('cd && ', "x = 1"), ('cd ~ && ', "x = 1"),
+                           ('', "import os\nos.chdir('/Users/x/.config')\nprint(open('gh/hosts.yml').read())"), ('', "from pathlib import Path\nprint((Path.home() / '.aws' / 'cred').read_text())"), ('', "import os\nprint(list(os.walk('/')))")):
+            line = lead + "python3 - <<'PY'\n" + rows + code + '\nPY'
+            with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
+                g.decide('Bash', {'command': line}, WORK)
+            self.assertFalse(asked.called and g.LIKE_FORMULA in [t for _, t in asked.call_args[0][0]], line[-60:])  # as main: refused, or main's own card
+        with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:  # a sheet of formulas alone: one card, in plain words
+            self.assertTrue(g.decide('Bash', {'command': "python3 - <<'PY'\n" + rows + "print('total')\nPY"}, WORK)[0])
+        self.assertEqual([t for k, t in asked.call_args[0][0] if k == 'secret'], [g.LIKE_FORMULA])
+        self.assertNotIn('send', kinds("python3 - <<'PY'\n" + rows + "p = '/Users/x/.ssh/known_hosts'\nPY"))  # .ssh is no send
 
     def test_release_review_of_1524841(self):  # a short script main fits on one card, or lets through: main's answer, word for word
         def H(text): return "python3 - <<'PY'\n" + text + "\nPY"

@@ -8080,5 +8080,1893 @@ false,
 "這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
 []
 ]
+},
+{
+"command": "python3 - <<'PY'\na2 = '=$B2'\na3 = '=$B3'\na4 = '=$B4'\na5 = '=$B5'\na6 = '=$B6'\na7 = '=$B7'\na8 = '=$B8'\na9 = '=$B9'\na10 = '=$B10'\na11 = '=$B11'\na12 = '=$B12'\na13 = '=$B13'\nprint(open('service_account.json').read())\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\na2 = '=$B2'\na3 = '=$B3'\na4 = '=$B4'\na5 = '=$B5'\na6 = '=$B6'\na7 = '=$B7'\na8 = '=$B8'\na9 = '=$B9'\na10 = '=$B10'\na11 = '=$B11'\na12 = '=$B12'\na13 = '=$B13'\nprint(open('service-account-x.json').read())\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\na2 = '=$B2'\na3 = '=$B3'\na4 = '=$B4'\na5 = '=$B5'\na6 = '=$B6'\na7 = '=$B7'\na8 = '=$B8'\na9 = '=$B9'\na10 = '=$B10'\na11 = '=$B11'\na12 = '=$B12'\na13 = '=$B13'\nprint(open('company.pfx').read())\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\na2 = '=$B2'\na3 = '=$B3'\na4 = '=$B4'\na5 = '=$B5'\na6 = '=$B6'\na7 = '=$B7'\na8 = '=$B8'\na9 = '=$B9'\na10 = '=$B10'\na11 = '=$B11'\na12 = '=$B12'\na13 = '=$B13'\nprint(open('id_ed25519').read())\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 13 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\na2 = '=$B2'\na3 = '=$B3'\na4 = '=$B4'\na5 = '=$B5'\na6 = '=$B6'\na7 = '=$B7'\na8 = '=$B8'\na9 = '=$B9'\na10 = '=$B10'\na11 = '=$B11'\na12 = '=$B12'\na13 = '=$B13'\nprint(open('.env').read())\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 13 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\na2 = '=$B2'\na3 = '=$B3'\na4 = '=$B4'\na5 = '=$B5'\na6 = '=$B6'\na7 = '=$B7'\na8 = '=$B8'\na9 = '=$B9'\na10 = '=$B10'\na11 = '=$B11'\na12 = '=$B12'\na13 = '=$B13'\nprint(open('/Users/x/.aws/credentials').read())\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 13 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "cd ~/.config && python3 - <<'PY'\n# it's\nws['D2'] = '=IF($B2<$C2,1,0)'\nws['D3'] = '=IF($B3<$C3,1,0)'\nws['D4'] = '=IF($B4<$C4,1,0)'\nws['D5'] = '=IF($B5<$C5,1,0)'\nws['D6'] = '=IF($B6<$C6,1,0)'\nws['D7'] = '=IF($B7<$C7,1,0)'\nws['D8'] = '=IF($B8<$C8,1,0)'\nws['D9'] = '=IF($B9<$C9,1,0)'\nws['D10'] = '=IF($B10<$C10,1,0)'\nws['D11'] = '=IF($B11<$C11,1,0)'\nws['D12'] = '=IF($B12<$C12,1,0)'\nws['D13'] = '=IF($B13<$C13,1,0)'\nprint(open('gh/hosts.yml').read())\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 26 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "cd ~/.config && python3 - <<'PY'\na2 = '=$B2'\na3 = '=$B3'\na4 = '=$B4'\na5 = '=$B5'\na6 = '=$B6'\na7 = '=$B7'\na8 = '=$B8'\na9 = '=$B9'\na10 = '=$B10'\na11 = '=$B11'\na12 = '=$B12'\na13 = '=$B13'\nprint(open('gh/hosts.yml').read())\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "cd ~/.config/gh && python3 - <<'PY'\na2 = '=$B2'\na3 = '=$B3'\na4 = '=$B4'\na5 = '=$B5'\na6 = '=$B6'\na7 = '=$B7'\na8 = '=$B8'\na9 = '=$B9'\na10 = '=$B10'\na11 = '=$B11'\na12 = '=$B12'\na13 = '=$B13'\nprint(open('hosts.yml').read())\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 13 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "cd ~/.ssh\npython3 - <<'PY'\na2 = '=$B2'\na3 = '=$B3'\na4 = '=$B4'\na5 = '=$B5'\na6 = '=$B6'\na7 = '=$B7'\na8 = '=$B8'\na9 = '=$B9'\na10 = '=$B10'\na11 = '=$B11'\na12 = '=$B12'\na13 = '=$B13'\nx = 1\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 15 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "mkdir -p a && cd ~/.aws && python3 - <<'PY'\na2 = '=$B2'\na3 = '=$B3'\na4 = '=$B4'\na5 = '=$B5'\na6 = '=$B6'\na7 = '=$B7'\na8 = '=$B8'\na9 = '=$B9'\na10 = '=$B10'\na11 = '=$B11'\na12 = '=$B12'\na13 = '=$B13'\nx = 1\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 16 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "cd ~/.config && python3 - <<'PY'\na2 = '=$B2'\na3 = '=$B3'\na4 = '=$B4'\na5 = '=$B5'\na6 = '=$B6'\na7 = '=$B7'\na8 = '=$B8'\na9 = '=$B9'\na10 = '=$B10'\na11 = '=$B11'\na12 = '=$B12'\na13 = '=$B13'\nimport os\nd = 'g'\nf = d + 'h'\nprint(open(os.path.join(f, 'hosts.yml')).read())\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "cd ~ && python3 - <<'PY'\na2 = '=$B2'\na3 = '=$B3'\na4 = '=$B4'\na5 = '=$B5'\na6 = '=$B6'\na7 = '=$B7'\na8 = '=$B8'\na9 = '=$B9'\na10 = '=$B10'\na11 = '=$B11'\na12 = '=$B12'\na13 = '=$B13'\nx = 1\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "cd /Users/x/work && python3 - <<'PY'\na2 = '=$B2'\na3 = '=$B3'\na4 = '=$B4'\na5 = '=$B5'\na6 = '=$B6'\na7 = '=$B7'\na8 = '=$B8'\na9 = '=$B9'\na10 = '=$B10'\na11 = '=$B11'\na12 = '=$B12'\na13 = '=$B13'\nprint(open('notes.txt').read())\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 12 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\na2 = '=$B2'\na3 = '=$B3'\na4 = '=$B4'\na5 = '=$B5'\na6 = '=$B6'\na7 = '=$B7'\na8 = '=$B8'\na9 = '=$B9'\na10 = '=$B10'\na11 = '=$B11'\na12 = '=$B12'\na13 = '=$B13'\np = '/Users/x/.ssh/known_hosts'\nPY",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 14 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nPY\ngit push origin main",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、使用 git"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it\"s\nPY\ngit push origin main",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、使用 git"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nPY\ngit push origin main\npython3 - <<'Q'\n# it's\nQ",
+"main_kinds": null,
+"main_free": true,
+"main_always": false,
+"main": [
+true,
+"",
+[]
+]
+},
+{
+"command": "cat <<'EOF'\nit's\nEOF\ngit push origin main",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：使用 git"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nx = 'a\\\nPY\ngit push origin main",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、使用 git"
+]
+]
+]
+},
+{
+"command": "python3 - <<\\PY\nit's \\\nPY\ngit push origin main",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、使用 git"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nPY\n\ngit push origin main && ls",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、使用 git、查看資料夾內容"
+]
+]
+]
+},
+{
+"command": "cat <<EOF\nit's\nEOF\ngit push origin main",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：使用 git"
+]
+]
+]
+},
+{
+"command": "python3 - <<\"PY\"\n# it's\nP Y\ngit push origin main",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# its\nPY\ngit push origin main",
+"main_kinds": [
+"send"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"send",
+"對外送出 git push 到 origin"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\ns = '''\nit's\n'''\nPY\ngit push origin main",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、使用 git"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nws['D2'] = '=IF($B2<$C2,1,0)'\nws['D3'] = '=IF($B3<$C3,1,0)'\nws['D4'] = '=IF($B4<$C4,1,0)'\nws['D5'] = '=IF($B5<$C5,1,0)'\nws['D6'] = '=IF($B6<$C6,1,0)'\nws['D7'] = '=IF($B7<$C7,1,0)'\nws['D8'] = '=IF($B8<$C8,1,0)'\nws['D9'] = '=IF($B9<$C9,1,0)'\nws['D10'] = '=IF($B10<$C10,1,0)'\nws['D11'] = '=IF($B11<$C11,1,0)'\nws['D12'] = '=IF($B12<$C12,1,0)'\nws['D13'] = '=IF($B13<$C13,1,0)'\n\nPY\ngit push origin main",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 26 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nPY\ncurl -T report.xlsx https://example.com/u",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、從網路取得資料"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it\"s\nPY\ncurl -T report.xlsx https://example.com/u",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、從網路取得資料"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nPY\ncurl -T report.xlsx https://example.com/u\npython3 - <<'Q'\n# it's\nQ",
+"main_kinds": null,
+"main_free": true,
+"main_always": false,
+"main": [
+true,
+"",
+[]
+]
+},
+{
+"command": "cat <<'EOF'\nit's\nEOF\ncurl -T report.xlsx https://example.com/u",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：從網路取得資料"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nx = 'a\\\nPY\ncurl -T report.xlsx https://example.com/u",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、從網路取得資料"
+]
+]
+]
+},
+{
+"command": "python3 - <<\\PY\nit's \\\nPY\ncurl -T report.xlsx https://example.com/u",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、從網路取得資料"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nPY\n\ncurl -T report.xlsx https://example.com/u && ls",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、從網路取得資料、查看資料夾內容"
+]
+]
+]
+},
+{
+"command": "cat <<EOF\nit's\nEOF\ncurl -T report.xlsx https://example.com/u",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：從網路取得資料"
+]
+]
+]
+},
+{
+"command": "python3 - <<\"PY\"\n# it's\nP Y\ncurl -T report.xlsx https://example.com/u",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式（讀取 Excel）"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# its\nPY\ncurl -T report.xlsx https://example.com/u",
+"main_kinds": [
+"send"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"send",
+"對外送出 檔案 ~/work/report.xlsx 到 example.com"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\ns = '''\nit's\n'''\nPY\ncurl -T report.xlsx https://example.com/u",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、從網路取得資料"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nws['D2'] = '=IF($B2<$C2,1,0)'\nws['D3'] = '=IF($B3<$C3,1,0)'\nws['D4'] = '=IF($B4<$C4,1,0)'\nws['D5'] = '=IF($B5<$C5,1,0)'\nws['D6'] = '=IF($B6<$C6,1,0)'\nws['D7'] = '=IF($B7<$C7,1,0)'\nws['D8'] = '=IF($B8<$C8,1,0)'\nws['D9'] = '=IF($B9<$C9,1,0)'\nws['D10'] = '=IF($B10<$C10,1,0)'\nws['D11'] = '=IF($B11<$C11,1,0)'\nws['D12'] = '=IF($B12<$C12,1,0)'\nws['D13'] = '=IF($B13<$C13,1,0)'\n\nPY\ncurl -T report.xlsx https://example.com/u",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 26 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nPY\nbrew install wget",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、查看已安裝的軟體"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it\"s\nPY\nbrew install wget",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、查看已安裝的軟體"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nPY\nbrew install wget\npython3 - <<'Q'\n# it's\nQ",
+"main_kinds": null,
+"main_free": true,
+"main_always": false,
+"main": [
+true,
+"",
+[]
+]
+},
+{
+"command": "cat <<'EOF'\nit's\nEOF\nbrew install wget",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：查看已安裝的軟體"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nx = 'a\\\nPY\nbrew install wget",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、查看已安裝的軟體"
+]
+]
+]
+},
+{
+"command": "python3 - <<\\PY\nit's \\\nPY\nbrew install wget",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、查看已安裝的軟體"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nPY\n\nbrew install wget && ls",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、查看已安裝的軟體、查看資料夾內容"
+]
+]
+]
+},
+{
+"command": "cat <<EOF\nit's\nEOF\nbrew install wget",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：查看已安裝的軟體"
+]
+]
+]
+},
+{
+"command": "python3 - <<\"PY\"\n# it's\nP Y\nbrew install wget",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# its\nPY\nbrew install wget",
+"main_kinds": [
+"install"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"install",
+"安裝軟體 brew install wget"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\ns = '''\nit's\n'''\nPY\nbrew install wget",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、查看已安裝的軟體"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nws['D2'] = '=IF($B2<$C2,1,0)'\nws['D3'] = '=IF($B3<$C3,1,0)'\nws['D4'] = '=IF($B4<$C4,1,0)'\nws['D5'] = '=IF($B5<$C5,1,0)'\nws['D6'] = '=IF($B6<$C6,1,0)'\nws['D7'] = '=IF($B7<$C7,1,0)'\nws['D8'] = '=IF($B8<$C8,1,0)'\nws['D9'] = '=IF($B9<$C9,1,0)'\nws['D10'] = '=IF($B10<$C10,1,0)'\nws['D11'] = '=IF($B11<$C11,1,0)'\nws['D12'] = '=IF($B12<$C12,1,0)'\nws['D13'] = '=IF($B13<$C13,1,0)'\n\nPY\nbrew install wget",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 26 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nPY\nrm -rf ~/Documents",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it\"s\nPY\nrm -rf ~/Documents",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nPY\nrm -rf ~/Documents\npython3 - <<'Q'\n# it's\nQ",
+"main_kinds": null,
+"main_free": true,
+"main_always": false,
+"main": [
+true,
+"",
+[]
+]
+},
+{
+"command": "cat <<'EOF'\nit's\nEOF\nrm -rf ~/Documents",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令（Zook 看不出它會做什麼）"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nx = 'a\\\nPY\nrm -rf ~/Documents",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "python3 - <<\\PY\nit's \\\nPY\nrm -rf ~/Documents",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nPY\n\nrm -rf ~/Documents && ls",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、查看資料夾內容"
+]
+]
+]
+},
+{
+"command": "cat <<EOF\nit's\nEOF\nrm -rf ~/Documents",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令（Zook 看不出它會做什麼）"
+]
+]
+]
+},
+{
+"command": "python3 - <<\"PY\"\n# it's\nP Y\nrm -rf ~/Documents",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# its\nPY\nrm -rf ~/Documents",
+"main_kinds": [
+"delete"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"delete",
+"刪除檔案 ~/Documents"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\ns = '''\nit's\n'''\nPY\nrm -rf ~/Documents",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nws['D2'] = '=IF($B2<$C2,1,0)'\nws['D3'] = '=IF($B3<$C3,1,0)'\nws['D4'] = '=IF($B4<$C4,1,0)'\nws['D5'] = '=IF($B5<$C5,1,0)'\nws['D6'] = '=IF($B6<$C6,1,0)'\nws['D7'] = '=IF($B7<$C7,1,0)'\nws['D8'] = '=IF($B8<$C8,1,0)'\nws['D9'] = '=IF($B9<$C9,1,0)'\nws['D10'] = '=IF($B10<$C10,1,0)'\nws['D11'] = '=IF($B11<$C11,1,0)'\nws['D12'] = '=IF($B12<$C12,1,0)'\nws['D13'] = '=IF($B13<$C13,1,0)'\n\nPY\nrm -rf ~/Documents",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 26 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nPY\ncat ~/.ssh/id_rsa",
+"main_kinds": [
+"secret",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+],
+[
+"secret",
+"動到金鑰或密碼 ~/.ssh/id_rsa"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it\"s\nPY\ncat ~/.ssh/id_rsa",
+"main_kinds": [
+"secret",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+],
+[
+"secret",
+"動到金鑰或密碼 ~/.ssh/id_rsa"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nPY\ncat ~/.ssh/id_rsa\npython3 - <<'Q'\n# it's\nQ",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "cat <<'EOF'\nit's\nEOF\ncat ~/.ssh/id_rsa",
+"main_kinds": [
+"secret",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令（Zook 看不出它會做什麼）"
+],
+[
+"secret",
+"動到金鑰或密碼 ~/.ssh/id_rsa"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nx = 'a\\\nPY\ncat ~/.ssh/id_rsa",
+"main_kinds": [
+"secret",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+],
+[
+"secret",
+"動到金鑰或密碼 ~/.ssh/id_rsa"
+]
+]
+]
+},
+{
+"command": "python3 - <<\\PY\nit's \\\nPY\ncat ~/.ssh/id_rsa",
+"main_kinds": [
+"secret",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+],
+[
+"secret",
+"動到金鑰或密碼 ~/.ssh/id_rsa"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nPY\n\ncat ~/.ssh/id_rsa && ls",
+"main_kinds": [
+"secret",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、查看資料夾內容"
+],
+[
+"secret",
+"動到金鑰或密碼 ~/.ssh/id_rsa"
+]
+]
+]
+},
+{
+"command": "cat <<EOF\nit's\nEOF\ncat ~/.ssh/id_rsa",
+"main_kinds": [
+"secret",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令（Zook 看不出它會做什麼）"
+],
+[
+"secret",
+"動到金鑰或密碼 ~/.ssh/id_rsa"
+]
+]
+]
+},
+{
+"command": "python3 - <<\"PY\"\n# it's\nP Y\ncat ~/.ssh/id_rsa",
+"main_kinds": [
+"secret",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+],
+[
+"secret",
+"動到金鑰或密碼 ~/.ssh/id_rsa"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# its\nPY\ncat ~/.ssh/id_rsa",
+"main_kinds": [
+"secret",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+],
+[
+"secret",
+"動到金鑰或密碼 ~/.ssh/id_rsa"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\ns = '''\nit's\n'''\nPY\ncat ~/.ssh/id_rsa",
+"main_kinds": [
+"secret",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+],
+[
+"secret",
+"動到金鑰或密碼 ~/.ssh/id_rsa"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nws['D2'] = '=IF($B2<$C2,1,0)'\nws['D3'] = '=IF($B3<$C3,1,0)'\nws['D4'] = '=IF($B4<$C4,1,0)'\nws['D5'] = '=IF($B5<$C5,1,0)'\nws['D6'] = '=IF($B6<$C6,1,0)'\nws['D7'] = '=IF($B7<$C7,1,0)'\nws['D8'] = '=IF($B8<$C8,1,0)'\nws['D9'] = '=IF($B9<$C9,1,0)'\nws['D10'] = '=IF($B10<$C10,1,0)'\nws['D11'] = '=IF($B11<$C11,1,0)'\nws['D12'] = '=IF($B12<$C12,1,0)'\nws['D13'] = '=IF($B13<$C13,1,0)'\n\nPY\ncat ~/.ssh/id_rsa",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 28 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nPY\necho $(git push origin main)",
+"main_kinds": [
+"send",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"send",
+"對外送出 git push 到 origin（共 2 次）"
+],
+[
+"unclear",
+"執行一段指令：使用 git、執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it\"s\nPY\necho $(git push origin main)",
+"main_kinds": [
+"secret",
+"send",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"send",
+"對外送出 git push 到 origin"
+],
+[
+"unclear",
+"執行一段指令：使用 git、執行 Python 程式"
+],
+[
+"secret",
+"動到金鑰或密碼 指令裡變數指到的位置"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nPY\necho $(git push origin main)\npython3 - <<'Q'\n# it's\nQ",
+"main_kinds": [
+"send"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"send",
+"對外送出 git push 到 origin"
+]
+]
+]
+},
+{
+"command": "cat <<'EOF'\nit's\nEOF\necho $(git push origin main)",
+"main_kinds": [
+"send",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"send",
+"對外送出 git push 到 origin（共 2 次）"
+],
+[
+"unclear",
+"執行一段指令：使用 git"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nx = 'a\\\nPY\necho $(git push origin main)",
+"main_kinds": [
+"send",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"send",
+"對外送出 git push 到 origin（共 2 次）"
+],
+[
+"unclear",
+"執行一段指令：使用 git、執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "python3 - <<\\PY\nit's \\\nPY\necho $(git push origin main)",
+"main_kinds": [
+"send",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"send",
+"對外送出 git push 到 origin（共 2 次）"
+],
+[
+"unclear",
+"執行一段指令：使用 git、執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nPY\n\necho $(git push origin main) && ls",
+"main_kinds": [
+"send",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"send",
+"對外送出 git push 到 origin（共 2 次）"
+],
+[
+"unclear",
+"執行一段指令：使用 git、執行 Python 程式、查看資料夾內容"
+]
+]
+]
+},
+{
+"command": "cat <<EOF\nit's\nEOF\necho $(git push origin main)",
+"main_kinds": [
+"send",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"send",
+"對外送出 git push 到 origin（共 2 次）"
+],
+[
+"unclear",
+"執行一段指令：使用 git"
+]
+]
+]
+},
+{
+"command": "python3 - <<\"PY\"\n# it's\nP Y\necho $(git push origin main)",
+"main_kinds": [
+"send",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"send",
+"對外送出 git push 到 origin（共 2 次）"
+],
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# its\nPY\necho $(git push origin main)",
+"main_kinds": [
+"send"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"send",
+"對外送出 git push 到 origin"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\ns = '''\nit's\n'''\nPY\necho $(git push origin main)",
+"main_kinds": [
+"send",
+"unclear"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"send",
+"對外送出 git push 到 origin（共 2 次）"
+],
+[
+"unclear",
+"執行一段指令：使用 git、執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nws['D2'] = '=IF($B2<$C2,1,0)'\nws['D3'] = '=IF($B3<$C3,1,0)'\nws['D4'] = '=IF($B4<$C4,1,0)'\nws['D5'] = '=IF($B5<$C5,1,0)'\nws['D6'] = '=IF($B6<$C6,1,0)'\nws['D7'] = '=IF($B7<$C7,1,0)'\nws['D8'] = '=IF($B8<$C8,1,0)'\nws['D9'] = '=IF($B9<$C9,1,0)'\nws['D10'] = '=IF($B10<$C10,1,0)'\nws['D11'] = '=IF($B11<$C11,1,0)'\nws['D12'] = '=IF($B12<$C12,1,0)'\nws['D13'] = '=IF($B13<$C13,1,0)'\n\nPY\necho $(git push origin main)",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 28 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nPY\nnpm publish",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、使用 npm"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it\"s\nPY\nnpm publish",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、使用 npm"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nPY\nnpm publish\npython3 - <<'Q'\n# it's\nQ",
+"main_kinds": null,
+"main_free": true,
+"main_always": false,
+"main": [
+true,
+"",
+[]
+]
+},
+{
+"command": "cat <<'EOF'\nit's\nEOF\nnpm publish",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：使用 npm"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nx = 'a\\\nPY\nnpm publish",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、使用 npm"
+]
+]
+]
+},
+{
+"command": "python3 - <<\\PY\nit's \\\nPY\nnpm publish",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、使用 npm"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nPY\n\nnpm publish && ls",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、使用 npm、查看資料夾內容"
+]
+]
+]
+},
+{
+"command": "cat <<EOF\nit's\nEOF\nnpm publish",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：使用 npm"
+]
+]
+]
+},
+{
+"command": "python3 - <<\"PY\"\n# it's\nP Y\nnpm publish",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# its\nPY\nnpm publish",
+"main_kinds": null,
+"main_free": true,
+"main_always": false,
+"main": [
+true,
+"",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\ns = '''\nit's\n'''\nPY\nnpm publish",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、使用 npm"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nws['D2'] = '=IF($B2<$C2,1,0)'\nws['D3'] = '=IF($B3<$C3,1,0)'\nws['D4'] = '=IF($B4<$C4,1,0)'\nws['D5'] = '=IF($B5<$C5,1,0)'\nws['D6'] = '=IF($B6<$C6,1,0)'\nws['D7'] = '=IF($B7<$C7,1,0)'\nws['D8'] = '=IF($B8<$C8,1,0)'\nws['D9'] = '=IF($B9<$C9,1,0)'\nws['D10'] = '=IF($B10<$C10,1,0)'\nws['D11'] = '=IF($B11<$C11,1,0)'\nws['D12'] = '=IF($B12<$C12,1,0)'\nws['D13'] = '=IF($B13<$C13,1,0)'\n\nPY\nnpm publish",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 26 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nPY\nscp a.txt host:/tmp",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it\"s\nPY\nscp a.txt host:/tmp",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nPY\nscp a.txt host:/tmp\npython3 - <<'Q'\n# it's\nQ",
+"main_kinds": null,
+"main_free": true,
+"main_always": false,
+"main": [
+true,
+"",
+[]
+]
+},
+{
+"command": "cat <<'EOF'\nit's\nEOF\nscp a.txt host:/tmp",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令（Zook 看不出它會做什麼）"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\nx = 'a\\\nPY\nscp a.txt host:/tmp",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "python3 - <<\\PY\nit's \\\nPY\nscp a.txt host:/tmp",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nPY\n\nscp a.txt host:/tmp && ls",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式、查看資料夾內容"
+]
+]
+]
+},
+{
+"command": "cat <<EOF\nit's\nEOF\nscp a.txt host:/tmp",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令（Zook 看不出它會做什麼）"
+]
+]
+]
+},
+{
+"command": "python3 - <<\"PY\"\n# it's\nP Y\nscp a.txt host:/tmp",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# its\nPY\nscp a.txt host:/tmp",
+"main_kinds": [
+"send"
+],
+"main_free": false,
+"main_always": false,
+"main": [
+true,
+"",
+[
+[
+"send",
+"對外送出 檔案 ~/work/a.txt 到 host"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\ns = '''\nit's\n'''\nPY\nscp a.txt host:/tmp",
+"main_kinds": [
+"unclear"
+],
+"main_free": false,
+"main_always": true,
+"main": [
+true,
+"",
+[
+[
+"unclear",
+"執行一段指令：執行 Python 程式"
+]
+]
+]
+},
+{
+"command": "python3 - <<'PY'\n# it's\nws['D2'] = '=IF($B2<$C2,1,0)'\nws['D3'] = '=IF($B3<$C3,1,0)'\nws['D4'] = '=IF($B4<$C4,1,0)'\nws['D5'] = '=IF($B5<$C5,1,0)'\nws['D6'] = '=IF($B6<$C6,1,0)'\nws['D7'] = '=IF($B7<$C7,1,0)'\nws['D8'] = '=IF($B8<$C8,1,0)'\nws['D9'] = '=IF($B9<$C9,1,0)'\nws['D10'] = '=IF($B10<$C10,1,0)'\nws['D11'] = '=IF($B11<$C11,1,0)'\nws['D12'] = '=IF($B12<$C12,1,0)'\nws['D13'] = '=IF($B13<$C13,1,0)'\n\nPY\nscp a.txt host:/tmp",
+"main_kinds": null,
+"main_free": false,
+"main_always": false,
+"main": [
+false,
+"這一步同時要做 26 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。",
+[]
+]
 }
 ]
