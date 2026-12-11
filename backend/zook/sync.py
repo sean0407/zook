@@ -434,6 +434,21 @@ def sync_folder(folder):
     return str(chosen.resolve())
 
 
+def sync_if_on(app):
+    """One round now, only while 多台 Mac 同步 is on. Never raises."""
+    if not (app.store.data.get('sync') or {}).get('folder'): return None  # one read, no lock: with syncing off nothing waits
+    try: return sync_pass(app)
+    except Exception: return None
+
+
+def sync_within(app, wait):
+    """A round waited for at most `wait` seconds, so a folder that hangs (a network drive) holds up nothing for long: before a
+    phone's message is taken in (another Mac may have written that conversation last, #414) and as Zook closes (what was said in
+    the last half minute reaches the others). A round cut short leaves the last whole file: it is written beside, then moved in."""
+    if not (app.store.data.get('sync') or {}).get('folder'): return
+    done = threading.Thread(target=sync_if_on, args=(app,), daemon=True); done.start(); done.join(wait)
+
+
 class Syncing:
     """Mixed into App: a round every half minute while a folder is set."""
     def sync_tick(self):

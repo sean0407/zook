@@ -21,21 +21,36 @@ struct ChatView: View {
     @State private var showActivity = false
     @State private var loaded = false
     @State private var chats: [ChatSummary] = []
+    @State private var shownOn: String?  // the Mac what is on the screen came from
+    @State private var openChat: String?  // which of its conversations that Mac has open, as shown
+    @State private var heard: Set<String> = []  // messages the Mac has said 收到 to: kept until it is known how they went
+    @State private var picks: [String: String] = [:]  // an option still not known to have gone in keeps its id
     @State private var photos: [Data] = []
     @State private var picked: [PhotosPickerItem] = []
     @State private var showCamera = false
     @FocusState private var typing: Bool
     static let photoLimit = 4
 
+    /// The Mac that handles this conversation: the first one in 「Mac 優先順序」 that is on and has it (#414).
+    private var api: ZookAPI? { model.api(for: id) }
+    /// Sending waits until the screen shows what the Mac that would take it has (#190): after a change of Mac, its view comes first.
+    private var ready: Bool { shownOn != nil && shownOn == model.handler(for: id)?.id }
+    /// The conversation on the screen and its last message (not one still waiting in line), for the Mac to compare with its open one.
+    private var shown: (chat: String, last: String)? { openChat.map { ($0, messages.last { $0.status != "queued" }?.id ?? "") } }
+
     var body: some View {
         VStack(spacing: 0) {
             OfflineBanner().padding(.top, model.state == .online ? 0 : 8)
+            if model.macs.count > 1 {
+                if let mac = model.handler(for: id) { Text("由 \(model.name(mac)) 處理").font(.caption).foregroundStyle(.secondary).padding(.top, 4) }
+                else if model.state == .online, let only = model.onlyOn(id) { Text("只在 \(only)，那台 Mac 現在連不到。").font(.caption).foregroundStyle(.secondary).padding(.top, 4) }
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
-                        if !loaded && model.state == .online { HStack { Spacer(); ProgressView(); Spacer() }.padding(.top, 40) }
+                        if !loaded && api != nil { HStack { Spacer(); ProgressView(); Spacer() }.padding(.top, 40) }
                         ForEach(messages) { message in Bubble(message: message, showName: kind == .group).id(message.id) }
-                        if kind == .bot, !running, !sending, let last = messages.last, last.role != "user", last.status == "completed", let options = last.options, !options.isEmpty {
+                        if kind == .bot, ready, !running, !sending, let last = messages.last, last.role != "user", last.status == "completed", let options = last.options, !options.isEmpty {
                             ChoiceRow(options: options) { option in pick(option) }
                         }
                         ForEach(questions) { question in
@@ -76,6 +91,7 @@ struct ChatView: View {
         .onDisappear { if model.openChat == id { model.openChat = nil } }
         .sheet(isPresented: $showActivity) { ActivitySheet(items: activity) }
         .task(id: id) { await poll() }
+        .onChange(of: model.handler(for: id)?.id) { _, _ in Task { await refresh() } }
     }
 
     private var composer: some View {
@@ -86,7 +102,7 @@ struct ChatView: View {
                         ForEach(Array(photos.enumerated()), id: \.offset) { index, data in
                             ZStack(alignment: .topTrailing) {
                                 if let image = UIImage(data: data) { Image(uiImage: image).resizable().scaledToFill().frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 10)) }
-                                Button { photos.remove(at: index) } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.white, .black.opacity(0.6)) }.accessibilityLabel("移除照片").offset(x: 5, y: -5)
+                                Button { photos.remove(at: index) } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.white, .black.opacity(0.6)) }.disabled(sending).accessibilityLabel("移除照片").offset(x: 5, y: -5)
                             }
                         }
                     }.padding(.horizontal).padding(.top, 6)
@@ -120,7 +136,7 @@ struct ChatView: View {
             }
             // Always there: while it answers, Zook decides whether the message joins the reply (已插話) or waits its turn (排在後面).
             Button { send() } label: { Image(systemName: "arrow.up.circle.fill").font(.system(size: 32)) }
-                .disabled((draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty) || sending || model.state != .online).accessibilityLabel("送出")
+                .disabled((draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty) || sending || !ready).accessibilityLabel("送出")
         }
         .padding(.horizontal).padding(.vertical, 8)
     }
@@ -133,36 +149,74 @@ struct ChatView: View {
     }
 
     private func refresh() async {
-        guard model.state == .online, let api = model.api else { return }
+        let from = model.handler(for: id)
+        guard let api = model.api(on: from) else { return }
+        let seenAt = model.seenMark(id, on: from)   // taken before reading, so it is never newer than what is shown
         do {
             if kind == .bot {
                 let view = try await api.bot(id)
-                messages = view.messages; approvals = view.approvals; activity = view.activity; running = view.running; activeJob = view.activeJobId; chats = view.chats ?? []; questions = view.questions ?? []
+                guard model.handler(for: id) == from else { return }  // a late read from the Mac it was before
+                messages = view.messages; approvals = view.approvals; activity = view.activity; running = view.running; activeJob = view.activeJobId; chats = view.chats ?? []; questions = view.questions ?? []; openChat = view.openChatId
             } else {
                 let view = try await api.group(id)
+                guard model.handler(for: id) == from else { return }
                 messages = view.messages; approvals = view.approvals; running = view.running; speaking = view.speaking
             }
-            loaded = true
-            model.markSeen(id)
-        } catch LinkError.macOffline {} catch { if !loaded { problem = error.localizedDescription } }
+            loaded = true; shownOn = from?.id
+            model.markSeen(id, at: seenAt)
+        } catch LinkError.macOffline {} catch LinkError.notSent {} catch { if !loaded { problem = error.localizedDescription } }
     }
 
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || !photos.isEmpty, let api = model.api else { return }
+        let target = model.handler(for: id)
+        guard !text.isEmpty || !photos.isEmpty, ready, let api = model.api(on: target) else { return }
+        model.pin(id, on: target)
         sending = true; problem = nil; Haptics.tap()
+        let shown = shown, typed = draft, attached = photos  // what is typed or added while it goes stays
         Task {
             do {
                 if kind == .bot {
                     var ids: [String] = []
-                    for photo in photos { ids.append(try await api.upload(photo: photo)) }
-                    try await api.send(toBot: id, text, photos: ids, clientId: sendId)
+                    for photo in attached { ids.append(try await api.upload(photo: photo)) }
+                    guard try await deliver(api, text, photos: ids, clientId: sendId, shown: shown) else { sending = false; await refresh(); return }
                 } else { try await api.send(toGroup: id, text, clientId: sendId) }
+                model.pin(id, on: target)   // taken in: only what is read from now on can let go
                 sendId = UUID().uuidString  // the next message is a new one
-                draft = ""; photos = []; await refresh()
-            } catch { problem = error.localizedDescription }
+                if draft.hasPrefix(typed) { draft = String(draft.dropFirst(typed.count)) }
+                if photos.starts(with: attached) { photos.removeFirst(attached.count) }
+                await refresh()
+            } catch { failed(error); await refresh() }
             sending = false
         }
+    }
+
+    /// Sends, and while the Mac has only said 收到, asks again with the same id until it says whether the message went in (#190).
+    /// False when it still has not: the draft stays, and pressing send again cannot make it twice.
+    private func deliver(_ api: ZookAPI, _ text: String, photos: [String] = [], clientId: String, shown: (chat: String, last: String)?) async throws -> Bool {
+        for _ in 0..<12 {  // about half a minute
+            let pending: Bool
+            do { pending = try await api.send(toBot: id, text, photos: photos, clientId: clientId, shown: shown) }
+            catch LinkError.notSent where heard.contains(clientId) { throw LinkError.macOffline }  // the Mac has it: never let go, so it cannot go to another one too
+            catch LinkError.server(let status, let why) where status != 502 { heard.remove(clientId); throw LinkError.server(status, why) }
+            if !pending { heard.remove(clientId); return true }
+            heard.insert(clientId)  // also for a later press of send with the same id
+            try await Task.sleep(nanoseconds: 1_500_000_000)
+        }
+        problem = "Mac 還在處理這則訊息，稍後看看對話；要再送一次直接按送出，不會重複。"
+        return false
+    }
+
+    /// A message that surely did not go (never written out, or refused by Zook on the Mac): the conversation is no longer held
+    /// by that Mac, so the next try can go to another one. Any other failure (cut off after it went, a timeout, a 502 from the
+    /// Mac's relay program when Zook did not answer it) keeps it held: the Mac may have taken it, and Pin.patience decides.
+    private func failed(_ error: Error) {
+        switch error as? LinkError {
+        case .notSent?: model.unpin(id)
+        case .server(let status, _)? where status != 502: model.unpin(id); sendId = UUID().uuidString  // refused: trying again is a new message
+        default: break
+        }
+        problem = error.localizedDescription
     }
 
     private func add(_ image: UIImage) {
@@ -179,7 +233,7 @@ struct ChatView: View {
     }
 
     private func switchChat(_ chat: String?) {
-        guard let api = model.api else { return }
+        guard let api = api else { return }
         Task {
             do { if let chat = chat { try await api.openChat(bot: id, chat: chat) } else { try await api.newChat(bot: id) } } catch { problem = error.localizedDescription }
             await refresh()
@@ -187,7 +241,7 @@ struct ChatView: View {
     }
 
     private func stop() {
-        guard let api = model.api else { return }
+        guard let api = api else { return }
         Task {
             do { if kind == .group { try await api.stop(group: id) } else if let job = activeJob { try await api.stop(job: job) } } catch { problem = error.localizedDescription }
             await refresh()
@@ -196,17 +250,22 @@ struct ChatView: View {
 
     /// Sends one of the Bot's options as the next message, leaving whatever is typed in the box alone.
     private func pick(_ option: String) {
-        guard let api = model.api, !sending else { return }
+        let target = model.handler(for: id)
+        guard !sending, ready, let api = model.api(on: target) else { return }
+        model.pin(id, on: target)
         sending = true; problem = nil; Haptics.tap()
+        let shown = shown, key = (shown?.last ?? "") + "|" + option, once = picks[key] ?? UUID().uuidString
+        picks[key] = once  // picked again under the same message before it is known: the same send, never a second one
         Task {
-            do { try await api.send(toBot: id, option); await refresh() } catch { problem = error.localizedDescription }
+            do { if try await deliver(api, option, clientId: once, shown: shown) { model.pin(id, on: target); picks[key] = nil }; await refresh() }
+            catch { if case .server(let status, _)? = error as? LinkError, status != 502 { picks[key] = nil }; failed(error); await refresh() }
             sending = false
         }
     }
 
     private func answer(_ question: BotQuestion, _ text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, let api = model.api else { return }
+        guard !text.isEmpty, let api = api else { return }
         deciding.insert(question.id); Haptics.tap()
         Task {
             do { try await api.answer(question.id, text) } catch { problem = error.localizedDescription }
@@ -215,7 +274,7 @@ struct ChatView: View {
     }
 
     private func decide(_ approval: Approval, _ approve: Bool) {
-        guard let api = model.api else { return }
+        guard let api = api else { return }
         deciding.insert(approval.id); Haptics.tap()
         Task {
             do { try await api.decide(approval.id, approve: approve) } catch { problem = error.localizedDescription }
