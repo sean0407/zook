@@ -37,7 +37,8 @@ class SyncCopyTest(unittest.TestCase):
         c.req('POST', '/api/bots', {'name': '巡-測試', 'provider': 'codex'}); c.sync()
         self.assertEqual(real.read_bytes(), before)  # the real Mac's file is untouched
         self.assertEqual(len(list(self.folder.glob('zook-sync-*.json'))), 1)
-        c.req('DELETE', '/api/sync', {})  # 停止同步 on the copy does not take the real Mac's file away either
+        view = c.req('DELETE', '/api/sync', {})[1]  # 停止同步 on the copy does not take the real Mac's file away either
+        self.assertFalse(view['on']); self.assertFalse(view['moved'])
         self.assertTrue(real.exists()); self.assertEqual(real.read_bytes(), before)
         # The user switches it back on: it joins as a Mac of its own, and the original's file stays as it was.
         status, view = c.req('POST', '/api/sync', {'folder': str(self.folder), 'join': 'merge'})
@@ -88,6 +89,48 @@ class SyncCopyTest(unittest.TestCase):
         a = self.start('a')
         self.assertFalse(a.req('GET', '/api/sync')[1]['on'])
         self.assertTrue(real.exists())  # not known to be this folder's: the file is left alone
+
+    def test_a_copy_made_right_after_the_upgrade_is_still_told(self):
+        a, real = self.joined(); a.close()
+        data = self.root / 'a/data/swarmr.json'
+        raw = json.loads(data.read_text(encoding='utf-8')); raw['sync'].pop('home'); data.write_text(json.dumps(raw), encoding='utf-8')  # before #421
+        shutil.rmtree(str(self.root / 'a/assets')); shutil.rmtree(str(self.root / 'a/bin'))
+        a = self.start('a')
+        a.req('GET', '/api/sync')  # 設定 opened before any round
+        (self.root / 'c').mkdir(); shutil.copytree(str(self.root / 'a/data'), str(self.root / 'c/data'))  # copied while it runs
+        before = real.read_bytes()
+        c = self.start('c')
+        self.assertTrue(c.req('GET', '/api/sync')[1]['moved'])
+        c.req('POST', '/api/bots', {'name': '巡-測試', 'provider': 'codex'}); c.sync()
+        self.assertEqual(real.read_bytes(), before)
+
+    def test_a_paused_copy_whose_folder_is_gone_can_pick_another(self):
+        a, real = self.joined(); a.close()
+        (self.root / 'c').mkdir(); shutil.copytree(str(self.root / 'a/data'), str(self.root / 'c/data'))
+        moved = self.root / 'gone'; self.folder.rename(moved)  # the old sync folder is not there for the copy
+        c = self.start('c')
+        status, out = c.req('POST', '/api/sync', {'folder': str(self.folder), 'join': 'merge'})
+        self.assertEqual(status, 400); self.assertIn('資料夾', out['error'])  # said, not a silent failure
+        self.assertTrue(c.req('GET', '/api/sync')[1]['moved'])
+        other = self.root / 'other'; other.mkdir()
+        status, view = c.req('POST', '/api/sync', {'folder': str(other), 'join': 'merge'})  # 改選資料夾 (the folder chooser)
+        self.assertEqual(status, 200, view); self.assertTrue(view['on']); self.assertFalse(view['moved'])
+        self.assertEqual(len(list(other.glob('zook-sync-*.json'))), 1)
+        self.assertNotEqual(next(other.glob('zook-sync-*.json')).name, real.name)  # as a Mac of its own
+        js = ''.join(p.read_text(encoding='utf-8') for p in sorted((Path(__file__).resolve().parents[1] / 'frontend/js').glob('*.js')))
+        paused = js[js.index('if (s.moved)'):]; paused = paused[:paused.index('\n')]
+        self.assertIn('data-up="sync-pick"', paused); self.assertIn('data-up="sync-stop"', paused)  # the paused section offers the folder chooser and 停止同步 too
+
+    def test_a_copy_of_older_data_that_never_synced_joins_as_another_mac(self):
+        a = self.start('a'); a.req('GET', '/api/sync'); a.close()
+        data = self.root / 'a/data/swarmr.json'
+        raw = json.loads(data.read_text(encoding='utf-8')); raw['sync'].pop('home'); data.write_text(json.dumps(raw), encoding='utf-8')  # before #421, syncing never on
+        shutil.rmtree(str(self.root / 'a/assets')); shutil.rmtree(str(self.root / 'a/bin'))
+        a = self.start('a'); a.req('GET', '/api/sync')  # 設定 opened
+        (self.root / 'c').mkdir(); shutil.copytree(str(self.root / 'a/data'), str(self.root / 'c/data'))  # copied while it runs
+        c = self.start('c')
+        for mac in (a, c): self.assertEqual(mac.req('POST', '/api/sync', {'folder': str(self.folder), 'join': 'merge'})[0], 200)
+        self.assertEqual(len(list(self.folder.glob('zook-sync-*.json'))), 2)  # two Macs, never one file written by both
 
 
 if __name__ == '__main__':

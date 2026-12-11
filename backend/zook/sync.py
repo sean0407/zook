@@ -17,9 +17,10 @@ _sync_lock = threading.Lock()
 
 def sync_state(store):
     state = store.data.setdefault('sync', {})
-    if not SYNC_ID.fullmatch(str(state.get('deviceId') or '')) or len(state['deviceId']) != 16: state.update(deviceId=secrets.token_hex(8), home=str(store.dir))
+    if not SYNC_ID.fullmatch(str(state.get('deviceId') or '')) or len(state['deviceId']) != 16: state.update(deviceId=secrets.token_hex(8), home='')
     state.setdefault('deviceName', (socket.gethostname() or 'Mac').split('.')[0][:40])
-    state.setdefault('home', str(store.dir))  # #421: the folder this device id belongs to (data from before #421: the folder it is in now)
+    if not state.get('home'):  # #421: the folder this device id belongs to (data from before #421: the folder it is in now)
+        state['home'] = str(store.dir); store.save()  # on disk at once: a copy made from now on is told, even before the first round
     return state
 
 
@@ -474,7 +475,5 @@ class Syncing:
         last = self.__dict__.get('sync_last', 0)
         if time.time() - last < float(os.environ.get('ZOOK_SYNC_EVERY') or SYNC_EVERY): return
         self.sync_last = time.time()
-        with self.store.lock:
-            state = self.store.data.get('sync') or {}; on = bool(state.get('folder'))
-            if on and not state.get('home'): sync_state(self.store); self.store.save()  # syncing since before #421: written down at once, so a copy made now is told
+        with self.store.lock: on = bool((self.store.data.get('sync') or {}).get('folder'))
         if on: sync_pass(self)
