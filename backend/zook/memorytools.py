@@ -9,21 +9,25 @@ FORGET_LIST = 5
 
 # 「記住…」 refuses what plainly looks like a password or a key (#419): a Bot once said it would not keep a card PIN and saved it
 # to shared memory anyway. Few, precise rules, so ordinary memories (an extension, an order number, a date) still save.
-_W = lambda w: r'(?<![A-Za-z0-9_])(?:%s)(?![A-Za-z0-9_])' % w  # a whole word: max_token or 1Password is not one
+# a whole word: max_token or 1Password is not one, but Markdown bold __token__ is (#445)
+_W = lambda w: r'(?<![A-Za-z0-9_])(?:%s|__(?:%s)__)(?![A-Za-z0-9_])' % (w, w)
 # Between the word and its value, within 12, only marks, brackets, quotes, spaces or linking characters (「密碼已更改為（…）」
 # 「PIN code is」); one ordinary verb or noun in between (「忘記密碼請打分機 1234」) and it is no password.
 _GAP = (r'(?:[\s:：=＝,，.。、;；~～\-_()（）\[\]［］{}｛｝【】〔〕「」『』《》〈〉<>"\'`“”‘’]'
         r'|[為为是已更改成設设定置換换了修經经變变新碼码]|is|was|code|number){0,12}?')
+_BOLD = r'\*{0,3}'  # Markdown bold right after the word: 「**密碼**：884102」 (#445)
 _KEY = r'(?:金鑰|密鑰|密钥|%s)' % _W(r'token|api[ _-]?key|secret')
 SECRET_RES = [re.compile(p, re.I) for p in (
     # a password, PIN or card-number word, then 4+ digits or 6+ letters and digits with a digit in it
-    r'(?:密碼|密码|卡號|卡号|%s)' % _W(r'password|passwd|passcode|pin') + _GAP + r'(?:\d(?:[ \-]?\d){3,}|(?=[A-Za-z!@#$%^&*_.\-]*\d)[A-Za-z0-9!@#$%^&*_.\-]{6,})',
+    r'(?:密碼|密码|卡號|卡号|%s)' % _W(r'password|passwd|passcode|pin') + _BOLD + _GAP + r'(?:\d(?:[ \-]?\d){3,}|(?=[A-Za-z!@#$%^&*_.\-]*\d)[A-Za-z0-9!@#$%^&*_.\-]{6,})',
     # an account and its password together: 「帳密：sean/Abc12345」
-    r'(?:帳密|账密|帳號密碼|账号密码|%s)' % _W(r'login') + _GAP + r'[\w.@\-]+\s*[/／]\s*\S{4,}',
+    # an ASCII account, or a password whose first 4 are no Chinese character: 「帳密問題請找IT/總務部門處理」 is no password (#445)
+    r'(?:帳密|账密|帳號密碼|账号密码|%s)' % _W(r'login') + _BOLD + _GAP
+    + r'(?:[A-Za-z0-9_.@\-]+\s*[/／]\s*\S{4,}|[\w.@\-]+\s*[/／]\s*[^\s\u3400-\u9fff\uf900-\ufaff]{4,})',
     # a token, key or secret word, then 8+ letters and digits mixed (a bare number there is a count, not a key)
     _KEY + _GAP + r'(?=[A-Za-z0-9_\-]*\d)(?=[A-Za-z0-9_\-]*[A-Za-z])[A-Za-z0-9_\-]{8,}',
     # the same words written as a setting (「token: 123456」), whatever the value looks like
-    _KEY + r'\s*[:=：＝]\s*(?=[A-Za-z0-9_\-]*\d)[A-Za-z0-9_\-]{4,}',
+    _KEY + r'[*`"\'「」『』“”‘’]*\s*[:=：＝]\s*(?=[A-Za-z0-9_\-]*\d)[A-Za-z0-9_\-]{4,}',
     # key formats; ASCII edges, since Python's \w counts Chinese and 「權杖是ghp_…」 must still match
     r'(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_\-]{16,}', r'(?<![A-Za-z0-9_])(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}',
     r'(?<![A-Za-z0-9_])AKIA[0-9A-Z]{16}(?![A-Za-z0-9_])', r'(?<![A-Za-z0-9_])xox[abprs]-[A-Za-z0-9_\-]{10,}',

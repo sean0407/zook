@@ -65,6 +65,27 @@ BLOCK = [
     'AWS AKIAIOSFODNN7EXAMPLE',
     'slack xoxb-1234567890-abcdefghij',
     '-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----',
+    # #445: the word wrapped in Markdown bold, backticks or quotes
+    '**密碼**：884102',
+    '__密碼__：884102',
+    '*密碼*：884102',
+    '`密碼`：884102',
+    '「密碼」：884102',
+    '"密碼": 884102',
+    '**PIN**: 884102',
+    '__password__: hunter22',
+    '**token**: 123456',
+    '__token__: 123456',
+    '**卡號**：4111-1111-1111-1111',
+    '**帳密**：sean/Abc12345',
+    '帳密：王小明/Abc12345',
+    '帳密：王小明/abcdefgh',
+    '帳密：王小明/あいうえお',
+    '帳密：王小明/１２３４５６',
+    '帳密：王小明/Abc12345，之後提醒我',
+    '帳密：王小明/「Abc123」',
+    '帳密：王小明/Abc12345請記得',
+    '***密碼***：884102',
 ]
 
 KEEP = [
@@ -109,6 +130,24 @@ KEEP = [
     '會議 2026/12/31 下午 3 點',
     '密碼已改為每季更換',
     '密碼重設後請打 0912-345-678',
+    # #445: a sentence about accounts with a slash, and bold that is not a password
+    '帳密問題請找IT/總務部門處理',
+    '帳密請洽IT/總務',
+    '帳密問題請找 IT/Help desk',
+    '**電話**：02-2345-6789',
+    '**分機**：1234',
+    '**訂單號**：20261211',
+    '**日期**：2026-12-12',
+    '__max_token__: 4096',
+    'max__token__: 4096',
+    'max___token__: 4096',
+    '_token: 123456',
+    'token_: 123456',
+    '密碼更新：* 2026-12-11',
+    '密碼更新：* 02-2345-6789',
+    '帳密問題請找IT/總務部門處理，分機1234',
+    '帳密問題請找IT/總務部門處理，2026-12-11',
+    'token_limit 4096',
 ]
 
 
