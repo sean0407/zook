@@ -106,6 +106,8 @@ def _program_texts(command):
     try: who = [_heredoc_owner(line, m) for line, m, _ in owned]
     finally: _OUTER[0] = []
     if None in who: return None
+    if any(w[0] == 'cat' and not re.search(r'(?i)\.(?:py|js|mjs|cjs|ts|rb|pl|php|lua|r|swift)$', w[1] or '') for w in who): return None  # a note, a list,
+    # a page written (cat > report.md): never run, read exactly as main (its words are no program's)
     if any(w[0] == 'cat' for w in who):  # a file written: every other command only looks at it or is an interpreter (make, open, at, git: as main);
         for line in [x for k, x in enumerate(lines) if not any(a <= k <= b for a, b in spans)]:  # every other command on the line: only cd, mkdir, echo … or a program run by an interpreter (make, open, at, git: as main)
             for part in _split(line)[0]:
@@ -120,6 +122,7 @@ SHELL_FILLS = re.compile(r'''expandvars|environ|getenv|Template|substitute|envsu
 PLAIN_PY = re.compile(r'''[ \t]*(?:(?:cd|mkdir[ \t]+-p)[ \t]+(?:[\w./~@+,:=-]+|'[^'\n]*'|"[^"$`\\\n]*")[ \t]*&&[ \t]*)*'''
                       r'''python[23]?(?:\.\d+)?(?:[ \t]+-)?[ \t]+<<-?[ \t]*(?:'[\w.-]+'|"[\w.-]+")[ \t]*''')  # a plain line handing the text to Python
 PATHLIKE = re.compile(r'''(?:^|[\s=(,])[/~]|/\.|\.[A-Za-z]|~|/[\w.-]+/''')  # a string naming a place: /Users/…, ~/…, a/.ssh, x.pem
+LEAD_LINE = re.compile(r'''[ \t]*(?:(?:cd|mkdir[ \t]+-p)[ \t]+(?:[\w./~@+,:=-]+|'[^'\n]*'|"[^"$`\\\n]*")[ \t]*&&[ \t]*)*''')  # blank, or cd … && only
 LIKE_FORMULA = '%s（可能只是 Excel 公式裡的 $B2 這類儲存格，請確認）' % LABELS['secret']
 
 
@@ -147,12 +150,15 @@ def _formula_keys(command, found):
     at = tuple(n for n, (k, t) in enumerate(found) if k == 'secret' and ('$' in t or '變數' in t))
     generic = r'%s (?:指令裡變數指到的位置(?:、指令裡變數指到的位置)*|「\$[A-Z]{1,3}\$?\d*」指向的位置(?:、「\$[A-Z]{1,3}\$?\d*」指向的位置)*)' % LABELS['secret']
     if not at or any(not re.fullmatch(generic, found[n][1]) for n in at): return ()  # a path or a name on it: as main
-    lines, body, i, owned = command.split('\n'), set(), 0, []
+    lines, body, i, owned, before = command.split('\n'), set(), 0, [], []
     while i < len(lines):
         line = lines[i]; i += 1
         quoted = _quote_map(line)  # once a line: linear
         if quoted[-1] or '\\' in line: return ()  # a quote left open, or \" that may hide one: which lines are the text is not sure
         ops = [m for m in OWN_TEXT.finditer(line) if not quoted[m.start()]]
+        if not ops: before.append(line); continue
+        if any(not LEAD_LINE.fullmatch(x) for x in before): return ()  # each line before a text's: blank, cd … &&, mkdir -p … && only ((( 0 &&⏎python3 - <<'PY'⏎)))
+        before = []
         if sum(1 for m in re.finditer(r'<<(?!<)', line) if not quoted[m.start()] and line[m.start() - 1:m.start()] != '<') != len(ops): return ()  # <<'!', <<'a b'
         for m in ops:
             word = m.group(2) or m.group(3)
@@ -171,7 +177,7 @@ def _formula_keys(command, found):
     if hits is None or hits[0] or hits[1] or SHELL_FILLS.search(text): return ()  # what the text does (sends, deletes, reads a key, runs): as main
     for line in text.split('\n'):  # strings joined ('/Users/x/.s' 's' 'h/id_' 'rsa', 'a' + 'b'): a place may be spelled across them, as main
         spans = [(t.start(), t.end()) for t in re.finditer(r'"[^"\n]*"|\'[^\'\n]*\'', line)]
-        if any(re.fullmatch(r'\s*\+?\s*', line[a[1]:b[0]]) for a, b in zip(spans, spans[1:])): return ()
+        if any(line[a[1]:b[0]].strip() in ('', '+') for a, b in zip(spans, spans[1:])): return ()  # (strip: linear)
     for k, line in enumerate(lines):
         texts = [(t.start(), t.end()) for t in re.finditer(r'''"[^"\n]*"|'[^'\n]*'|"[^"\n]*$|'[^'\n]*$''', line) if not PATHLIKE.search(t.group()[1:])]
         n = 0
@@ -200,7 +206,8 @@ def _code_hits(texts):
         sure = named and all(n and n.startswith(('/', '~')) for n in named) and len(named) == len(CODE_DELETE.findall(text)) \
             and not deletes and not re.search(r'\bas\b|\bfrom\s+\S+\s+import\b', text)  # a delete renamed on import: not named
         found.append(_hit('delete', _names(list(dict.fromkeys(named))) if sure else '（程式會刪除檔案，目標無法確定）'))
-    if CODE_SEND.search(text): found.append(_hit('send', '（程式會連到網路%s）' % ('：' + '、'.join(dict.fromkeys(re.findall(r'\b(?:https?|ftp|wss?)://([\w.-]+)', text))) if re.search(r'\b(?:https?|ftp|wss?)://[\w.-]', text) else '')))
+    hosts = list(dict.fromkeys(re.findall(r'\b(?:https?|ftp|wss?)://([\w.-]+)', text)))  # three named, the rest counted: one card holds it
+    if CODE_SEND.search(text): found.append(_hit('send', '（程式會連到網路%s）' % (('：程式裡提到 %d 個網站，例如 %s' % (len(hosts), '、'.join(hosts[:3])) if len(hosts) > 3 else '：' + '、'.join(hosts)) if hosts else '')))
     keys = [p for p in dict.fromkeys(paths + [x for x in re.findall(r'''['"]([^'"\n]*)['"]''', text) if '/' in x]) if _secret_path(p)]  # ../certs/a.key too
     if keys or CODE_SECRET.search(text): found.append(_hit('secret', '讀取 ' + shown(keys) if keys else '（程式碼提到金鑰或密碼）'))
     elif CODE_HOME.search(text): found.append(_hit('secret', '（程式用家目錄組出路徑，可能讀到 ~/.ssh 等金鑰資料夾）'))

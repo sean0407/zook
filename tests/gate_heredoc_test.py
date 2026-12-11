@@ -236,7 +236,13 @@ class Heredoc(unittest.TestCase):
             for n in (1, 13):
                 line = head + '\n' + '\n'.join('cat "$B%d"' % k for k in range(1, n + 1)) + '\nPY'
                 self.assertNotIn(g.LIKE_FORMULA, [t for _, t in g.command_boundaries(line)], line)
-        for head in ("python3 <<'PY'", "cd /tmp && python3 - <<'PY'", "mkdir -p out && cd 'My Dir' && python3 - <<\"PY\""):  # plain: the formula words
+        b13 = '\n'.join('cat "$B%d"' % k for k in range(1, 14))
+        for head in ("(( 0 &&\npython3 - <<'PY'\n))", "if (( 0 &&\npython3 - <<'PY'\n))", "for (( ; 0 &&\npython3 - <<'PY'\n))", "while (( 0 &&\npython3 - <<'PY'\n))",
+                     "until (( 1 ||\npython3 - <<'PY'\n))", "[[ 0 &&\npython3 - <<'PY'\n]]", "{\npython3 - <<'PY'\n}", "(\npython3 - <<'PY'\n)", "true \\\n&& python3 - <<'PY'",
+                     "python3 - <<'PY'\nx = '=$B2'\nPY\n(( 0 &&\npython3 - <<'PY'\n))"):  # a line before the text's not blank nor cd … &&: the shell may run the lines below
+            self.assertNotIn(g.LIKE_FORMULA, [t for _, t in g.command_boundaries(head + '\n' + b13 + '\nPY')], head)
+        for head in ("python3 <<'PY'", "cd /tmp && python3 - <<'PY'", "mkdir -p out && cd 'My Dir' && python3 - <<\"PY\"", "cd /tmp &&\n\npython3 - <<'PY'",
+                     "mkdir -p out && cd out &&\npython3 - <<'PY'"):  # plain: the formula words
             self.assertIn(g.LIKE_FORMULA, [t for _, t in g.command_boundaries(head + "\nx = '=$B2'\nPY")], head)
         import time
         for quote in ('"', "'"):  # many << in a quoted word beside it: linear, as main
@@ -259,6 +265,14 @@ class Heredoc(unittest.TestCase):
                 ok, why = g.decide('Bash', {'command': line}, '/Users/x/work')
             self.assertTrue(ok and asked.called, (why, line[:60]))  # one card, never refused nor 「檔案在檢查時變動了」
             self.assertLessEqual(sum(k == 'secret' for k, _ in asked.call_args[0][0]), 1, line[:60])
+        import json
+        from_main = [x for x in json.loads((ROOT / 'tests/fixtures/gate-415-release-cases.json').read_text(encoding='utf-8')) if x.get('same')]
+        self.assertGreaterEqual(len(from_main), 8)  # cat > report.md with 8 sites, Delete / password in a note: as main
+        for line in ("python3() { bash; }\npython3 - <<'PY'\ncd\nread -r B2 <<< .ss'h/id_r'sa\ncat \"$B2\"\nPY", "function python3 { sh; }\npython3 - <<'PY'\ncat \"$B2\"\nPY",
+                     "alias python3=bash\npython3 - <<'PY'\ncat \"$B2\"\nPY", "PATH=/tmp:$PATH\npython3 - <<'PY'\ncat \"$B2\"\nPY"):  # python3 made another program first
+            self.assertNotIn(g.LIKE_FORMULA, [t for _, t in g.command_boundaries(line)], line)
+        site = "python3 - <<'PY'\n" + '\n'.join("ws['A%d'] = 'https://www.company-site%d.com.tw/news'" % (k + 1, k) for k in range(8)) + "\nPY"
+        self.assertTrue(any(k == 'send' and '提到 8 個網站，例如' in t for k, t in g.command_boundaries(site)))  # said as partial: three named, all counted
         for line in BADM + ["python3 - <<'PY'\nopen('/Users/x/.s' 's' 'h/id_' 'rsa').read()\nx = '=$B2'\nPY",  # strings joined may spell a key: as main
                             "python3 - <<'PY'\nk = open('/Users/x/.s' + 'sh/id_rsa').read()\nx = '=$B2'\nPY"]:  # a marker the shell reads otherwise (<<'!'): as main
             self.assertNotIn(g.LIKE_FORMULA, [t for _, t in g.command_boundaries(line)], line)
@@ -277,6 +291,8 @@ class Heredoc(unittest.TestCase):
             with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
                 allowed = g.decide('Bash', {'command': case['command']}, '/Users/x/work')[0]
             self.assertLess(time.time() - t, 10, case['command'][:80])  # S01 alone takes 2-5 s, as on main: never a hang
+            if case.get('same'):  # a file written by cat (a note, a list): exactly as main
+                self.assertEqual((allowed and not asked.called, sorted({k for k, _ in asked.call_args[0][0]}) if asked.called else None), (case['main_free'], case['main_kinds']), case['command'][:80])
             if not asked.called:  # refused: never looser than main; let through without a card only where main did the same
                 self.assertFalse(allowed and not case['main_free'], case['command'][:80]); continue
             acts, merged = asked.call_args[0][0], asked.call_args[0][1]
