@@ -30,21 +30,50 @@ def cli_session(kind, text):
     return str(found) if re.fullmatch(r'[A-Za-z0-9_.:-]{1,200}', str(found)) else ''
 
 
-def codex_turn_usage(store, thread, usage):
+_CODEX_KEYS = ('input', 'cachedInput', 'output')
+_codex_total_ok = lambda v: isinstance(v, dict) and all(isinstance(v.get(k), int) and not isinstance(v.get(k), bool) and v[k] >= 0 for k in _CODEX_KEYS)
+
+
+def codex_totals_clean(data):
+    """The Codex running totals in a data file or a backup, in the shape Zook writes: anything else is dropped."""
+    seen = data.get('codexTotals')
+    data['codexTotals'] = {k: {f: v[f] for f in _CODEX_KEYS} for k, v in seen.items() if isinstance(k, str) and k and _codex_total_ok(v)} if isinstance(seen, dict) else {}
+    return data
+
+
+def codex_turn_usage(store, thread, usage, missing=(), seed=None):
     """Lock held. A continued Codex conversation reports the whole thread's tokens so far (#430): this reply's own part is
-    what grew since the last reply in that thread. A thread not seen before, or one whose input went down (reset or
-    compacted), counts what it reported. The totals are kept in the data file, so a restart does not start them from 0."""
+    what grew since the last reply in that thread. A thread not seen before, or one whose figures went down (reset or
+    compacted), counts what it reported. A figure Codex left out (missing) adds nothing and keeps its last total.
+    The totals are kept in the data file, so a restart does not start them from 0. seed: what the thread had reached by its
+    last reply, for a thread first continued after this was added (codex_seed)."""
     if not thread or not isinstance(usage, dict): return usage
-    keys = ('input', 'cachedInput', 'output'); now = {k: _int(usage.get(k)) for k in keys}
-    seen = store.data.setdefault('codexTotals', {}); before = seen.pop(thread, None)
-    if not isinstance(before, dict) or now['input'] < _int(before.get('input')): seen[thread] = now; mine = usage
-    else:  # a figure missing this time is not taken as a reset: it adds nothing and the last total stays
-        seen[thread] = {k: max(now[k], _int(before.get(k))) for k in keys}
-        mine = dict(usage, **{k: max(0, now[k] - _int(before.get(k))) for k in keys})
-    if len(seen) > 500:  # only threads no conversation can continue any more are forgotten
-        open_ = {str((c.get('native') or {}).get('session') or '') for b in store.data['bots'] for c in b.get('chats') or []}
+    if not isinstance(store.data.get('codexTotals'), dict): codex_totals_clean(store.data)
+    seen = store.data['codexTotals']; now = {k: _int(usage.get(k)) for k in _CODEX_KEYS}
+    before = seen.get(thread) if _codex_total_ok(seen.get(thread)) else seed if _codex_total_ok(seed) else None
+    told = [k for k in _CODEX_KEYS if k not in missing]
+    if before is None or any(now[k] < before[k] for k in told): total, mine = now, usage
+    else:
+        total = {k: now[k] if k in told else before[k] for k in _CODEX_KEYS}
+        mine = dict(usage, **{k: now[k] - before[k] if k in told else 0 for k in _CODEX_KEYS})
+    seen.pop(thread, None); seen[thread] = total  # the most recently used last
+    if len(seen) > 500:  # only threads no conversation can continue any more are forgotten (a deleted Bot can be brought back)
+        bots = [b for b in (store.data.get('bots') or []) + (store.data.get('deletedBots') or []) if isinstance(b, dict)]
+        chats = [c for b in bots if isinstance(b.get('chats'), list) for c in b['chats'] if isinstance(c, dict)]
+        open_ = {str(c['native'].get('session') or '') for c in chats if isinstance(c.get('native'), dict)}
         for old in [t for t in seen if t != thread and t not in open_][:len(seen) - 500]: seen.pop(old)
     return mine
+
+
+
+def codex_seed(store, job, thread):
+    """Lock held. A Codex thread continued for the first time since #430 has no total kept yet. Its last reply in this
+    conversation was recorded with the thread's whole total then (that reply is what this one continues), so that is
+    where this reply starts from. Never more than the thread had really reached: nothing is counted twice or left out."""
+    if not thread or not job.get('chatId') or isinstance((store.data.get('codexTotals') or {}).get(thread), dict): return None
+    last = next((j for j in reversed(store.data['jobs']) if j is not job and j.get('botId') == job.get('botId') and j.get('chatId') == job['chatId'] and j.get('status') == 'completed'), None)
+    u = (last or {}).get('usage')
+    return {k: u.get(k) for k in _CODEX_KEYS} if isinstance(u, dict) and provider_kind(u.get('provider') or '') == 'codex' else None
 
 
 # Exactly what each CLI prints on stderr when asked to continue a conversation it no longer has (checked on the real CLIs).

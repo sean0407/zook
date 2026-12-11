@@ -48,20 +48,54 @@ class CodexTurnUsage(unittest.TestCase):
         self.assertEqual(self.mine('t1', turn(4000, 1600, 130)), (1000, 600, 10))  # and it goes on from there
 
     def test_a_missing_figure_is_not_a_reset(self):
-        self.mine('t1', turn(1000, 600, 10))
-        self.assertEqual(self.mine('t1', turn(2000, 1200, 0)), (1000, 600, 0))
-        self.assertEqual(self.mine('t1', turn(3000, 1800, 30)), (1000, 600, 20))
+        """(1000,600,10) → one figure left out → (3000,1800,30): the three replies add up to the thread's total, never more."""
+        for left_out, raw in (('input', 'input_tokens'), ('cachedInput', 'cached_input_tokens'), ('output', 'output_tokens')):
+            counted = [0, 0, 0]
+            for n in (1, 2, 3):
+                u = dict(input_tokens=1000 * n, cached_input_tokens=600 * n, output_tokens=10 * n)
+                if n == 2: u.pop(raw)
+                parsed = self.m.parse_cli_output('codex', json.dumps(dict(type='turn.completed', usage=u)))
+                self.assertEqual(parsed['usageMissing'], [left_out] if n == 2 else [])
+                counted = [x + y for x, y in zip(counted, figures(self.m.codex_turn_usage(self.store, 'miss-' + left_out, parsed['usage'], parsed['usageMissing'])))]
+            self.assertEqual(tuple(counted), (3000, 1800, 30), left_out)
+
+    def test_a_missing_figure_counts_nothing_and_the_next_catches_up(self):
+        mine = lambda u, missing=(): figures(self.m.codex_turn_usage(self.store, 't1', u, missing))
+        self.assertEqual(mine(turn(1000, 600, 10)), (1000, 600, 10))
+        self.assertEqual(mine(turn(0, 1200, 20), ('input',)), (0, 600, 10))  # input left out: not a reset
+        self.assertEqual(mine(turn(3000, 1800, 30)), (2000, 600, 10))  # 3000 in all, never more
+        self.assertEqual(mine(turn(4000, 0, 40), ('cachedInput',)), (1000, 0, 10))
+        self.assertEqual(mine(turn(5000, 3000, 0), ('output',)), (1000, 1200, 0))
+        self.assertEqual(mine(turn(6000, 3600, 60)), (1000, 600, 20))
+
+    def test_totals_of_the_wrong_shape_never_stop_a_reply(self):
+        for bad in ([], 'x', None, 5, {'t1': [1]}, {'t1': 'x'}, {'t1': {'input': 'x', 'output': None}}, {'t1': {'input': -5, 'cachedInput': True, 'output': 1}}):
+            self.store.data['codexTotals'] = bad
+            self.assertEqual(self.mine('t1', turn(1000, 600, 10)), (1000, 600, 10), bad)
+            self.assertEqual(self.mine('t1', turn(1500, 900, 15)), (500, 300, 5), bad)
+        for bad in ([], 'x', None, {'t1': [1]}):
+            data = dict(bots=[], settings={}, codexTotals=bad)
+            self.assertIsInstance(self.m.backup_check(data)['codexTotals'], dict)  # a backup with them is put right when read
+            (Path(self.temp.name) / 'data/swarmr.json').write_text(json.dumps(dict(bots=[], settings={}, jobs=[], codexTotals=bad)))
+            self.assertIsInstance(self.m.Store(Path(self.temp.name) / 'data').data['codexTotals'], dict)  # and so is the data file
+
+    def test_a_figure_that_is_not_a_count_is_missing(self):
+        parsed = self.m.parse_cli_output('codex', json.dumps(dict(type='turn.completed', usage=dict(input_tokens=True, cached_input_tokens=-3, output_tokens='9'))))
+        self.assertEqual((figures(parsed['usage']), parsed['usageMissing']), ((0, 0, 0), ['input', 'cachedInput', 'output']))
+        self.assertIs(type(self.m.codex_turn_usage(self.store, 't1', parsed['usage'], parsed['usageMissing'])['input']), int)
 
     def test_the_last_running_total_of_one_run_counts(self):
         line = lambda n: json.dumps(dict(type='turn.completed', usage=dict(input_tokens=1000 * n, cached_input_tokens=600 * n, output_tokens=10 * n)))
         self.assertEqual(figures(self.m.parse_cli_output('codex', line(1) + '\n' + line(2))['usage']), (2000, 1200, 20))
 
     def test_threads_a_conversation_can_still_continue_are_kept(self):
-        self.store.data['bots'].append(dict(id='b1', name='N', messages=[], chats=[dict(id='c1', native=dict(session='open'))]))
-        self.mine('open', turn(1000, 600, 10))
+        self.store.data['bots'].append(dict(id='b1', name='N', messages=[], chats=[dict(id='c1', native=dict(session='open')), dict(id='c2', native='odd'), 'odd']))
+        self.store.data['deletedBots'] = [dict(id='b2', name='D', chats=[dict(id='c3', native=dict(session='aside'))]), 'odd']  # a deleted Bot can be brought back and go on
+        self.mine('open', turn(1000, 600, 10)); self.mine('aside', turn(1000, 600, 10))
         for i in range(600): self.mine('gone-%d' % i, turn(1, 0, 1))
-        self.assertLessEqual(len(self.store.data['codexTotals']), 501)
+        self.assertEqual(len(self.store.data['codexTotals']), 500); self.assertNotIn('gone-0', self.store.data['codexTotals'])
         self.assertEqual(self.mine('open', turn(1500, 900, 15)), (500, 300, 5))
+        self.assertEqual(self.mine('aside', turn(1500, 900, 15)), (500, 300, 5))
 
     def test_no_thread_id_counts_what_it_reported(self):
         self.assertEqual(self.mine('', turn(1000, 600, 10)), (1000, 600, 10))
@@ -108,6 +142,29 @@ class CodexUsageInApp(unittest.TestCase):
         self.assertEqual(figures(self.say('四')['usage']), (1000, 600, 10))
         spend = json.loads((self.root / 'data/swarmr.json').read_text())['spend']
         self.assertEqual(sum(v for month in spend.values() for v in month.values()), 4 * 1010)  # input + output of each reply
+
+
+    def test_a_restore_keeps_this_macs_totals(self):
+        self.say('一'); old = self.req('POST', '/api/backups', {})[1]['name']
+        self.say('二'); self.say('三')
+        self.assertEqual(self.req('POST', '/api/backups/%s/restore' % old, {})[0], 200)
+        native = next(c for b in json.loads((self.root / 'data/swarmr.json').read_text())['bots'] for c in b.get('chats') or [] if c.get('native'))
+        self.assertEqual(native['native']['session'], 'thread-1')  # the copy goes on with the same Codex thread
+        self.assertEqual(figures(self.say('四')['usage']), (1000, 600, 10))  # counted from the thread's real total, not the copy's
+
+    def test_totals_of_the_wrong_shape_in_the_data_file(self):
+        self.say('一'); self.stop()
+        data = json.loads((self.root / 'data/swarmr.json').read_text()); data['codexTotals'] = []
+        (self.root / 'data/swarmr.json').write_text(json.dumps(data)); self.start()
+        self.assertEqual(self.say('二')['status'], 'completed')
+
+
+    def test_a_thread_from_before_this_change_starts_from_its_last_reply(self):
+        self.say('一'); self.say('二'); self.stop()
+        data = json.loads((self.root / 'data/swarmr.json').read_text()); data.pop('codexTotals')
+        last = [j for j in data['jobs'] if j.get('usage')][-1]; last['usage'].update(input=2000, cachedInput=1200, output=20)  # as an older Zook recorded it: the whole thread
+        (self.root / 'data/swarmr.json').write_text(json.dumps(data)); self.start()
+        self.assertEqual(figures(self.say('三')['usage']), (1000, 600, 10))
 
 
 if __name__ == '__main__': unittest.main()
