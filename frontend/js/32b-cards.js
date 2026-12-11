@@ -208,7 +208,7 @@
     const v = p.version;
     if (!v?.current) return '';
     if (v.updateAvailable) return `<span class="cli-version">${esc(v.current)} → ${esc(v.latest)} 可更新</span>${updateButton(p)}`;
-    return `<span class="cli-version">${v.latest ? '已是最新' : esc(v.current)}</span>`;
+    return `<span class="cli-version">${esc(v.current)}${v.latest ? '（已是最新）' : ''}</span>`;  // #428: the version is always shown
   }
   // What a finished install or update says, for 4 seconds (#424): 已安裝 Codex / Codex 已更新到 0.143.1.
   const installWords = p => p.install?.kind === 'update' ? `${cliShort(p)} 已更新到 ${p.version?.current || '最新版'}` : `已安裝 ${cliShort(p)}`;
