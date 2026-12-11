@@ -1,9 +1,12 @@
 # -*- coding: utf-8 -*-
 """The words zook_gate.py reads a command by: which programs, options and paths are at a safety boundary. Plain data, loaded by
 zook_gate.py from the file next to it (so the gate itself stays readable); kept apart only for size."""
-import os, re
+import os, pwd, re
 
 HOME = os.path.expanduser('~')
+# #418: an extra Antigravity account runs agy, and so this check, with HOME set to the account's folder (agyhome.py). The user's own
+# home folder, from the system's list of users, holds the keys too: both are checked, never only the one HOME names.
+HOMES = sorted({HOME, pwd.getpwuid(os.getuid()).pw_dir})  # no entry for this user: the check does not load, and every hook's command refuses (exit 2)
 # ---- what counts as a boundary
 DELETE_COMMANDS = {'rm', 'rmdir', 'unlink', 'trash', 'srm', 'shred'}
 MAIL_COMMANDS = {'mail', 'mailx', 'sendmail', 'msmtp', 'mutt'}
@@ -17,13 +20,13 @@ INSTALLERS = {'brew': {'install', 'uninstall', 'remove', 'rm', 'reinstall', 'upg
               'pip': {'install', 'uninstall', 'download'}, 'pip3': {'install', 'uninstall', 'download'}, 'conda': {'install', 'remove', 'update', 'create'},
               'go': {'install'}}
 NODE_INSTALLERS = {'npm', 'pnpm', 'yarn', 'bun'}
-SECRET_DIRS = [os.path.join(HOME, p) for p in ('.ssh', '.aws', '.config/gh', '.gnupg', 'Library/Keychains', '.docker', '.kube', '.netrc', '.config/gcloud', '.git-credentials', '.npmrc', '.pypirc')] + ['/Library/Keychains']
+SECRET_DIRS = [os.path.join(h, p) for h in HOMES for p in ('.ssh', '.aws', '.config/gh', '.gnupg', 'Library/Keychains', '.docker', '.kube', '.netrc', '.config/gcloud', '.git-credentials', '.npmrc', '.pypirc')] + ['/Library/Keychains']
 # The sign-ins of the CLIs Zook runs (providers.py) and Zook's own extra accounts: reading them is reading a password.
-CREDENTIALS = [os.path.join(HOME, p) for p in ('.codex/auth.json', '.gemini/oauth_creds.json', '.gemini/google_accounts.json', '.claude/.credentials.json',
+CREDENTIALS = [os.path.join(h, p) for h in HOMES for p in ('.codex/auth.json', '.gemini/oauth_creds.json', '.gemini/google_accounts.json', '.claude/.credentials.json',
                                                '.grok', '.config/cursor', '.cursor/cli-config.json', '.cursor/auth.json', '.config/anthropic', '.antigravity/auth')]
 CREDENTIAL_NAMES = re.compile(r'(?i)^(?:\.env(?:\..*)?|\.netrc|\.npmrc|\.pypirc|\.git-credentials|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|.*\.(?:pem|p12|pfx|key|keychain|keychain-db)|'
                               r'credentials(?:\.json)?|\.credentials\.json|oauth_creds\.json|auth\.json|client_secret.*\.json|service[-_]account.*\.json)$')
-SYSTEM_DIRS = ('/System', '/Library', '/usr', '/bin', '/sbin', '/etc', '/private', '/Applications', '/opt', '/var', os.path.join(HOME, 'Library/LaunchAgents'))
+SYSTEM_DIRS = ('/System', '/Library', '/usr', '/bin', '/sbin', '/etc', '/private', '/Applications', '/opt', '/var') + tuple(os.path.join(h, 'Library/LaunchAgents') for h in HOMES)
 TEMP_DIRS = ['/tmp', '/private/tmp', '/var/folders', '/private/var/folders']
 # The folders a CLI loads hooks, settings, Skills and plugins from, wherever they are (the home folder or a Bot's workspace).
 CLI_FOLDERS = {'.claude', '.cursor', '.codex', '.grok', '.gemini', '.antigravity', 'cursor-config', '.agents', '.agent', '_agents', '_agent'}  # the last four: Antigravity's (#390)
