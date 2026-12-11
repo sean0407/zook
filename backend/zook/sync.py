@@ -361,7 +361,7 @@ def sync_pass(app):
             # Just back: every Mac known here is heard from anew first, or 15 minutes go by (handover.py).
             known = {o.get('id') for o in list(state.get('others') or []) + names if isinstance(o, dict)} | set(state.get('waiting') or [])
             seen = handover_seen(store, alive) if alive is not None else set()
-            missing = known - seen if back else set()
+            missing = known - seen - {d.get('id') for d in names if isinstance(d, dict) and d.get('id') not in (alive or {}) and handover_old(d.get('at'))} if back else set()
             if took or conflicts or state.get('lastError') or names != state.get('others'):
                 state.update(lastAt=NOW(), lastError='', others=names); store._chat_swept = 0; store.save()  # another Mac's changes can be in any conversation: look at all of them now
             else: state['lastAt'] = NOW()  # nothing to write down: the time is only shown

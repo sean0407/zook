@@ -5,7 +5,7 @@ MOBILE_PHOTO_BYTES = 700 * 1024   # the phone shrinks a photo before sending
 
 
 def mobile_schedules(store):
-    macs = handover_view(store)  # with 多台 Mac 同步: which Mac runs each, and whether it is 離線 (handover.py)
+    macs = handover_view(store, window=False)  # with 多台 Mac 同步: which Mac runs each, and whether it is 離線 (handover.py)
     return dict(schedules=[dict(id=x['id'], name=schedule_title(x), content=(x.get('content') or '')[:120], when=schedule_when(x), target=schedule_target_name(store, x), on=bool(x.get('on', True)),
                                 group=bool(x.get('groupId')), **macs.get(x['id'], {})) for x in store.data['schedules']])
 

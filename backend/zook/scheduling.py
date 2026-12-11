@@ -59,7 +59,7 @@ class Scheduling:
         def waiting():
             for item in store.data['schedules']:
                 due = item.get('on') and (item.get('trigger') or 'time') == 'time' and schedule_last_due(item, now)
-                if due and due.isoformat() > item.get('since', '') and handover_turn(store, item) != 'wait': yield item, due  # with 多台 Mac 同步: only on the Mac responsible for it (handover.py)
+                if due and due.isoformat() > item.get('since', '') and handover_turn(store, item, (now - due).total_seconds()) != 'wait': yield item, due  # with 多台 Mac 同步: only on the Mac responsible for it (handover.py)
         with store.lock:
             self.settle_schedule_runs()
             if not list(waiting()): return

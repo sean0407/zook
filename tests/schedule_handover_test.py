@@ -219,7 +219,7 @@ class HandoverTest(unittest.TestCase):
     def test_a_restored_backup_changes_only_this_mac(self):  # finding 6
         with self.b.store.lock:
             self.b.m.sync_halt(self.b.store)  # backup_restore: syncing stops and every schedule in the copy is off
-            self.b.schedule(self.sid).update(on=False)
+            self.b.schedule(self.sid).update(on=False); self.b.m.handover_rewind(self.b.store.data['schedules'])
         self.b.route('POST', dict(folder=str(self.folder))); self.rounds()
         self.assertEqual((self.a.schedule(self.sid)['on'], self.b.schedule(self.sid)['on']), (True, False))
         self.day(0, self.a, self.b); self.assertEqual((self.a.runs, self.b.runs), ([self.sid], []))
@@ -259,7 +259,7 @@ class HandoverTest(unittest.TestCase):
         self.day(2, self.a, start='12:10', end='12:30'); self.assertEqual(self.a.runs.count(self.sid), 2)
 
     def test_a_file_cannot_use_up_the_numbers(self):  # Sonnet v4, 3
-        with self.a.store.lock: self.a.m.handover_seen(self.a.store, {self.b.id: dict(at=1.0, ready=set(), owners={self.sid: [self.b.id, 10 ** 9 - 1]})})
+        with self.a.store.lock: self.a.m.handover_seen(self.a.store, {self.b.id: dict(at=1.0, ready=set(), owners={self.sid: [self.b.id, 10 ** 9 - 1]}, ran={})})
         self.assertEqual(self.a.schedule(self.sid)['owner'], self.a.id)
 
     def test_paused_or_turned_on_while_not_syncing_is_sent_when_back(self):  # Sonnet v4, 4
@@ -268,8 +268,91 @@ class HandoverTest(unittest.TestCase):
         self.a.route('DELETE'); self.a.window(self.sid, True)
         self.a.route('POST', dict(folder=str(self.folder))); self.rounds(); self.assertTrue(self.b.schedule(self.sid)['on'])
 
+    # Release review 12d7706: each case as reproduced there.
+    def test_turned_on_again_at_another_mac_makes_nothing_up(self):  # 1
+        self.minutes(0, '08:00', '08:05', self.a, self.b); self.at(8, 6); self.b.window(self.sid, False); self.rounds(); self.assertFalse(self.a.schedule(self.sid)['on'])
+        for catch in (True, False):
+            self.at(12, 0); self.b.window(self.sid, True, catchUp=catch); self.rounds()
+            self.day(0, self.a, self.b, start='12:01', end='12:05'); self.assertEqual(self.a.runs, [])
+            self.assertNotEqual(self.a.schedule(self.sid).get('lastStatus'), 'missed')
+            self.b.window(self.sid, False); self.rounds()
+
+    def test_with_its_mac_offline_this_window_can_take_it(self):  # 2
+        with self.b.store.lock: self.b.schedule(self.sid).pop('armed')  # synced here, never saved here
+        self.day(0, self.b, start='08:30', end='08:50')  # A silent
+        self.assertEqual((self.b.view(self.sid)['problem'], [c['id'] for c in self.b.view(self.sid)['choices']]), ('負責的 Mac 離線', [self.b.id]))
+        with self.b.store.lock: self.assertEqual(self.b.m.mobile_schedules(self.b.store)['schedules'][0]['choices'], [])  # the phone cannot turn it on here
+        self.b.window(self.sid, True, owner=self.b.id); self.day(0, self.b, start='08:51', end='09:05'); self.assertEqual(self.b.runs, [self.sid])
+
+    def test_a_run_never_brings_back_a_deleted_or_changed_schedule(self):  # 3
+        self.minutes(0, '08:40', '08:58', self.a, self.b)
+        self.at(8, 59); self.b.window(self.sid, True, content='改過的內容'); self.b.sync()
+        self.at(9, 0); self.a.tick(); self.assertEqual(self.a.runs, [self.sid]); self.rounds()
+        self.assertEqual((self.a.schedule(self.sid)['content'], self.b.schedule(self.sid)['content']), ('改過的內容', '改過的內容'))
+        self.at(8, 59, 1); self.b.phone(self.sid, 'delete'); self.b.sync()
+        self.at(9, 0, 1); self.a.tick(); self.rounds()
+        self.assertEqual((self.a.schedule(self.sid), self.b.schedule(self.sid)), (None, None))
+
+    def test_new_times_from_another_mac_run_when_heard_late(self):  # 4
+        self.day(0, self.a, self.b); self.at(20, 0); self.b.window(self.sid, True, time='10:00'); self.b.sync()  # A asleep
+        self.day(1, self.a, self.b, start='10:30', end='10:50'); self.assertEqual(self.a.runs, [self.sid] * 2)  # made up (錯過時補跑)
+
+    def test_asleep_again_while_waiting_waits_again(self):  # 5
+        self.minutes(1, '08:20', '08:29', self.a, self.b)
+        self.at(8, 30, 1); self.b.phone(self.sid, 'pause'); self.b.sync(); self.hide(self.b)  # A has not got it yet
+        self.day(1, self.a, start='09:00', end='09:05'); self.day(1, self.a, start='09:30', end='09:40'); self.assertEqual(self.a.runs, [])
+        self.show(self.b); self.day(1, self.a, self.b, start='09:41', end='10:00'); self.assertEqual(self.a.runs, [])
+
+    def test_due_while_waiting_runs_after_even_with_catch_up_off(self):  # 6
+        self.a.window(self.sid, True, catchUp=False); self.rounds()
+        self.day(1, self.a, start='08:58', end='09:20'); self.assertEqual((self.a.runs, self.a.schedule(self.sid)['lastStatus']), ([self.sid], 'sent'))
+        self.day(3, self.a, start='08:59', end='09:01'); self.assertEqual(self.a.runs, [self.sid] * 2)  # B silent for days: not waited for
+
+    def test_restored_while_not_syncing_pauses_nothing_elsewhere(self):  # 7
+        self.b.route('DELETE')
+        with self.b.store.lock: self.b.m.sync_halt(self.b.store); self.b.schedule(self.sid).update(on=False); self.b.m.handover_rewind(self.b.store.data['schedules'])  # backup_restore
+        self.b.route('POST', dict(folder=str(self.folder))); self.rounds(); self.assertTrue(self.a.schedule(self.sid)['on'])
+
+    def test_given_away_just_after_a_run_the_small_file_is_enough(self):  # 9
+        self.day(0, self.a, self.b, start='08:50', end='09:00'); self.assertEqual(self.a.runs, [self.sid])
+        self.at(9, 1); self.a.phone(self.sid, 'owner', self.b.id); self.a.sync()
+        os.rename(self.folder / ('zook-sync-%s.json' % self.a.id), self.folder / 'later')  # the big file comes later
+        self.day(0, self.b, start='09:02', end='09:10'); self.assertEqual((self.b.schedule(self.sid)['owner'], self.b.runs), (self.b.id, []))
+
+    # Sonnet v5.
+    def test_a_clock_ahead_elsewhere_never_skips_a_run_here(self):  # 1
+        with self.b.store.lock: self.b.m.handover_clock = lambda: self.clock[0] + 1800
+        self.minutes(0, '08:30', '08:39', self.a, self.b)
+        self.at(8, 40); self.b.window(self.sid, True, time='09:05'); self.b.sync()
+        self.day(0, self.a, self.b, start='08:41', end='09:10'); self.assertEqual(self.a.runs, [self.sid])
+
+    def test_restored_then_paused_before_joining_is_a_pause(self):  # 2
+        self.b.route('DELETE')
+        with self.b.store.lock: self.b.m.sync_halt(self.b.store); self.b.m.handover_rewind(self.b.store.data['schedules'])  # on in the copy
+        self.b.window(self.sid, False); self.b.route('POST', dict(folder=str(self.folder))); self.rounds()
+        self.assertFalse(self.a.schedule(self.sid)['on'])
+
+    def test_a_mac_gone_before_small_files_is_not_waited_for(self):  # 3
+        old = json.loads((self.folder / ('zook-sync-%s.json' % self.b.id)).read_text(encoding='utf-8'))
+        old.update(device=dict(id='0123456789abcdef', name='舊 Mac'), at='2029-12-01T00:00:00+00:00')
+        (self.folder / 'zook-sync-0123456789abcdef.json').write_text(json.dumps(old), encoding='utf-8')
+        self.rounds(); self.day(1, self.a, self.b, start='08:58', end='09:01'); self.assertEqual(self.a.runs, [self.sid] * 2)  # day 0 made up, day 1 on time
+
+    def test_a_restored_copy_never_runs_what_it_was_responsible_for(self):  # 4
+        self.b.route('DELETE')
+        with self.b.store.lock: self.b.m.handover_owner(self.b.store, self.b.schedule(self.sid), self.b.id, 5); self.b.m.handover_rewind(self.b.store.data['schedules'])
+        self.day(0, self.b); self.assertEqual(self.b.runs, [])
+        self.assertEqual(self.b.view(self.sid)['problem'], '在這台開啟後才會執行')
+        self.b.window(self.sid, True); self.day(1, self.b); self.assertEqual(self.b.runs, [self.sid])
+
+    def test_given_away_while_waiting_leaves_nothing_held(self):  # 6
+        with self.a.store.lock:
+            item = self.a.schedule(self.sid); item['held'] = True; self.a.m.handover_owner(self.a.store, item, self.b.id, 9)
+            self.assertNotIn('held', item)
+
     def test_a_mac_not_syncing_can_take_a_schedule(self):  # release review c63d0b2, 3
         self.b.route('DELETE'); self.assertEqual([c['id'] for c in self.b.view(self.sid)['choices']], [self.b.id])
+        with self.b.store.lock: self.assertEqual(self.b.m.mobile_schedules(self.b.store)['schedules'][0]['choices'], [])  # 12d7706, 10: not the phone
         self.b.window(self.sid, True, owner=self.b.id); self.day(0, self.b); self.assertEqual(self.b.runs, [self.sid])
         self.b.route('POST', dict(folder=str(self.folder))); self.rounds()  # back: B's choice is the later one
         self.assertEqual(self.a.schedule(self.sid)['owner'], self.b.id)
@@ -303,7 +386,7 @@ class HandoverTest(unittest.TestCase):
         self.day(1, self.b, start='08:01', end='08:20'); self.hide(self.b); stale = self.folder / ('later-alive-%s' % self.b.id)
         with self.a.store.lock: self.a.m.handover_owner(self.a.store, self.a.schedule(self.sid), self.a.id, 99)  # as it was: A's
         with self.b.store.lock: self.b.m.handover_owner(self.b.store, self.b.schedule(self.sid), self.b.id, 100)
-        (self.folder / ('zook-alive-%s.json' % self.b.id)).write_text(json.dumps(dict(format=1, at=self.clock[0], ready=[self.sid], owners={self.sid: [self.a.id, 99]})), encoding='utf-8')
+        (self.folder / ('zook-alive-%s.json' % self.b.id)).write_text(json.dumps(dict(format=1, at=self.clock[0], ready=[self.sid], owners={self.sid: [self.a.id, 99]}, ran={})), encoding='utf-8')
         self.day(1, self.a, start='11:00', end='11:05'); self.assertEqual(self.a.runs, [])
         stale.unlink(); os.rename(self.folder / ('later-sync-%s' % self.b.id), self.folder / ('zook-sync-%s.json' % self.b.id))
         self.minutes(1, '11:06', '11:08', self.b); self.day(1, self.a, self.b, start='11:09', end='11:20')
@@ -320,9 +403,11 @@ class HandoverTest(unittest.TestCase):
             self.b.m.handover_put(self.b.store, 'sched2', item, ()); self.assertFalse(self.b.m.handover_ready(self.b.schedule('sched2')))
             on = item['switch']['on']; item = dict(item, owner=self.b.id, ownerRev=1, switch=dict(item['switch'], on=dict(on, n=on['n'] + 1)))
             self.b.m.handover_put(self.b.store, 'sched2', item, ()); self.assertFalse(self.b.m.handover_ready(self.b.schedule('sched2')))  # given to B by the file: not run here
-            for since in ('2099-01-01T00:00:00', '2030-01-07T08:00:00+08:00', 'x'): self.assertIsNone(self.b.m.handover_clean(dict(item, ran=since)))
+            for since in ('2030-01-07T08:00:00+08:00', 'x', 5): self.assertEqual(self.b.m.handover_clean(dict(item, timed=since))['timed'], '')  # never a reason to skip it
         (self.folder / ('zook-alive-%s.json' % self.b.id)).write_text(json.dumps(dict(format=1, at=float('nan'), ready=[])), encoding='utf-8')
         self.assertNotIn(self.b.id, self.a.m.handover_read(str(self.folder), self.a.id))
+        (self.folder / ('zook-alive-%s.json' % self.b.id)).write_text(json.dumps(dict(format=1, at=5.0, ready=[], owners='x', ran={})), encoding='utf-8')
+        self.assertNotIn(self.b.id, self.a.m.handover_read(str(self.folder), self.a.id))  # Codex v5: not news without whose each one is
         self.day(0, self.b); self.assertEqual(self.b.runs, [])
 
     def test_after_being_away_a_mac_offers_only_macs_it_has_seen_writing(self):  # Codex r1, 4

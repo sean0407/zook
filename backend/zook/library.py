@@ -482,8 +482,8 @@ def schedule_fields(store, body, record):
             raise ValueError('這個時間已經過了，請改日期或時間。')
     if record.get('on'): record.pop('done', None)
     record['since'] = now.isoformat()  # only times after this moment count
-    if record.get('ran') and (times != [record.get(k) for k in ('time', 'repeat', 'date', 'day')] or not was_on and record.get('on')): record['ran'] = record['since']  # new times, or on again: for 多台 Mac 同步 too (handover.py)
-    if 'owner' in body: handover_set_owner(store, record, body['owner'], window=True, was_on=was_on)  # which Mac runs it (handover.py)
+    if times != [record.get(k) for k in ('time', 'repeat', 'date', 'day')] or not was_on and record.get('on'): record['timed'] = record['since']  # for 多台 Mac 同步 (handover.py)
+    if 'owner' in body: handover_set_owner(store, record, body['owner'], window=True)  # which Mac runs it (handover.py)
     return record
 
 
