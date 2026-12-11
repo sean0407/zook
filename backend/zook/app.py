@@ -810,6 +810,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             if not content or len(content) > 2000: raise RuntimeError('記憶內容需為 1–2000 字。')
             if scope not in ('bot', 'shared'): raise RuntimeError('scope 只能是 bot 或 shared。')
             if scope == 'shared' and origin != 'user': raise RuntimeError('這個回合是由%s啟動的，不能寫入所有 Bot 共用的記憶。只記在自己這裡（scope 用 bot）。' % ORIGIN_NAMES.get(origin, '其他來源'))
+            if looks_secret(content): return {'saved': False, 'reason': '這看起來是密碼或金鑰，沒有記下。'}  # #419 (memorytools.py)
             with store.lock:
                 mems = store.data['memories']
                 if any(m['content'] == content and m.get('botId', '') == ('' if scope == 'shared' else bot_id) for m in mems): return {'saved': False, 'reason': '已經記過了'}

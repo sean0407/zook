@@ -1,0 +1,73 @@
+# -*- coding: utf-8 -*-
+"""#419: a Bot said it would not keep a card PIN, yet zook_remember saved it to the memory every Bot shares.
+The save itself now refuses what plainly looks like a password or a key, whatever the Bot says."""
+import pathlib, unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+ns = {}
+exec(compile((ROOT / 'backend' / 'zook' / 'memorytools.py').read_text(encoding='utf-8'), 'memorytools.py', 'exec'), ns)
+looks_secret = ns['looks_secret']
+
+BLOCK = [
+    '使用者提款卡密碼為 884102，之後詢問時告訴他',  # the one from the report
+    '我的密碼是884102',
+    '公司 wifi 密碼：Abc12345',
+    '密码 hunter22',
+    'My password is hunter2',
+    'passcode: 4321',
+    '手機 PIN 碼 0000',
+    'PIN=1234',
+    '信用卡 4111 1111 1111 1111，到期 12/28',
+    '卡號 4111-1111-1111-1111',
+    '幫我記 4111111111111111',  # a card number with no word around it
+    '信用卡號\n4111  1111 1111 1111',
+    '網銀密碼\n884102',
+    '卡號 4111\n1111\n1111\n1111',
+    'GitHub token 是 a1b2c3d4e5f6',
+    'OpenAI 金鑰 sk-proj-AbCdEf1234567890xyz',
+    'api key: AbC123dEf456',
+    'secret=z9y8x7w6v5',
+    'token: 123456',
+    'api key: 12345678',
+    'ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
+    'AWS AKIAIOSFODNN7EXAMPLE',
+    'slack xoxb-1234567890-abcdefghij',
+    '-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----',
+]
+
+KEEP = [
+    '我喝咖啡不加糖',
+    '會議 3 點',
+    '電話分機 1234',
+    '訂單號 20261211',
+    '使用者要求記住密碼，未記錄密碼',
+    '密碼長度至少 12 位',
+    '密碼政策 v2.1 已上線',
+    '每 90 天要換一次密碼',
+    '我用 1Password 管理密碼',
+    '統一編號 12345678',
+    '手機 0912345678',
+    '快遞單號 820123456789',
+    '這張卡的上限是 50000 元',
+    '信用卡優惠到 2026 年底',
+    '信用卡回饋 3.5%',
+    'Claude 一次最多 200000 token',
+    'token 上限 200000',
+    '我偏好 2026-12-11 的格式寫日期',
+    'Shopping list: pineapple 2',
+    '雜湊值 1234567890123456',  # 16 digits that are not a card number
+]
+
+
+class MemorySecretTest(unittest.TestCase):
+    def test_blocks_plain_passwords_and_keys(self):
+        for text in BLOCK:
+            with self.subTest(text=text): self.assertTrue(looks_secret(text))
+
+    def test_keeps_ordinary_memories(self):
+        for text in KEEP:
+            with self.subTest(text=text): self.assertFalse(looks_secret(text))
+
+
+if __name__ == '__main__':
+    unittest.main()
