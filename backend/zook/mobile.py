@@ -7,8 +7,9 @@ MOBILE_PHOTO_BYTES = 700 * 1024   # the phone shrinks a photo before sending
 def mobile_schedules(store):
     mine = [dict(id=x['id'], name=schedule_title(x), content=(x.get('content') or '')[:120], when=schedule_when(x), target=schedule_target_name(store, x), on=bool(x.get('on', True)),
                  group=bool(x.get('groupId'))) for x in store.data['schedules']]
-    return dict(schedules=mine + [dict(x, content=x['content'][:120], group=False, readOnly=True, note=('「%s」離線' if mac['away'] else '由「%s」執行') % mac['mac'])
-                                  for mac in seen_view(store) for x in mac['items']])  # another Mac's: shown only (schedview.py)
+    # Another Mac's, apart: shown only, never mixed with this Mac's (an older app sees none of them) (schedview.py).
+    return dict(schedules=mine, elsewhere=[dict(x, id='%d-%s' % (n, x['id']), content=x['content'][:120], group=False, note=('「%s」離線' if mac['away'] else '由「%s」執行') % mac['mac'])
+                                           for n, mac in enumerate(seen_view(store)) for x in mac['items']])
 
 
 def mobile_schedule_action(store, schedule_id, action):

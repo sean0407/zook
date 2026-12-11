@@ -80,10 +80,10 @@ class ElsewhereTest(unittest.TestCase):
         shown = self.b.shown(); self.assertEqual(([x['id'] for x in shown[0]['items']], shown[0]['away']), ([self.sid], False))
         self.day(0, self.a, self.b); self.day(1, self.a, self.b)
         self.assertEqual((self.a.runs, self.b.runs), ([self.sid] * 2, [self.mine] * 2))
-        with self.b.store.lock: phone = self.b.m.mobile_schedules(self.b.store)['schedules']
-        theirs = next(x for x in phone if x['id'] == self.sid)
-        self.assertEqual((theirs['readOnly'], theirs['note']), (True, '由「%s」執行' % self.name(self.a)))
-        self.assertNotIn('readOnly', next(x for x in phone if x['id'] == self.mine))
+        with self.b.store.lock: phone = self.b.m.mobile_schedules(self.b.store)
+        self.assertEqual([x['id'] for x in phone['schedules']], [self.mine])  # an older app sees only these
+        self.assertEqual([x['note'] for x in phone['elsewhere']], ['由「%s」執行' % self.name(self.a)])
+        self.assertNotIn(self.sid, [x['id'] for x in phone['elsewhere']])  # never the same id as one this Mac could act on
 
     def test_nothing_from_another_mac_can_be_changed_or_run_here(self):  # not in the form, not from the phone, not 立即執行
         with self.b.store.lock:
@@ -100,7 +100,7 @@ class ElsewhereTest(unittest.TestCase):
     def test_an_owner_not_heard_from_is_shown_away_and_nothing_takes_over(self):
         self.day(0, self.b, start='08:30', end='09:30')  # A asleep for an hour
         self.assertEqual((self.b.shown()[0]['away'], self.b.runs), (True, [self.mine]))
-        with self.b.store.lock: self.assertEqual(next(x for x in self.b.m.mobile_schedules(self.b.store)['schedules'] if x['id'] == self.sid)['note'], '「%s」離線' % self.name(self.a))
+        with self.b.store.lock: self.assertEqual(self.b.m.mobile_schedules(self.b.store)['elsewhere'][0]['note'], '「%s」離線' % self.name(self.a))
 
     def test_an_owner_with_nothing_new_still_says_it_is_there(self):
         self.day(0, self.a, self.b, start='08:00', end='09:00'); self.assertFalse(self.b.shown()[0]['away'])
@@ -112,9 +112,13 @@ class ElsewhereTest(unittest.TestCase):
         (self.folder / ('zook-sync-%s.json' % ('f' * 16))).write_text(json.dumps(dict(format=1, device=dict(name='假的'), at=self.a.m.NOW(), items={}, tombs={},
             schedules=[evil] + bad, host=self.b.store.data['sync']['deviceId'], settings={'host': admin})))
         (self.folder / ('zook-sync-%s.json' % ('e' * 16))).write_text(json.dumps(dict(format=1, device=dict(name='壞的'), at=self.a.m.NOW(), items={}, tombs={}, schedules={'a': 1})))
+        (self.folder / ('zook-sync-%s.json' % ('d' * 16))).write_text(json.dumps(dict(format=1, device=dict(name='\ud800'), at='2999-01-01T00:00:00+00:00', items={}, tombs={}, schedules=[dict(evil, id=self.mine)])))
         self.rounds(); self.day(0, self.a, self.b)
         self.assertNotIn('evil1', self.a.runs + self.b.runs); self.assertEqual(self.b.store.data['sync']['lastError'], '')
         fake = next(m for m in self.b.shown() if m['mac'] == '假的'); self.assertEqual([x['id'] for x in fake['items']], ['evil1'])
+        self.assertTrue(next(m for m in self.b.shown() if m['mac'] == 'Mac')['away'])  # a name that cannot be written, a time far ahead
+        with self.b.store.lock: phone = self.b.m.mobile_schedules(self.b.store); self.b.store.save()
+        self.assertEqual([x['id'] for x in phone['schedules']], [self.mine]); self.assertNotIn(self.mine, [x['id'] for x in phone['elsewhere']])
         self.assertEqual([x['id'] for x in self.b.store.data['schedules']], [self.mine])
 
     def test_stopping_and_joining_again_touch_only_this_mac(self):  # #191, #195: stop, join again (both ways), restore
@@ -123,8 +127,16 @@ class ElsewhereTest(unittest.TestCase):
         self.a.form(self.sid, content='A 改過'); self.b.route('POST', dict(folder=str(self.folder), join='merge')); self.rounds()
         self.assertEqual(([x['id'] for x in self.a.store.data['schedules']], [x['id'] for x in self.b.store.data['schedules']]), ([self.sid], [self.mine]))
         self.assertEqual((self.a.schedule(self.sid)['content'], self.b.shown()[0]['items'][0]['content']), ('A 改過', 'A 改過'))
-        self.b.route('POST', dict(folder=str(self.folder), join='replace')); self.rounds()  # B's own Bots make way, as before; A's are untouched
+        before = json.dumps(self.b.store.data['schedules'], sort_keys=True)
+        self.b.route('POST', dict(folder=str(self.folder), join='replace')); self.rounds()  # B's own Bots make way, as before; no schedule goes
         self.assertEqual(([x['id'] for x in self.a.store.data['schedules']], self.a.schedule(self.sid)['content']), ([self.sid], 'A 改過'))
+        self.assertEqual(json.dumps(self.b.store.data['schedules'], sort_keys=True), before)
+
+    def test_a_bot_deleted_elsewhere_leaves_this_macs_schedule(self):  # Codex 9a38866 高 1
+        before = json.dumps(self.b.store.data['schedules'], sort_keys=True)
+        with self.b.store.lock: self.assertTrue(self.b.m.sync_remove(self.b.store, 'bots:' + self.bot)); self.b.store.save()
+        self.rounds()
+        self.assertIsNone(self.b.store.find('bots', self.bot)); self.assertEqual(json.dumps(self.b.store.data['schedules'], sort_keys=True), before)
 
     def test_a_restore_touches_only_this_mac(self):  # #191 996612e 1, #195 87cd785 高 3, 54993bd 高 3: the real restore
         with self.b.store.lock: self.b.m.backup_restore(self.b.app, self.b.m.backup_write(self.b.store, 'manual', json.loads(json.dumps(self.b.store.data))))

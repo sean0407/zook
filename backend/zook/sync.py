@@ -149,13 +149,13 @@ def sync_clean(key, value):
 
 
 def sync_drop_bot(store, bot):
-    """Lock held. Remove a Bot the same way the window does: its group seats and schedules go, its knowledge becomes shared."""
+    """Lock held. Remove a Bot for a deletion from another Mac or a 取代 join: its group seats go, its knowledge becomes shared.
+    This Mac's schedules stay as they are (#414b): only this Mac changes them; one whose Bot is gone reports 找不到這個 Bot when it is due."""
     for group in store.data['groups']:
         if bot['id'] in group['botIds']:
             was_host = group_host(store, group) == bot['id']
             group['botIds'].remove(bot['id'])
             if was_host: drop_group_host(store, group)
-    store.data['schedules'][:] = [x for x in store.data['schedules'] if x.get('botId') != bot['id']]
     for note in store.data['knowledge']:
         if note.get('botId') == bot['id']: note['botId'] = ''
     trash_bot(store, bot)  # a deletion that came from another Mac can be undone here too
@@ -267,7 +267,8 @@ def sync_read_others(folder, own):
         except (OSError, ValueError, RecursionError, MemoryError): continue
         if not isinstance(data, dict) or data.get('format') != 1 or not isinstance(data.get('items'), dict) or not isinstance(data.get('tombs', {}), dict): continue
         device = data.get('device') if isinstance(data.get('device'), dict) else {}
-        out.append((dict(id=match.group(1), name=str(device.get('name') or 'Mac')[:40], at=str(data.get('at') or '')[:40], schedules=seen_clean(data.get('schedules'))), data['items'], data.get('tombs') or {}))
+        name, at = str(device.get('name') or 'Mac')[:40], str(data.get('at') or '')[:40]
+        out.append((dict(id=match.group(1), name=name if _sync_encodes(name) else 'Mac', at=at if _sync_encodes(at) else '', schedules=seen_clean(data.get('schedules'))), data['items'], data.get('tombs') or {}))
     return out
 
 

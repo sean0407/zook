@@ -38,8 +38,8 @@ struct BotConversation: Codable, Equatable {
     var bot: BotHeader, messages: [ChatMessage], running: Bool, activeJobId: String?, approvals: [Approval], activity: [ActivityItem], chats: [ChatSummary]?, questions: [BotQuestion]?
 }
 
-struct ScheduleItem: Codable, Identifiable, Equatable { var id: String, content: String, when: String, target: String, on: Bool, group: Bool, readOnly: Bool?, note: String? }
-struct ScheduleList: Codable, Equatable { var schedules: [ScheduleItem] }
+struct ScheduleItem: Codable, Identifiable, Equatable { var id: String, content: String, when: String, target: String, on: Bool, group: Bool, note: String? }
+struct ScheduleList: Codable, Equatable { var schedules: [ScheduleItem], elsewhere: [ScheduleItem]? }
 struct Notice: Codable, Equatable { var seq: Int, title: String, body: String, targetId: String? }
 struct NoticeList: Codable, Equatable { var seq: Int, items: [Notice] }
 private struct UploadedPhoto: Codable { var id: String }
@@ -103,7 +103,8 @@ struct ZookAPI {
         guard (200..<300).contains(status) else { throw LinkError.server(status, ZookAPI.message(data)) }
         return try JSONDecoder().decode(UploadedPhoto.self, from: data).id
     }
-    func schedules() async throws -> [ScheduleItem] { let list: ScheduleList = try await get("/api/mobile/schedules"); return list.schedules }
+    /// This Mac's schedules, and the other Macs' (shown only: they run on their own Mac).
+    func schedules() async throws -> ScheduleList { try await get("/api/mobile/schedules") }
     /// `action` is pause, resume or delete. Making and changing schedules stays on the Mac.
     func schedule(_ id: String, _ action: String) async throws { try await post("/api/mobile/schedules/" + id, ["action": action]) }
     func openChat(bot id: String, chat: String) async throws { try await post("/api/mobile/bots/" + id + "/chats", ["chatId": chat]) }

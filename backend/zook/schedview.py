@@ -4,7 +4,8 @@
 # Mac's own. A file from anywhere can change only what is shown. Loaded after sync.py.
 SEEN_SILENT = 900  # 離線 after 15 minutes without a new file
 SEEN_BEAT = 300    # a Mac with schedules writes its file at least this often, so the others can tell it is there
-SEEN_MAX = 200
+SEEN_MAX = 200    # from one Mac
+SEEN_MACS = 10    # Macs shown
 seen_now = time.time  # tests set the clock here
 SEEN_TEXT = dict(id=40, name=80, content=300, when=120, target=80)
 
@@ -39,7 +40,7 @@ def seen_view(store):
     for o in (sync_state(store).get('others') or []) if sync_state(store).get('folder') else []:
         items = store.__dict__.get('_seen', {}).get(o.get('id')) if isinstance(o, dict) else None
         if not items: continue
-        try: away = now - datetime.datetime.fromisoformat(o.get('at')).timestamp() > SEEN_SILENT  # a time ahead is not 離線
+        try: away = not -300 <= now - datetime.datetime.fromisoformat(o.get('at')).timestamp() <= SEEN_SILENT  # far ahead says nothing
         except (TypeError, ValueError): away = True
         out.append(dict(mac=o.get('name') or 'Mac', away=away, items=items))
-    return out
+    return out[:SEEN_MACS]

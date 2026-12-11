@@ -4,6 +4,7 @@ import SwiftUI
 struct SchedulesView: View {
     @EnvironmentObject var model: AppModel
     @State private var items: [ScheduleItem]?
+    @State private var elsewhere: [ScheduleItem] = []
     @State private var problem: String?
     @State private var deleting: ScheduleItem?
 
@@ -16,13 +17,22 @@ struct SchedulesView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.content).font(.subheadline).lineLimit(2)
                         Text("\(item.when) · \(item.target)").font(.caption).foregroundStyle(.secondary)
-                        if let note = item.note { Text(note).font(.caption).foregroundStyle(note.hasSuffix("離線") ? .red : .secondary) }
                     }
                     Spacer()
-                    if item.readOnly != true { Toggle("啟用", isOn: Binding(get: { item.on }, set: { on in act(item, on ? "resume" : "pause") })).labelsHidden() }
-                    else { Text(item.on ? "已啟用" : "已關閉").font(.caption).foregroundStyle(.secondary) }
+                    Toggle("啟用", isOn: Binding(get: { item.on }, set: { on in act(item, on ? "resume" : "pause") })).labelsHidden()
                 }
-                .swipeActions { if item.readOnly != true { Button(role: .destructive) { deleting = item } label: { Label("刪除", systemImage: "trash") } } }
+                .swipeActions { Button(role: .destructive) { deleting = item } label: { Label("刪除", systemImage: "trash") } }
+            }
+            if !elsewhere.isEmpty {
+                Section("其他 Mac 的排程（只能看）") {
+                    ForEach(elsewhere) { item in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(item.content).font(.subheadline).lineLimit(2)
+                            Text("\(item.when) · \(item.target) · \(item.on ? "已啟用" : "已關閉")").font(.caption).foregroundStyle(.secondary)
+                            Text(item.note ?? "").font(.caption).foregroundStyle((item.note ?? "").hasSuffix("離線") ? .red : .secondary)
+                        }
+                    }
+                }
             }
         }
         .overlay { if items == nil && problem == nil { ProgressView() } }
@@ -37,7 +47,7 @@ struct SchedulesView: View {
 
     private func load() async {
         guard let api = model.api else { return }
-        do { items = try await api.schedules(); problem = nil } catch { problem = error.localizedDescription }
+        do { let list = try await api.schedules(); items = list.schedules; elsewhere = list.elsewhere ?? []; problem = nil } catch { problem = error.localizedDescription }
     }
 
     private func act(_ item: ScheduleItem, _ action: String) {
