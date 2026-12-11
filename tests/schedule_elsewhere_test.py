@@ -138,6 +138,35 @@ class ElsewhereTest(unittest.TestCase):
         self.rounds()
         self.assertIsNone(self.b.store.find('bots', self.bot)); self.assertEqual(json.dumps(self.b.store.data['schedules'], sort_keys=True), before)
 
+    def real(self, mac):  # #440: the real run_schedule, with the reply faked and the notifications counted
+        del mac.app.run_schedule; mac.notes = []; mac.sent = []
+        mac.app.notify = lambda title, body, *a, **k: mac.notes.append(body)
+        def send(bot, text, inventory, chat_id=None, **k):
+            job = dict(id=mac.m.ID(), status='completed', content='好了'); mac.store.data['jobs'].append(job); mac.sent.append(bot['id'])
+            mac.m.chat_messages(bot, chat_id).append(dict(id=mac.m.ID(), role='user', content=text)); return job
+        mac.app.send_to_bot = send
+
+    def test_a_schedule_whose_bot_is_gone_pauses_and_says_so_once(self):  # #440: 3 days of 找不到這個 Bot were 47 notices
+        self.real(self.a)
+        with self.b.store.lock: self.b.m.sync_remove(self.b.store, 'bots:' + self.bot); self.b.store.save()
+        self.rounds(self.b, self.a); self.assertIsNone(self.a.store.find('bots', self.bot))
+        shown_on_b = lambda: self.b.shown()[0]['items'][0]['on']
+        for day in range(3): self.day(day, self.a, sync=False)
+        item = self.a.schedule(self.sid)
+        self.assertEqual([n for n in self.a.notes if n.startswith('失敗')], ['失敗：Bot 已刪除，排程「%s」已暫停。' % self.a.m.schedule_title(item)])
+        self.assertEqual((item['on'], item['lastStatus'], len(item['runs']), self.a.sent), (False, 'failed', 1, []))
+        self.assertIn('Bot 已刪除', item['lastError'])
+        self.assertTrue(shown_on_b())  # B has not written it: only A's own file says so, on A's next round
+        self.assertEqual([x['id'] for x in self.b.store.data['schedules']], [self.mine])
+        self.rounds(self.a, self.b); self.assertFalse(shown_on_b())
+        self.a.form(self.sid, on=True); self.assertTrue(self.a.schedule(self.sid)['on'])  # turned on again by the user, here
+
+    def test_a_schedule_whose_bot_is_there_runs_as_before(self):
+        self.real(self.a)
+        for day in range(2): self.day(day, self.a, sync=False)
+        item = self.a.schedule(self.sid)
+        self.assertEqual((item['on'], item['lastStatus'], self.a.sent, [n for n in self.a.notes if n.startswith('失敗')]), (True, 'sent', [self.bot] * 2, []))
+
     def test_a_restore_touches_only_this_mac(self):  # #191 996612e 1, #195 87cd785 高 3, 54993bd 高 3: the real restore
         with self.b.store.lock: self.b.m.backup_restore(self.b.app, self.b.m.backup_write(self.b.store, 'manual', json.loads(json.dumps(self.b.store.data))))
         with self.a.store.lock: self.a.m.backup_restore(self.a.app, self.a.m.backup_write(self.a.store, 'manual', json.loads(json.dumps(self.a.store.data))))
