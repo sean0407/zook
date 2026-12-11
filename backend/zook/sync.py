@@ -323,14 +323,14 @@ def sync_pass(app):
             # 2. What is newer on the other Macs.
             for device, items, gone in others:
                 for key, when in ({} if joining else gone).items():  # a Mac that is joining keeps what it has
-                    if not isinstance(key, str) or len(key) > 200 or not isinstance(when, (int, float)) or isinstance(when, bool) or not 0 < when < now + 86400 or not host_from(store, device['id'], key): continue
+                    if not isinstance(key, str) or len(key) > 200 or not isinstance(when, (int, float)) or isinstance(when, bool) or not 0 < when < now + 86400 or not host_from(store, device, key): continue
                     if key in stamps:
                         if when <= stamps[key][1] or not sync_remove(store, key): continue
                         stamps.pop(key); took += 1
                     tombs[key] = max(tombs.get(key, 0), when)
                 for key in sorted((k for k in items if isinstance(k, str) and len(k) <= 200), key=lambda k: (not k.startswith('bots:'), k)):  # Bots before their conversations
                     entry = items[key]
-                    if not _stamp_ok(entry) or not host_from(store, device['id'], key): continue
+                    if not _stamp_ok(entry) or not host_from(store, device, key): continue
                     mine = stamps.get(key)
                     if entry['t'] <= max(mine[1] if mine else -1, tombs.get(key, -1)): continue
                     value = sync_clean(key, entry.get('v'))

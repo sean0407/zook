@@ -119,8 +119,9 @@ def host_clean(key, value):
 def host_from(store, device, key):
     """Lock held. Whether a schedule (or its deletion) is taken from this Mac's file: the host takes them from every Mac, the others
     only from the host."""
+    if not key.startswith('schedules:'): return True
     host = host_of(store)
-    return not key.startswith('schedules:') or bool(host) and host in (device, sync_state(store)['deviceId'])
+    return bool(host) and (host == sync_state(store)['deviceId'] or isinstance(device, dict) and device.get('id') == host)
 
 
 def host_mirror(store, others, stamps, tombs):
@@ -128,7 +129,7 @@ def host_mirror(store, others, stamps, tombs):
     a copy left from an earlier round makes way for the host's (taken in this same round). Only what this Mac added and the host has not
     seen yet stays."""
     state = sync_state(store); host, epoch, own = host_of(store), state.get('hostEpoch'), state['deviceId']
-    found = next((items for d, items, _ in others if d['id'] == host), None) if host and host != own else None
+    found = next((items for d, items, _ in others if isinstance(d, dict) and d.get('id') == host), None) if host and host != own else None
     if found is None: return
     theirs = {k for k, e in found.items() if isinstance(k, str) and k.startswith('schedules:') and isinstance(e, dict) and isinstance(e.get('v'), dict) and e['v'].get('epoch') == epoch}
     for x in list(store.data['schedules']):
