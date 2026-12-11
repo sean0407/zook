@@ -242,7 +242,8 @@
     }
     if (state.groupId && !activeGroup()) state.groupId = null;
     for (const job of state.data.jobs || []) state.jobDetails[job.id] = job;
-    if (!state.selected || !activeBot()) state.selected = state.data.bots[0]?.id || null;
+    if (state.selected) state.unpicked = false;  // a Bot was picked again: back to the usual
+    if (state.selected ? !activeBot() : !state.unpicked) state.selected = state.data.bots[0]?.id || null;  // after a delete nobody else opens in its place (#422)
     render(true)
   }
   async function loadPage(p) {

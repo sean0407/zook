@@ -52,7 +52,7 @@
       try {
         const out = await api('search?q=' + encodeURIComponent(q));
         if (state.query !== q) return;
-        state.searchHits = out.hits; render(true);
+        state.searchHits = out.hits; state.searchedFor = q; render(true);  // 找不到 shows only once the conversations were searched too (#422)
         const box = $('#side-search'); if (box && document.activeElement !== box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); }
       } catch (_) {}
     }, 250);

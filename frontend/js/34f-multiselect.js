@@ -40,7 +40,7 @@
     const many = bots.length > 1, it = many ? '它們' : '它';
     return ask({title: many ? `刪除 ${bots.length} 個 Bot？` : `刪除「${bots[0].name}」？`, lines: [
       many ? '要刪除：' + bots.map(b => '「' + b.name + '」').join('、') : '',
-      it + '和' + it + '的對話會先收起來，之後可以到「各模型使用量」的 Bot Token 用量按「喚回」找回（回覆過的 Bot 才會列在那裡）。',
+      it + '和' + it + '的對話會先收起來，之後可以到「設定 > 資料控管 > 最近刪除的 Bot」按「喚回」找回（回覆過的 Bot 才會列在那裡）。',
       inGroups.length ? `${it}在這些群組裡：${inGroups.map(g => g.name).join('、')}，刪除後會少成員，喚回後也不會自動加回。` + (tooFew.length ? `${tooFew.join('、')}，要再加成員才能討論。` : '') : '',
       schedules ? `${it}的 ${schedules} 個排程會一起刪除，喚回後不會回來。` : ''],
       run: async () => {
@@ -50,6 +50,22 @@
           catch (err) { if (done) refresh(); throw new Error((done ? `已刪除 ${done} 個，` : '') + `「${b.name}」沒有刪除：` + (err.message || '請再試一次。')); }
         }
       }});
+  }
+
+  // After a delete (#422): nobody else's conversation opens in its place, and the toast can bring them back at once.
+  async function afterDeleteBots(ids) {
+    const shown = ids.includes(state.selected);
+    if (shown) { state.selected = null; state.unpicked = true; }
+    toast(ids.length > 1 ? `已刪除 ${ids.length} 個 Bot` : '已刪除 Bot', 8000, {label: '復原', run: async () => {
+      let done = 0;
+      try {
+        for (const id of ids) { await post('bots/' + encodeURIComponent(id) + '/restore'); done++; }
+        if (shown && !state.selected) state.selected = ids[0];
+        await refresh();
+        toast(ids.length > 1 ? `已復原 ${ids.length} 個 Bot，對話都還在` : '已復原，對話都還在');
+      } catch (err) { await refresh().catch(() => {}); toast((done ? `已復原 ${done} 個，` : '') + (err.message || '請再試一次。')); }
+    }});
+    await refresh();
   }
 
   const botRows = () => [...document.querySelectorAll('.sidebar .side-row[data-action="select-bot"]')].map(el => el.dataset.id);
@@ -113,8 +129,7 @@
       } else if (x.run === 'delete') {
         if (await askDeleteBots(ids)) {
           dropPicks();
-          await refresh();
-          toast(ids.length > 1 ? `已刪除 ${ids.length} 個 Bot` : '已刪除 Bot');
+          await afterDeleteBots(ids);
         }
       }
     });
