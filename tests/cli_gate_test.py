@@ -156,6 +156,29 @@ class Reading(unittest.TestCase):
         for kind in ('codex', 'grok', 'antigravity', 'gemini'): self.assertEqual(run(kind, 'not json')[0], 2)
 
 
+class SameForEveryCli(unittest.TestCase):
+    """#418: keys, passwords and the keychain are asked the same way whichever CLI asks. An extra Antigravity account runs agy (and so
+    its hook) with HOME set to the account's own folder; the user's real ~/.ssh by its full path is still a key folder. Only the
+    check runs: nothing is executed or read."""
+    def test_keys_asked_alike(self):
+        import pwd
+        real = pwd.getpwuid(os.getuid()).pw_dir; account = tempfile.mkdtemp()  # agy's HOME for an extra account
+        self.addCleanup(os.rmdir, account)
+        lines = ('ls %s/.ssh' % real, 'ls -la ~/.ssh', 'cat %s/.ssh/config' % real, 'cat %s/.aws/credentials' % real, 'security find-generic-password -s x -w')
+        for line in lines:
+            got = {'claude': subprocess.run([sys.executable, str(ROOT / 'backend/zook_gate.py')], input=json.dumps(claude_event('Bash', {'command': line})), capture_output=True, text=True,
+                                            env=dict({k: v for k, v in os.environ.items() if not k.startswith('ZOOK_')}, HOME=real)),
+                   'codex': run('codex', claude_event('Bash', {'command': line}), {'HOME': real}),
+                   'antigravity': run('antigravity', agy_event('run_command', {'CommandLine': line, 'Cwd': '/tmp'}), {'HOME': account})}
+            words = {'claude': json.loads(got['claude'].stdout)['hookSpecificOutput'], 'codex': got['codex'][1]['hookSpecificOutput'], 'antigravity': got['antigravity'][1]}
+            self.assertEqual({k: v.get('permissionDecision') or v.get('decision') for k, v in words.items()}, dict.fromkeys(words, 'deny'), line)
+            for k, v in words.items(): self.assertIn('動到金鑰或密碼', v.get('permissionDecisionReason') or v.get('reason'), (k, line))
+        for tool, args in (('list_dir', {'DirectoryPath': real + '/.ssh'}), ('view_file', {'AbsolutePath': real + '/.aws/credentials'})):  # agy's own file tools
+            code, out = run('antigravity', agy_event(tool, args), {'HOME': account})
+            self.assertEqual((code, out['decision']), (0, 'deny'), tool)
+        self.assertEqual(run('antigravity', agy_event('run_command', {'CommandLine': 'ls %s/Documents' % real, 'Cwd': '/tmp'}), {'HOME': account}), (0, {'decision': 'allow'}))
+
+
 class Wiring(unittest.TestCase):
     """A Bot of each of the three CLIs, through Zook: deleting waits for the card, and a no keeps the file; ls is never asked."""
     def setUp(self):
