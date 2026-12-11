@@ -68,7 +68,7 @@
       return `<h2 class="settings-h">手機</h2><div class="setting-list">${settingRow('手機連線', '已配對的手機可以對話和核准，內容全程加密；30 天沒用會自動失效。' + status, toggle('data-remote-enabled', r.enabled, '手機連線'))}</div><div class="remote-devices"><div class="remote-devices-head"><strong>已配對的手機</strong><button class="secondary small-btn" data-action="remote-pair" ${r.enabled ? '' : 'disabled'}>配對新手機</button></div>${devices}</div>`;
     })();
     const relay = r?.available ? settingRow('中繼伺服器', '手機透過它連到這台 Mac，以 wss:// 開頭。', `<input class="relay-input" data-remote-relay value="${esc(r.relayUrl)}" placeholder="wss://…" aria-label="中繼伺服器網址" spellcheck="false">`) : '';
-    return `<p class="settings-note own-devices">${OWN_DEVICES}</p>${phone}${settingsFold('settingsDevice', `<div class="setting-list">${relay}</div>${syncSection()}`)}`;
+    return `<p class="settings-note own-devices">${OWN_DEVICES}</p>${phone}${state.sync?.moved ? syncSection() : ''}${settingsFold('settingsDevice', `<div class="setting-list">${relay}</div>${state.sync?.moved ? '' : syncSection()}`)}`;  // a paused copy is said outside 進階 (#421)
   }
 
   // 資料控管: 自動備份 (one menu), 立即備份 and the list, 最近刪除 (moved from the usage page), 活動紀錄 (a link, no menu entry).

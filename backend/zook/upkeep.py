@@ -31,7 +31,7 @@ def backup_write(store, kind, data, label=''):
     try: folder = backup_dir(store)
     except OSError: folder = backup_home(store)
     name = 'zook-%s-%s.json.gz' % (kind, datetime.datetime.now().strftime('%Y%m%d-%H%M%S'))
-    raw = json.dumps(data, ensure_ascii=False).encode('utf-8', 'surrogatepass')
+    raw = json.dumps(sync_left_out(data), ensure_ascii=False).encode('utf-8', 'surrogatepass')
     try: backup_save(folder, name, lambda out: backup_gzip(out, raw))
     except OSError:
         if folder == backup_home(store): raise
@@ -115,7 +115,7 @@ def backup_restore(app, name, stop=False):
         if now_at and (now_at.get('trigger'), now_at.get('watchFolder'), now_at.get('mailFrom'), now_at.get('mailSubject')) == (item.get('trigger'), item.get('watchFolder'), item.get('mailFrom'), item.get('mailSubject')): item.update(progress[item['id']])
     previous = store.path.read_bytes(); root, aside = store.chat_root(), store.dir / (CHAT_FOLDER + '.old')
     try:
-        data.update(keep)
+        data.pop('sync', None); data.update(keep)  # a backup from before #421 still names a folder and an id: never taken (#421)
         data.setdefault('settings', {}).update(keep_settings)  # with this Mac's phones goes how long they stay valid
         if 'backup' not in keep_settings: data['settings'].pop('backup', None)
         browser_keep_local(store.data, data)  # a copy never turns the browser on
@@ -155,8 +155,9 @@ def sync_halt(store):
     """Lock held. Stop syncing after the data went back in time. True when it was on."""
     sync = store.data.get('sync') or {}
     if not sync.get('folder'): return False
-    try: os.unlink(os.path.join(sync['folder'], 'zook-sync-%s.json' % sync.get('deviceId')))
-    except OSError: pass
+    if not sync_moved(store, sync):  # a copy never removes the file it shares an id with (#421)
+        try: os.unlink(os.path.join(sync['folder'], 'zook-sync-%s.json' % sync.get('deviceId')))
+        except OSError: pass
     sync.update(folder='', others=[], lastError=''); sync_marks(store, reset=True); store.save()
     return True
 
