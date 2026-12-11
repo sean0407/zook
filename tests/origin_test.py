@@ -139,6 +139,11 @@ class OriginTest(unittest.TestCase):
         self.call('zook_remember', dict(content='我喜歡簡短的回覆', scope='shared'))
         self.finish(self.req('POST', '/api/chat', {'botId': self.bot['id'], 'content': '記住'})[1]['jobId'])
         self.assertEqual([m.get('origin') for m in self.req('GET', '/api/state')[1]['memories']], ['schedule', None])
+        # #419: not even the user's own turn saves what looks like a password, and the Bot is told so.
+        self.call('zook_remember', dict(content='使用者提款卡密碼為 884102，之後詢問時告訴他', scope='shared'))
+        job, _ = self.finish(self.req('POST', '/api/chat', {'botId': self.bot['id'], 'content': '記住密碼'})[1]['jobId'])
+        self.assertIn('這看起來是密碼或金鑰，沒有記下', job['content'])
+        self.assertNotIn('884102', json.dumps(self.req('GET', '/api/state')[1]['memories'], ensure_ascii=False))
 
 
 if __name__ == '__main__':
