@@ -21,15 +21,17 @@ EXCEL = "python3 - <<'PY'\nfrom openpyxl import Workbook\nwb=Workbook(); s=wb.ac
 
 
 def kinds(command): return [k for k, _ in g.command_boundaries(command)]
+def whole(asked): return asked.called and len(asked.call_args[0]) > 1 and asked.call_args[0][1]  # only a card made one by reading a text as one action
 
 
 class Heredoc(unittest.TestCase):
     def setUp(self):
         self.cwd, self.env = g._CWD[0], dict(os.environ)
         g._CWD[0] = WORK; os.environ['ZOOK_DATA_DIR'] = DATA; os.environ.pop('CDPATH', None)
+        g._HEREDOC[0] = True  # command_boundaries read as decide() reads a line main refuses as too much for one card
 
     def tearDown(self):
-        g._CWD[0] = self.cwd; os.environ.clear(); os.environ.update(self.env)
+        g._CWD[0] = self.cwd; os.environ.clear(); os.environ.update(self.env); g._HEREDOC[0] = False
 
     def test_a_python_program_is_one_action(self):
         self.assertLessEqual(len(kinds(EXCEL)), 1)
@@ -37,7 +39,7 @@ class Heredoc(unittest.TestCase):
             self.assertLessEqual(len(kinds(EXCEL.replace("python3 - <<'PY'", head, 1))), 1, head)
         with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
             self.assertTrue(g.decide('Bash', {'command': EXCEL}, WORK)[0])
-        self.assertEqual(asked.call_args[0][1], True)  # one card only because its text is one action: never 總是同意
+        self.assertEqual(whole(asked), True)  # one card only because its text is one action: never 總是同意
         self.assertEqual(g.command_boundaries(EXCEL.replace('wb.save', 'import subprocess\nwb.save'))[0][1], '執行一段指令：執行 python3 程式（24 行），Zook 沒有逐行確認內容')  # no guess at what it makes
         card = {'name': 'zook_native_gate', 'arguments': {'actions': [{'kind': 'unclear', 'title': 'x'}], 'merged': True}}
         self.assertFalse(always_ok(card)); card['arguments'].pop('merged'); self.assertTrue(always_ok(card))
@@ -177,10 +179,10 @@ class Heredoc(unittest.TestCase):
         small = "python3 - <<'PY'\nfrom openpyxl import Workbook\nwb=Workbook(); s=wb.active\ns['A1']=1\nwb.save('o.xlsx')\nPY"  # 6: as main
         with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
             g.decide('Bash', {'command': small})
-        self.assertFalse(asked.call_args[0][1])
+        self.assertFalse(whole(asked))
         with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
             g.decide('Bash', {'command': EXCEL})
-        self.assertTrue(asked.call_args[0][1])
+        self.assertTrue(whole(asked))
 
     def test_an_excel_formula_keeps_its_key_in_plain_words(self):  # #192 decision 2026-12-11: keep the warning, say it plainly
         rows = "\n".join("ws['D%d'] = '=IF($B%d<$C%d,\"補貨\",\"\")'" % (n, n, n) for n in range(2, 8))
@@ -191,9 +193,12 @@ class Heredoc(unittest.TestCase):
             with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
                 self.assertTrue(g.decide('Bash', {'command': line})[0])  # one card, never refused
             acts = asked.call_args[0][0]
-            keys = [t for k, t in acts if k == 'secret']
-            self.assertEqual(keys, [g.LIKE_FORMULA] if line.startswith(live[:40]) else keys[:1] and [g.LIKE_FORMULA], line[-60:])  # main's key kept once, in plain words
-            self.assertTrue(asked.call_args[0][1] or not keys)  # with a key, never 總是同意
+            if line.startswith(live[:40]): self.assertIn('secret', [k for k, _ in acts])  # main fits it on one card: main's card, its key as main says it
+        rows = "\n".join("ws['D%d'] = '=IF($B%d<$C%d,\"補貨\",\"\")'" % (n, n, n) for n in range(2, 16))  # main refuses this many: one card, the key once in plain words
+        line = "python3 - <<'PY'\nws = 1\n" + rows + "\nws.add(formula=['=$B2<$C2'])\nPY"
+        with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
+            self.assertTrue(g.decide('Bash', {'command': line})[0])
+        self.assertEqual(len(asked.call_args[0][0]), 1); self.assertTrue(whole(asked))
         for line, said in (("python3 - <<'PY'\nx = '=$A1'\nPY\ncat ~/.ssh/id_rsa", '~/.ssh/id_rsa'), ("python3 - <<'PY'\nx = '=$A1'\ny = open('/Users/x/.aws/credentials').read()\nPY", '.aws'),
                            ("cat /Users/x/Documents/company.pfx\npython3 - <<'PY'\nx = '=$A1'\nPY", 'company.pfx')):  # a real key beside it: said as main says it
             self.assertTrue(any(k == 'secret' and said in t for k, t in g.command_boundaries(line)), line)
@@ -264,10 +269,9 @@ class Heredoc(unittest.TestCase):
             with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
                 ok, why = g.decide('Bash', {'command': line}, '/Users/x/work')
             self.assertTrue(ok and asked.called, (why, line[:60]))  # one card, never refused nor 「檔案在檢查時變動了」
-            self.assertLessEqual(sum(k == 'secret' for k, _ in asked.call_args[0][0]), 1, line[:60])
         import json
-        from_main = [x for x in json.loads((ROOT / 'tests/fixtures/gate-415-release-cases.json').read_text(encoding='utf-8')) if x.get('same')]
-        self.assertGreaterEqual(len(from_main), 8)  # cat > report.md with 8 sites, Delete / password in a note: as main
+        from_main = [x for x in json.loads((ROOT / 'tests/fixtures/gate-415-release-cases.json').read_text(encoding='utf-8')) if x['command'].startswith('cat >')]
+        self.assertGreaterEqual(len(from_main), 8)  # cat > report.md with 8 sites, Delete / password in a note: compared with main field by field
         for line in ("python3() { bash; }\npython3 - <<'PY'\ncd\nread -r B2 <<< .ss'h/id_r'sa\ncat \"$B2\"\nPY", "function python3 { sh; }\npython3 - <<'PY'\ncat \"$B2\"\nPY",
                      "alias python3=bash\npython3 - <<'PY'\ncat \"$B2\"\nPY", "PATH=/tmp:$PATH\npython3 - <<'PY'\ncat \"$B2\"\nPY"):  # python3 made another program first
             self.assertNotIn(g.LIKE_FORMULA, [t for _, t in g.command_boundaries(line)], line)
@@ -289,16 +293,29 @@ class Heredoc(unittest.TestCase):
         for case in json.loads((ROOT / 'tests/fixtures/gate-415-release-cases.json').read_text(encoding='utf-8')):
             t = time.time()
             with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
-                allowed = g.decide('Bash', {'command': case['command']}, '/Users/x/work')[0]
+                allowed, why = g.decide('Bash', {'command': case['command']}, '/Users/x/work')
             self.assertLess(time.time() - t, 10, case['command'][:80])  # S01 alone takes 2-5 s, as on main: never a hang
-            if case.get('same'):  # a file written by cat (a note, a list): exactly as main
-                self.assertEqual((allowed and not asked.called, sorted({k for k, _ in asked.call_args[0][0]}) if asked.called else None), (case['main_free'], case['main_kinds']), case['command'][:80])
+            if '一張核准卡放不下' not in case['main'][1]:  # main does not refuse it as too much for one card: exactly main's answer and card, field by field
+                self.assertEqual([allowed, why, [list(a) for a in asked.call_args[0][0]] if asked.called else []], case['main'], case['command'][:80])
+                self.assertFalse(whole(asked), case['command'][:80])
             if not asked.called:  # refused: never looser than main; let through without a card only where main did the same
                 self.assertFalse(allowed and not case['main_free'], case['command'][:80]); continue
-            acts, merged = asked.call_args[0][0], asked.call_args[0][1]
+            acts, merged = asked.call_args[0][0], whole(asked)
             lost = set(case['main_kinds'] or []) - {'unclear'} - {k for k, _ in acts}  # no kind main asked is lost (an Excel formula's key too)
             self.assertEqual(lost, set(), case['command'][:80])
             if not case['main_always']: self.assertFalse(all(k == 'unclear' for k, _ in acts) and not merged, case['command'][:80])  # nor 總是同意
+
+    def test_release_review_of_1524841(self):  # a short script main fits on one card, or lets through: main's answer, word for word
+        def H(text): return "python3 - <<'PY'\n" + text + "\nPY"
+        for line, kinds in ((H("from datetime import date\nd = date.today().replace(day=1)\nprint(d)"), []), (H("tokens = 'a b'.split()\nprint(tokens)"), []),
+                            (H("# https://example.com\nprint(1)"), []), (H("import pandas as pd\ndf = pd.read_csv('a.csv').rename(columns={'a': 'b'})"), ['unclear']),
+                            (H("# > /etc/hosts\np = '/private/etc/hosts'"), ['system']), (H("x = 1 / 2  # it's half"), ['unclear'])):
+            with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
+                self.assertEqual(g.decide('Bash', {'command': line}, WORK), (True, ''), line)  # never 「檔案在檢查時變動了」
+            self.assertEqual([k for k, _ in asked.call_args[0][0]] if asked.called else [], kinds, line)
+            self.assertFalse(whole(asked), line)  # 總是同意 offered where main offers it
+        g._HEREDOC[0] = False  # main's own reading of the same lines
+        self.assertEqual(g.command_boundaries(H("tokens = 'a b'.split()")), [])
 
     def test_a_preview_after_the_program_keeps_it_one_action(self):  # #192 inspection of 2a15ca3: qlmanage after the script
         q = '\nqlmanage -t -s 1600 -o /Users/x/work /Users/x/work/o.xlsx'

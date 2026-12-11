@@ -238,6 +238,18 @@ def _used(code):
     return code.replace('subprocess', '') if said and code.count('subprocess') == said else code
 
 
+_SEEN = [None]  # within one decide(): main's reading of a line, once for each way of wording it (read again only for a here-document)
+
+
+def _read_once(command):
+    """_command_boundaries(command, 0), read once a decide() for each wording: main's reading and the one with a here-document's text as
+    one action start from the same reading (a sheet of formulas is read as fast as main)."""
+    if _SEEN[0] is None: return _command_boundaries(command, 0)
+    key = (command, _PLAIN[0])
+    if key not in _SEEN[0]: _SEEN[0][key] = _command_boundaries(command, 0)
+    return list(_SEEN[0][key])
+
+
 _MERGED = [False]  # the line being decided was made one card only by reading a here-document's text as one action
 
 
