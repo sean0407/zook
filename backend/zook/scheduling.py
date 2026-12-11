@@ -59,7 +59,7 @@ class Scheduling:
         def waiting():
             for item in store.data['schedules']:
                 due = item.get('on') and (item.get('trigger') or 'time') == 'time' and schedule_last_due(item, now)
-                if due and due.isoformat() > item.get('since', ''): yield item, due
+                if due and due.isoformat() > item.get('since', '') and host_runs(store, item, due): yield item, due  # 排程主機 (schedhost.py)
         with store.lock:
             self.settle_schedule_runs()
             if not list(waiting()): return

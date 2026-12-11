@@ -480,7 +480,7 @@ def schedule_fields(store, body, record):
         if record.get('on') and datetime.datetime.strptime(record['date'] + ' ' + record['time'], '%Y-%m-%d %H:%M') <= now:
             raise ValueError('這個時間已經過了，請改日期或時間。')
     if record.get('on'): record.pop('done', None)
-    record['since'] = now.isoformat()  # only times after this moment count
+    record['since'] = record['editedAt'] = now.isoformat()  # only times after this moment count, on the 排程主機 too (schedhost.py)
     return record
 
 

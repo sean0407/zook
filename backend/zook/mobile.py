@@ -5,8 +5,9 @@ MOBILE_PHOTO_BYTES = 700 * 1024   # the phone shrinks a photo before sending
 
 
 def mobile_schedules(store):
+    lines = host_view(store)['scheduleLines']  # run on the 排程主機, or 排程主機離線 (schedhost.py)
     return dict(schedules=[dict(id=x['id'], name=schedule_title(x), content=(x.get('content') or '')[:120], when=schedule_when(x), target=schedule_target_name(store, x), on=bool(x.get('on', True)),
-                                group=bool(x.get('groupId'))) for x in store.data['schedules']])
+                                group=bool(x.get('groupId')), note=lines.get(x['id'], '')) for x in store.data['schedules']])
 
 
 def mobile_schedule_action(store, schedule_id, action):

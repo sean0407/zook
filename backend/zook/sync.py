@@ -1,7 +1,8 @@
 # Keeping several Macs alike through a folder they all see (for example iCloud Drive).
 # Each Mac writes one file of its own there and reads the others'. Newer wins, item by item.
-# Synced: Bots (who they are), their conversations, knowledge, memories, the shared rules and the sidebar groups.
-# Never synced: passwords and keys, sign-ins, connectors, permissions and access (主動性, 存取範圍), schedules, group chats, files.
+# Synced: Bots (who they are), their conversations, knowledge, memories, the shared rules and the sidebar groups; with a 排程主機 picked,
+# the Bots' timed schedules too (schedhost.py).
+# Never synced: passwords and keys, sign-ins, connectors, permissions and access (主動性, 存取範圍), other schedules, group chats, files.
 # Loaded by backend/server.py into one shared namespace.
 SYNC_EVERY = 30
 SYNC_FILE = re.compile(r'zook-sync-([0-9a-f]{16})\.json')
@@ -79,6 +80,7 @@ def sync_items(store):
         items['memories:' + memory['id']] = {k: memory.get(k) for k in ('content', 'botId', 'createdBy', 'createdAt') if memory.get(k) is not None}
     settings = store.data['settings']
     items['settings:shared'] = dict(rules=settings.get('rules') or '', sections=list(settings.get('sections') or []))
+    items.update(host_items(store))  # 排程主機 (schedhost.py)
     # What is sent is what would be accepted: both sides then agree on every item, byte for byte.
     return {key: clean for key, clean in ((key, sync_clean(key, value)) for key, value in items.items()) if clean is not None}
 
@@ -96,6 +98,7 @@ def sync_clean(key, value):
     parts = key.split(':')
     if not isinstance(value, dict) or any(not SYNC_ID.fullmatch(p) for p in parts[1:]): return None
     if parts[0] in ('bots', 'chats') and any(p != p.lower() for p in parts[1:]): return None  # ids name folders, and the Mac's disk ignores case
+    if key == 'settings:host' or parts[0] == 'schedules' and len(parts) == 2: return host_clean(key, value)
     if parts[0] == 'bots' and len(parts) == 2:
         if any(not _text(value.get(k, ''), limit) for k, limit in SYNC_BOT_TEXT.items()) or not str(value.get('name') or '').strip(): return None
         out = {k: value.get(k, '') for k in SYNC_BOT_TEXT}
@@ -164,6 +167,7 @@ def sync_drop_bot(store, bot):
 def sync_put(store, key, value, gone=()):
     """Lock held. Write one accepted value into this Mac's data. Returns False when it cannot be applied yet."""
     parts = key.split(':'); busy = _busy_bots(store)
+    if key == 'settings:host' or parts[0] == 'schedules': return host_put(store, key, value, gone)
     if parts[0] == 'bots':
         bot = store.find('bots', parts[1])
         if bot and bot['id'] in busy: return False
@@ -248,6 +252,7 @@ def sync_remove(store, key):
         store.data[parts[0]] = [x for x in store.data.get(parts[0]) or [] if x['id'] != parts[1]]
         if parts[0] == 'knowledge': knowledge_drop_file(store, parts[1])  # its uploaded file goes too (knowledge.py)
         return True
+    if parts[0] == 'schedules': return host_remove(store, key)
     return True
 
 
@@ -290,6 +295,7 @@ def sync_pass(app):
         try:
             if not os.path.isdir(folder): raise RuntimeError('找不到同步資料夾。')
             others = sync_read_others(folder, own)
+            store._host_read = host_now().timestamp()  # the folder was read: the 排程主機 may run (schedhost.py)
         except RuntimeError as exc:
             with store.lock:
                 if state.get('lastError') != str(exc): state['lastError'] = str(exc); store.save()
@@ -302,6 +308,8 @@ def sync_pass(app):
             joining = not stamps  # first round on this Mac: where both sides have the same item, the folder's version is taken
             local = sync_items(store); busy = _busy_bots(store)
             waiting = lambda key: key.split(':')[0] in ('bots', 'chats') and key.split(':')[1] in busy
+            if not host_of(store):  # no 排程主機: each Mac keeps its own; what was shared is forgotten, never deleted elsewhere (schedhost.py)
+                for key in [k for k in stamps if k.startswith('schedules:')]: stamps.pop(key)
             # 1. What changed on this Mac since the last round.
             for key, value in local.items():
                 digest, old = _digest(value), stamps.get(key)
@@ -318,7 +326,7 @@ def sync_pass(app):
                         if when <= stamps[key][1] or not sync_remove(store, key): continue
                         stamps.pop(key); took += 1
                     tombs[key] = max(tombs.get(key, 0), when)
-                for key in sorted((k for k in items if isinstance(k, str) and len(k) <= 200), key=lambda k: (not k.startswith('bots:'), k)):  # Bots before their conversations
+                for key in sorted((k for k in items if isinstance(k, str) and len(k) <= 200), key=lambda k: (k != 'settings:host', not k.startswith('bots:'), k)):  # the 排程主機 before the schedules, Bots before their conversations
                     entry = items[key]
                     if not _stamp_ok(entry): continue
                     mine = stamps.get(key)
@@ -356,7 +364,8 @@ def sync_pass(app):
             else: state['lastAt'] = NOW()  # nothing to write down: the time is only shown
             held_told(store, held, '從另一台 Mac 同步來的 Bot，或另一台 Mac 換了它的模型')
         target = os.path.join(folder, 'zook-sync-%s.json' % own)
-        if changed or took or folder in _sync_unwritten or not os.path.exists(target):
+        with store.lock: beat = host_beat(store, target)  # the 排程主機 is heard from even when nothing changed
+        if changed or took or beat or folder in _sync_unwritten or not os.path.exists(target):
             with store.lock:  # written under the lock: a backup put back meanwhile has stopped syncing, and nothing from before it is published
                 if sync_state(store) is not state or state.get('folder') != folder: return dict(on=False)
                 try:
@@ -378,7 +387,7 @@ def sync_pass(app):
 def sync_view(store):
     with store.lock:
         state = sync_state(store)
-        return dict(on=bool(state.get('folder')), folder=state.get('folder') or '', deviceName=state['deviceName'], lastAt=state.get('lastAt') or '', lastError=state.get('lastError') or '', others=list(state.get('others') or []))
+        return dict(on=bool(state.get('folder')), folder=state.get('folder') or '', deviceName=state['deviceName'], lastAt=state.get('lastAt') or '', lastError=state.get('lastError') or '', others=list(state.get('others') or []), **host_view(store))
 
 
 def sync_route(handler, store, parts, path):
@@ -386,6 +395,13 @@ def sync_route(handler, store, parts, path):
     if handler.device: return handler.error(403, '這項功能只能在 Mac 上使用。')
     method = handler.command
     if path == '/api/sync' and method == 'GET': return handler.respond(200, sync_view(store))
+    if path == '/api/sync/host' and method == 'PATCH':  # 排程主機, picked only in a Mac's window (schedhost.py)
+        host = handler.body().get('host')
+        with store.lock:
+            if host not in [c['id'] for c in host_view(store)['hostChoices']]: raise ValueError('請選擇排程主機。')
+            host_set(store, host); store.save()
+        log_activity(store, 'backup', '排程主機改為「%s」' % next(c['name'] for c in sync_view(store)['hostChoices'] if c['id'] == host))
+        return handler.respond(200, sync_view(store))
     if path == '/api/sync/now' and method == 'POST':
         handler.body(); sync_pass(handler.server)
         return handler.respond(200, sync_view(store))

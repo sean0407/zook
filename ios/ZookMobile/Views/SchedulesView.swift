@@ -16,6 +16,7 @@ struct SchedulesView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.content).font(.subheadline).lineLimit(2)
                         Text("\(item.when) · \(item.target)").font(.caption).foregroundStyle(.secondary)
+                        if let note = item.note, !note.isEmpty { Text(note).font(.caption).foregroundStyle(note == "排程主機離線" ? .red : .secondary) }
                     }
                     Spacer()
                     Toggle("啟用", isOn: Binding(get: { item.on }, set: { on in act(item, on ? "resume" : "pause") })).labelsHidden()
