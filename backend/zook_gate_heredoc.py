@@ -114,15 +114,55 @@ def _program_texts(command):
     return '\n'.join(out), [(w[0], w[1], body) for w, (_, _, body) in zip(who, owned)]  # a program's text (python3 -): nothing else on the line reads it
 
 
-FORMULA = re.compile(r'''(['"])[^'"\n]*\1''')  # a string, where a cell's $ is Excel's: '=$B2<$C2', "SUM($A$1:B$2)"
+FORMULA = re.compile(r'''(['"])=[^'"\n]*\1''')  # a formula string, where a cell's $ is Excel's: '=$B2<$C2', "=SUM($A$1:B$2)"
 ENV_USE = re.compile(r'expandvars|environ|getenv|Template|substitute|envsubst|format_map|\bENV\b|process\.env|\$ENV|%ENV')
 CELL = re.compile(r'\$(?=[A-Z]{1,3}\$?\d)|(?<=[A-Z])\$(?=\d)')
 
 
+LOOKS = {'qlmanage', 'file', 'ls', 'wc', 'stat', 'shasum', 'md5', 'mdls', 'du', 'pwd', 'true', 'echo', 'printf', 'unzip', 'zipinfo', 'soffice', 'libreoffice'}
+LOOK_FLAGS = {'printf': set(), 'echo': {'-n', '-e'}, 'qlmanage': {'-t', '-p', '-s', '-o', '-x'}, 'unzip': {'-l', '-v', '-t', '-Z', '-lv', '-q'}, 'soffice': {'--headless', '--convert-to', '--outdir'}}
+LOOK_VALUED = {'-s', '-o', '--convert-to', '--outdir'}
+
+
+def _looks_only(prog, args):
+    """Whether a command beside a formula's text only looks at files or makes a preview in a folder of the Bot's or the temporary
+    folder (qlmanage -t -o .zook-scratch, soffice --convert-to pdf --outdir out, unzip -l): nothing it writes may run, hold keys or start."""
+    if prog not in LOOKS: return False
+    if prog == 'libreoffice': prog = 'soffice'
+    if prog == 'unzip' and not set(args) & {'-l', '-v', '-t', '-Z', '-lv'}: return False  # unzipping writes what it holds
+    if prog == 'soffice' and not {'--headless', '--convert-to'} <= set(args): return False  # only a headless conversion
+    allowed, k = LOOK_FLAGS.get(prog), 0
+    while k < len(args):
+        a = args[k]
+        if a.startswith('-'):
+            if allowed is None and prog not in ('ls', 'wc', 'stat', 'du', 'file', 'shasum', 'md5', 'mdls', 'echo', 'printf'): return False
+            if allowed is not None and a not in allowed: return False
+            if a in LOOK_VALUED:
+                k += 1
+                if k >= len(args): return False
+                if a in ('-o', '--outdir') and not _own_folder(args[k]): return False
+                if a == '--convert-to' and not re.fullmatch(r'(?:pdf|png|jpg|txt|html|csv|xlsx|docx)', args[k]): return False
+        elif prog == 'soffice' and ':' in a: return False  # macro:///…, vnd.sun.star.script:…
+        k += 1
+    return True
+
+
+def _own_folder(path):
+    """A folder of the Bot's (its .zook-scratch or its workspace), the temporary folder, or one below where it is working."""
+    p = os.path.realpath(_abs(os.path.expanduser(path)))
+    own = os.environ.get('ZOOK_SCRATCH', '').rstrip('/')
+    homes = [os.path.realpath(x) for x in ('/tmp', '/private/tmp', os.path.dirname(own) if own.endswith('/.zook-scratch') else '') if x]
+    if any(p == h or p.startswith(h + '/') for h in homes):  # below it, no hidden folder but .zook-scratch (.git, .zook-scratch-evil)
+        return not any(c.startswith('.') and c != '.zook-scratch' for h in homes if p.startswith(h + '/') for c in p[len(h) + 1:].split('/'))
+    if path.startswith(('/', '~')) or '..' in path: return bool(own) and (p == os.path.realpath(own) or p.startswith(os.path.realpath(own) + '/'))
+    return not re.search(r'(?:^|/)\.(?!zook-scratch(?:/|$))', path)
+
+
 def _quoted_neutral(command):
     """The line with every $ in the text of a quoted here-document (<<'PY') read as text, whatever else is on the line: the shell never
-    fills it in ('=$B2<$C2' is an Excel formula). Only a cell's $ in a string ($B2, B$2), in the text of a program reading it (python3 -,
-    never a file written, which may be run later) that runs nothing itself; None when there is none, or it cannot be read for sure."""
+    fills it in ('=$B2<$C2' is an Excel formula). Only a cell's $ in a string starting with = ('=$B2', '=B$2'), and only when every
+    here-document on the line is a quoted Python text read by python3 - (never a file written, which may be run later) and none of
+    them may run a command (ruby's system c, from os import system as s: as main); None when not, or it cannot be read for sure."""
     lines, i, found = command.split('\n'), 0, []
     while i < len(lines):
         line = lines[i]; i += 1; ops, j, quoted = [], 0, _quote_map(line)
@@ -138,14 +178,23 @@ def _quoted_neutral(command):
             word = next(g for g in m.groups()[1:] if g and g != '\\')
             ends = [k for k in range(i, len(lines)) if (lines[k].lstrip('\t') if m.group(1) else lines[k]) == word]
             if not ends or any(lines[k].strip() == word for k in range(i, ends[0])): return None
-            if m.group(2) or m.group(3) or m.group(4): found.append((line, m, i, ends[0]))
-            i = ends[0] + 1
+            if not (m.group(2) or m.group(3) or m.group(4)): return None  # <<PY: the shell's $
+            found.append((line, m, i, ends[0])); i = ends[0] + 1
+    every = '\n'.join(x for _, _, a, b in found for x in lines[a:b])  # all of their texts: one may write what another runs
+    brought = ' '.join(f.group(2) for f in FROM_IMPORT.finditer(every) if f.group(1) in ('os', 'posix', 'nt'))
+    if not found or CODE_RUN.search(every) or CODE_UNSURE.search(every) or ENV_USE.search(every) or CODE_STARTUP.search(every) or FROM_RUN.search(brought): return None
+    for line in [x for k, x in enumerate(lines) if not any(a <= k <= b for _, _, a, b in found)]:  # beside them only what looks at files
+        for part in _split(line)[0]:  # (open x.command, sh x.sh, python3 x.py may run what the program wrote: as main)
+            if not part or any(w.startswith('<<') and not w.startswith('<<<') for w in part): continue  # the program's own line
+            words, _, written = _redirects(part); stripped = _strip(words); prog = os.path.basename(stripped[0]) if stripped else ''
+            if any(w != '/dev/null' for w in written) or not stripped or stripped[0] != words[0] or '/' in stripped[0] or not _looks_only(prog, stripped[1:]):
+                return None  # anything that may write or run, or a program by path or behind a prefix (/tmp/qlmanage, PATH=. qlmanage): as main
     outer = [x for k, x in enumerate(lines) if not any(a <= k <= b for _, _, a, b in found)]
     neutral, _OUTER[0] = list(lines), outer
     try:
         for line, m, a, b in found:
-            who, text = _heredoc_owner(line, m), '\n'.join(lines[a:b])
-            if not who or who[0] == 'cat' or who[1] or CODE_RUN.search(text) or CODE_UNSURE.search(text) or ENV_USE.search(text): continue  # expandvars('$A1'): a variable  # a file: may be run later
+            who = _heredoc_owner(line, m)
+            if not who or who[1] or not re.fullmatch(r'python[23]?(\.\d+)?', who[0]): return None  # ruby, perl, node, a file written: as main
             neutral[a:b] = [FORMULA.sub(lambda f: CELL.sub('S', f.group()), x) for x in lines[a:b]]
     finally: _OUTER[0] = []
     changed = [(x, y) for x, y in zip(lines, neutral) if x != y]  # only the lines with a cell's $, each read again alone: cheap
