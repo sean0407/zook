@@ -17,10 +17,10 @@ CODE_UNSURE = re.compile(r'''\b(?:exec|eval|compile|getattr|setattr|__import__|i
 CODE_DELETE = re.compile(r'''rmtree|\b(?:os|posix|nt)\.(?:remove|unlink|rmdir|removedirs|rename|renames|replace|truncate)\b|\.(?:unlink|rmdir|rename|truncate)\s*\(|\.replace\s*\((?![^()]*,)|shutil\.move|send2trash|\btrash\b|\brm\b|\brmdir\b|\bunlink\b|\bmv\b|rmSync|rmdirSync|unlinkSync|renameSync|\bfs\.(?:rm|rmdir|unlink|rename|promises)|rm_rf|remove_entry|File\.delete|FileUtils|Deno\.remove|remove_(?:file|dir)|Remove-Item|removeItem|\bdelete\b|truncate|file\.remove''', re.I)
 FROM_IMPORT = re.compile(r'\bfrom\s+(os|posix|nt|shutil|pathlib)\s+import\s*([\w \t,*()]+)')  # what a from-import brings in, read once (linear)
 FROM_DELETE = re.compile(r'\b(?:remove|unlink|rmdir|removedirs|rename|renames|replace|truncate|rmtree|move)\b|\*')
-FROM_RUN = re.compile(r'\b(?:system|popen|exec\w*|spawn\w*|fork\w*)\b|\*')
+FROM_RUN = re.compile(r'\b(?:system|popen|exec\w*|spawn\w*|posix_spawn\w*|fork\w*)\b|\*')
 DELETE_CALL = re.compile(r'''(?:rmtree|\b(?:os|posix|nt)\.(?:remove|unlink|rmdir|removedirs)|send2trash|unlinkSync|rmSync|rmdirSync|\bfs\.(?:rm|unlink|rmdir))\s*\(\s*['"]([^'"\n]+)['"]\s*[,)]|Path\(\s*['"]([^'"\n]+)['"]\s*\)\s*\.(?:unlink|rmdir)\s*\(''')
 CODE_SEND = re.compile(r'''urlopen|urllib|urlretrieve|\brequests\b|httpx|aiohttp|http\.client|httplib|\b(?:https?|ftp|wss?)://|\bsocket\b|smtplib|ftplib|telnetlib|imaplib|poplib|paramiko|sftp|boto|webbrowser|\bfetch\s*\(|XMLHttpRequest|WebSocket|\bnet\.|\bhttps?\.(?:get|request)|\bcurl\b|\bwget\b|\bscp\b|\bssh\b|\brsync\b|Net::|LWP|open-uri|Faraday|\bfrom\s+(?:http|urllib|socket|ssl|asyncio|email)\b|HTTPS?Connection|open_connection|create_connection|xmlrpc|jsonrpc|ServerProxy|grpc|\bzmq\b|pycurl|mechanize|selenium|playwright|urllib3|\bftp\b|['"]//[\w-]''', re.I)
-CODE_RUN = re.compile(r'''subprocess|\b(?:os|posix|nt)\.(?:system|popen|exec\w*|spawn\w*|fork\w*|posix_spawn\w*)|\bpty\b|child_process|execSync|execFile|spawnSync|\bspawn\s*\(|IO\.popen|\bsystem\s*\(|%x|Open3|do shell script|Deno\.(?:run|Command)|Bun\.(?:spawn|\$)|\bPopen\b|multiprocessing|create_subprocess|NSTask|ProcessBuilder|getRuntime|\bsystem\s+['"%]|\bqx\b|\bProcess\s*\(|\b(?:exec[lv]\w*|spawn[lv]\w*|fork|popen|passthru|proc_open|shell_exec|pcntl_exec)\b|pexpect|\bimport\s+sh\b|\bexec\b|\bopen\s*\((?:[ \t]*\w+[ \t]*,)?[ \t]*['"][^'"\n]*\|''', re.I)
+CODE_RUN = re.compile(r'''subprocess|posix_spawn|\b(?:os|posix|nt)\.(?:system|popen|exec\w*|spawn\w*|fork\w*|posix_spawn\w*)|\bpty\b|child_process|execSync|execFile|spawnSync|\bspawn\s*\(|IO\.popen|\bsystem\s*\(|%x|Open3|do shell script|Deno\.(?:run|Command)|Bun\.(?:spawn|\$)|\bPopen\b|multiprocessing|create_subprocess|NSTask|ProcessBuilder|getRuntime|\bsystem\s+['"%]|\bqx\b|\bProcess\s*\(|\b(?:exec[lv]\w*|spawn[lv]\w*|fork|popen|passthru|proc_open|shell_exec|pcntl_exec)\b|pexpect|\bimport\s+sh\b|\bexec\b|\bopen\s*\((?:[ \t]*\w+[ \t]*,)?[ \t]*['"][^'"\n]*\|''', re.I)
 CODE_SECRET = re.compile(r'''\.ssh\b|\.aws\b|\.gnupg|\.config/gh|\.netrc|\.docker|\.kube|\.npmrc|\.pypirc|git-credentials|Keychain|keyring|\bsecurity\b|id_rsa|id_ed25519|id_ecdsa|id_dsa|\.pem\b|\.p12\b|\.env\b|password|passwd|credential|secret|token|api[_-]?key|private[_-]?key|cookie|Login Data|\.key\b|auth\.json|oauth_creds|service-account|\.(?:codex|gemini|grok|claude|cursor)/''', re.I)
 CODE_STARTUP = re.compile(r'''\.(?:zshrc|zprofile|zshenv|zlogin|zlogout|bashrc|bash_profile|bash_login|profile|cshrc|tcshrc|kshrc|inputrc)\b|Launch(?:Agents|Daemons)|LoginItems|StartupItems|crontab|\.plist\b''')
 CODE_HOME = re.compile(r'''expanduser|expandvars|Path\.home|homedir|os\.environ|getenv|\bENV\b|process\.env|\$HOME|(?<![\w~])~(?=/|['"]|$)''', re.M)
@@ -108,116 +108,54 @@ def _program_texts(command):
     if any(w[0] == 'cat' for w in who):  # a file written: every other command only looks at it or is an interpreter (make, open, at, git: as main);
         for line in [x for k, x in enumerate(lines) if not any(a <= k <= b for a, b in spans)]:  # every other command on the line: only cd, mkdir, echo … or a program run by an interpreter (make, open, at, git: as main)
             for part in _split(line)[0]:
-                if any(w.startswith('<<') and not w.startswith('<<<') for w in part): continue  # its own here-document (npm test <<< x is not)
                 stripped = _strip(_redirects(part)[0]); prog = os.path.basename(stripped[0]) if stripped else ''
+                if prog == 'cat' and any(w.startswith('<<') and not w.startswith('<<<') for w in part): continue  # its own here-document (open x --args '<''<' is not)
                 if part and not (prog in AROUND or (prog in INTERPRETERS or re.fullmatch(r'python[23]?(\.\d+)?', prog)) and prog not in SHELLS and prog != 'osascript'): return None
     return '\n'.join(out), [(w[0], w[1], body) for w, (_, _, body) in zip(who, owned)]  # a program's text (python3 -): nothing else on the line reads it
 
 
-FORMULA = re.compile(r'''(['"])=[^'"\n]*\1''')  # a formula string, where a cell's $ is Excel's: '=$B2<$C2', "=SUM($A$1:B$2)"
-ENV_USE = re.compile(r'expandvars|environ|getenv|Template|substitute|envsubst|format_map|\bENV\b|process\.env|\$ENV|%ENV')
-CELL = re.compile(r'\$(?=[A-Z]{1,3}\$?\d)|(?<=[A-Z])\$(?=\d)')
+CELL_DOLLAR = re.compile(r'\$(?=[A-Z]{1,3}\$?\d)|(?<=[A-Z])\$(?=\d)')  # a cell's $ in an Excel formula: $B2, $A$1, B$2
+SHELL_FILLS = re.compile(r'''expandvars|environ|getenv|Template|substitute|envsubst|format_map|\bsh\b|bash|zsh|osascript|getoutput|getstatusoutput|\.replace\s*\(|\.format\s*\(|\bsub\s*\(|%\s*[({\w]''')
+LIKE_FORMULA = '%s（可能只是 Excel 公式裡的 $B2 這類儲存格，請確認）' % LABELS['secret']
 
 
-LOOKS = {'qlmanage', 'file', 'ls', 'wc', 'stat', 'shasum', 'md5', 'mdls', 'du', 'pwd', 'true', 'echo', 'printf', 'unzip', 'zipinfo', 'soffice', 'libreoffice'}
-LOOK_FLAGS = {'printf': set(), 'echo': {'-n', '-e'}, 'qlmanage': {'-t', '-p', '-s', '-o', '-x'}, 'unzip': {'-l', '-v', '-t', '-Z', '-lv', '-q'}, 'soffice': {'--headless', '--convert-to', '--outdir'}}
-LOOK_VALUED = {'-s', '-o', '--convert-to', '--outdir'}
-
-
-def _looks_only(prog, args):
-    """Whether a command beside a formula's text only looks at files or makes a preview in a folder of the Bot's or the temporary
-    folder (qlmanage -t -o .zook-scratch, soffice --convert-to pdf --outdir out, unzip -l): nothing it writes may run, hold keys or start."""
-    if prog not in LOOKS: return False
-    if prog == 'libreoffice': prog = 'soffice'
-    if prog == 'unzip' and not set(args) & {'-l', '-v', '-t', '-Z', '-lv'}: return False  # unzipping writes what it holds
-    if prog == 'soffice' and not {'--headless', '--convert-to'} <= set(args): return False  # only a headless conversion
-    allowed, k = LOOK_FLAGS.get(prog), 0
-    while k < len(args):
-        a = args[k]
-        if a.startswith('-'):
-            if allowed is None and prog not in ('ls', 'wc', 'stat', 'du', 'file', 'shasum', 'md5', 'mdls', 'echo', 'printf'): return False
-            if allowed is not None and a not in allowed: return False
-            if a in LOOK_VALUED:
-                k += 1
-                if k >= len(args): return False
-                if a in ('-o', '--outdir') and not _own_folder(args[k]): return False
-                if a == '--convert-to' and not re.fullmatch(r'(?:pdf|png|jpg|txt|html|csv|xlsx|docx)', args[k]): return False
-        elif prog == 'soffice' and ':' in a: return False  # macro:///…, vnd.sun.star.script:…
-        k += 1
-    return True
-
-
-def _own_folder(path):
-    """A folder of the Bot's (its .zook-scratch or its workspace), the temporary folder, or one below where it is working."""
-    p = os.path.realpath(_abs(os.path.expanduser(path)))
-    own = os.environ.get('ZOOK_SCRATCH', '').rstrip('/')
-    homes = [os.path.realpath(x) for x in ('/tmp', '/private/tmp', os.path.dirname(own) if own.endswith('/.zook-scratch') else '') if x]
-    if any(p == h or p.startswith(h + '/') for h in homes):  # below it, no hidden folder but .zook-scratch (.git, .zook-scratch-evil)
-        return not any(c.startswith('.') and c != '.zook-scratch' for h in homes if p.startswith(h + '/') for c in p[len(h) + 1:].split('/'))
-    if path.startswith(('/', '~')) or '..' in path: return bool(own) and (p == os.path.realpath(own) or p.startswith(os.path.realpath(own) + '/'))
-    return not re.search(r'(?:^|/)\.(?!zook-scratch(?:/|$))', path)
-
-
-def _quoted_neutral(command):
-    """The line with every $ in the text of a quoted here-document (<<'PY') read as text, whatever else is on the line: the shell never
-    fills it in ('=$B2<$C2' is an Excel formula). Only a cell's $ in a string starting with = ('=$B2', '=B$2'), and only when every
-    here-document on the line is a quoted Python text read by python3 - (never a file written, which may be run later) and none of
-    them may run a command (ruby's system c, from os import system as s: as main); None when not, or it cannot be read for sure."""
-    lines, i, found = command.split('\n'), 0, []
+def _formula_words(command, found):
+    """main's hits, every kind kept: when every $ on the line is a cell's ($B2, $A$1) inside the quoted text (<<'PY') of a Python program
+    read by python3 - (never a file written, which a shell may run later),
+    which the shell never fills in, the keys main asked only for where a variable points ($B2 read as a variable) are said once, in
+    plain words, as maybe an Excel formula: a sheet of formulas is one card, not one per cell (refused). Every other hit stays as
+    main found it (a key path beside it: 讀取 ~/.ssh/id_rsa). Words only, and the same on both readings: one pass over the line."""
+    if '$' not in command or not any(k == 'secret' and ('$' in t or '變數' in t) for k, t in found): return found
+    lines, body, i, owned = command.split('\n'), set(), 0, []
     while i < len(lines):
-        line = lines[i]; i += 1; ops, j, quoted = [], 0, _quote_map(line)
-        if NOT_SURE_LINE.search(re.sub(r'<<-?[ \t]*\\(?=[\w.-])', '<<', line)) or _quote_map(line)[-1]: return None  # a function, an alias…
-        while True:
-            j = line.find('<<', j)
-            if j < 0: break
-            if line[j + 2:j + 3] == '<' or line[j - 1:j] == '<': j += 3; continue
-            m = OWN_TEXT.match(line, j)
-            if not m or quoted[j] or len(ops) >= 8: return None  # many on one line: as main
-            ops.append(m); j = m.end()
+        line = lines[i]; i += 1
+        ops = [m for m in OWN_TEXT.finditer(line) if not _quote_map(line)[m.start()]]
         for m in ops:
-            word = next(g for g in m.groups()[1:] if g and g != '\\')
-            ends = [k for k in range(i, len(lines)) if (lines[k].lstrip('\t') if m.group(1) else lines[k]) == word]
-            if not ends or any(lines[k].strip() == word for k in range(i, ends[0])): return None
-            if not (m.group(2) or m.group(3) or m.group(4)): return None  # <<PY: the shell's $
-            found.append((line, m, i, ends[0])); i = ends[0] + 1
-    every = '\n'.join(x for _, _, a, b in found for x in lines[a:b])  # all of their texts: one may write what another runs
-    brought = ' '.join(f.group(2) for f in FROM_IMPORT.finditer(every) if f.group(1) in ('os', 'posix', 'nt'))
-    if not found or CODE_RUN.search(every) or CODE_UNSURE.search(every) or ENV_USE.search(every) or CODE_STARTUP.search(every) or FROM_RUN.search(brought): return None
-    for line in [x for k, x in enumerate(lines) if not any(a <= k <= b for _, _, a, b in found)]:  # beside them only what looks at files
-        for part in _split(line)[0]:  # (open x.command, sh x.sh, python3 x.py may run what the program wrote: as main)
-            if not part or any(w.startswith('<<') and not w.startswith('<<<') for w in part): continue  # the program's own line
-            words, _, written = _redirects(part); stripped = _strip(words); prog = os.path.basename(stripped[0]) if stripped else ''
-            if any(w != '/dev/null' for w in written) or not stripped or stripped[0] != words[0] or '/' in stripped[0] or not _looks_only(prog, stripped[1:]):
-                return None  # anything that may write or run, or a program by path or behind a prefix (/tmp/qlmanage, PATH=. qlmanage): as main
-    outer = [x for k, x in enumerate(lines) if not any(a <= k <= b for _, _, a, b in found)]
-    neutral, _OUTER[0] = list(lines), outer
-    try:
-        for line, m, a, b in found:
-            who = _heredoc_owner(line, m)
-            if not who or who[1] or not re.fullmatch(r'python[23]?(\.\d+)?', who[0]): return None  # ruby, perl, node, a file written: as main
-            neutral[a:b] = [FORMULA.sub(lambda f: CELL.sub('S', f.group()), x) for x in lines[a:b]]
+            if not (m.group(2) or m.group(3)): return found  # <<PY: its $ are the shell's
+            owned.append((line, m))
+            end = next((k for k in range(i, len(lines)) if (lines[k].lstrip('\t') if m.group(1) else lines[k]) == (m.group(2) or m.group(3))), None)
+            if end is None: return found
+            body.update(range(i, end)); i = end + 1
+    _OUTER[0] = [x for k, x in enumerate(lines) if k not in body]
+    try: who = [_heredoc_owner(line, m) for line, m in owned]
     finally: _OUTER[0] = []
-    changed = [(x, y) for x, y in zip(lines, neutral) if x != y]  # only the lines with a cell's $, each read again alone: cheap
-    return ('\n'.join(x for x, _ in changed), '\n'.join(y for _, y in changed)) if changed else None
-
-
-def _no_formula_keys(command, found, outer=()):
-    """main's hits less each key that is gone when the cells' $ in quoted here-documents are read as text; every other hit kept."""
-    if not any(k == 'secret' for k, _ in found): return found
-    pair = _quoted_neutral(command)
-    if not pair: return found
-    was, now = _command_boundaries(pair[0], 0), _command_boundaries(pair[1], 0)  # those lines with their $, and as text
-    gone, kept = list(was), [h for h in now if h[0] == 'secret']
-    for h in now:
-        if h in gone: gone.remove(h)
-    for h in was:
-        if h in kept: kept.remove(h)
-    out, outer = [], list(outer)  # a key those lines alone gave only for their $ is left out, as many times as they gave it …
-    for h in found:
-        if h in outer: outer.remove(h); out.append(h); continue  # (one the commands around the text give is never taken off)
-        if h[0] == 'secret' and h in gone: gone.remove(h); continue
-        out.append(h)
-    return out + kept  # … and every key they still give read as text is asked (the key path beside the formula: '~/.ssh/id_rsa')
+    if not who or any(not w or w[1] or not re.fullmatch(r'python[23]?(\.\d+)?', w[0]) for w in who): return found  # cat > x.sh, ruby, a pipe: main's words
+    if any(not re.search(r'(?:^|[\s;&])python[23]?(?:\.\d+)?\s+-\s*$', line[:m.start()]) for line, m in owned): return found  # only python3 - reads it
+    text = '\n'.join(lines[k] for k in sorted(body))
+    hits = _code_hits([(w[0], '', text.split('\n')) for w in who[:1]])
+    if hits is None or hits[1] or SHELL_FILLS.search(text): return found  # os.system('cat $K1'), expandvars, Template: the $ may be filled in
+    for k, line in enumerate(lines):
+        texts = [(t.start(), t.end()) for t in re.finditer(r'''"[^"\n]*"|'[^'\n]*'|"[^"\n]*$|'[^'\n]*$''', line) if not re.search(r'[/~]|\.\w', t.group())]
+        for m in re.finditer(r'\$', line):  # each in a string with no path in it ('=$B2<$C2', never '/Users/x/.ssh/id_$B2')
+            if k not in body or not CELL_DOLLAR.match(line, m.start()) or not any(a < m.start() < b for a, b in texts): return found
+    out, said = [], False
+    for k, t in found:
+        if k == 'secret' and ('$' in t or '變數' in t):
+            if said: continue
+            said, t = True, LIKE_FORMULA
+        out.append((k, t))
+    if len(out) < len(found): _MERGED[0] = True  # made one card only so: never 總是同意
+    return out
 
 
 def _code_hits(texts):
@@ -275,18 +213,14 @@ _MERGED = [False]  # the line being decided was made one card only by reading a 
 def _one_text(command, found):
     """(what main found on the line, its here-documents' 「無法判讀」 counted once and what their text may do added; the card's one
     line for 無法判讀, or '' to keep main's). Every kind main found is kept, and as many 「無法判讀」 as the line without that text has,
-    plus one; when what the text does cannot be read, exactly what main found. Only a 「變數指到的位置」 key that is gone when the
-    quoted text's $ is read as text (an Excel formula '=$B2<$C2') is left out, on a card 總是同意 never answers: every other hit main
-    found stays as main found it."""
+    plus one; when what the text does cannot be read, exactly what main found. Every key main found stays (an Excel formula's
+    '=$B2<$C2' too: only its words are plain, in command_boundaries)."""
     read = _program_texts(command)
     hits, runs = (read and _code_hits(read[1])) or (None, False)
     if hits is None: return found, ''  # its text not read: every key main found stays
     lean, texts = read
-    outer = _command_boundaries(lean, 0)  # what the line does without that text: never taken off by a formula
-    whole, found = len(found), _no_formula_keys(command, found, outer)
-    if len(found) < whole:  # a key main asked is left out (its text was read for keys itself): never answered by 總是同意
-        _MERGED[0] = True
-        if not any(k == 'unclear' for k, _ in found): found = found + [_hit('unclear', '（程式裡有 Excel 公式）')]
+    outer = _command_boundaries(lean, 0)  # what the line does without that text
+    whole = len(found)
     rest = sum(k == 'unclear' for k, _ in outer)  # 無法判讀 of the line without that text
     was = sum(k == 'unclear' for k, _ in found)
     keep = min(was, rest + 1)

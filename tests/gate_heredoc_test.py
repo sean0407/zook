@@ -182,26 +182,40 @@ class Heredoc(unittest.TestCase):
             g.decide('Bash', {'command': EXCEL})
         self.assertTrue(asked.call_args[0][1])
 
-    def test_an_excel_formula_in_a_quoted_heredoc_is_not_a_variable(self):  # #192 inspection 2026-12-10, F-192 xlsx2
+    def test_an_excel_formula_keeps_its_key_in_plain_words(self):  # #192 decision 2026-12-11: keep the warning, say it plainly
         rows = "\n".join("ws['D%d'] = '=IF($B%d<$C%d,\"補貨\",\"\")'" % (n, n, n) for n in range(2, 8))
         code = ("python3 - <<'PY'\nfrom openpyxl import Workbook\nfrom openpyxl.formatting.rule import FormulaRule\nwb = Workbook(); ws = wb.active\n"
-                + rows + "\nws.conditional_formatting.add('A2:D7', FormulaRule(formula=['=$B2<$C2'], fill=None))\n"
-                "ws.conditional_formatting.add('B2:B7', FormulaRule(formula=['=$B2>0']))\nwb.save('庫存.xlsx')\nPY")
-        self.assertEqual(kinds(code), ['unclear'])
-        self.assertIsNone(g._program_texts(code.replace("<<'PY'", '<<PY')))
-        live = (ROOT / 'tests/fixtures/gate-192-xlsx2.txt').read_text(encoding='utf-8')  # the command refused that day, qlmanage after it
-        self.assertIn('secret', kinds(live))  # its check reads ['$B2<$C2'], no = in front: as main (only a string starting with = is a formula)
-        live = live.replace("['$B2<$C2']", "['=$B2<$C2']")
-        self.assertEqual(set(kinds(live)), {'unclear'})
-        with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
-            self.assertTrue(g.decide('Bash', {'command': live})[0])
-        self.assertEqual({k for k, _ in asked.call_args[0][0]}, {'unclear'}); self.assertTrue(asked.call_args[0][1])  # no key, never 總是同意
-        self.assertIn('secret', kinds("python3() { sh; }\npython3 <<'PY'\ncat \"$B2\"\nPY"))  # a function: as main
-        for tail in ('qlmanage -t -s 1600 x.xlsx', 'file x.xlsx', 'unzip -l x.xlsx', 'soffice --headless --convert-to pdf x.xlsx', 'ls -l x', ''):
-            self.assertEqual(kinds("python3 - <<'EOF'\nx = '=$B2<$C2'\nEOF\n" + tail), ['unclear'], tail)
-        for line in ("bash <<'E'\ncat $K\nE", "python3 - <<'E' | sh\nprint('cat $K')\nE", "python3 - <<'E'\nimport os\nos.system('cat $K')\nE",
-                     "cat > a.txt <<'E'\ncat $K\nE\nperl a.txt"):  # a shell may fill the $ in: the key stays
-            self.assertEqual(kinds(line).count('secret'), [k for k, _ in g._command_boundaries(line)].count('secret'), line)
+                + rows + "\nws.conditional_formatting.add('A2:D7', FormulaRule(formula=['=$B2<$C2'], fill=None))\nwb.save('庫存.xlsx')\nPY")
+        live = (ROOT / 'tests/fixtures/gate-192-xlsx2.txt').read_text(encoding='utf-8')  # the command refused that day, ['$B2<$C2'] and qlmanage in it
+        for line in (code, live, live.replace("['$B2<$C2']", "['=$B2<$C2']"), code + '\nqlmanage -t 庫存.xlsx'):
+            with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
+                self.assertTrue(g.decide('Bash', {'command': line})[0])  # one card, never refused
+            acts = asked.call_args[0][0]
+            keys = [t for k, t in acts if k == 'secret']
+            self.assertEqual(keys, [g.LIKE_FORMULA] if line.startswith(live[:40]) else keys[:1] and [g.LIKE_FORMULA], line[-60:])  # main's key kept once, in plain words
+            self.assertTrue(asked.call_args[0][1] or not keys)  # with a key, never 總是同意
+        for line, said in (("python3 - <<'PY'\nx = '=$A1'\nPY\ncat ~/.ssh/id_rsa", '~/.ssh/id_rsa'), ("python3 - <<'PY'\nx = '=$A1'\ny = open('/Users/x/.aws/credentials').read()\nPY", '.aws'),
+                           ("cat /Users/x/Documents/company.pfx\npython3 - <<'PY'\nx = '=$A1'\nPY", 'company.pfx')):  # a real key beside it: said as main says it
+            self.assertTrue(any(k == 'secret' and said in t for k, t in g.command_boundaries(line)), line)
+        for line in ("python3 - <<'PY'\nx = '=$A1'\nPY\necho $HOME", "python3 - <<PY\nx = '=$A1'\nPY", "python3 - <<'PY'\nx = '$HOME/a'\nPY",
+                     "ruby -e x '=$A1'", "echo '=$A1' | sh", "cat > x.sh <<'EOF'\ncat $K1/.ssh/id_rsa\nEOF\nsh x.sh", "ruby - <<'RB'\nx = '=$A1'\nRB",
+                     "cat > x.command <<'E'\nrm -rf $A1\nE\nopen x.command", "python3 - <<'PY' | sh\nprint('cat $A1')\nPY", "python3 - <<'PY'\nimport os\nos.system('cat $K1/.ssh/id_rsa')\nPY",
+                     "python3 - <<'PY'\nimport os\nopen(os.path.expandvars('$K1/.ssh/id_rsa')).read()\nPY",
+                     "python3 - <<'PY'\nopen('/Users/x/.ssh/id_$B2').read()\nPY", "python3 - <<'PY'\nx = '$B2.pem'\nPY", "python3 - <<'PY'\nx = $B2\nPY",
+                     "python3 - <<'PY'\ncredential = 'a-real-key'; template = '$B2'; value = template.replace('$B2', credential)\nPY",
+                     "python3 - <<'PY'\nneedle = \"$B2\"; result = template.replace(needle, value)\nPY", "python3 --version <<'PY'\nx = '=$B2'\nPY"):  # a $ a shell may fill in, or not a cell's: main's words
+            self.assertNotIn(g.LIKE_FORMULA, [t for _, t in g.command_boundaries(line)], line)
+        for line in ("ruby - <<'RB'\nc = '=$A1'\nsystem c\nRB", "python3 - <<'PY'\nfrom os import posix_spawnp\nposix_spawnp('sh', ['sh', '-c', '=$A1'], {})\nPY",
+                     "python3 - <<'PY'\n\"\"\"'=$A1'\"\"\"\nPY\ncat ~/.ssh/id_rsa"):  # the kinds as main: only the words differ
+            self.assertEqual(sorted(set(kinds(line)) - {'unclear'}), sorted(set(k for k, _ in g._command_boundaries(line, 0)) - {'unclear'}), line)
+        self.assertTrue(g._code_hits([('python3', '', ["from os import posix_spawnp", "posix_spawnp('sh', [], {})"])])[1])  # runs a command
+
+    def test_a_sheet_of_formulas_is_as_quick_as_main(self):  # #192 release review of 415c1d4: 100 formulas took 10 s
+        import time
+        line = "python3 - <<'PY'\nimport openpyxl\nws = openpyxl.Workbook().active\n" + "ws.cell(2, 4, '=$B2*C2')\n" * 100 + "PY\nqlmanage -t a.xlsx"
+        t = time.time()
+        with unittest.mock.patch.object(g, 'ask', return_value=True): self.assertTrue(g.decide('Bash', {'command': line})[0])
+        self.assertLess(time.time() - t, 4)  # main: about 1.8 s here
 
     def test_no_release_review_case_is_looser_than_main(self):  # #192 release reviews: what main did with each case, read on main (fixture)
         import json, time
@@ -213,8 +227,8 @@ class Heredoc(unittest.TestCase):
             if not asked.called:  # refused: never looser than main; let through without a card only where main did the same
                 self.assertFalse(allowed and not case['main_free'], case['command'][:80]); continue
             acts, merged = asked.call_args[0][0], asked.call_args[0][1]
-            lost = set(case['main_kinds'] or []) - {'unclear'} - {k for k, _ in acts}  # no kind main asked is lost (an Excel formula's $ is no key)
-            self.assertEqual(lost - ({'secret'} if case['excel_formula'] else set()), set(), case['command'][:80])
+            lost = set(case['main_kinds'] or []) - {'unclear'} - {k for k, _ in acts}  # no kind main asked is lost (an Excel formula's key too)
+            self.assertEqual(lost, set(), case['command'][:80])
             if not case['main_always']: self.assertFalse(all(k == 'unclear' for k, _ in acts) and not merged, case['command'][:80])  # nor 總是同意
 
     def test_a_preview_after_the_program_keeps_it_one_action(self):  # #192 inspection of 2a15ca3: qlmanage after the script
@@ -248,19 +262,19 @@ class Heredoc(unittest.TestCase):
             t = time.time(); g.command_boundaries(line); self.assertLess(time.time() - t, 2, line[:30])
         for code in ("import os\np = os.path.expandvars('$A1')\nopen(p).read()", "import os\nopen(os.environ['A1'] + '$B2').read()"):  # the $ may be a variable after all: as main
             self.assertIn('secret', kinds("python3 - <<'PY'\n%s\nPY" % code), code)
-        self.assertNotIn('secret', kinds("python3 - <<'PY'\nx = '1~12'\ny = '=$B2'\nPY\nls -la"))  # 4: a ~ inside a word is no home folder
+        self.assertEqual(g.command_boundaries("python3 - <<'PY'\nx = '1~12'\ny = '=$B2'\nPY\nls -la"), [('secret', g.LIKE_FORMULA)])  # 4: a ~ inside a word is no home folder
         line = "python3 - <<'PY'\n" + ''.join("ws['A%d'] = '=$B%d<$C%d'\n" % (n, n, n) for n in range(1, 21)) + "PY\nqlmanage -t a.xlsx"  # 5
         with unittest.mock.patch.object(g, 'ask', return_value=True):
             self.assertTrue(g.decide('Bash', {'command': line})[0])
 
-    def test_a_formula_never_takes_off_a_key_of_the_commands_around(self):  # #192 release review of 4bf2ca7
+    def test_a_key_of_the_commands_around_stays(self):  # #192 release review of 4bf2ca7
         text = "python3 - <<'PY'\necho = \"\"\"\nB2=/Users/x/Documents/company.pfx ; cat '$B2' ://\n\"\"\"\nPY"
         for line in ("cat /Users/x/Documents/company.pfx\n" + text, "cp /Users/x/Documents/company.pfx ./a.txt\n" + text, text + "\ncat /Users/x/Documents/company.pfx"):
             self.assertIn('secret', kinds(line), line)
         built = "cat > package.json <<'E'\n{}\nE\nnpm test <<< x"  # a here-string beside it: its command is checked
         self.assertIsNone(g._program_texts(built))
 
-    def test_a_formula_is_only_a_formula_where_nothing_runs(self):  # #192 release review of f84a8dd
+    def test_a_formula_never_hides_a_key(self):  # #192 release review of f84a8dd
         lines = ("ruby - <<'RB'\nc = <<~X\ncd\nA1=.s\ncat \"$A1\"sh/*\nX\nsystem c\nRB", "ruby - <<'RB'\nc = '=$A1'\nsystem c\nRB",
                  "ruby - <<'RB'\nc = '=$A1'\nspawn c\nRB", "perl - <<'PL'\nmy $c = '=$A1';\nsystem $c;\nPL", "node - <<'JS'\nconst c = '=$A1'\nJS",
                  "python3 - <<'PY'\nfrom os import system as s\ns(\'\'\'#'\ncat \"$A1\"\n#\'\'\')\nPY", "python3 - <<'PY'\nfrom os import system as s\ns('=$A1')\nPY",
@@ -276,7 +290,6 @@ class Heredoc(unittest.TestCase):
                  "python3 - <<'PY'\nf = '=$A1'\nPY\nsoffice --headless --convert-to pdf --outdir ~/bin a.xlsx", "python3 - <<'PY'\nf = '=$A1'\nPY\ntextutil -convert txt x -output run", "python3 - <<'PY'\nf = '=$A1'\nPY\nls | tee x.command", "python3 - <<'PY'\nopen('/Users/x/.zshrc','a').write('x')\nf = '=$A1'\nPY")
         for line in lines:  # every key main asked stays
             self.assertEqual([k for k, _ in g._command_boundaries(line, 0)].count('secret') <= kinds(line).count('secret') or 'secret' in kinds(line), True, line)
-            self.assertIsNone(g._quoted_neutral(line), line)
 
 
 if __name__ == '__main__':

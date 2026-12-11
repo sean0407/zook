@@ -424,10 +424,11 @@ def command_boundaries(command, depth=0):
     """Every boundary in a shell command line, in order, as (kind, title). The line as a whole (depth 0) gets the card's plain words:
     what its variables hold, and one plain line for what cannot be read through (zook_gate_plain.py); only the words, never the kinds."""
     if depth or not isinstance(command, str): return _command_boundaries(command, depth)
-    if not _PLAIN[0]: return _one_text(command, _command_boundaries(command, 0))[0]
+    if not _PLAIN[0]: return _formula_words(command, _one_text(command, _command_boundaries(command, 0))[0])
     _VARS[0] = line_vars(command)
     try:
         found, said = _one_text(command, _command_boundaries(command, 0))  # a here-document's program or file: one action (#415)
+        found = _formula_words(command, found)  # a key from an Excel formula's $B2: same kind, plain words
         plain = (said or _unclear_title(command)) if any(k == 'unclear' for k, _ in found) else ''
     finally: _VARS[0] = {}
     return [(k, plain if k == 'unclear' else t) for k, t in found]
