@@ -1,6 +1,6 @@
 # Keeping several Macs alike through a folder they all see (for example iCloud Drive).
 # Each Mac writes one file of its own there and reads the others'. Newer wins, item by item.
-# Synced: Bots (who they are), their conversations, knowledge, memories, the shared rules and the sidebar groups; with a 排程主機 picked,
+# Synced: Bots (who they are), their conversations, knowledge, memories, the shared rules and the sidebar groups; with a 排程主機,
 # the Bots' timed schedules too (schedhost.py).
 # Never synced: passwords and keys, sign-ins, connectors, permissions and access (主動性, 存取範圍), other schedules, group chats, files.
 # Loaded by backend/server.py into one shared namespace.
@@ -98,7 +98,7 @@ def sync_clean(key, value):
     parts = key.split(':')
     if not isinstance(value, dict) or any(not SYNC_ID.fullmatch(p) for p in parts[1:]): return None
     if parts[0] in ('bots', 'chats') and any(p != p.lower() for p in parts[1:]): return None  # ids name folders, and the Mac's disk ignores case
-    if key == 'settings:host' or parts[0] == 'schedules' and len(parts) == 2: return host_clean(key, value)
+    if parts[0] == 'schedules' and len(parts) == 2: return host_clean(key, value)
     if parts[0] == 'bots' and len(parts) == 2:
         if any(not _text(value.get(k, ''), limit) for k, limit in SYNC_BOT_TEXT.items()) or not str(value.get('name') or '').strip(): return None
         out = {k: value.get(k, '') for k in SYNC_BOT_TEXT}
@@ -167,7 +167,7 @@ def sync_drop_bot(store, bot):
 def sync_put(store, key, value, gone=()):
     """Lock held. Write one accepted value into this Mac's data. Returns False when it cannot be applied yet."""
     parts = key.split(':'); busy = _busy_bots(store)
-    if key == 'settings:host' or parts[0] == 'schedules': return host_put(store, key, value, gone)
+    if parts[0] == 'schedules': return host_put(store, key, value, gone)
     if parts[0] == 'bots':
         bot = store.find('bots', parts[1])
         if bot and bot['id'] in busy: return False
@@ -271,7 +271,7 @@ def sync_read_others(folder, own):
         except (OSError, ValueError, RecursionError, MemoryError): continue
         if not isinstance(data, dict) or data.get('format') != 1 or not isinstance(data.get('items'), dict) or not isinstance(data.get('tombs', {}), dict): continue
         device = data.get('device') if isinstance(data.get('device'), dict) else {}
-        out.append((dict(id=match.group(1), name=str(device.get('name') or 'Mac')[:40], at=str(data.get('at') or '')[:40]), data['items'], data.get('tombs') or {}))
+        out.append((dict(id=match.group(1), name=str(device.get('name') or 'Mac')[:40], at=str(data.get('at') or '')[:40], host=host_claim(data.get('host'))), data['items'], data.get('tombs') or {}))
     return out
 
 
@@ -295,20 +295,22 @@ def sync_pass(app):
         try:
             if not os.path.isdir(folder): raise RuntimeError('找不到同步資料夾。')
             others = sync_read_others(folder, own)
-            store._host_read = host_now().timestamp()  # the folder was read: the 排程主機 may run (schedhost.py)
         except RuntimeError as exc:
             with store.lock:
+                host_read(store, False)  # the 排程主機 runs nothing until the folder is read again (schedhost.py)
                 if state.get('lastError') != str(exc): state['lastError'] = str(exc); store.save()
             return dict(on=True, error=str(exc))
         now, took, conflicts = time.time(), 0, 0
         with store.lock:
             if sync_state(store) is not state or state.get('folder') != folder: return dict(on=False)  # switched off, moved or put back from a backup meanwhile
+            host_read(store, True)  # the folder was read: the 排程主機 may run (schedhost.py)
             marks = sync_marks(store); stamps, tombs = marks['stamps'], marks['tombs']
             before = _digest([stamps, tombs]); held = held_marks(store)
             joining = not stamps  # first round on this Mac: where both sides have the same item, the folder's version is taken
+            host_follow(store, [d for d, _, _ in others]); host_mirror(store, others, stamps, tombs)  # who the 排程主機 is; its list is the list (schedhost.py)
             local = sync_items(store); busy = _busy_bots(store)
             waiting = lambda key: key.split(':')[0] in ('bots', 'chats') and key.split(':')[1] in busy
-            if not host_of(store):  # no 排程主機: each Mac keeps its own; what was shared is forgotten, never deleted elsewhere (schedhost.py)
+            if not host_of(store):  # no 排程主機: each Mac keeps its own; what was shared is forgotten, never deleted elsewhere
                 for key in [k for k in stamps if k.startswith('schedules:')]: stamps.pop(key)
             # 1. What changed on this Mac since the last round.
             for key, value in local.items():
@@ -321,14 +323,14 @@ def sync_pass(app):
             # 2. What is newer on the other Macs.
             for device, items, gone in others:
                 for key, when in ({} if joining else gone).items():  # a Mac that is joining keeps what it has
-                    if not isinstance(key, str) or len(key) > 200 or not isinstance(when, (int, float)) or isinstance(when, bool) or not 0 < when < now + 86400: continue
+                    if not isinstance(key, str) or len(key) > 200 or not isinstance(when, (int, float)) or isinstance(when, bool) or not 0 < when < now + 86400 or not host_from(store, device['id'], key): continue
                     if key in stamps:
                         if when <= stamps[key][1] or not sync_remove(store, key): continue
                         stamps.pop(key); took += 1
                     tombs[key] = max(tombs.get(key, 0), when)
-                for key in sorted((k for k in items if isinstance(k, str) and len(k) <= 200), key=lambda k: (k != 'settings:host', not k.startswith('bots:'), k)):  # the 排程主機 before the schedules, Bots before their conversations
+                for key in sorted((k for k in items if isinstance(k, str) and len(k) <= 200), key=lambda k: (not k.startswith('bots:'), k)):  # Bots before their conversations
                     entry = items[key]
-                    if not _stamp_ok(entry): continue
+                    if not _stamp_ok(entry) or not host_from(store, device['id'], key): continue
                     mine = stamps.get(key)
                     if entry['t'] <= max(mine[1] if mine else -1, tombs.get(key, -1)): continue
                     value = sync_clean(key, entry.get('v'))
@@ -354,7 +356,7 @@ def sync_pass(app):
                 elif old[1] == 0: old[1] = now
             for key in list(tombs):
                 if now - tombs[key] > 180 * 86400: tombs.pop(key)  # a Mac that has been away for half a year starts over
-            payload = dict(format=1, device=dict(id=own, name=state['deviceName']), at=NOW(),
+            payload = dict(format=1, device=dict(id=own, name=state['deviceName']), at=NOW(), host=state.get('hostSince') or '',
                            items={k: dict(t=stamps[k][1], h=stamps[k][0], p=stamps[k][3], v=v) for k, v in final.items()}, tombs=dict(tombs))
             changed = _digest([stamps, tombs]) != before
             if changed: sync_marks_save(store)
@@ -395,12 +397,11 @@ def sync_route(handler, store, parts, path):
     if handler.device: return handler.error(403, '這項功能只能在 Mac 上使用。')
     method = handler.command
     if path == '/api/sync' and method == 'GET': return handler.respond(200, sync_view(store))
-    if path == '/api/sync/host' and method == 'PATCH':  # 排程主機, picked only in a Mac's window (schedhost.py)
-        host = handler.body().get('host')
-        with store.lock:
-            if host not in [c['id'] for c in host_view(store)['hostChoices']]: raise ValueError('請選擇排程主機。')
-            host_set(store, host); store.save()
-        log_activity(store, 'backup', '排程主機改為「%s」' % next(c['name'] for c in sync_view(store)['hostChoices'] if c['id'] == host))
+    if path == '/api/sync/host' and method == 'PATCH':  # 這台當排程主機, only in this Mac's own window (schedhost.py)
+        on = handler.body().get('on')
+        if not isinstance(on, bool): raise ValueError('請選擇開或關。')
+        with store.lock: host_switch(store, on); store.save()
+        log_activity(store, 'backup', '這台%s排程主機' % ('當' if on else '不再當'))
         return handler.respond(200, sync_view(store))
     if path == '/api/sync/now' and method == 'POST':
         handler.body(); sync_pass(handler.server)
@@ -431,12 +432,12 @@ def sync_route(handler, store, parts, path):
         return handler.respond(200, sync_view(store))
     if path == '/api/sync' and method == 'DELETE':
         with store.lock:
-            state = sync_state(store); folder, own = state.get('folder'), state['deviceId']
+            state = sync_state(store); folder, own = state.get('folder'), state['deviceId']; off = host_leave(store)
             state.update(folder='', others=[], lastError=''); sync_marks(store, reset=True); store.save()
         if folder:
             try: os.unlink(os.path.join(folder, 'zook-sync-%s.json' % own))
             except OSError: pass
-        log_activity(store, 'backup', '停止同步')
+        log_activity(store, 'backup', '停止同步' + ('；由排程主機執行的 %d 個排程在這台先關閉' % off if off else ''))
         return handler.respond(200, sync_view(store))
     return handler.error(404, '找不到資源。')
 

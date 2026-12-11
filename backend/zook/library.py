@@ -446,6 +446,7 @@ def schedule_fields(store, body, record):
     # A schedule talks to one Bot or one group, never both.
     if body.get('groupId'):
         if not store.find('groups', body['groupId']): raise ValueError('找不到這個群組。')
+        if host_of(store) and record.get('id') and host_shared(record): raise ValueError('這個排程由排程主機執行，不能改成群組；請另建一個群組排程。')  # schedhost.py
         record.update(groupId=body['groupId'], botId='')
     elif body.get('botId') or 'botId' in body:
         if not store.find('bots', body['botId']): raise ValueError('找不到這個 Bot。')

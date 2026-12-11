@@ -138,6 +138,7 @@ def backup_restore(app, name, stop=False):
     shutil.rmtree(str(aside), ignore_errors=True)
     restore_keep_access(here, fresh.data)  # and after the upgrades the loaded file got
     store.data = fresh.data; _active['data'] = store.data
+    host_leave(store)  # a copy made while syncing: what the 排程主機 runs is switched off here (schedhost.py)
     store.chat_forget()  # the files on disk are the copy's now
     auto_migrate(store, tell=False)  # a copy from before #359 may have Bots on 自動選擇: fixed now, told below with the rest
     store.save(everything=True)
@@ -157,7 +158,7 @@ def sync_halt(store):
     if not sync.get('folder'): return False
     try: os.unlink(os.path.join(sync['folder'], 'zook-sync-%s.json' % sync.get('deviceId')))
     except OSError: pass
-    sync.update(folder='', others=[], lastError=''); sync_marks(store, reset=True); store.save()
+    host_leave(store); sync.update(folder='', others=[], lastError=''); sync_marks(store, reset=True); store.save()  # host_leave: schedhost.py
     return True
 
 

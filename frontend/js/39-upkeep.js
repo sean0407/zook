@@ -69,11 +69,11 @@
       } else if (t.dataset.budgetOver !== undefined) {
         state.data.settings = await post('settings', {budgetOver: t.value}, 'PATCH'); await loadUpkeep('usage'); toast('已更新');
       } else if (t.dataset.syncHost !== undefined) {
-        state.sync = await post('sync/host', {host: t.value}, 'PATCH'); render(true); toast('已更新排程主機');
+        state.sync = await post('sync/host', {on: t.checked}, 'PATCH'); render(true); toast(t.checked ? '這台是排程主機了' : '這台不再當排程主機');
       } else if (t.dataset.activityResult !== undefined) {
         state.activityResult = t.value; state.activityOpen = ''; await loadUpkeep('activity');
       }
-    } catch (err) { toast(err.message); }
+    } catch (err) { if (t.dataset.syncHost !== undefined) t.checked = !t.checked; toast(err.message); }
   });
 
   document.addEventListener('submit', e => { if (e.target.id === 'rules-form') e.preventDefault(); });  // saved as it is typed (38c-settings.js)
@@ -136,10 +136,11 @@
   const SYNC_JOIN = [{id: 'replace', name: '換成同步資料夾的內容', hint: '這台現有的 Bot、對話、知識和記憶會先備份再移除'}, {id: 'merge', name: '兩邊合併', hint: '這台現有的資料也會出現在其他 Mac'}];
   function syncSection() {
     const s = state.sync;
-    const note = '<p class="muted small settings-note">選一個每台 Mac 都看得到的資料夾（例如 iCloud 雲碟）。只同步你自己的 Mac：Bot、對話、知識、記憶和自訂指示；密碼、登入、連接器、權限、群組和檔案留在各自的 Mac。指定排程主機後，Bot 的定時排程也會同步，只在主機執行。</p>';
+    const note = '<p class="muted small settings-note">選一個每台 Mac 都看得到的資料夾（例如 iCloud 雲碟）。只同步你自己的 Mac：Bot、對話、知識、記憶和自訂指示；密碼、登入、連接器、權限、群組和檔案留在各自的 Mac。有一台當排程主機時，Bot 的定時排程也會同步，只在主機執行。</p>';
     if (!s) return `<h3 class="settings-h">多台 Mac 同步</h3>${note}${loadingBlock('正在讀取…')}`;
-    const host = s.hostChoices ? settingRow('排程主機', s.hostAway ? '<span class="error-text">排程主機離線</span>' : '只有這台執行 Bot 的定時排程；換主機後從那時起執行，不補跑。', dropdown('syncHost', s.host || '', s.hostChoices, 'data-sync-host')) : '';
-    if (!s.on) return `<h3 class="settings-h">多台 Mac 同步</h3>${note}<div class="setting-list">${settingRow('同步資料夾', '尚未設定', '<button class="secondary" data-up="sync-pick">選擇資料夾</button>')}${s.host ? host : ''}</div>`;
+    const hint = s.hostOn ? '只有這台執行 Bot 的定時排程，以這台的排程清單為準。' : !s.host ? '開啟後，Bot 的定時排程只在這台執行，以這台的排程清單為準；從開啟時起執行，不補跑。' : s.hostAway ? `<span class="error-text">排程主機「${esc(s.hostName)}」離線</span>` : `目前由「${esc(s.hostName)}」執行；在這裡開啟會改由這台執行。`;
+    const host = settingRow('這台當排程主機', hint, toggle('data-sync-host', s.hostOn, '這台當排程主機'));
+    if (!s.on) return `<h3 class="settings-h">多台 Mac 同步</h3>${note}<div class="setting-list">${settingRow('同步資料夾', '尚未設定', '<button class="secondary" data-up="sync-pick">選擇資料夾</button>')}</div>`;
     const others = (s.others || []).map(o => o.name).join('、');
     const status = s.lastError ? `<span class="error-text">${esc(s.lastError)}</span>` : `${s.lastAt ? '上次同步 ' + esc(formatDate(s.lastAt)) : '尚未同步'}${others ? ' · 其他 Mac：' + esc(others) : ' · 還沒有其他 Mac 加入'}`;
     return `<h3 class="settings-h">多台 Mac 同步</h3>${note}<div class="setting-list">${settingRow('同步資料夾', esc(s.folder), '<button class="secondary" data-up="sync-stop">停止同步</button>')}${settingRow('這台 Mac：' + esc(s.deviceName), status, '<button class="secondary" data-up="sync-now">立即同步</button>')}${host}</div>`;

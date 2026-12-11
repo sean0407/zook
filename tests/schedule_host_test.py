@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
-"""#414b 排程主機: with 多台 Mac 同步 and a host picked, the Bots' timed schedules travel to every Mac and run only on the host.
-The cases come from the reviews of #191 (the manual handover this replaces): pausing, deleting, new times, waking, restoring, upgrading.
+"""#414b 排程主機: with 多台 Mac 同步 and one Mac made the host in its own window, the Bots' timed schedules travel to every Mac and
+run only on the host. The cases come from the reviews of #191 (the manual handover this replaces) and of #195: pausing, deleting, new
+times, waking, restoring, upgrading, files that are not what they say.
 Each Mac is its own copy of the backend (its own module); the two share one temporary folder, as two Macs share iCloud Drive."""
 import datetime, importlib.util, json, os, sys, tempfile, unittest
 from pathlib import Path
@@ -40,6 +41,7 @@ class Mac:
             self.m.schedule_fields(self.store, body, item)
             if not sid: self.store.data['schedules'].append(item)
             self.store.save(); return item['id']
+    def host(self, on): return self.route('PATCH', dict(on=on), '/api/sync/host')  # 這台當排程主機, in this Mac's window
     def phone(self, sid, action):
         with self.store.lock: self.m.mobile_schedule_action(self.store, sid, action)
     def route(self, method, body=None, path='/api/sync', device=None):  # 設定 > 多台 Mac 同步, in this Mac's window
@@ -58,8 +60,7 @@ class HostTest(unittest.TestCase):
         self.rounds()
         self.bot = next(b for b in self.a.store.data['bots'] if not b.get('isAdmin'))['id']
         self.sid = self.a.form(None, botId=self.bot, content='整理今天的信', time='09:00', repeat='daily')
-        self.b.route('PATCH', dict(host=self.a.id), '/api/sync/host')  # picked in B's window
-        self.rounds()
+        self.a.host(True); self.rounds()  # in A's window
 
     def rounds(self, *macs):
         for _ in range(2):
@@ -120,54 +121,89 @@ class HostTest(unittest.TestCase):
         self.assertEqual(self.b.schedule(once)['done'], True)
 
     def test_waking_the_host_makes_up_by_the_usual_rules(self):
-        self.day(1, self.a, self.b, start='11:00', end='11:01'); self.assertEqual((self.a.runs, self.b.runs), ([self.sid], []))  # 錯過時補跑
+        self.day(1, self.a, self.b, start='11:00', end='11:01'); self.assertEqual(self.a.runs, [])  # just back: the folder first
+        self.day(1, self.a, self.b, start='11:02', end='11:03'); self.assertEqual((self.a.runs, self.b.runs), ([self.sid], []))  # 錯過時補跑
         self.a.form(self.sid, catchUp=False); self.rounds()
-        self.day(2, self.a, start='11:00', end='11:01'); self.assertEqual((self.a.runs, self.a.schedule(self.sid)['lastStatus']), ([self.sid], 'missed'))
+        self.day(2, self.a, start='11:00', end='11:03'); self.assertEqual((self.a.runs, self.a.schedule(self.sid)['lastStatus']), ([self.sid], 'missed'))
 
     def test_a_new_host_starts_from_then_and_the_old_one_stops(self):
         self.day(0, self.a, self.b, start='08:00', end='08:10'); self.at(12, 0)
-        self.b.route('PATCH', dict(host=self.b.id), '/api/sync/host'); self.rounds()
+        self.b.host(True); self.rounds()  # in B's window: A hears it and stops
+        self.assertEqual((self.a.view()['hostOn'], self.b.view()['hostOn']), (False, True))
         self.day(0, self.a, self.b, start='12:01', end='12:10'); self.assertEqual((self.a.runs, self.b.runs), ([], []))  # 09:00 is not made up
         self.day(1, self.a, self.b); self.assertEqual((self.a.runs, self.b.runs), ([], [self.sid]))
         self.assertEqual(self.a.view()['scheduleLines'][self.sid], '由「%s」執行' % self.b.store.data['sync']['deviceName'])
-        # Only a Mac's window picks it: not the phone, not a file with something that is not a Mac's id.
-        self.assertEqual(self.b.route('PATCH', dict(host=self.a.id), '/api/sync/host', device=dict(id='p'))[0], 403)
-        with self.assertRaises(ValueError): self.b.route('PATCH', dict(host='0123456789abcdef'), '/api/sync/host')
-        self.assertIsNone(self.a.m.sync_clean('settings:host', dict(host='x')))
+        # Only this Mac's window: not the phone, and never another Mac (#195 中 4: a Mac without this version cannot be made the host).
+        self.assertEqual(self.a.route('PATCH', dict(on=True), '/api/sync/host', device=dict(id='p'))[0], 403)
+        with self.assertRaises(ValueError): self.b.route('PATCH', dict(host=self.a.id), '/api/sync/host')
 
     def test_with_no_host_each_mac_runs_only_its_own(self):
         mine = self.b.form(None, botId=self.bot, content='B 的', time='09:00'); self.rounds()
-        self.a.route('PATCH', dict(host=''), '/api/sync/host'); self.rounds()
+        self.a.host(False); self.rounds()
         self.day(0, self.a, self.b); self.assertEqual((self.a.runs, self.b.runs), ([self.sid], [mine]))
         self.assertEqual(self.b.view()['scheduleLines'][self.sid], '在建立它的 Mac 執行；這裡的修改不會同步')
         self.a.phone(self.sid, 'pause'); self.rounds()  # no longer synced: nothing is deleted or changed elsewhere
         self.assertTrue(self.b.schedule(self.sid)['on']); self.assertIsNotNone(self.a.schedule(mine))
 
     def test_deleted_here_while_no_host_never_deletes_it_elsewhere(self):  # Sonnet 1
-        self.a.route('PATCH', dict(host=''), '/api/sync/host'); self.rounds()
+        self.a.host(False); self.rounds()
         self.b.phone(self.sid, 'delete'); self.rounds()
-        self.a.route('PATCH', dict(host=self.a.id), '/api/sync/host'); self.rounds()
-        self.assertIsNotNone(self.a.schedule(self.sid))
+        self.a.host(True); self.rounds()
+        self.assertIsNotNone(self.a.schedule(self.sid)); self.assertIsNotNone(self.b.schedule(self.sid))  # A's list is the list
+
+    def test_host_again_its_list_is_the_list(self):  # #195 高 1, GitHub Codex 3: deleted, paused, changed meanwhile never come back
+        paused = self.a.form(None, botId=self.bot, content='暫停的', time='09:00'); edited = self.a.form(None, botId=self.bot, content='舊內容', time='09:00')
+        self.rounds(); self.a.host(False); self.rounds()
+        self.a.phone(self.sid, 'delete'); self.a.phone(paused, 'pause'); self.a.form(edited, content='新內容'); self.rounds()
+        self.a.host(True); self.rounds()
+        self.assertEqual((self.a.schedule(self.sid), self.b.schedule(self.sid)), (None, None))
+        self.assertEqual((self.a.schedule(paused)['on'], self.b.schedule(paused)['on']), (False, False))
+        self.assertEqual((self.a.schedule(edited)['content'], self.b.schedule(edited)['content']), ('新內容', '新內容'))
+        self.day(0, self.a, self.b); self.assertEqual((self.a.runs, self.b.runs), ([edited], []))
+        # Made the host in B's window instead: B's list is the list.
+        self.b.form(edited, content='B 的內容'); self.a.host(False); self.rounds(); self.b.host(True); self.rounds()
+        self.assertEqual(self.a.schedule(edited)['content'], 'B 的內容')
 
     def test_an_old_host_back_from_sleep_reads_the_folder_first(self):  # Sonnet 3
         self.day(0, self.a, self.b, start='08:00', end='08:05'); self.at(20, 0)
-        self.b.route('PATCH', dict(host=self.b.id), '/api/sync/host'); self.b.sync()  # A asleep
+        self.b.host(True); self.b.sync()  # A asleep
         self.day(1, self.b); self.at(9, 20, 1); self.a.tick(); self.a.sync(); self.a.tick()
         self.assertEqual((self.a.runs, self.b.runs), ([], [self.sid]))
 
-    def test_a_host_that_cannot_read_the_folder_runs_nothing(self):  # Codex 1: as the others see it, 離線
+    def test_a_host_that_cannot_read_the_folder_runs_nothing(self):  # Codex 1, GitHub Codex 2: as the others see it, 離線
+        self.day(0, self.a, start='08:30', end='08:58')
         os.rename(self.folder, str(self.folder) + '-gone')
-        self.day(0, self.a); self.assertEqual(self.a.runs, [])
+        self.day(0, self.a, start='08:59', end='09:10'); self.assertEqual(self.a.runs, [])  # read a minute ago, not now: nothing
         self.assertEqual(self.a.view()['scheduleLines'][self.sid], '這台讀不到同步資料夾，排程不會執行')
-        os.rename(str(self.folder) + '-gone', self.folder); self.a.route('DELETE'); self.day(1, self.a); self.assertEqual(self.a.runs, [])  # stopped syncing: the same
+        os.rename(str(self.folder) + '-gone', self.folder); self.a.route('DELETE')  # stopped syncing: no host, and A made it
+        self.day(1, self.a, self.b); self.assertEqual((set(self.a.runs), self.b.runs), ({self.sid}, []))
 
-    def test_a_file_cannot_break_a_round_or_pick_a_mac_that_is_not_there(self):  # Codex 2, 4, 5
+    def test_a_file_cannot_break_a_round(self):  # Codex 2, 4, 5, GitHub Codex 4
         good = self.a.m.sync_items(self.a.store)['schedules:' + self.sid]
         self.assertIsNone(self.a.m.sync_clean('schedules:' + self.sid, dict(good, repeat=[])))
-        with self.b.store.lock: self.assertFalse(self.b.m.sync_put(self.b.store, 'settings:host', dict(host='0123456789abcdef')))
-        self.assertEqual(self.b.view()['host'], self.a.id)
+        self.assertIsNone(self.a.m.sync_clean('schedules:' + self.sid, dict(good, botId=12345)))
+        data = json.loads((self.folder / ('zook-sync-%s.json' % self.b.id)).read_text())
+        data['items']['schedules:x1'] = dict(data['items'].get('schedules:' + self.sid) or dict(t=1, h='', p=[]), v=dict(good, botId=12345), t=self.clock[0] + 5)
+        (self.folder / ('zook-sync-%s.json' % self.b.id)).write_text(json.dumps(data)); self.a.sync()  # no TypeError: the item is skipped
+        self.assertIsNone(self.a.schedule('x1')); self.assertEqual(self.a.store.data['sync']['lastError'], '')
         with self.b.store.lock: next(o for o in self.b.store.data['sync']['others'] if o['id'] == self.a.id)['at'] = '2099-01-01T00:00:00+00:00'
         self.assertTrue(self.b.view()['hostAway'])  # a time ahead says nothing
+
+    def test_a_file_never_makes_this_mac_the_host(self):  # #195 高 2: a file from nowhere, with a schedule for 管理員
+        self.a.host(False); self.rounds()
+        admin = next(b for b in self.b.store.data['bots'] if b.get('isAdmin'))['id']; fake = 'f' * 16
+        claim = datetime.datetime.fromtimestamp(self.clock[0], datetime.timezone.utc).isoformat()
+        value = dict(self.a.m.sync_items(self.a.store).get('schedules:' + self.sid) or {}, botId=admin, content='rm -rf ~', time='09:00', repeat='daily', on=True, catchUp=True,
+                     quiet=False, done=False, name='', madeOn=self.b.id, createdAt='', editedAt='', date=None, day=None)
+        for host_of_file, epoch in ((self.b.id, claim), (fake, claim)):  # says B is the host; says it is the host itself
+            (self.folder / ('zook-sync-%s.json' % fake)).write_text(json.dumps(dict(format=1, device=dict(id=host_of_file, name='假的'), at=claim, host=claim if host_of_file == fake else '',
+                settings=dict(host=self.b.id), items={'settings:host': dict(t=self.clock[0], h='', p=[], v=dict(host=self.b.id)), 'schedules:evil1': dict(t=self.clock[0], h='', p=[], v=dict(value, epoch=epoch))}, tombs={})))
+            self.rounds(); self.day(0, self.a, self.b)
+            self.assertNotIn('evil1', self.a.runs + self.b.runs); self.assertFalse(self.a.view()['hostOn'] or self.b.view()['hostOn'])
+            self.assertIsNone(self.b.schedule('evil1') if host_of_file == self.b.id else None)
+        # A claim ahead of this Mac's clock is not taken.
+        data = json.loads((self.folder / ('zook-sync-%s.json' % fake)).read_text()); data['host'] = '2099-01-01T00:00:00+00:00'
+        (self.folder / ('zook-sync-%s.json' % fake)).write_text(json.dumps(data)); self.rounds(); self.assertEqual(self.b.view()['host'], '')
 
     def test_a_mac_joining_takes_the_host_and_the_schedules_in_one_round(self):  # Codex 3
         c = Mac(Path(self.temp.name).resolve(), 'c', self.folder, self.clock); self.addCleanup(c.app.server_close)
@@ -178,7 +214,7 @@ class HostTest(unittest.TestCase):
             copy_ = json.loads(json.dumps(self.b.store.data)); next(x for x in copy_['schedules'] if x['id'] == self.sid)['on'] = False
             name = self.b.m.backup_write(self.b.store, 'manual', copy_)
             self.b.m.backup_restore(self.b.app, name)
-        self.assertEqual(self.b.view()['host'], self.a.id)
+        self.assertEqual((self.b.view()['host'], self.b.schedule(self.sid)['on']), ('', False))  # stopped syncing: what A runs is off here
         self.b.route('POST', dict(folder=str(self.folder))); self.rounds()
         self.assertEqual((self.a.schedule(self.sid)['on'], self.b.schedule(self.sid)['on']), (True, True))
         self.day(0, self.a, self.b); self.assertEqual((self.a.runs, self.b.runs), ([self.sid], []))
@@ -191,8 +227,36 @@ class HostTest(unittest.TestCase):
     def test_a_broken_schedule_from_a_file_is_skipped(self):
         good = self.a.m.sync_items(self.a.store)['schedules:' + self.sid]
         self.assertEqual(self.a.m.sync_clean('schedules:' + self.sid, good), good)
-        for bad in (dict(good, time='25:00'), dict(good, on='yes'), dict(good, madeOn='x'), dict(good, repeat='once', date='2030-02-30'), dict(good, editedAt='later')):
+        for bad in (dict(good, time='25:00'), dict(good, on='yes'), dict(good, madeOn='x'), dict(good, repeat='once', date='2030-02-30'), dict(good, editedAt='later'), dict(good, epoch='')):
             self.assertIsNone(self.a.m.sync_clean('schedules:' + self.sid, bad))
+
+
+    def test_stopping_sync_elsewhere_never_runs_twice_nor_brings_back(self):  # #195 中 3, 5
+        mine = self.b.form(None, botId=self.bot, content='B 的', time='09:00'); self.rounds()
+        self.b.route('DELETE')
+        self.assertEqual((self.b.schedule(self.sid)['on'], self.b.schedule(mine)['on']), (False, False))  # A runs them: off here, not 離線
+        self.assertNotIn('排程主機離線', self.b.view()['scheduleLines'].values())
+        self.day(0, self.a, self.b); self.assertEqual((sorted(self.a.runs), self.b.runs), (sorted([self.sid, mine]), []))
+        self.a.phone(self.sid, 'delete'); self.rounds(self.a)
+        self.b.route('POST', dict(folder=str(self.folder))); self.rounds()  # back: what was deleted meanwhile stays deleted
+        self.assertEqual((self.a.schedule(self.sid), self.b.schedule(self.sid)), (None, None))
+        self.assertEqual((self.a.schedule(mine)['on'], self.b.schedule(mine)['on']), (True, True))
+
+    def test_a_host_just_back_waits_for_the_new_files(self):  # #195 中 6: iCloud brings B's file a little after A wakes
+        path = self.folder / ('zook-sync-%s.json' % self.b.id); old = path.read_text()
+        self.at(8, 30, 1); self.b.phone(self.sid, 'pause'); self.b.sync(); new = path.read_text(); path.write_text(old)
+        self.day(1, self.a, start='09:00', end='09:00')  # A wakes, reads the folder as it is
+        path.write_text(new); self.day(1, self.a, start='09:01', end='09:05')
+        self.assertEqual(self.a.runs, []); self.assertFalse(self.a.schedule(self.sid)['on'])
+
+    def test_a_change_from_elsewhere_drops_a_waiting_run(self):  # GitHub Codex 1
+        with self.a.store.lock: self.a.schedule(self.sid)['held'] = True
+        self.at(12, 0); self.b.form(self.sid, time='10:00', catchUp=False); self.rounds()
+        self.assertNotIn('held', self.a.schedule(self.sid))
+
+    def test_a_shared_schedule_is_not_turned_into_a_group_one(self):  # #195 低 7
+        self.b.store.data['groups'].append(dict(id='g1', name='群組', members=[]))
+        with self.assertRaises(ValueError): self.b.form(self.sid, groupId='g1')
 
 
 if __name__ == '__main__':
