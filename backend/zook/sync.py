@@ -2,6 +2,7 @@
 # Each Mac writes one file of its own there and reads the others'. Newer wins, item by item.
 # Synced: Bots (who they are), their conversations, knowledge, memories, the shared rules and the sidebar groups.
 # Never synced: passwords and keys, sign-ins, connectors, permissions and access (主動性, 存取範圍), schedules, group chats, files.
+# Each Mac's schedules are only shown on the others, read only (schedview.py).
 # Loaded by backend/server.py into one shared namespace.
 SYNC_EVERY = 30
 SYNC_FILE = re.compile(r'zook-sync-([0-9a-f]{16})\.json')
@@ -148,13 +149,13 @@ def sync_clean(key, value):
 
 
 def sync_drop_bot(store, bot):
-    """Lock held. Remove a Bot the same way the window does: its group seats and schedules go, its knowledge becomes shared."""
+    """Lock held. Remove a Bot for a deletion from another Mac or a 取代 join: its group seats go, its knowledge becomes shared.
+    This Mac's schedules stay as they are (#414b): only this Mac changes them; one whose Bot is gone reports 找不到這個 Bot when it is due."""
     for group in store.data['groups']:
         if bot['id'] in group['botIds']:
             was_host = group_host(store, group) == bot['id']
             group['botIds'].remove(bot['id'])
             if was_host: drop_group_host(store, group)
-    store.data['schedules'][:] = [x for x in store.data['schedules'] if x.get('botId') != bot['id']]
     for note in store.data['knowledge']:
         if note.get('botId') == bot['id']: note['botId'] = ''
     trash_bot(store, bot)  # a deletion that came from another Mac can be undone here too
@@ -266,7 +267,8 @@ def sync_read_others(folder, own):
         except (OSError, ValueError, RecursionError, MemoryError): continue
         if not isinstance(data, dict) or data.get('format') != 1 or not isinstance(data.get('items'), dict) or not isinstance(data.get('tombs', {}), dict): continue
         device = data.get('device') if isinstance(data.get('device'), dict) else {}
-        out.append((dict(id=match.group(1), name=str(device.get('name') or 'Mac')[:40], at=str(data.get('at') or '')[:40]), data['items'], data.get('tombs') or {}))
+        name, at = str(device.get('name') or 'Mac')[:40], str(data.get('at') or '')[:40]
+        out.append((dict(id=match.group(1), name=name if _sync_encodes(name) else 'Mac', at=at if _sync_encodes(at) else '', schedules=seen_clean(data.get('schedules'))), data['items'], data.get('tombs') or {}))
     return out
 
 
@@ -289,7 +291,7 @@ def sync_pass(app):
             own = state['deviceId']
         try:
             if not os.path.isdir(folder): raise RuntimeError('找不到同步資料夾。')
-            others = sync_read_others(folder, own)
+            others = sync_read_others(folder, own); seen_take(store, others)  # the others' schedules, to show only (schedview.py)
         except RuntimeError as exc:
             with store.lock:
                 if state.get('lastError') != str(exc): state['lastError'] = str(exc); store.save()
@@ -346,7 +348,7 @@ def sync_pass(app):
                 elif old[1] == 0: old[1] = now
             for key in list(tombs):
                 if now - tombs[key] > 180 * 86400: tombs.pop(key)  # a Mac that has been away for half a year starts over
-            payload = dict(format=1, device=dict(id=own, name=state['deviceName']), at=NOW(),
+            payload = dict(format=1, device=dict(id=own, name=state['deviceName']), at=NOW(), schedules=seen_mine(store),
                            items={k: dict(t=stamps[k][1], h=stamps[k][0], p=stamps[k][3], v=v) for k, v in final.items()}, tombs=dict(tombs))
             changed = _digest([stamps, tombs]) != before
             if changed: sync_marks_save(store)
@@ -356,7 +358,7 @@ def sync_pass(app):
             else: state['lastAt'] = NOW()  # nothing to write down: the time is only shown
             held_told(store, held, '從另一台 Mac 同步來的 Bot，或另一台 Mac 換了它的模型')
         target = os.path.join(folder, 'zook-sync-%s.json' % own)
-        if changed or took or folder in _sync_unwritten or not os.path.exists(target):
+        if changed or took or seen_beat(store, target, payload['schedules']) or folder in _sync_unwritten or not os.path.exists(target):
             with store.lock:  # written under the lock: a backup put back meanwhile has stopped syncing, and nothing from before it is published
                 if sync_state(store) is not state or state.get('folder') != folder: return dict(on=False)
                 try:
@@ -364,7 +366,7 @@ def sync_pass(app):
                     try:
                         os.fchmod(fd, 0o600)
                         with os.fdopen(fd, 'w', encoding='utf-8') as f: json.dump(payload, f, ensure_ascii=False)
-                        os.replace(temp, target); _sync_unwritten.discard(folder)
+                        os.replace(temp, target); _sync_unwritten.discard(folder); store._seen_wrote = _digest(payload['schedules'])
                     finally:
                         if os.path.exists(temp): os.unlink(temp)
                 except OSError:
@@ -378,7 +380,7 @@ def sync_pass(app):
 def sync_view(store):
     with store.lock:
         state = sync_state(store)
-        return dict(on=bool(state.get('folder')), folder=state.get('folder') or '', deviceName=state['deviceName'], lastAt=state.get('lastAt') or '', lastError=state.get('lastError') or '', others=list(state.get('others') or []))
+        return dict(on=bool(state.get('folder')), folder=state.get('folder') or '', deviceName=state['deviceName'], lastAt=state.get('lastAt') or '', lastError=state.get('lastError') or '', others=list(state.get('others') or []), elsewhere=seen_view(store))
 
 
 def sync_route(handler, store, parts, path):
@@ -392,7 +394,7 @@ def sync_route(handler, store, parts, path):
     if path == '/api/sync/check' and method == 'POST':
         folder = sync_folder(handler.body().get('folder'))
         with store.lock: own = sync_state(store)['deviceId']
-        return handler.respond(200, dict(folder=folder, others=[d for d, _, _ in sync_read_others(folder, own)]))
+        return handler.respond(200, dict(folder=folder, others=[dict(d, schedules=None) for d, _, _ in sync_read_others(folder, own)]))
     if path == '/api/sync' and method == 'POST':
         body = handler.body(); folder = sync_folder(body.get('folder'))
         if body.get('join', 'merge') not in ('merge', 'replace'): raise ValueError('合併方式無效。')

@@ -4,6 +4,7 @@ import SwiftUI
 struct SchedulesView: View {
     @EnvironmentObject var model: AppModel
     @State private var items: [ScheduleItem]?
+    @State private var elsewhere: [ScheduleItem] = []
     @State private var problem: String?
     @State private var deleting: ScheduleItem?
     @State private var from: PairedMac?  // the Mac these are on: pausing or deleting goes to it, never to another (#414)
@@ -24,6 +25,17 @@ struct SchedulesView: View {
                 }
                 .swipeActions { Button(role: .destructive) { deleting = item } label: { Label("刪除", systemImage: "trash") } }
             }
+            if !elsewhere.isEmpty {
+                Section("其他 Mac 的排程（只能看）") {
+                    ForEach(elsewhere) { item in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(item.content).font(.subheadline).lineLimit(2)
+                            Text("\(item.when) · \(item.target) · \(item.on ? "已啟用" : "已關閉")").font(.caption).foregroundStyle(.secondary)
+                            Text(item.note ?? "").font(.caption).foregroundStyle((item.note ?? "").hasSuffix("離線") ? .red : .secondary)
+                        }
+                    }
+                }
+            }
         }
         .overlay { if items == nil && problem == nil { ProgressView() } }
         .navigationTitle("排程").navigationBarTitleDisplayMode(.inline)
@@ -39,7 +51,7 @@ struct SchedulesView: View {
     private func load(on chosen: PairedMac? = nil) async {
         let mac = chosen ?? model.activeMac
         guard let api = model.api(on: mac) else { return }
-        do { items = try await api.schedules(); from = mac; problem = nil } catch { problem = error.localizedDescription }
+        do { let list = try await api.schedules(); items = list.schedules; elsewhere = list.elsewhere ?? []; from = mac; problem = nil } catch { problem = error.localizedDescription }
     }
 
     private func act(_ item: ScheduleItem, _ action: String) {
