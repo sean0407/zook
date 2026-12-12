@@ -76,6 +76,16 @@ class Checks(unittest.TestCase):
         found = ' '.join(self.issues([cell('B1', 10), cell('B2', 20), cell('B3', 99, 'SUM(B1:B2)')]))
         self.assertIn('B3', found); self.assertIn('99', found); self.assertIn('30', found)
 
+    def test_chart_helper_that_points_at_a_cell_but_saved_zero(self):
+        # #417: K4:K9 (=F4 …) feed the chart; F holds the right totals but K was saved as 0, so every preview draws an empty chart.
+        cells = [cell('F4', 426080), cell('F5', 432480), cell('F6', 0), cell('K4', 0, 'F4'), cell('K5', 0, '$F$5'), cell('K6', 0, 'F6')]
+        found = ' '.join(self.issues(cells, sheets=[('彙總', cells), ('圖表', [cell('A1', 0, "'彙總'!F4"), cell('A2', 0, '彙總!F6')])]))
+        self.assertIn('有 3 格公式存的值和重算結果不符', found)  # K4, K5 and 圖表!A1; K6 and A2 point at a real 0
+        self.assertIn('彙總!K4：存的是 0，Excel 重算會是 426,080', found); self.assertIn('432,480', found)
+        sound = [cell('F4', 426080), cell('F6', 0), cell('B1', 'x', None, 's'), cell('K4', 426080, 'F4'), cell('K6', 0, 'F6'), cell('K7', 0, 'F9'),
+                 cell('K8', 0, 'B1'), cell('K9', 0, '其他!A1'), cell('K10', 0, 'F4*0'), cell('K11', 0, '[1]彙總!F4')]
+        self.assertEqual(self.issues(sound), [])  # a real 0, an empty or text cell, a sheet it does not have, arithmetic, another workbook
+
     def test_references_eaten_by_the_shell(self):
         found = ' '.join(self.issues([cell('B5', 0, 'SUMIF(費用報銷明細表!:, A5, 費用報銷明細表!:)')]))
         self.assertIn('公式看起來不完整', found); self.assertIn('B5', found)
