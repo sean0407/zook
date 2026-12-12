@@ -69,6 +69,30 @@ class SaveFailTest(unittest.TestCase):
         self.assertTrue(self.req('GET', '/api/sync')[1]['moved'])
 
 
+    def repick_that_cannot_save_keeps_marks(self, join):
+        self.broken = False
+        bot = self.req('POST', '/api/bots', {'name': '本機', 'provider': 'codex'})[1]
+        self.assertEqual(self.req('POST', '/api/sync', {'folder': str(self.folder), 'join': 'merge'})[0], 200)  # syncing, with marks
+        self.req('PATCH', '/api/bots/' + bot['id'], {'name': '本機較新'})
+        m.sync_pass(self.app)
+        marks = self.store.dir / 'sync-marks.json'
+        with self.store.lock: before, on_disk = json.dumps(m.sync_marks(self.store), sort_keys=True), marks.read_bytes()
+        self.assertIn('bots:' + bot['id'], json.loads(before)['stamps'])
+        other = self.root / 'cloud2'; other.mkdir()
+        (other / 'zook-sync-fedcba9876543210.json').write_text(json.dumps(dict(format=1, device=dict(name='別台'), items={})), encoding='utf-8')
+        self.broken = True
+        self.assertGreaterEqual(self.req('POST', '/api/sync', {'folder': str(other), 'join': join})[0], 400)  # 改選資料夾, not saved
+        with self.store.lock:
+            self.assertEqual(json.dumps(m.sync_marks(self.store), sort_keys=True), before)  # not taken for a first join next round
+            self.assertEqual(self.store.find('bots', bot['id'])['name'], '本機較新')
+        self.assertEqual(marks.read_bytes(), on_disk)
+        self.assertEqual(self.req('GET', '/api/sync')[1]['folder'], str(self.folder))
+
+    def test_repick_merge_that_cannot_save_keeps_marks(self): self.repick_that_cannot_save_keeps_marks('merge')
+
+    def test_repick_replace_that_cannot_save_keeps_marks(self): self.repick_that_cannot_save_keeps_marks('replace')
+
+
 JS = ''.join(p.read_text(encoding='utf-8') for p in sorted((ROOT / 'frontend/js').glob('*.js')))
 NODE = shutil.which('node')
 

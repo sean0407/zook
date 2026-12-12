@@ -431,7 +431,7 @@ def sync_route(handler, store, parts, path):
             backup_write(store, 'safety', store.data)  # what was here can be put back from 備份與還原
             state = sync_state(store); before = {k: copy.deepcopy(store.data.get(k)) for k in ('bots', 'groups', 'knowledge', 'memories', 'deletedBots')} if replace else {}
             try:
-                state.update(folder=folder, home=str(store.dir), lastError='', lastAt=''); sync_marks(store, reset=True)
+                state.update(folder=folder, home=str(store.dir), lastError='', lastAt='')
                 if replace:
                     # This Mac's own Bots, knowledge and memories make way; nothing is reported as deleted to the others.
                     for bot in list(store.data['bots']): sync_drop_bot(store, bot)
@@ -443,6 +443,8 @@ def sync_route(handler, store, parts, path):
                     if v is None: store.data.pop(k, None)
                     else: store.data[k] = v
                 raise
+            try: sync_marks(store, reset=True)  # #446: only once saved; a failed save keeps what this Mac remembers, so its newer changes still win
+            except OSError: pass  # fresh in memory already; the file is written again at the next round that changes it
         log_activity(store, 'backup', '開始同步（%s）' % ('換成同步資料夾的內容' if replace else '合併'))
         sync_pass(handler.server)
         return handler.respond(200, sync_view(store))
