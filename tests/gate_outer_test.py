@@ -96,6 +96,15 @@ class Outer(unittest.TestCase):
             self.assertTrue(merged, line)
         allowed, card, merged, _ = decide("# it's\necho $(ls @(a|#b) ; git push origin main)\n# it's")  # its ) not found: 無法判讀
         self.assertFalse(allowed); self.assertIsNotNone(card); self.assertTrue(merged)
+        card = decide("# it's\ngit push origin main\nls @(a|#b) ; git push origin dev ; git push origin x\n# it's")[1]
+        self.assertIn('對外送出 git push 到 origin（共 3 次）', [t for _, t in card])  # each push once, by count
+        for n in (400, 800):  # many ( … ): as quick as main (the glob reading then adds 無法判讀 alone)
+            allowed, card, merged, sec = decide("# it's\n" + '(a|#b) ' * n + '\ngit push origin main')
+            self.assertLess(sec, 1, n); self.assertFalse(allowed); self.assertIn('send', [k for k, _ in card]); self.assertTrue(merged)
+        for tail in ('a#b ' * 5000, 'echo "q" ' * 2000):  # few ( but a long line: no slower than main
+            line = "# it's\n" + '(a|#b) ' * 32 + '\n' + tail + '\ngit push origin main'
+            main, new = decide(line, main=True), decide(line)
+            self.assertLess(new[3], 1.5 * main[3] + 0.5); self.assertFalse(new[0]); self.assertTrue(new[2])
 
     def test_what_main_read_is_kept(self):  # a page, a sheet, a script with an apostrophe: main's card, word for word, as quick
         page = lambda n: "cat > a.md <<'EOF'\nIt's a story.\n" + ''.join('This is sentence number %d; and (another) one.\n' % k for k in range(n)) + "EOF\nls"

@@ -9,6 +9,7 @@ import bisect
 
 _OUTER_READ = [False]  # reading the shell's own lines now: never once more inside it
 _HIDDEN = [False]  # within one decide(): something was found only by reading the shell's own lines: never 「總是同意」
+GLOB_COST = 20000  # #468: the glob reading is read through only while its length × (its ( + 1) stays within this (quick)
 HIDE_CHARS = set('\'"`\\$(){}')  # in a here-document's text or a comment, what may make main's reading take later lines as quoted text
 MARK_WORD = re.compile(r'''(?:[^ \t\n;&|<>()'"\\$]|\\.|\$(?!['"])|\$?'[^'\n]*'|\$?"[^"\n]*")+''')  # a marker as written: shells split words on space and tab only
 ANSI = {'n': '\n', 't': '\t', 'r': '\r', 'e': '\x1b', 'E': '\x1b', 'a': '\a', 'b': '\b', 'f': '\f', 'v': '\v', '\\': '\\', "'": "'", '"': '"', '?': '?'}
@@ -154,7 +155,8 @@ def _unhidden(command, depth, found):
     _OUTER_READ[0] = True
     try:
         more = _command_boundaries(outer, depth) + ([_hit('unclear', '（here-document 的結尾找不到）')] if unsure else [])
-        other = _command_boundaries(glob, depth) + [_hit('unclear', '（括號裡的 # 是註解還是萬用字元，無法確定）')] if glob != outer else []
+        other = [] if glob == outer else [_hit('unclear', '（括號裡的 # 是註解還是萬用字元，無法確定）')]
+        if other and len(glob) * (glob.count('(') + 1) <= GLOB_COST: other = _command_boundaries(glob, depth) + other  # more: 無法判讀 alone (quick)
     finally: _OUTER_READ[0] = False
     add, left = [], list(found)  # each of main's hits answers one of this reading's, once: the same count in both wordings of a card
     for hit in more:
@@ -162,8 +164,11 @@ def _unhidden(command, depth, found):
         if same: left.remove(same); continue
         if hit[0] == 'unclear' and any(k == 'unclear' for k, _ in found + add): continue
         add.append(hit)
-    for hit in other:  # the glob reading: only what neither main's nor the first reading has
-        if hit in found + add or _covered(hit, found + add) or hit[0] == 'unclear' and any(k == 'unclear' for k, _ in found + add): continue
+    left = found + add  # the glob reading: each hit already on the card answers one of its, once
+    for hit in other:
+        same = hit if hit in left else _covered(hit, left)
+        if same: left.remove(same); continue
+        if hit[0] == 'unclear' and any(k == 'unclear' for k, _ in found + add): continue
         add.append(hit)
     _HIDDEN[0] = _HIDDEN[0] or bool(add) or unsure or bool(other)  # not read for sure: never 總是同意 either
     return found + add
