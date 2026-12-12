@@ -82,7 +82,7 @@ def backup_check(data):
     for key, rel, messages, _ in chat_conversations(data):
         if any(not isinstance(m, dict) or any(not isinstance(m.get(k), (str, type(None))) for k in ('id', 'role', 'status', 'content', 'note')) for m in messages): raise ValueError('備份檔的內容不完整。')
         date_check_restored(messages)
-    return data
+    return codex_totals_clean(data) if 'codexTotals' in data else data
 
 
 def backup_restore(app, name, stop=False):
@@ -107,6 +107,7 @@ def backup_restore(app, name, stop=False):
     halted = sync_halt(store)  # saved first: if Zook stops halfway, the older data is never sent to the other Macs
     # This Mac's own pairing, sign-ins and sync stay as they are: they belong to the machine, not to the copy.
     keep = {key: copy.deepcopy(store.data.get(key)) for key in ('remoteDevices', 'sync') if key in store.data}
+    keep['codexTotals'] = copy.deepcopy(store.data.get('codexTotals') or {})  # and the running totals of its own Codex conversations (#430)
     keep_settings = {key: copy.deepcopy(store.data['settings'][key]) for key in ('remote', 'remoteExpiry', 'backup') if key in store.data['settings']}  # and where and how this Mac backs up
     # A triggered schedule goes on from where it is now, so files and mails it has already handled do not start it again.
     progress = {x['id']: {k: copy.deepcopy(x[k]) for k in ('watchSeen', 'mailState', 'mailWaiting') if k in x} for x in store.data['schedules']}

@@ -758,6 +758,11 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             with store.lock:
                 job = store.find('jobs', job_id)
                 if parsed['usage'] and kind == 'codex' and not model: parsed['usage']['model'] = codex_default_model(env) or parsed['usage'].get('model')  # so the reply can be priced
+                if parsed['usage'] and kind == 'codex':
+                    try:
+                        thread = cli_session(kind, output.decode('utf-8', errors='replace')) or resume
+                        parsed['usage'] = codex_turn_usage(store, thread, parsed['usage'], parsed.get('usageMissing') or (), codex_seed(store, job, thread) if resume and thread == resume else None)  # sessions.py
+                    except Exception as exc: print('Codex 用量換算失敗，這則記 CLI 回報的值：%r' % exc, file=sys.stderr, flush=True)  # never holds up the reply
                 if parsed['usage']: parsed['usage'] = live_usage(kept, parsed['usage'])
                 if parsed['usage']: job['usage'] = dict(parsed['usage'], provider=provider, account=account['id'] if account else ''); budget_add(self, provider, parsed['usage']); compact_note_usage(store, job, kind, parsed['usage']); model or auto_pin_model(store, job['botId'], provider, parsed['usage'])
                 if parsed['usage'] and (job.get('redoWho') or job.get('redoOf')): redo_model_seen(store, job, provider, parsed['usage'])
