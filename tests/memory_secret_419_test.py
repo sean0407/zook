@@ -125,6 +125,9 @@ BLOCK = [
     '**帳密**問題請找IT/總務部門處理，Abc12345',
     '**帳密**：請找bob/一二三四',
     '**帳密**請找IT/一二三四',
+    '帳密**問題請找IT/總務部門處理',  # stars that do not wrap the word
+    '**帳密*問題請找IT/總務部門處理',
+    '__帳密__問題請找IT/總務部門處理',
 ]
 
 KEEP = [
@@ -203,10 +206,10 @@ class MemorySecretTest(unittest.TestCase):
 
     def test_long_spaces_stay_fast(self):
         # #460: 「token:」 then a long run of spaces took time growing with its square; so would underscores before login
-        for text in ('token:' + ' ' * 20000 + '!', '_' * 20000 + 'login'):
+        for text, secret in (('token:' + ' ' * 20000 + 'abc123', True), ('token:' + ' ' * 20000 + '!', False), ('_' * 20000 + 'login', False)):
             start = time.perf_counter()
-            looks_secret(text)
-            with self.subTest(text=text[:8]): self.assertLess(time.perf_counter() - start, 1)
+            with self.subTest(text=text[:8]): self.assertEqual(looks_secret(text), secret)
+            self.assertLess(time.perf_counter() - start, 1)
 
 
 if __name__ == '__main__':

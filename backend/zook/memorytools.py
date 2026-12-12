@@ -36,12 +36,17 @@ SECRET_RES = [re.compile(p, re.I) for p in (
 # blocked stays blocked
 ACCOUNT_RE = re.compile(r'(?:帳密|账密|帳號密碼|账号密码|%s)' % _W(r'login') + _BOLD + _GAP + r'[\w.@\-]+\s*[/／]\s*\S{4,}', re.I)
 _DEPT = r'(?:IT|資訊|资讯|總務|总务|人資|人资|行政|管理|部門|部门|處理|处理)+'
-_ASK_RE = re.compile(r'[*_]{0,3}(?:問題|问题)?(?:請|请)?(?:找|洽|聯絡|联络)' + _DEPT + r'\s*[/／]\s*' + _DEPT + r'[。.!！]?\s*')
+_ASK_RE = re.compile(r'(?:問題|问题)?(?:請|请)?(?:找|洽|聯絡|联络)' + _DEPT + r'\s*[/／]\s*' + _DEPT + r'[。.!！]?\s*')
+
+
+_PAIR_WORD = re.compile(r'(\*{0,3})(帳密|账密|帳號密碼|账号密码|(?<![A-Za-z0-9_])_+login_+|login)', re.I)
 
 
 def _account_pair(text):
-    for w in re.finditer(r'帳密|账密|帳號密碼|账号密码|(?<![A-Za-z0-9_])_+login_+|login', text, re.I):
-        if ACCOUNT_RE.match(text, w.start()) and not _ASK_RE.fullmatch(text, w.end()): return True
+    for w in _PAIR_WORD.finditer(text):
+        # the help sentence may follow the word in bold, 「**帳密**問題請找…」, only when the same stars open and close it
+        end = w.end(2) + (len(w.group(1)) if w.group(1) and text.startswith(w.group(1), w.end(2)) else 0)
+        if ACCOUNT_RE.match(text, w.start(2)) and not _ASK_RE.fullmatch(text, end): return True
     return False
 
 
