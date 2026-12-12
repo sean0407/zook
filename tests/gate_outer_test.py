@@ -45,7 +45,19 @@ class Outer(unittest.TestCase):
                 ("((x=1<<2))\ncat <<'EOF'\nit's\nEOF\ngit push origin main\ncat <<'EOF'\nit's\nEOF", 'send'),
                 ("echo $'it\\'s'\ngit push origin main\necho $'it\\'s'", 'send'),
                 ("python3 - <<'PY'\nprint(1)\nPY\ngit push origin main # it's\necho 'x'", 'send'),
-                ("x=$(cat <<'EOF'\nit's\nEOF\ngit push origin main\n)", 'send')):
+                ("x=$(cat <<'EOF'\nit's\nEOF\ngit push origin main\n)", 'send'),
+                # review of 21e9bd0: \; before #, $[ ], ${ … <<}, <<$'EOF', CRLF, $(( … ) | …), nested arithmetic, 'E\OF', zsh's \u
+                ("# it's\necho \\;#; git push origin main\n# it's", 'send'),
+                ("# it's\necho a\\ #; git push origin main\n# it's", 'send'),
+                ("echo $[1<<2]\n# it's\ngit push origin main\n# it's", 'send'),
+                ("echo ${x:-<<EOF}\n# it's\ngit push origin main\n# it's", 'send'),
+                ("cat <<$'EOF'\nit's\nEOF\ngit push origin main", 'send'),
+                ("cat <<'EOF'\r\nit's\r\nEOF\r\ngit push origin main\r\n# it's", 'send'),
+                ("echo $((echo a) | cat)\n# it's\ngit push origin main\n# it's", 'send'),
+                ("((echo a); echo b)\n# it's\ngit push origin main\n# it's", 'send'),
+                ("echo $(( (1<<2) ))\n# it's\ngit push origin main\n# it's", 'send'),
+                ("cat <<'E\\OF'\nit's\nE\\OF\ngit push origin main", 'send'),
+                ("cat <<'EOF'\nit's\nEOF\n$'\\u0067it' push origin main", 'send')):
             allowed, card, merged, _ = decide(line)
             self.assertFalse(allowed, line)
             self.assertIn(kind, [k for k, _ in card or []], line)
@@ -62,10 +74,13 @@ class Outer(unittest.TestCase):
             self.assertLess(new[3], 2 * main[3] + 1, line[:60])  # no slower than main (generous: a busy machine)
 
     def test_the_shell_lines(self):
-        self.assertEqual(g.shell_lines("a <<'X'\nit's\nX\nb # c's\nc"), ("a <<'X'\nb \nc", True))
-        self.assertEqual(g.shell_lines('echo $((1<<2)) "#x" a#b'), ('echo $((1*2)) "#x" a#b', True))
+        self.assertEqual(g.shell_lines("a <<'X'\nit's\nX\nb # c's\nc"), ("a <<'X'\nb \nc", True, False))
+        self.assertEqual(g.shell_lines('echo $((1<<2)) "#x" a#b'), ('echo $((1*2)) "#x" a#b', True, False))
         self.assertEqual(g.shell_lines("a <<-E\n\tit's\n\tE\nb")[0], 'a <<-E\nb')
         self.assertEqual(g.shell_lines("echo 'a # b' \"c's\"")[1], False)  # nothing left out: main's reading alone
+        self.assertEqual(g.shell_lines("cat <<'EOF'\nit's\ngit push"), ("cat <<'EOF'\nit's\ngit push", True, True))  # never ended: kept, unsure
+        allowed, card, merged, _ = decide("cat > a.md <<'EOF'\nIt's\n")  # not read for sure: never 總是同意
+        self.assertTrue(merged)
 
 
 if __name__ == '__main__':
