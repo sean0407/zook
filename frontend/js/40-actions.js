@@ -362,7 +362,7 @@
           break;
         }
         case 'open-message':
-          state.query = ''; await openConversation('bot', el.dataset.bot, id);
+          state.query = ''; state.searchedFor = ''; state.searchHits = []; await openConversation('bot', el.dataset.bot, id);
           break;
         case 'chats':
           if (!(await leaveModalForm())) break;  // not while it is being saved

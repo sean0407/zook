@@ -154,5 +154,23 @@ class UndoPlace(unittest.TestCase):  # #451④: 復原 puts each Bot back where 
         self.assertEqual(self.names(), list('ABCDE'))
 
 
+class BadPlace(unittest.TestCase):  # #451④: place comes from a file; a value that is not a fair index puts the Bot last, never fails
+    def test_any_other_place_goes_last(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('zook_server_for_451', ROOT / 'backend/server.py')
+        m = importlib.util.module_from_spec(spec); sys.path.insert(0, str(ROOT / 'backend')); spec.loader.exec_module(m)
+        with tempfile.TemporaryDirectory() as d:
+            store = m.Store(Path(d) / 'data'); store.data['bots'][:] = [dict(id='a', name='A', messages=[], chats=[]), dict(id='b', name='B', messages=[], chats=[])]
+            for place, at in ((2 ** 63, 2), (10 ** 30, 2), (-1, 2), (True, 2), ('1', 2), (None, 2), (1.0, 2), ([1], 2), (1, 1), (0, 0), (9, 2)):
+                store.data['deletedBots'] = [dict(id='d', name='D', messages=[], chats=[], place=place)]
+                m.restore_bot(store, 'd')
+                self.assertEqual([b['id'] for b in store.data['bots']].index('d'), at, place)
+                self.assertNotIn('place', store.find('bots', 'd'))
+                store.data['bots'][:] = [b for b in store.data['bots'] if b['id'] != 'd']
+
+    def test_opening_a_search_hit_clears_the_search(self):  # #451③: the same words typed next wait for their search
+        self.assertIn("state.query = ''; state.searchedFor = ''; state.searchHits = [];", source('40-actions.js'))
+
+
 if __name__ == '__main__':
     unittest.main()

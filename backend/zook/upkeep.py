@@ -613,8 +613,10 @@ def restore_bot(store, bot_id):
     ensure_chats(bot)
     section = bot.get('section') or '我的 Bots'
     if section not in store.data['settings'].setdefault('sections', []): store.data['settings']['sections'].append(section)
-    place = bot.pop('place', None)
-    store.data['bots'].insert(place if type(place) is int and place >= 0 else len(store.data['bots']), bot); trash.remove(kept)
+    place, bots = bot.pop('place', None), store.data['bots']
+    if type(place) is int and place >= 0: bots.insert(min(place, len(bots)), bot)  # from a file: anything else, or too big, goes last
+    else: bots.append(bot)
+    trash.remove(kept)
     return bot
 
 
