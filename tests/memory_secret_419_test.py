@@ -98,6 +98,22 @@ BLOCK = [
     '帳密問題請找sean/密碼12',
     '帳密請找王/一二三四五',
     '帳密請找IT/總務部門處理abc123',
+    # #445 round 3: a help sentence with a value stuck on, or a Chinese password dressed as one, stays blocked
+    '帳密請找IT/總務部門處理，Abc12345',
+    '帳密請找IT/總務部門處理，sean/Abc12345',
+    '帳密請找IT/總務部門處理！hunter22xx',
+    'login: 請找bob/總務部門處理，Abc12345',
+    '帳密：請找bob/一二三四',
+    '帳密：王小明找sean/一二三四',
+    'login 請找IT/一二三四',
+    '帳密：找IT/一二三四五',
+    '帳密：請找bob/一二三四，五六七八',
+    '帳密請找sean/一二三四五六',
+    '帳密問題請找IT/總務部門處理，分機1234',
+    # the colon inside the bold
+    '**密碼:** 884102',
+    '**Token:** abc12345xyz',
+    '**帳密：** sean/Abc12345',
 ]
 
 KEEP = [
@@ -144,6 +160,8 @@ KEEP = [
     '密碼重設後請打 0912-345-678',
     # #445: a sentence about accounts with a slash, and bold that is not a password
     '帳密問題請找IT/總務部門處理',
+    '帳密問題請找IT/總務部門處理。',
+    '帳密請洽資訊/總務',
     '帳密請洽IT/總務',
     '帳密問題請找 IT/Help desk',
     '**電話**：02-2345-6789',
@@ -157,8 +175,6 @@ KEEP = [
     'token_: 123456',
     '密碼更新：* 2026-12-11',
     '密碼更新：* 02-2345-6789',
-    '帳密問題請找IT/總務部門處理，分機1234',
-    '帳密問題請找IT/總務部門處理，2026-12-11',
     'token_limit 4096',
 ]
 
