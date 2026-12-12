@@ -365,7 +365,9 @@
       const dd = btn.closest('.dd'), open = !dd.classList.contains('open');
       closeDropdowns(dd); dd.classList.toggle('open', open); btn.setAttribute('aria-expanded', String(open));
       if (open) {
-        const r = btn.getBoundingClientRect(), menu = dd.querySelector('.dd-menu');
+        // #423: with 字體大小 大 the page is zoomed, and the button's box comes back zoomed while the menu is placed in the page's own px.
+        const box = btn.getBoundingClientRect(), z0 = btn.offsetWidth ? box.width / btn.offsetWidth || 1 : 1, z = Math.abs(z0 - 1) < 0.03 ? 1 : z0, menu = dd.querySelector('.dd-menu');
+        const r = {top: box.top / z, bottom: box.bottom / z, right: box.right / z, width: box.width / z}, innerHeight = window.innerHeight / z, innerWidth = window.innerWidth / z;
         const search = dd.querySelector('.dd-search');  // #220: a long menu opens on its search box, showing everything again
         if (search) { search.value = ''; ddFilter(search); }
         setTimeout(() => { if (dd.classList.contains('open')) (search || dd.querySelector('.dd-opt.selected:not([hidden])') || dd.querySelector('.dd-opt:not([hidden])'))?.focus({preventScroll: true}); });  // the arrow keys start from the current choice
