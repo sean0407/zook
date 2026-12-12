@@ -26,7 +26,7 @@ import json, sys, time, unittest.mock
 from pathlib import Path
 ROOT = Path(sys.argv[1]); sys.path.insert(0, str(ROOT / 'backend')); import zook_gate as g
 def whole(asked): return asked.called and len(asked.call_args[0]) > 1 and asked.call_args[0][1]
-bad = []
+bad, read = [], 0
 for case in json.loads((ROOT / 'tests/fixtures/gate-415-release-cases.json').read_text(encoding='utf-8'))[int(sys.argv[2])::int(sys.argv[3])]:  # one part of the cases
     t = time.process_time(); c = case['command'][:80]
     with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
@@ -37,7 +37,8 @@ for case in json.loads((ROOT / 'tests/fixtures/gate-415-release-cases.json').rea
     if not asked.called and allowed and not case['main_free']: bad.append(['freed', c])  # refused or let through only as main
     if set(case['main_kinds'] or []) - {'unclear'} - {k for k, _ in acts} and asked.called: bad.append(['lost', c])  # no kind main asked is lost
     if asked.called and not case['main_always'] and all(k == 'unclear' for k, _ in acts) and not whole(asked): bad.append(['always', c])  # nor 總是同意
-print(json.dumps(bad, ensure_ascii=False))
+    read += 1
+print(json.dumps([read, bad], ensure_ascii=False))
 """
 
 
@@ -326,10 +327,13 @@ class Heredoc(unittest.TestCase):
 
     def test_no_release_review_case_is_looser_than_main(self):  # #192 release reviews: what main did with each case, read on main (fixture)
         import json  # started in setUpClass
+        read = 0
         for p in self.fixture:
             out, err = p.communicate(timeout=900)
             self.assertEqual(p.returncode, 0, err[-3000:])
-            self.assertEqual(json.loads(out), [])
+            n, bad = json.loads(out); read += n
+            self.assertEqual(bad, [])
+        self.assertEqual(read, len(json.loads((ROOT / 'tests/fixtures/gate-415-release-cases.json').read_text(encoding='utf-8'))))  # every case read, once
 
     def test_release_review_of_b3e26be(self):  # only one plain python3 text is read as one action; anything else main refuses stays refused
         a = "python3 - <<'PY'\n" + ''.join("ws['D%d'] = '=B%d*C%d'\n" % (n, n, n) for n in range(2, 14)) + "# it's\nPY"

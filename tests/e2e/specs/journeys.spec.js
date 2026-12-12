@@ -182,6 +182,7 @@ test('J12 用量頁：每個帳號一張卡片、可調整順序；新增帳號�
   await expect(main.getByRole('heading', { name: 'Claude', level: 3 })).toBeVisible();
   expect(await cards()).toEqual(['Codex', 'Claude']);
   const handle = main.getByRole('button', { name: /調整 Codex 的順序/ });
+  const saved = page.waitForResponse(r => r.url().includes('/api/settings') && r.request().method() === 'PATCH');  // only a press that moved it saves
   await expect(async () => {  // the keyboard way to drag a card; a redraw may take the focus away: press again on the new handle
     // first the page holds still: the same handle stays for half a second, not drawn again (ArrowDown on the last card does nothing, so a second press is safe)
     await expect.poll(() => handle.evaluate(el => { const seen = !!el.zkSeen; el.zkSeen = true; return seen; }), { intervals: [500], timeout: 5000 }).toBe(true);
@@ -189,7 +190,8 @@ test('J12 用量頁：每個帳號一張卡片、可調整順序；新增帳號�
     await expect(handle).toBeFocused({ timeout: 1000 });
     await page.keyboard.press('ArrowDown');
     await expect.poll(cards, { timeout: 2000 }).toEqual(['Claude', 'Codex']);
-  }).toPass();
+  }).toPass({ timeout: 30000 });
+  await saved;  // the new order is stored before the page is read again
   await page.reload();
   await expect.poll(cards).toEqual(['Claude', 'Codex']);
   await main.getByRole('button', { name: '＋ 帳號' }).first().click();
