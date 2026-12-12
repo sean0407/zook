@@ -45,7 +45,8 @@ _PAIR_WORD = re.compile(r'(\*{0,3})(帳密|账密|帳號密碼|账号密码|(?<!
 def _account_pair(text):
     for w in _PAIR_WORD.finditer(text):
         # the help sentence may follow the word in bold, 「**帳密**問題請找…」, only when the same stars open and close it
-        end = w.end(2) + (len(w.group(1)) if w.group(1) and text.startswith(w.group(1), w.end(2)) else 0)
+        bold = w.group(1) if w.start() == 0 or text[w.start() - 1] != '*' else ''
+        end = w.end(2) + (len(bold) if bold and text.startswith(bold, w.end(2)) else 0)
         if ACCOUNT_RE.match(text, w.start(2)) and not _ASK_RE.fullmatch(text, end): return True
     return False
 
