@@ -226,8 +226,9 @@
   // A one-line preview in the sidebar: the words, without Markdown marks.
   const plainPreview = text => String(text || '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\*\*|__|~~|`+/g, '').replace(/^\s*#+\s*/gm, '');
   // The sidebar's second line (#87④, #95): the first line of the newest message, short; never the Bot's 工作指示.
+  // A reply's file is its name there too, as in the reply (#435).
   function messagePreview(b) {
-    const m = (b.messages || []).slice(-1)[0], line = plainPreview(m?.content).split('\n').map(x => x.trim()).find(Boolean) || '';
+    const m = (b.messages || []).slice(-1)[0], line = plainPreview(m?.role === 'user' ? m.content : hidePrivatePaths(m?.content, b.messages)).split('\n').map(x => x.trim()).find(Boolean) || '';
     return line ? (line.length > 60 ? line.slice(0, 59) + '…' : line) : '開始新的對話'
   }
 
@@ -434,7 +435,7 @@
     const m = (g.messages || []).filter(x => x.content).slice(-1)[0];
     if (!m) return groupMembers(g).map(b => b.name).join('、') || '尚無成員';
     const who = m.role === 'user' ? '我' : m.role === 'system' ? '' : (state.data.bots.find(b => b.id === m.botId)?.name || 'Bot');
-    return (who ? who + '：' : '') + plainPreview(m.content);
+    return (who ? who + '：' : '') + plainPreview(m.role === 'user' ? m.content : hidePrivatePaths(hideInnerPaths(m.content), g.messages));  // as in the reply (#435)
   }
   function groupsBlock() {
     const groups = (state.data.groups || []).filter(g => !state.query || matches(g.name) || matches(groupPreview(g)));
