@@ -35,6 +35,8 @@ _XSHORT_COLS = 50
 _XCODE = re.compile(r'(?<![A-Za-z0-9_$.!])\$?[A-Za-z]{1,3}\$?[0-9]{1,7}\s*(?:=|<>)\s*"(?:[^"]|"")+"|"(?:[^"]|"")+"\s*(?:=|<>)\s*\$?[A-Za-z]{1,3}\$?[0-9]{1,7}(?![0-9])')
 _XLITERAL = re.compile(r'(?<![A-Z0-9_$.:!])([0-9]+(?:\.[0-9]+)?)(?![0-9A-Z(.:!])')
 _XARITH = re.compile(r'^=?[\s0-9.+\-*/^()%]+$')
+# #417: a formula that only points at one cell (=F4, ='彙總'!$F$4), as chart helper columns do: its saved number should be that cell's.
+_XLINK = re.compile(r"^=?\s*(?:(?:'((?:[^']|'')+)'|([^\s'!(),;=+\-*/^&<>{}\":\[\]$]+))!)?(\$?[A-Z]{1,3}\$?[0-9]{1,7})\s*$")
 
 
 class _XSlow(Exception): pass
@@ -45,6 +47,13 @@ def _xfixed(raw, bare):
     if not raw: return False
     if _XARITH.match(bare) and re.search(r'[0-9.]\s*\)*\s*[+\-*/^]\s*\(*\s*[0-9.]', bare): return True
     return bool(_XCODE.search(raw)) and any(float(m.group(1)) not in (0.0, 1.0) for m in _XLITERAL.finditer(bare))
+
+
+def _xlink(raw):
+    """(sheet name upper-cased or None for its own sheet, position) when a formula is only a reference to one cell, else None."""
+    m = _XLINK.match(_xnamed(raw)) if raw else None
+    if not m or not _xpos(m.group(3)): return None
+    return (m.group(1).replace("''", "'") if m.group(1) is not None else m.group(2)), _xpos(m.group(3))
 
 
 def _xpos(ref):
@@ -177,7 +186,7 @@ def _xread_sheet(z, part, deadline, budget):
             is_sum = bool(_XSUM.search(text)) if text else shared.get(si, False)
             fixed = _xfixed(raw, text) if text else shared_fixed.get(si, False)  # a shared formula's other cells carry only its index
             if f.get('t') == 'shared' and text and si is not None: shared[si] = is_sum; shared_fixed[si] = fixed
-            formulas.append((pos, text, number, saved, kind, fixed))
+            formulas.append((pos, text, number, saved, kind, fixed, _xlink(raw)))
             if pos:
                 cells[pos] = (number, is_sum, True, held)
                 if text and is_sum: sums[pos] = [r for args in _xsum_args(text) for r in _xrefs(args)]
@@ -230,15 +239,16 @@ def xlsx_scan(path):
             if not stat.S_ISREG(info.st_mode) or info.st_size > XLSX_MAX_BYTES: return []
             knowledge_zip_precheck(handle)  # #240: before zipfile reads its directory
             with _xzip.ZipFile(handle) as z:
-                books, pending = {}, []  # every sheet's cells by its name, for ranges on another sheet (#347)
+                books, pending, links = {}, [], []  # every sheet's cells by its name, for ranges on another sheet (#347)
                 for index, (name, part) in enumerate(_xsheets(z, deadline, budget)[:XLSX_SHEETS]):
                     try: z.getinfo(part)
                     except KeyError: continue
                     cells, sums, formulas, conds = _xread_sheet(z, part, deadline, budget)
                     books.setdefault(name.upper(), cells); pending += [(index, name, pos, calls) for pos, calls in conds if pos]
                     at = lambda pos, saved=None, redo=None: (index + 1, name, _xname(pos) if pos else '', saved, redo)
-                    for pos, text, number, saved, kind, fixed in formulas:
+                    for pos, text, number, saved, kind, fixed, link in formulas:
                         if time.monotonic() > deadline: raise _XSlow()
+                        if link and pos and number is not None: links.append((index, name, pos, number, link))
                         if fixed and pos: found['fixed'].append(at(pos))
                         if saved is None or (saved == '' and kind != 'str'): found['missing'].append(at(pos))
                         elif kind == 'e': found['error'].append(at(pos, saved if _XERROR.match(saved) else None))
@@ -257,6 +267,10 @@ def xlsx_scan(path):
                         off = redo is not None and abs(redo - number) > max(1e-6, 1e-12 * abs(redo))
                         if stacked: found['double'].append(at(pos, number if off else None, redo if off else None))
                         elif off: found['wrong'].append(at(pos, number, redo))
+                for index, name, pos, number, (sheet, target) in links:  # #417: checked once every sheet is read
+                    x = books.get((sheet if sheet is not None else name).upper(), {}).get(target)
+                    if x and x[0] is not None and abs(x[0] - number) > max(1e-6, 1e-12 * abs(x[0])):
+                        found['wrong'].append((index + 1, name, _xname(pos), number, x[0]))
                 seen = {}  # the same range in many formulas is walked once
                 for index, name, pos, calls in pending:
                     for ranges in calls:
