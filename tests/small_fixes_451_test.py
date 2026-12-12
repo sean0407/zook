@@ -68,14 +68,20 @@ __AFTER__
 
     def test_the_same_search_typed_again_waits_for_its_answer(self):  # #451③
         code = r"""
-const state = {query: 'abc', searchedFor: 'abc', searchHits: []};
-global.setTimeout = () => 0; global.clearTimeout = () => {};
-let searchTimer = null;
+const state = {query: 'abc', searchedFor: '', searchHits: []};
+const timers = []; global.setTimeout = f => timers.push(f); global.clearTimeout = () => {};
+let answer; const api = () => new Promise(r => { answer = r; }), render = () => {}, $ = () => null;
+let searchTimer = null, searchSeq = 0;
 __SEARCH__
-state.query = ''; searchMessages(); state.query = 'abc';
-console.log(JSON.stringify([state.searchedFor !== state.query]));
+(async () => {
+  searchMessages(); timers.shift()(); const old = answer;                  // the search for abc is on its way
+  state.query = ''; searchMessages(); const cleared = state.searchedFor;    // cleared
+  state.query = 'abc'; searchMessages();                                    // typed again, not searched yet
+  old({hits: []}); await new Promise(r => setImmediate(r));                // the old answer comes back now
+  console.log(JSON.stringify([cleared === '', state.searchedFor !== state.query]));
+})();
 """.replace('__SEARCH__', function(source('34-paging.js'), 'searchMessages'))
-        self.assertEqual(run(code), [True])  # the sidebar's 找不到 waits while searchedFor differs from the query
+        self.assertEqual(run(code), [True, True])  # the sidebar's 找不到 waits while searchedFor differs from the query
 
     def test_an_opened_schedule_text_stays_open_when_drawn_again(self):  # #463②
         models, actions = source('20-models.js'), source('40-actions.js')

@@ -43,15 +43,15 @@
   document.addEventListener('scroll', e => { if (e.target?.id === 'conversation' && e.target.scrollTop < 40 && state.page === 'chat') loadOlder(); }, true);
 
   // Search runs on the Mac side, over every conversation, not only over what this page has loaded.
-  let searchTimer = null;
+  let searchTimer = null, searchSeq = 0;  // #451③: only the newest search's answer is used
   function searchMessages() {
     clearTimeout(searchTimer);
-    const q = state.query;
+    const q = state.query, n = ++searchSeq;
     if (!q) { state.searchHits = []; state.searchedFor = ''; return; }  // #451③: the same words typed again wait for their search
     searchTimer = setTimeout(async () => {
       try {
         const out = await api('search?q=' + encodeURIComponent(q));
-        if (state.query !== q) return;
+        if (state.query !== q || n !== searchSeq) return;
         state.searchHits = out.hits; state.searchedFor = q; render(true);  // 找不到 shows only once the conversations were searched too (#422)
         const box = $('#side-search'); if (box && document.activeElement !== box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); }
       } catch (_) {}

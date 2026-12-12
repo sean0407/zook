@@ -24,14 +24,14 @@ TOAST = r"""
 const made = [];
 const el = {children: [], classList: {set: new Set(), add(c) { this.set.add(c); }, remove(c) { this.set.delete(c); }, toggle(c, on) { on ? this.set.add(c) : this.set.delete(c); }},
   set textContent(v) { this.text = v; this.children = []; }, append(...xs) { this.children.push(...xs); }};
-const $ = () => el, document = {createElement: () => { const b = {}; made.push(b); return b; }};
+const $ = () => el, document = {createElement: () => { const b = {remove() { el.children.splice(el.children.indexOf(b), 1); }}; made.push(b); return b; }};
 __CODE__
 let ran = 0;
 const out = {};
 toast('已刪除 Bot', 100, {label: '復原', run: () => { ran++; }});
 const btn = el.children.find(x => typeof x === 'object');
 out.label = btn && btn.textContent; out.clickable = el.classList.set.has('with-action');
-btn.onclick(); out.ran = ran; out.hiddenAfter = !el.classList.set.has('show');
+btn.onclick(); out.ran = ran; out.hiddenAfter = !el.classList.set.has('show') && !el.children.includes(btn);  // #451①: no second 復原 by keyboard
 toast('一般訊息');
 out.plainHasButton = el.children.some(x => typeof x === 'object'); out.plainClickable = el.classList.set.has('with-action');
 console.log(JSON.stringify(out));
