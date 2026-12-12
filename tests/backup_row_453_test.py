@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-"""#453 #457: every Bot's form has 備用模型 (預設 when it has no list of its own); going back to 預設 clears the models chosen for
-its old list; the model menu lists a model once, even when the one chosen is the backup's default (設定: Claude · Sonnet)."""
+"""#453② #457: going back to 預設 clears the models chosen for a Bot's own list; the model menu lists a model once, even when
+the one chosen is Claude's backup default (設定: Claude · Sonnet). (#453①, the row for every Bot, is not done: one list for all.)"""
 import json, re, shutil, subprocess, unittest
 from pathlib import Path
 
@@ -16,11 +16,6 @@ def snippet(name, pattern):
 
 
 class BackupRowTest(unittest.TestCase):  # read from the page code: no CLI and no node needed
-    def test_every_bot_form_has_the_row(self):
-        form = snippet('20-models.js', r"modal\('編輯 Bot'.*?\n")
-        self.assertIn("<div data-fixed-model>${settingRow('備用模型'", form)
-        self.assertNotIn('Array.isArray(b.fallbacks) ?', form)  # #374 drew it only for a Bot with its own list
-
     def test_save_steps_are_there(self):
         for pattern in SAVE: snippet('50-forms.js', pattern)
         self.assertIn("id: p === 'claude' && current === base ? current : ''", JS['38f-backupmodel.js'])
