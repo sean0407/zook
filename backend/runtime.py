@@ -846,7 +846,7 @@ class RuntimeSession:
                 # A tool that returns MCP content of its own (a screenshot is an image) marks it, and it is passed on as it is.
                 result = {'content': value['content']} if isinstance(value, dict) and value.get('__zook_raw_result__') is True else _content(value)
             elif name == 'zook_read_skill':
-                instructions = self._read(Path(self.skills[source]['path']))
+                instructions = '這個 Skill 的資料夾：%s\n\n' % self.skills[source]['root'] + self._read(Path(self.skills[source]['path']))  # #432: its scripts are found there
                 if source.startswith('skill-shared:') or self.skills[source].get('shared'):  # the shared library's rules travel with its Skills
                     preface = []
                     for rule in self.inventory.get('_private', {}).get('shared_rules', []):
