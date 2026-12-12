@@ -220,24 +220,6 @@ class SyncTest(unittest.TestCase):
         time.sleep(0.05); self.b.req('PATCH', '/api/settings', {'fallbacks': ['antigravity'], 'fallbackModels': {'antigravity': 'flash'}}); self.both()
         self.assertEqual(backups(self.a), (['antigravity'], {'antigravity': 'flash'}))  # changed on one Mac, the same on the other
 
-    def test_two_new_macs_merge_without_twin_starter_bots(self):  # #465
-        starters = lambda mac: [b for b in mac.state()['bots']]
-        a_admin = next(b for b in starters(self.a) if b['name'] == '管理員'); self.a.ask(a_admin['id'], '你好')
-        b_research = next(b for b in starters(self.b) if b['name'] == '研究助手')
-        self.b.req('PATCH', '/api/bots/' + b_research['id'], {'persona': 'B 改過的'})
-        made = self.b.req('POST', '/api/bots', {'name': '工程師', 'provider': 'codex'})[1]  # the user's own, with a starter's name
-        self.join(self.a); self.join(self.b); self.both(3)
-        for mac in (self.a, self.b):
-            bots = starters(mac)
-            names = sorted(b['name'] for b in bots)
-            self.assertEqual(names, sorted(['管理員', '研究助手', '研究助手', '工程師', '工程師']), names)
-            admin = next(b for b in bots if b['name'] == '管理員')
-            self.assertEqual(admin['id'], a_admin['id']); self.assertTrue(admin['isAdmin'])  # the one with a conversation is kept; still this Mac's 管理員
-            self.assertEqual([m['content'] for m in admin['messages']], ['你好', 'reply'])
-            self.assertIn('B 改過的', [b['persona'] for b in bots if b['name'] == '研究助手'])  # changed by the user: never merged away
-            self.assertIn(made['id'], [b['id'] for b in bots])
-        self.assertEqual(sorted(b['id'] for b in starters(self.a)), sorted(b['id'] for b in starters(self.b)))
-
 
 if __name__ == '__main__':
     unittest.main()

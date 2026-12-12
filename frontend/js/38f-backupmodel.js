@@ -35,6 +35,12 @@
       picks.push(p);
       if (box?.dataset.backupModel === p && box.querySelector('input').value) models[p] = box.querySelector('input').value;
     });
+    const st = state.data.settings, saved = st.fallbackModels || {};
+    (st.fallbacks || []).slice(2).forEach(p => {  // #426: what the two slots do not show (this Mac's own CLI after a synced list) stays as it is
+      if (picks.includes(p)) return;
+      picks.push(p);
+      if (saved[p]) models[p] = saved[p];
+    });
     try {
       state.data.settings = await post('settings', {fallbacks: picks, fallbackModels: models}, 'PATCH');
       toast(picks.length ? '備用順序：' + picks.map(p => backupShort(p, models)).join(' → ') : '已關閉自動換模型');
