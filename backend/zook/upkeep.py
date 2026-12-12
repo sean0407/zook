@@ -102,6 +102,9 @@ def backup_restore(app, name, stop=False):
         if isinstance(job, dict) and job.get('status') == 'running':
             for key in ('runner', 'runnerSalt', 'cliPid', 'interrupted', 'reattach'): job.pop(key, None)
             job.update(status='failed', error='備份當時這則回覆還沒完成。')
+    for bot in data['bots'] + [b for b in data.get('deletedBots') or [] if isinstance(b, dict)]:  # what a copy says a CLI conversation was told is not taken: its next message gets the whole preamble (#462)
+        for chat in bot.get('chats') if isinstance(bot.get('chats'), list) else []:
+            if isinstance(chat.get('native'), dict): chat['native']['preamble'] = ''
     safety = backup_write(store, 'safety', store.data); held = held_marks(store)
     stopped = backup_stop_busy(app, store) if busy else []  # 停止後還原: only once the copy of what is there now is safely written
     halted = sync_halt(store)  # saved first: if Zook stops halfway, the older data is never sent to the other Macs

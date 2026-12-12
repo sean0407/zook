@@ -31,7 +31,7 @@ def cli_session(kind, text):
 
 
 _CODEX_KEYS = ('input', 'cachedInput', 'output')
-_codex_total_ok = lambda v: isinstance(v, dict) and all(isinstance(v.get(k), int) and not isinstance(v.get(k), bool) and v[k] >= 0 for k in _CODEX_KEYS)
+_codex_total_ok = lambda v: isinstance(v, dict) and all(isinstance(v.get(k), int) and not isinstance(v.get(k), bool) and v[k] >= -1 for k in _CODEX_KEYS)  # -1: not known (#449)
 
 
 def codex_totals_clean(data):
@@ -52,11 +52,14 @@ def codex_turn_usage(store, thread, usage, missing=(), seed=None):
     seen = store.data['codexTotals']; now = {k: _int(usage.get(k)) for k in _CODEX_KEYS}
     before = seen.get(thread) if _codex_total_ok(seen.get(thread)) else seed if _codex_total_ok(seed) else None
     told = [k for k in _CODEX_KEYS if k not in missing]
-    if before is None or any(now[k] < before[k] for k in told): total, mine = now, usage
-    else:
+    if before is None: total, mine = now, usage
+    elif any(now[k] < before[k] for k in told):  # a figure left out of a reset is not known: it counts nothing the next time (#449)
+        total, mine = {k: now[k] if k in told else -1 for k in _CODEX_KEYS}, usage
+    else:  # and so does a figure whose last total is not known; it is known from then on
         total = {k: now[k] if k in told else before[k] for k in _CODEX_KEYS}
-        mine = dict(usage, **{k: now[k] - before[k] if k in told else 0 for k in _CODEX_KEYS})
+        mine = dict(usage, **{k: now[k] - before[k] if k in told and before[k] >= 0 else 0 for k in _CODEX_KEYS})
     seen.pop(thread, None); seen[thread] = total  # the most recently used last
+    mine = dict(mine, codexTotal=dict(total, thread=thread))  # kept with the reply: where the next one starts if the totals are lost (codex_seed, #449)
     if len(seen) > 500:  # only threads no conversation can continue any more are forgotten (a deleted Bot can be brought back)
         bots = [b for b in (store.data.get('bots') or []) + (store.data.get('deletedBots') or []) if isinstance(b, dict)]
         chats = [c for b in bots if isinstance(b.get('chats'), list) for c in b['chats'] if isinstance(c, dict)]
@@ -70,10 +73,15 @@ def codex_seed(store, job, thread):
     """Lock held. A Codex thread continued for the first time since #430 has no total kept yet. Its last reply in this
     conversation was recorded with the thread's whole total then (that reply is what this one continues), so that is
     where this reply starts from. Never more than the thread had really reached: nothing is counted twice or left out."""
-    if not thread or not job.get('chatId') or isinstance((store.data.get('codexTotals') or {}).get(thread), dict): return None
+    if not isinstance(store.data.get('codexTotals'), dict): codex_totals_clean(store.data)
+    if not thread or not job.get('chatId') or _codex_total_ok(store.data['codexTotals'].get(thread)): return None
     last = next((j for j in reversed(store.data['jobs']) if j is not job and j.get('botId') == job.get('botId') and j.get('chatId') == job['chatId'] and j.get('status') == 'completed'), None)
     u = (last or {}).get('usage')
-    return {k: u.get(k) for k in _CODEX_KEYS} if isinstance(u, dict) and provider_kind(u.get('provider') or '') == 'codex' else None
+    if not isinstance(u, dict) or provider_kind(u.get('provider') or '') != 'codex': return None
+    if 'codexTotal' in u:  # recorded since #449: its own part, with the thread's total then
+        kept = u['codexTotal']
+        return {k: kept[k] for k in _CODEX_KEYS} if isinstance(kept, dict) and kept.get('thread') == thread and _codex_total_ok(kept) else None
+    return {k: u.get(k) for k in _CODEX_KEYS}
 
 
 # Exactly what each CLI prints on stderr when asked to continue a conversation it no longer has (checked on the real CLIs).
@@ -147,7 +155,8 @@ def preamble_held(native, mark, kind, session):
 def chat_native(store, job):
     with store.lock:
         bot = store.find('bots', job.get('botId')) or {}
-        return next((c.get('native') or {} for c in bot.get('chats') or [] if c['id'] == job.get('chatId')), {})
+        native = next((c.get('native') for c in bot.get('chats') or [] if isinstance(c, dict) and c.get('id') == job.get('chatId')), None)
+        return native if isinstance(native, dict) else {}  # a value of another kind (a changed data file or backup): as if there were none (#462)
 
 
 def cli_compacted(output): return any(m in (output or b'') for m in COMPACT_MARKS)
