@@ -71,6 +71,8 @@ def backup_check(data):
     for group in (data['bots'] + trash, data.get('groups') or [], *[chats(b) for b in data['bots'] + trash]):
         ids = [x['id'] for x in group]
         if len(ids) != len(set(ids)): raise ValueError('備份檔的內容不完整。')
+    for chat in [c for b in data['bots'] + trash for c in chats(b)]:  # what a copy says a CLI conversation was told is not taken: its next message gets the whole preamble (#462)
+        if isinstance(chat.get('native'), dict): chat['native']['preamble'] = ''
     for g in data.get('groups') or []:
         if 'taskRun' in g and not task_run_ok(g['taskRun']): g.pop('taskRun')  # 任務引擎's books, only in the shape Zook writes
     if isinstance(data['settings'].get('backup'), dict): data['settings']['backup'].pop('folder', None)  # a place on some Mac's disk is never taken from a copy

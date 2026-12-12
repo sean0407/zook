@@ -223,9 +223,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
         """The CLI conversation this reply can continue, or '' to start one from what Zook saved."""
         store = self.store
         if job.get('noResume') or not job.get('chatId') or provider_kind(provider) not in PLAN_KINDS or not ability_on(store, provider, 'resume'): return ''
-        with store.lock:
-            bot = store.find('bots', job['botId']) or {}
-            native = next((c.get('native') or {} for c in bot.get('chats') or [] if c['id'] == job['chatId']), {})
+        native = chat_native(store, job)  # sessions.py
         same = native.get('provider') == provider and native.get('account') == (account['id'] if account else '') and native.get('model') == model and native.get('folder') == str(folder) and native.get('features', []) == job.get('features', []) and native.get('access') == job.get('nativeAccess') and (job.get('plan') or not native.get('planned'))
         return str(native.get('session') or '') if same else ''
 

@@ -62,6 +62,14 @@ def looks_secret(text):
     return False
 
 
+def memories_save(store, before):
+    """Lock held. Saves the memories just changed; when that fails they are put back as they were, so the Bot is told
+    exactly what is kept (#450)."""
+    try: store.save()
+    except Exception:
+        store.data['memories'][:] = before; raise
+
+
 def remember_tool(store, bot_id, runtime, origin):
     """「記住…」; with replaces (#433) it corrects a memory: the old one goes and the new one is saved, so a fact the user changed
     (交貨日 4/18 → 5/2) does not stay behind for the Bot to answer from once the conversation is compacted. The memory list in the
@@ -75,7 +83,7 @@ def remember_tool(store, bot_id, runtime, origin):
         if old and origin != 'user': raise RuntimeError('這個回合是由%s啟動的，不能取代記憶。' % ORIGIN_NAMES.get(origin, '其他來源'))
         if looks_secret(content): return {'saved': False, 'reason': '這看起來是密碼或金鑰，沒有記下。'}  # #419; a replaced one stays
         with store.lock:
-            mems = store.data['memories']
+            mems = store.data['memories']; before = list(mems)
             gone = None
             if old:
                 hits = [m for m in mems if (not m.get('botId') or m.get('botId') == bot_id) and old in (m.get('id'), (m.get('id') or '')[:8])]
@@ -90,7 +98,7 @@ def remember_tool(store, bot_id, runtime, origin):
                 if origin != 'user': item['origin'] = origin  # written while nobody was watching: shown as such, and told apart in the prompt
                 mems.append(item); del mems[:-500]
             elif not gone: return {'saved': False, 'reason': '已經記過了'}
-            store.save()
+            memories_save(store, before)
         return dict({'saved': True, 'scope': scope}, **({'replaced': gone['content']} if gone else {}))
     return (runtime._schema('zook_remember', 'Save a long-term memory for future conversations (user preferences, facts, decisions). Never store secrets. '
                             'When the user corrects or changes something a memory says, give that memory\'s id in replaces instead of saving a second one.',
@@ -113,8 +121,8 @@ def forget_tool(store, bot_id, runtime, origin):
             if not hits: raise RuntimeError('找不到這則記憶。用記憶裡的原句或其中一段再試一次。')
             if len(hits) > 1 and not same:
                 raise RuntimeError('有 %d 則記憶都符合，請用完整的一句：%s' % (len(hits), '；'.join('「%s」' % m['content'][:80] for m in hits[:FORGET_LIST])))
-            gone = {id(m) for m in hits}
-            mems[:] = [m for m in mems if id(m) not in gone]; store.save()
+            gone, before = {id(m) for m in hits}, list(mems)
+            mems[:] = [m for m in mems if id(m) not in gone]; memories_save(store, before)
         return {'forgotten': [m['content'] for m in hits]}
     return (runtime._schema('zook_forget', 'Forget (delete) a long-term memory that is out of date, wrong or that the user asks you to forget. Give the memory\'s exact text, or a part that only one memory has.',
                             {'content': S('The memory to forget, as it is written')}, ['content'], False), forget, True)
