@@ -27,10 +27,11 @@ if os.environ.get('FAKE_SWAP'):  # the trust question is replaced by another que
     if select.select([0], [], [], 5)[0]: open(log, 'a').write('typed %r\n' % os.read(0, 10))
     time.sleep(60)
 if os.environ.get('FAKE_TRUST'):
-    sys.stdout.write('Do you trust the contents of this directory?\r\n  %s\r\n  Yes, proceed  y\r\n  No, quit  n\r\n' % os.getcwd()); sys.stdout.flush()
+    sys.stdout.write('Do you trust the contents of this directory?\r\n  %s\r\n  Yes, proceed  y\r\n  No, quit  n\r\n  Grok Build  1.0.106 [stable]\r\n' % os.getcwd()); sys.stdout.flush()
     import termios, tty; tty.setraw(0, termios.TCSANOW); key = os.read(0, 1)
     open(log, 'a').write('typed %r\n' % key)
     if key != b'y': time.sleep(60)
+if os.environ.get('FAKE_LATE'): sys.stdout.write('│ ❯  │\r\n'); sys.stdout.flush(); time.sleep(float(os.environ['FAKE_LATE']))  # the prompt first, the figure later
 sys.stdout.write(os.environ.get('FAKE_SCREEN', '│ ❯  │\r\n╰── \x1b[38;5;245mWeekly limit left: 37% · Grok 4.7 (high)\x1b[0m ─╯\r\n')); sys.stdout.flush()
 sys.stdin.read(1)  # waits for keys that never come
 time.sleep(60)
@@ -53,7 +54,7 @@ class GrokQuotaTest(unittest.TestCase):
         self.m = load(); self.temp = tempfile.TemporaryDirectory(); self.root = Path(self.temp.name)
         self.cli = self.root / 'grok'; self.cli.write_text(FAKE); self.cli.chmod(0o755); self.log = self.root / 'log.txt'
         self.env = dict(os.environ, FAKE_LOG=str(self.log)); self.folder = self.root / 'screen'
-        self.m.GROK_ENV_KEEP += ('FAKE_LOG', 'FAKE_JSON', 'FAKE_SCREEN', 'FAKE_TRUST', 'FAKE_SWAP', 'FAKE_JSON_HANG')  # the fake Grok's own settings
+        self.m.GROK_ENV_KEEP += ('FAKE_LOG', 'FAKE_JSON', 'FAKE_SCREEN', 'FAKE_TRUST', 'FAKE_SWAP', 'FAKE_JSON_HANG', 'FAKE_LATE')  # the fake Grok's own settings
 
     def tearDown(self): self.temp.cleanup()
 
@@ -75,6 +76,18 @@ class GrokQuotaTest(unittest.TestCase):
         self.assertEqual(snap['windows'][0]['usedPercent'], 63.0)
         self.assertIn("typed b'y'", self.lines())
         self.assertEqual(len([x for x in self.lines() if x.startswith('typed')]), 1)
+
+    def test_without_the_figure_it_gives_up_soon_after_the_prompt(self):
+        # Grok 1.0.106: trusted, then its prompt and the data-sharing box, but no 「Weekly limit left」 anywhere (#438)
+        self.env['FAKE_TRUST'] = '1'; self.env['FAKE_SCREEN'] = '│ ❯  Grok 4.7 (high) │\r\nHelp improve Grok [Opt out][Opt in]\r\n'
+        started = time.time()
+        self.assertIsNone(self.m.grok_quota(str(self.cli), self.env, self.folder))
+        self.assertLess(time.time() - started, 6)  # not the full GROK_SCREEN_WAIT of 12 seconds
+        self.assertEqual([x for x in self.lines() if x.startswith('typed')], ["typed b'y'"])
+
+    def test_a_figure_shortly_after_the_prompt_is_still_read(self):
+        self.env['FAKE_LATE'] = '1.5'
+        self.assertEqual(self.m.grok_quota(str(self.cli), self.env, self.folder)['windows'][0]['usedPercent'], 63.0)
 
     def test_a_replaced_trust_question_is_not_answered(self):
         self.env['FAKE_SWAP'] = '1'; self.m.GROK_SCREEN_WAIT = 4
@@ -101,9 +114,10 @@ class GrokQuotaTest(unittest.TestCase):
 
     def test_the_trust_question_alone(self):
         f = Path('/x/zook/grok-usage'); q = 'Do you trust the contents of this directory?'
-        ok = '%s  /x/zook/grok-usage  Grok Build may run or modify contents in this directory,  posing security risks.  Yes, proceed  y  No, quit  n  Grok Build  1.0.89  /x/z/grok-usage  ⠀⣀⡀ ╭──╮' % q
+        ok = '%s  /x/zook/grok-usage  Grok Build may run or modify contents in this directory,  posing security risks.  Yes, proceed  y  No, quit  n  Grok Build  1.0.106 [stable]  /x/z/grok-usage  ⠀⣀⡀ ╭──╮' % q
         self.assertTrue(self.m.grok_only_trust_question(ok, f))
         self.assertFalse(self.m.grok_only_trust_question(ok + ' Help improve Grok [Opt out] [Opt in]', f))
+        self.assertFalse(self.m.grok_only_trust_question(ok + ' [agree]', f))
         self.assertFalse(self.m.grok_only_trust_question(ok.replace('/x/zook/grok-usage', '/elsewhere'), f))
         self.assertFalse(self.m.grok_only_trust_question('Weekly limit left: 3%', f))
 
