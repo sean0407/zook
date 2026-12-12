@@ -193,11 +193,11 @@ print(json.dumps({'result':'personal response'}))
         bot = self.request('GET', '/api/state')[1]['bots'][0]
         self.request('PATCH', '/api/settings', {'backgroundRuns': False})  # on, a reply goes on after closing (background_test.py)
         self.request('POST', '/api/chat', {'botId':bot['id'], 'content':'WAIT_FOR_CANCEL'})
+        pid = None  # #476: the file appears before the fake CLI has written the number in it
         for _ in range(100):
-            if (self.root/'child.pid').exists(): break
-            time.sleep(.02)
-        self.assertTrue((self.root/'child.pid').exists())
-        pid = int((self.root/'child.pid').read_text())
+            try: pid = int((self.root/'child.pid').read_text()); break
+            except (OSError, ValueError): time.sleep(.02)
+        self.assertIsNotNone(pid, 'the fake CLI never wrote its child\'s pid')
         self.proc.terminate(); self.proc.wait(timeout=8); self.proc.stdout.close(); self.proc.stderr.close()
         # A killed process may briefly remain as a zombie pending reaping.
         alive = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True).stdout.strip()

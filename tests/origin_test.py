@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Only a turn the user started may set up more unattended work."""
-import http.client, json, os, subprocess, sys, tempfile, time, unittest
+import http.client, json, os, signal, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 
 SERVER = Path(__file__).resolve().parents[1] / 'backend/server.py'
@@ -32,14 +32,20 @@ class OriginTest(unittest.TestCase):
         cli = self.root / 'bin/claude'; cli.write_text(CLAUDE); cli.chmod(0o755)
         env = dict(os.environ, PATH=str(self.root / 'bin') + os.pathsep + '/usr/bin:/bin', ZOOK_SKIP_UPDATE_CHECK='1', ZOOK_NO_INTRO='1', ZOOK_SCHEDULE_TICK='3600', ZOOK_SHELL_ENV='0')
         self.proc = subprocess.Popen([sys.executable, str(SERVER), '--port', '0', '--data-dir', str(self.root / 'data'), '--assets', str(self.root / 'assets')],
-                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, start_new_session=True)  # its own group: tearDown ends what it started too
         ready = json.loads(self.proc.stdout.readline()); self.port, self.token = ready['port'], ready['token']
         self.req('PATCH', '/api/settings', {'provider': 'claude'})
         self.bot = self.req('POST', '/api/bots', {'name': '助理', 'provider': 'claude'})[1]
         self.call('zook_create_schedule', dict(content='每天整理', repeat='daily', time='09:00'))
 
     def tearDown(self):
-        self.proc.terminate(); self.proc.wait(timeout=5); self.proc.stdout.close(); self.proc.stderr.close(); self.temp.cleanup()
+        # #476: a CLI the server was still asking (its --version / --help check at startup) outlives a server stopped mid-way
+        # and stays behind. It is in the server's group, so the group is ended once the server is gone.
+        try: self.proc.terminate(); self.proc.wait(timeout=5)
+        finally:
+            try: os.killpg(self.proc.pid, signal.SIGKILL)
+            except OSError: pass
+            self.proc.wait(); self.proc.stdout.close(); self.proc.stderr.close(); self.temp.cleanup()
 
     def req(self, method, path, body=None):
         conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=15)
