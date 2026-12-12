@@ -7,7 +7,7 @@ only ever gains items, never loses one. Linear: one pass over the line, read aga
 
 _OUTER_READ = [False]  # reading the shell's own lines now: never once more inside it
 _HIDDEN = [False]  # within one decide(): something was found only by reading the shell's own lines: never 「總是同意」
-HIDE_CHARS = set('\'"`\\')  # in a here-document's text or a comment, what may make main's reading take later lines as quoted text
+HIDE_CHARS = set('\'"`\\$(){}')  # in a here-document's text or a comment, what may make main's reading take later lines as quoted text
 MARK_WORD = re.compile(r'''(?:[^ \t\n;&|<>()'"\\$]|\\.|\$(?!['"])|\$?'[^'\n]*'|\$?"[^"\n]*")+''')  # a marker as written: shells split words on space and tab only
 ANSI = {'n': '\n', 't': '\t', 'r': '\r', 'e': '\x1b', 'E': '\x1b', 'a': '\a', 'b': '\b', 'f': '\f', 'v': '\v', '\\': '\\', "'": "'", '"': '"', '?': '?'}
 
@@ -21,6 +21,13 @@ def _ansi_text(text):
         if e[0] == 'c' and len(e) > 1: return chr(ord(e[1]) & 0x1F)
         return ANSI.get(e, '\\' + e)
     return re.sub(r'''\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|c.|.)''', one, text, flags=re.S)
+
+
+def _ansi_end(command, i):
+    """Where the $'…' at i ends (after its closing '): \\' does not end it."""
+    j = i + 2
+    while j < len(command) and command[j] != "'": j += 2 if command[j] == '\\' else 1
+    return j + 1
 
 
 def _ansi(text):
@@ -42,63 +49,79 @@ def shell_lines(command):
     Arithmetic ($(( … )), (( … )), $[ … ]) and ${ … } hold no here-document nor comment; a here-document whose end is not found is
     not taken as one (the lines after it stay). One pass, but for an arithmetic that turns out to be $( ( … ) … ), read again once."""
     out, i, n, stack, pending, tricky, start, esc, unsure = [], 0, len(command), [''], [], False, 0, -1, False
+    closed, failed = -1, set()  # closed: where a $( … ), $(( … )) or $[ … ] ended (a # right after it is a letter of the word)
     while i < n:
         c, top = command[i], stack[-1]
         if top == "'":
             if c == "'": stack.pop()
-        elif top == '`' and c == '`': stack.pop()
-        elif top in ('"', '`', '}') and c == '\\': i += 1
+        elif top == '`':  # a comment in `…` ends at its closing `
+            if c == '`': stack.pop()
+            elif c == '\\': i += 1
+            elif c == '#' and command[i - 1] in ' \t\n;&|(':
+                end = i
+                while end < n and command[end] not in '`\n': end += 2 if command[end] == '\\' else 1
+                out.append(command[start:i]); tricky = tricky or bool(set(command[i:end]) & HIDE_CHARS); i = start = min(end, n); continue
+        elif top in ('"', '}', '"}') and c == '\\': i += 1
         elif top == '"':
             if c == '"': stack.pop()
-            elif command.startswith('$(', i): stack.append('('); i += 1
-            elif command.startswith('${', i): stack.append('}'); i += 1
-        elif top == '}':  # ${ … }: quotes inside, never a here-document nor a comment
+            elif command.startswith('$(', i): stack.append('$('); i += 1
+            elif command.startswith('${', i): stack.append('"}'); i += 1  # its ' is a letter in zsh (and bash 5.2), a quote in older bash
+        elif top in ('}', '"}'):  # ${ … }: quotes inside, never a here-document nor a comment
             if c == '}': stack.pop()
+            elif command.startswith("$'", i):
+                j = _ansi_end(command, i); out.append(command[start:i] + _ansi(command[i + 2:j - 1])); tricky, i = True, j; start = i; continue
+            elif c == "'" and top == '"}': unsure = True
             elif c in '\'"`': stack.append(c)
-            elif command.startswith('${', i): stack.append('}'); i += 1
+            elif command.startswith('${', i): stack.append(top); i += 1
         elif isinstance(top, tuple):  # arithmetic; its << written as * (main takes 1<<2 for a here-document)
-            if command.startswith(top[0], i): stack.pop(); i += len(top[0]); continue  # top: (its end, where to read again, out so far)
+            if command.startswith(top[0], i): stack.pop(); i += len(top[0]); closed = i - 1; continue  # top: (its end, where to read again, out so far, $)
             if c == ')' and top[0] == '))':  # $((echo a) | cat), ((a); b): no arithmetic, but $( or ( holding a ( … ): read it again so
-                stack[-1:] = ['(', '(']; del out[top[2]:]; start = i = top[1]; tricky = True; continue
+                stack[-1:] = ['$(' if top[3] else '(', '(']; del out[top[2]:]; start = i = top[1]; tricky = True; continue
             if command.startswith('<<', i): out.append(command[start:i] + '*'); i = start = i + 2; tricky = True; continue
             if c in '([': stack.append(')' if c == '(' else ']')
         elif top in (')', ']'):  # a parenthesis or bracket inside arithmetic
             if c == top: stack.pop()
             elif command.startswith('<<', i): out.append(command[start:i] + '*'); i = start = i + 2; tricky = True; continue
             elif c in '([': stack.append(')' if c == '(' else ']')
-        else:  # the shell's own words: '' (the line) or '(' ($( … ) or a subshell)
+        else:  # the shell's own words: '' (the line), '(' (a subshell) or '$(' ($( … ))
             if c == '\\': esc = i + 1; i += 1
             elif c == "'" or c == '`' or c == '"': stack.append(c)
             elif command.startswith("$'", i):  # ANSI-C quotes: \' does not end them
-                j = i + 2
-                while j < n and command[j] != "'": j += 2 if command[j] == '\\' else 1
-                out.append(command[start:i] + _ansi(command[i + 2:j])); tricky, i = True, j + 1; start = i; continue
+                j = _ansi_end(command, i)
+                out.append(command[start:i] + _ansi(command[i + 2:j - 1])); tricky, i = True, j; start = i; continue
             elif command.startswith('$((', i) or command.startswith('$[', i) or command.startswith('((', i) and (i == 0 or command[i - 1] in ' \t\n;&|('):
                 end = ']' if command.startswith('$[', i) else '))'; skip = 2 if end == ']' else 2 + (c == '$')
                 out.append(command[start:i + skip]); start = i + skip
-                stack.append((end, i + skip, len(out))); i += skip; continue
+                stack.append((end, i + skip, len(out), c == '$')); i += skip; continue
             elif command.startswith('${', i): stack.append('}'); i += 1
-            elif command.startswith('$(', i): stack.append('('); i += 1
+            elif command.startswith('$(', i): stack.append('$('); i += 1
             elif c == '(': stack.append('(')
-            elif c == ')' and top == '(': stack.pop()
-            elif c == '#' and (i == 0 or command[i - 1] in ' \t\n;&|()' and esc != i - 1):  # a comment, to the end of its line
+            elif c == ')' and top in ('(', '$('): closed = i if stack.pop() == '$(' else closed
+            elif c == '#' and (i == 0 or command[i - 1] in ' \t\n;&|()' and esc != i - 1 and closed != i - 1):  # a comment, to the end of its line
                 end = command.find('\n', i); end = n if end < 0 else end
                 out.append(command[start:i]); tricky = tricky or bool(set(command[i:end]) & HIDE_CHARS); i = start = end; continue
             elif command.startswith('<<', i) and not command.startswith('<<<', i) and command[i - 1:i] != '<':
                 m = re.compile(r'<<(-?)[ \t]*').match(command, i); w = MARK_WORD.match(command, m.end())
-                if w: pending.append((_marker(w.group()), bool(m.group(1)), w.end())); i = w.end(); continue
-            elif c == '\n' and pending:  # each here-document's text, from the next line to the line holding only its marker
-                j, found = i + 1, True
-                for word, tabs, _ in pending:
-                    while j < n:
-                        end = command.find('\n', j); end = n if end < 0 else end
-                        line, j = command[j:end], end + 1
-                        if (line.lstrip('\t') if tabs else line) == word: break
-                    else: found = False
-                if not found:  # an end not found: read on as shell lines, never dropped (a marker read otherwise than the shell does)
-                    pending, unsure = [], True; i += 1; continue
-                tricky = tricky or bool(set(command[i + 1:j]) & HIDE_CHARS)
-                out.append(command[start:i + 1]); pending, i = [], j; start = i; continue
+                word = _marker(w.group()) if w else ''
+                if w and re.fullmatch(r'[\w.@%+:,!/~^\\\r-]+', word): pending.append((word, bool(m.group(1)))); i = w.end(); continue
+                if w: unsure = True  # a[1<<2]=3, <<'a b': not taken as a here-document, and not sure
+        if c == '\n' and pending and top in ('', '(', '$('):  # each here-document's text, from the next line to the line holding only its marker
+            j, ends = i + 1, []
+            for word, tabs in pending:
+                at = j
+                while j < n and (word, tabs) not in failed:
+                    end = command.find('\n', j); end = n if end < 0 else end
+                    line, j = command[j:end], end + 1
+                    if (line.lstrip('\t') if tabs else line) == word: ends.append((at, j - len(line) - 1)); break
+                else: failed.add((word, tabs))  # never found from here: not from any later place either (linear)
+            if len(ends) < len(pending):  # an end not found: read on as shell lines, never dropped (a marker read otherwise than the shell does)
+                pending, unsure = [], True; i += 1; continue
+            out.append(command[start:i + 1])  # each text left out, its end line kept: the line around reads as a here-document with no text
+            for k, (a, b) in enumerate(ends):
+                tricky = tricky or bool(set(command[a:b]) & HIDE_CHARS)
+                stop = ends[k + 1][0] if k + 1 < len(ends) else j
+                out.append(command[b:stop])
+            pending, i = [], j; start = i; continue
         i += 1
     if pending: unsure = True  # the last line's here-document never ended
     out.append(command[start:])
@@ -108,6 +131,7 @@ def shell_lines(command):
 def _covered(hit, found):
     """The same kind is on the card already naming all this one names (main's 「刪除檔案 ~/a、~/b、…/#」 holds 「刪除檔案 ~/a、~/b」)."""
     names = set(hit[1].split('、'))
+    if len(names) < 2: return False  # one name: only the same hit is the same (two variables read alike in plain words are two)
     return any(k == hit[0] and names <= set(t.split('、')) for k, t in found)
 
 
@@ -121,9 +145,10 @@ def _unhidden(command, depth, found):
     _OUTER_READ[0] = True
     try: more = _command_boundaries(outer, depth) + ([_hit('unclear', '（here-document 的結尾找不到）')] if unsure else [])
     finally: _OUTER_READ[0] = False
-    add = []
+    add, left = [], list(found)  # each of main's hits answers one of this reading's, once: the same count in both wordings of a card
     for hit in more:
-        if hit in found or hit in add or _covered(hit, found + add) or hit[0] == 'unclear' and any(k == 'unclear' for k, _ in found + add): continue
+        if hit in left: left.remove(hit); continue
+        if _covered(hit, found + add) or hit[0] == 'unclear' and any(k == 'unclear' for k, _ in found + add): continue
         add.append(hit)
     _HIDDEN[0] = _HIDDEN[0] or bool(add) or unsure  # not read for sure: never 總是同意 either
     return found + add

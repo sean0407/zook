@@ -57,7 +57,16 @@ class Outer(unittest.TestCase):
                 ("((echo a); echo b)\n# it's\ngit push origin main\n# it's", 'send'),
                 ("echo $(( (1<<2) ))\n# it's\ngit push origin main\n# it's", 'send'),
                 ("cat <<'E\\OF'\nit's\nE\\OF\ngit push origin main", 'send'),
-                ("cat <<'EOF'\nit's\nEOF\n$'\\u0067it' push origin main", 'send')):
+                ("cat <<'EOF'\nit's\nEOF\n$'\\u0067it' push origin main", 'send'),
+                # review of 0696f4a: # glued after $( … ), a comment in `…`, $'…' in ${ … }, $( … ) holding a here-document, $( or a[1<<2]
+                ("# it's\necho $(echo a)#; git push origin main\n# it's", 'send'),
+                ("# it's\necho `echo a # x`; git push origin main\n# it's", 'send'),
+                ("echo ${x:-$'\\''}\ngit push origin main\n# it's", 'send'),
+                ("echo $(cat <<'EOF'\nit's\nEOF\n) # it's\ngit push origin main", 'send'),
+                ("cat <<'EOF'\n$((\nEOF\ngit push origin main", 'send'),
+                ("echo a\n# $(\ngit push origin main", 'send'),
+                ("a[1<<2]=3\n# it's\ngit push origin main\n# it's\n2]=3", 'send'),
+                ('echo "${x:-it\'s}"\ngit push origin main\n# it\'s', 'send')):
             allowed, card, merged, _ = decide(line)
             self.assertFalse(allowed, line)
             self.assertIn(kind, [k for k, _ in card or []], line)
@@ -68,19 +77,23 @@ class Outer(unittest.TestCase):
         sheet = "python3 - <<'PY'\n# today's report\nfrom openpyxl import Workbook\nwb = Workbook(); ws = wb.active\n" + "ws.append([\"x's\", 1])\n" * 20 + "wb.save('o.xlsx')\nPY\nopen o.xlsx"
         script = "cat > a.js <<'EOF'\n// the user's page\n" + "$('.c1').hide();\n" * 15 + "EOF\nls"
         for line in (page(200), page(600), sheet, script, "cat > a.py <<'EOF'\n# it's\nprint(\"5\\\" screen\")\nEOF\npython3 a.py",
-                     "ls # a comment\npwd", "cat > n.md <<'EOF'\nplain text\nEOF"):
+                     "ls # a comment\npwd", "cat > n.md <<'EOF'\nplain text\nEOF", "pip install x # it's",
+                     "git commit -m \"$(cat <<'EOF'\nfix: the user's bug\nEOF\n)\" && git push"):
             main, new = decide(line, main=True), decide(line)
             self.assertEqual(main[:3], new[:3], line[:60])
             self.assertLess(new[3], 2 * main[3] + 1, line[:60])  # no slower than main (generous: a busy machine)
 
     def test_the_shell_lines(self):
-        self.assertEqual(g.shell_lines("a <<'X'\nit's\nX\nb # c's\nc"), ("a <<'X'\nb \nc", True, False))
+        self.assertEqual(g.shell_lines("a <<'X'\nit's\nX\nb # c's\nc"), ("a <<'X'\nX\nb \nc", True, False))  # its end line kept
         self.assertEqual(g.shell_lines('echo $((1<<2)) "#x" a#b'), ('echo $((1*2)) "#x" a#b', True, False))
-        self.assertEqual(g.shell_lines("a <<-E\n\tit's\n\tE\nb")[0], 'a <<-E\nb')
+        self.assertEqual(g.shell_lines("a <<-E\n\tit's\n\tE\nb")[0], 'a <<-E\n\tE\nb')
         self.assertEqual(g.shell_lines("echo 'a # b' \"c's\"")[1], False)  # nothing left out: main's reading alone
         self.assertEqual(g.shell_lines("cat <<'EOF'\nit's\ngit push"), ("cat <<'EOF'\nit's\ngit push", True, True))  # never ended: kept, unsure
         allowed, card, merged, _ = decide("cat > a.md <<'EOF'\nIt's\n")  # not read for sure: never 總是同意
         self.assertTrue(merged)
+        for line in ("echo hi # it's\nrm -rf $A\nrm -rf $B", "ls # it's\ncat $A; cat $B; cat $C"):  # both wordings of the card alike: asked
+            self.assertIsNotNone(decide(line)[1], line)
+        t = time.time(); g.shell_lines('cat <<A\n' * 4000); self.assertLess(time.time() - t, 1)  # ends never found: linear
 
 
 if __name__ == '__main__':
