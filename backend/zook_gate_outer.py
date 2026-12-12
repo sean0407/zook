@@ -5,6 +5,8 @@ text: not on the card, or allowed without asking. The line is also read as the s
 every comment left out ($'…' written as plain '…'), and what that reading finds and main's does not is added to main's: the card
 only ever gains items, never loses one. Linear: one pass over the line, read again only when what is left out holds a quote."""
 
+import bisect
+
 _OUTER_READ = [False]  # reading the shell's own lines now: never once more inside it
 _HIDDEN = [False]  # within one decide(): something was found only by reading the shell's own lines: never 「總是同意」
 HIDE_CHARS = set('\'"`\\$(){}')  # in a here-document's text or a comment, what may make main's reading take later lines as quoted text
@@ -49,7 +51,7 @@ def shell_lines(command):
     Arithmetic ($(( … )), (( … )), $[ … ]) and ${ … } hold no here-document nor comment; a here-document whose end is not found is
     not taken as one (the lines after it stay). One pass, but for an arithmetic that turns out to be $( ( … ) … ), read again once."""
     out, i, n, stack, pending, tricky, start, esc, unsure = [], 0, len(command), [''], [], False, 0, -1, False
-    closed, failed = -1, set()  # closed: where a $( … ), $(( … )) or $[ … ] ended (a # right after it is a letter of the word)
+    closed, index = -1, None  # closed: where a $( … ), $(( … )) or $[ … ] ended (a # right after it is a letter of the word)
     while i < n:
         c, top = command[i], stack[-1]
         if top == "'":
@@ -73,15 +75,16 @@ def shell_lines(command):
             elif c == "'" and top == '"}': unsure = True
             elif c in '\'"`': stack.append(c)
             elif command.startswith('${', i): stack.append(top); i += 1
-        elif isinstance(top, tuple):  # arithmetic; its << written as * (main takes 1<<2 for a here-document)
+            elif command.startswith('$(', i): stack.append('$('); i += 1
+        elif isinstance(top, tuple):  # arithmetic; its << written as + (main takes 1<<2 for a here-document)
             if command.startswith(top[0], i): stack.pop(); i += len(top[0]); closed = i - 1 if top[3] else closed; continue  # top: (its end, where to read again, out so far, $)
             if c == ')' and top[0] == '))':  # $((echo a) | cat), ((a); b): no arithmetic, but $( or ( holding a ( … ): read it again so
                 stack[-1:] = ['$(' if top[3] else '(', '(']; del out[top[2]:]; start = i = top[1]; tricky = True; continue
-            if command.startswith('<<', i): out.append(command[start:i] + '*'); i = start = i + 2; tricky = True; continue
+            if command.startswith('<<', i): out.append(command[start:i] + '+'); i = start = i + 2; tricky = True; continue
             if c in '([': stack.append(')' if c == '(' else ']')
         elif top in (')', ']'):  # a parenthesis or bracket inside arithmetic
             if c == top: stack.pop()
-            elif command.startswith('<<', i): out.append(command[start:i] + '*'); i = start = i + 2; tricky = True; continue
+            elif command.startswith('<<', i): out.append(command[start:i] + '+'); i = start = i + 2; tricky = True; continue
             elif c in '([': stack.append(')' if c == '(' else ']')
         else:  # the shell's own words: '' (the line), '(' (a subshell) or '$(' ($( … ))
             if c == '\\': esc = i + 1; i += 1
@@ -95,25 +98,27 @@ def shell_lines(command):
                 stack.append((end, i + skip, len(out), c == '$')); i += skip; continue
             elif command.startswith('${', i): stack.append('}'); i += 1
             elif command.startswith('$(', i): stack.append('$('); i += 1
-            elif c == '(': stack.append('(')
+            elif c == '(': stack.append('$(' if command[i - 1:i] in ('<', '>', '=') else '(')  # <( … ), >( … ), zsh's =( … ): a word
             elif c == ')' and top in ('(', '$('): closed = i if stack.pop() == '$(' else closed
-            elif c == '#' and (i == 0 or command[i - 1] in ' \t\n;&|()' and esc != i - 1 and closed != i - 1):  # a comment, to the end of its line
+            elif c == '#' and (i == 0 or command[i - 1] in ' \t\n;&|()' and (esc != i - 1 or command[i - 1] == '\n' and command[i - 3:i - 2] in ('', ' ', '\t', '\n', ';', '&', '|')) and closed != i - 1):  # a comment, to the end of its line
                 end = command.find('\n', i); end = n if end < 0 else end
                 out.append(command[start:i]); tricky = tricky or bool(set(command[i:end]) & HIDE_CHARS); i = start = end; continue
             elif command.startswith('<<', i) and not command.startswith('<<<', i) and command[i - 1:i] != '<':
                 m = re.compile(r'<<(-?)[ \t]*').match(command, i); w = MARK_WORD.match(command, m.end())
                 word = _marker(w.group()) if w else ''
-                if w and re.fullmatch(r'[\w.@%+:,!/~^\\\r-]+', word): pending.append((word, bool(m.group(1)))); i = w.end(); continue
+                if w and word and '\n' not in word and (set(w.group()) & set('\'"') or re.fullmatch(r'[\w.@%+:,!/~^\\\r-]+', word)): pending.append((word, bool(m.group(1)))); i = w.end(); continue
                 if w: unsure = True  # a[1<<2]=3, <<'a b': not taken as a here-document, and not sure
         if c == '\n' and pending and top in ('', '(', '$('):  # each here-document's text, from the next line to the line holding only its marker
             j, ends = i + 1, []
+            if index is None:  # where each line starts, by its text (and without its leading tabs, for <<-): built once (linear)
+                index, k = {}, 0
+                for line in command.split('\n'):
+                    for key in ((False, line), (True, line.lstrip('\t'))): index.setdefault(key, []).append(k)
+                    k += len(line) + 1
             for word, tabs in pending:
-                at = j
-                while j < n and (word, tabs) not in failed:
-                    end = command.find('\n', j); end = n if end < 0 else end
-                    line, j = command[j:end], end + 1
-                    if (line.lstrip('\t') if tabs else line) == word: ends.append((at, j - len(line) - 1)); break
-                else: failed.add((word, tabs))  # never found from here: not from any later place either (linear)
+                places = index.get((tabs, word), []); p = bisect.bisect_left(places, j)
+                if p == len(places): break  # never found from here
+                ends.append((j, places[p])); j = places[p] + len(command[places[p]:].split('\n', 1)[0]) + 1
             if len(ends) < len(pending):  # an end not found: read on as shell lines, never dropped (a marker read otherwise than the shell does)
                 pending, unsure = [], True; i += 1; continue
             out.append(command[start:i + 1])  # each text left out, its end line kept: the line around reads as a here-document with no text
@@ -128,11 +133,12 @@ def shell_lines(command):
     return ''.join(out), tricky or unsure, unsure
 
 
-def _covered(hit, found):
-    """The same kind is on the card already naming all this one names (main's 「刪除檔案 ~/a、~/b、…/#」 holds 「刪除檔案 ~/a、~/b」)."""
+def _covered(hit, left):
+    """Which of main's hits not yet answered names all this one names, of the same kind (main's 「刪除檔案 ~/a、~/b、…/#」 holds
+    「刪除檔案 ~/a、~/b」); None when none does."""
     names = set(hit[1].split('、'))
-    if len(names) < 2: return False  # one name: only the same hit is the same (two variables read alike in plain words are two)
-    return any(k == hit[0] and names <= set(t.split('、')) for k, t in found)
+    if len(names) < 2: return None  # one name: only the same hit is the same (two variables read alike in plain words are two)
+    return next((x for x in left if x[0] == hit[0] and names <= set(x[1].split('、'))), None)
 
 
 def _unhidden(command, depth, found):
@@ -147,8 +153,9 @@ def _unhidden(command, depth, found):
     finally: _OUTER_READ[0] = False
     add, left = [], list(found)  # each of main's hits answers one of this reading's, once: the same count in both wordings of a card
     for hit in more:
-        if hit in left: left.remove(hit); continue
-        if _covered(hit, found + add) or hit[0] == 'unclear' and any(k == 'unclear' for k, _ in found + add): continue
+        same = hit if hit in left else _covered(hit, left)
+        if same: left.remove(same); continue
+        if hit[0] == 'unclear' and any(k == 'unclear' for k, _ in found + add): continue
         add.append(hit)
     _HIDDEN[0] = _HIDDEN[0] or bool(add) or unsure  # not read for sure: never 總是同意 either
     return found + add

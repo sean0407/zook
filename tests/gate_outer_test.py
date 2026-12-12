@@ -66,6 +66,12 @@ class Outer(unittest.TestCase):
                 ("cat <<'EOF'\n$((\nEOF\ngit push origin main", 'send'),
                 ("echo a\n# $(\ngit push origin main", 'send'),
                 ("((1))# it's\ngit push origin main\n((1))# it's", 'send'),  # (( … )) ends a command: its # is a comment
+                # review of de23693: \ ending a quoted here-document's line, # after \⏎, <( … )#, $( … ) in ${ … }, a marker with spaces
+                ("cat <<'EOF'\nit's\\\nEOF\ngit push origin main\n# it's\nEOF", 'send'),
+                ("echo a \\\n# it's\ngit push origin main\n# it's", 'send'),
+                ("# it's\ncat <(echo a)#; git push origin main\n# it's", 'send'),
+                ("echo ${x:-$(# it's\necho a)}\ngit push origin main\n# it's", 'send'),
+                ("cat <<'END OF FILE'\nIt's\nEND OF FILE\ngit push origin main", 'send'),
                 ("a[1<<2]=3\n# it's\ngit push origin main\n# it's\n2]=3", 'send'),
                 ('echo "${x:-it\'s}"\ngit push origin main\n# it\'s', 'send')):
             allowed, card, merged, _ = decide(line)
@@ -86,7 +92,7 @@ class Outer(unittest.TestCase):
 
     def test_the_shell_lines(self):
         self.assertEqual(g.shell_lines("a <<'X'\nit's\nX\nb # c's\nc"), ("a <<'X'\nX\nb \nc", True, False))  # its end line kept
-        self.assertEqual(g.shell_lines('echo $((1<<2)) "#x" a#b'), ('echo $((1*2)) "#x" a#b', True, False))
+        self.assertEqual(g.shell_lines('echo $((1<<2)) "#x" a#b'), ('echo $((1+2)) "#x" a#b', True, False))
         self.assertEqual(g.shell_lines("a <<-E\n\tit's\n\tE\nb")[0], 'a <<-E\n\tE\nb')
         self.assertEqual(g.shell_lines("echo 'a # b' \"c's\"")[1], False)  # nothing left out: main's reading alone
         self.assertEqual(g.shell_lines("cat <<'EOF'\nit's\ngit push"), ("cat <<'EOF'\nit's\ngit push", True, True))  # never ended: kept, unsure
@@ -94,7 +100,7 @@ class Outer(unittest.TestCase):
         self.assertTrue(merged)
         for line in ("echo hi # it's\nrm -rf $A\nrm -rf $B", "ls # it's\ncat $A; cat $B; cat $C"):  # both wordings of the card alike: asked
             self.assertIsNotNone(decide(line)[1], line)
-        t = time.time(); g.shell_lines('cat <<A\n' * 4000); self.assertLess(time.time() - t, 1)  # ends never found: linear
+        t = time.time(); g.shell_lines('cat <<A\n' * 4000 + ''.join('cat <<T%d\n' % k for k in range(4000))); self.assertLess(time.time() - t, 1)  # ends never found: linear
 
 
 if __name__ == '__main__':

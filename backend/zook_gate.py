@@ -444,7 +444,7 @@ def command_boundaries(command, depth=0):
 def _command_boundaries(command, depth=0):
     if not isinstance(command, str): return []
     if depth > 4: return [_hit('unclear', '（指令包了太多層）')]
-    found, command = [], re.sub(r'\\\r?\n', lambda m: m.group() if '#' in command[command.rfind('\n', 0, m.start()) + 1:m.start()] else '', command)  # a backslash at the end of a line joins it to the next (r\⏎m is rm)
+    found, given, command = [], command, re.sub(r'\\\r?\n', lambda m: m.group() if '#' in command[command.rfind('\n', 0, m.start()) + 1:m.start()] else '', command)  # a backslash at the end of a line joins it to the next (r\⏎m is rm)
     _LINES.append(command)  # a cd here leads the searches of the commands inside it too
     try:
         for inner in _inner(command): found += [_hit('unclear', '（括號沒有成對）')] if inner is None else command_boundaries(inner, depth + 1)
@@ -466,7 +466,7 @@ def _command_boundaries(command, depth=0):
             found += _piped_names(parts, n, piped, words, read, stripped, command)  # … | xargs cat: names another command lists (#344)
             found += _argv_boundaries(stripped, command, depth)
     finally: _LINES.pop()
-    return _unhidden(command, depth, found)  # what a quote in a here-document's text or a comment hid from this reading (#443, #444)
+    return _unhidden(given, depth, found)  # what a quote in a here-document's text or a comment hid from this reading (#443, #444)
 
 
 def _without_inner(command):
