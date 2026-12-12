@@ -236,7 +236,8 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
         chat = next((c for c in bot.get('chats') or [] if c['id'] == job['chatId']), None)
         if chat is None: return
         if session: chat['native'] = dict(provider=provider, account=account['id'] if account else '', model=model, folder=str(folder), session=session, features=job.get('features', []), access=job.get('nativeAccess'), planned=bool(job.get('plan')),
-                                          preamble=job.get('preamble') or '', briefs=(chat.get('native') or {}).get('briefs', 0) + 1 if job.get('briefTurn') else 0)  # #431 (sessions.py)
+                                          preamble=job.get('preamble') or '' if not job.get('briefTurn') or job.get('briefOn') == session else '', preambleFor=session,  # #431 (sessions.py): bound to the conversation that got it
+                                          briefs=(preamble_briefs(chat.get('native')) or 0) + 1 if job.get('briefTurn') else 0)
         else: chat.pop('native', None)
         if job.get('resumeLost'):
             message = find_message(bot, job['messageId'])
@@ -517,10 +518,10 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             keep_session = bool(job.get('chatId')) and kind in PLAN_KINDS
             with store.lock: job['resumed'] = bool(resume)
             if resume: prompt = self.__dict__.get('short_prompts', {}).get(job_id, prompt)
-            brief, mark = self.__dict__.get('brief_prompts', {}).get(job_id) or ('', ''); quick = bool(resume) and preamble_held(chat_native(store, job), mark, kind)  # #431: it has this preamble already
+            brief, mark = self.__dict__.get('brief_prompts', {}).get(job_id) or ('', ''); quick = bool(resume) and preamble_held(chat_native(store, job), mark, kind, resume)  # #431: it has this preamble already
             if quick: prompt = brief
             sent = resume and (quick or not mark)  # the notes below were given before; a changed preamble sends them again too
-            with store.lock: job.update(preamble=mark, briefTurn=quick)
+            with store.lock: job.update(preamble=mark, briefTurn=quick, briefOn=resume if quick else '')
             # Messages the user added while an earlier attempt was answering: a new attempt is told them too, also after the short prompt of a CLI conversation that goes on (#277).
             if added: prompt += '\n\n使用者在回覆途中補充了以下訊息，請一併照做%s：\n' % ('（這段對話裡已經收到過的，不要重複做）' if resume else '') + '\n'.join('- ' + x for x in added)
             if selected:
