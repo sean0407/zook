@@ -54,13 +54,13 @@
 
   // After a delete (#422): nobody else's conversation opens in its place, and the toast can bring them back at once.
   async function afterDeleteBots(ids) {
-    const shown = ids.includes(state.selected);
+    const was = state.selected, shown = ids.includes(was);
     if (shown) { state.selected = null; state.unpicked = true; }
     toast(ids.length > 1 ? `已刪除 ${ids.length} 個 Bot` : '已刪除 Bot', 8000, {label: '復原', run: async () => {
       let done = 0;
       try {
-        for (const id of ids) { await post('bots/' + encodeURIComponent(id) + '/restore'); done++; }
-        if (shown && !state.selected) state.selected = ids[0];
+        for (const id of ids.slice().reverse()) { await post('bots/' + encodeURIComponent(id) + '/restore'); done++; }  // #451④: last deleted first, so each goes back to its own place
+        if (shown && !state.selected) state.selected = was;  // #451②: the one that was open, not ids[0]
         await refresh();
         toast(ids.length > 1 ? `已復原 ${ids.length} 個 Bot，對話都還在` : '已復原，對話都還在');
       } catch (err) { await refresh().catch(() => {}); toast((done ? `已復原 ${done} 個，` : '') + (err.message || '請再試一次。')); }

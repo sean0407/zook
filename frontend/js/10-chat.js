@@ -202,7 +202,7 @@
     if (action) { const b = document.createElement('button'); b.type = 'button'; b.className = 'toast-btn'; b.textContent = action.label; b.onclick = () => { el.classList.remove('show'); action.run(); }; el.append(b); }
     el.classList.add('show');
     clearTimeout(toast.timer);
-    toast.timer = setTimeout(() => el.classList.remove('show'), ms)
+    toast.timer = setTimeout(() => { el.classList.remove('show'); el.querySelector?.('.toast-btn')?.remove(); }, ms)  // #451①: gone for the keyboard too
   }
 
   function shapeIndex(shape) {

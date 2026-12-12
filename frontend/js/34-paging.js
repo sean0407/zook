@@ -47,7 +47,7 @@
   function searchMessages() {
     clearTimeout(searchTimer);
     const q = state.query;
-    if (!q) { state.searchHits = []; return; }
+    if (!q) { state.searchHits = []; state.searchedFor = ''; return; }  // #451③: the same words typed again wait for their search
     searchTimer = setTimeout(async () => {
       try {
         const out = await api('search?q=' + encodeURIComponent(q));
