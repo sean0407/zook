@@ -54,7 +54,7 @@ def codex_turn_usage(store, thread, usage, missing=(), seed=None):
     told = [k for k in _CODEX_KEYS if k not in missing]
     if before is None: total, mine = now, usage
     elif any(now[k] < before[k] for k in told):  # a figure left out of a reset is not known: it counts nothing the next time (#449)
-        total, mine = {k: now[k] if k in told else -1 for k in _CODEX_KEYS}, usage
+        total, mine = {k: now[k] if k in told else -1 for k in _CODEX_KEYS}, dict(usage, **{k: 0 for k in _CODEX_KEYS if before[k] < 0})  # nor does one whose last total is not known
     else:  # and so does a figure whose last total is not known; it is known from then on
         total = {k: now[k] if k in told else before[k] for k in _CODEX_KEYS}
         mine = dict(usage, **{k: now[k] - before[k] if k in told and before[k] >= 0 else 0 for k in _CODEX_KEYS})

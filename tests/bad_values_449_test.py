@@ -69,6 +69,9 @@ class CodexTotals(unittest.TestCase):
         self.assertEqual(self.reply('t1', turn(4000, 1600, 130)), (1000, 600, 0))  # not 130 again
         self.assertEqual(self.reply('t1', turn(5000, 2200, 140)), (1000, 600, 10))
         self.store.save(); self.assertEqual(server.Store(Path(self.temp.name) / 'data').data['codexTotals']['t1'], dict(input=5000, cachedInput=2200, output=140))
+        self.reply('t2', turn(9000, 5000, 90)); self.reply('t2', turn(3000, 1000, 0), ('output',))
+        self.assertEqual(self.reply('t2', turn(100, 50, 200)), (100, 50, 0))  # another reset while output is not known: it still counts nothing
+        self.assertEqual(self.reply('t2', turn(200, 60, 210)), (100, 10, 10))
 
 
 class DataFile(unittest.TestCase):
@@ -81,6 +84,13 @@ class DataFile(unittest.TestCase):
                 data = json.loads((folder / 'swarmr.json').read_text()); data['deletedBots'] = bad
                 (folder / 'swarmr.json').write_text(json.dumps(data))
                 self.assertEqual(server.Store(folder).data['deletedBots'], [], bad)
+
+    def test_every_backup_read_drops_the_preamble_mark(self):
+        """#462 ②: restore and the automatic recovery both read a backup through backup_check."""
+        native = lambda: dict(session='s', preamble='abc', preambleFor='s')
+        data = dict(bots=[dict(id='b1', name='N', chats=[dict(id='c1', native=native())])], deletedBots=[dict(id='b2', name='D', chats=[dict(id='c2', native=native())])], settings={})
+        checked = server.backup_check(data)
+        self.assertEqual([c['native']['preamble'] for b in checked['bots'] + checked['deletedBots'] for c in b['chats']], ['', ''])
 
     def test_chat_native_of_another_kind_is_none(self):
         """#462 ①"""
