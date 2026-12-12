@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Messages sent while a Bot is busy wait in line."""
-import http.client, json, os, subprocess, sys, tempfile, time, unittest
+import http.client, json, os, shutil, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 
 SERVER = Path(__file__).resolve().parents[1] / 'backend/server.py'
@@ -16,9 +16,10 @@ print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 't
 
 
 def remove_temp(temp, tries=20):
-    """#474: the server has exited, but a fake CLI it started may still be writing its last file: the folder can be briefly not empty."""
+    """#474: the server has exited, but a fake CLI it started may still be writing its last file: the folder can be briefly not empty.
+    #475①: rmtree itself is tried again; on Python 3.9 a cleanup() that failed once does nothing the next time."""
     for left in range(tries - 1, -1, -1):
-        try: return temp.cleanup()
+        try: return shutil.rmtree(temp.name)
         except OSError:
             if not left: raise
             time.sleep(0.25)
@@ -26,14 +27,20 @@ def remove_temp(temp, tries=20):
 
 class RemoveTempTest(unittest.TestCase):
     def test_a_folder_still_being_written_is_tried_again(self):
-        class Temp:
-            calls = 0
-            def cleanup(self):
-                Temp.calls += 1
-                if Temp.calls < 3: raise OSError(66, 'Directory not empty')
-        remove_temp(Temp()); self.assertEqual(Temp.calls, 3)
-        Temp.calls = -100
-        with self.assertRaises(OSError): remove_temp(Temp(), tries=2)
+        temp = tempfile.TemporaryDirectory(); (Path(temp.name) / 'last.log').write_text('x')
+        real, calls = shutil.rmtree, []
+        def rmtree(path, *a, **k):
+            calls.append(path)
+            if len(calls) < 3: raise OSError(66, 'Directory not empty')
+            return real(path, *a, **k)
+        shutil.rmtree = rmtree  # tempfile's own cleanup() goes through it too
+        try: remove_temp(temp)
+        finally: shutil.rmtree = real
+        self.assertFalse(os.path.exists(temp.name)); self.assertEqual(calls, [temp.name] * 3)
+        temp = tempfile.TemporaryDirectory(); shutil.rmtree = lambda path, *a, **k: (_ for _ in ()).throw(OSError(66, 'Directory not empty'))
+        try:
+            with self.assertRaises(OSError): remove_temp(temp, tries=2)
+        finally: shutil.rmtree = real; temp.cleanup()
 
 
 class WaitingTest(unittest.TestCase):

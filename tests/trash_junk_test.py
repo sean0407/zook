@@ -26,6 +26,10 @@ class TrashJunkTest(unittest.TestCase):
         self.store(JUNK + [dict(id='b2', name='留著', deletedAt=m.NOW())]).save()
         self.assertEqual([b['id'] for b in m.Store(self.dir).data['deletedBots']], ['b2'])
 
+    def test_loading_drops_a_bot_whose_id_is_not_text(self):  # #470②
+        self.store([dict(id=['x'], name='壞'), dict(id=None), dict(id='b2', name='留著', deletedAt=m.NOW())]).save()
+        self.assertEqual([b['id'] for b in m.Store(self.dir).data['deletedBots']], ['b2'])
+
     def test_page_usage_and_delete_get_past_junk(self):
         store = self.store(JUNK)
         with store.lock:

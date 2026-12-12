@@ -425,6 +425,36 @@ def sync_view(store):
                     saveError='' if state.get('home') else SYNC_UNSAVED)
 
 
+def sync_join(store, folder, replace):
+    """Switch syncing on (POST /api/sync). Lock held. Returns (status, message) when it did not switch on."""
+    state = sync_state(store); kept = dict(state)
+    # #421: a copy or a moved folder switched back on joins as a Mac of its own. Going on under the old id would make two
+    # Zooks write one file, each overwriting the other and never reading it: the other Macs would see changes come and go.
+    if sync_elsewhere(store, state): state['deviceId'] = secrets.token_hex(8)
+    if replace:
+        if any(j['status'] == 'running' for j in store.data['jobs']) or any(g.get('status') == 'running' for g in store.data['groups']): return 409, '有 Bot 正在回覆，等它結束再開始同步。'
+        own = sync_state(store)['deviceId']
+        if not sync_read_others(folder, own): raise ValueError('這個資料夾裡還沒有其他 Mac 的資料，無法取代。')
+    before = {k: copy.deepcopy(store.data.get(k)) for k in ('bots', 'groups', 'knowledge', 'memories', 'deletedBots')} if replace else {}
+    try:
+        backup_write(store, 'safety', store.data)  # what was here can be put back from 備份與還原; #470①: a folder it cannot write is said in plain words too
+        state.update(folder=folder, home=str(store.dir), lastError='', lastAt='')
+        if replace:
+            # This Mac's own Bots, knowledge and memories make way; nothing is reported as deleted to the others.
+            for bot in list(store.data['bots']): sync_drop_bot(store, bot)
+            store.data['knowledge'] = []; store.data['memories'] = []
+        store.save()
+    except OSError:  # #446: not saved, so not switched on either, and nothing made way
+        state.clear(); state.update(kept)
+        for k, v in before.items():
+            if v is None: store.data.pop(k, None)
+            else: store.data[k] = v
+        return 500, '同步設定沒能存檔（資料夾唯讀或磁碟滿），已維持暫停。'  # #466: why, in plain words
+    try: sync_marks(store, reset=True)  # #446: only once saved; a failed save keeps what this Mac remembers, so its newer changes still win
+    except OSError: pass  # fresh in memory already; the file is written again at the next round that changes it
+    return None
+
+
 def sync_route(handler, store, parts, path):
     """Only this Mac may set up or stop syncing. Lock NOT held: a round reads and writes files."""
     if handler.device: return handler.error(403, '這項功能只能在 Mac 上使用。')
@@ -441,32 +471,8 @@ def sync_route(handler, store, parts, path):
         body = handler.body(); folder = sync_folder(body.get('folder'))
         if body.get('join', 'merge') not in ('merge', 'replace'): raise ValueError('合併方式無效。')
         replace = body.get('join') == 'replace'
-        with store.lock:
-            state = sync_state(store); kept = dict(state)
-            # #421: a copy or a moved folder switched back on joins as a Mac of its own. Going on under the old id would make two
-            # Zooks write one file, each overwriting the other and never reading it: the other Macs would see changes come and go.
-            if sync_elsewhere(store, state): state['deviceId'] = secrets.token_hex(8)
-            if replace:
-                if any(j['status'] == 'running' for j in store.data['jobs']) or any(g.get('status') == 'running' for g in store.data['groups']): return handler.error(409, '有 Bot 正在回覆，等它結束再開始同步。')
-                own = sync_state(store)['deviceId']
-                if not sync_read_others(folder, own): raise ValueError('這個資料夾裡還沒有其他 Mac 的資料，無法取代。')
-            backup_write(store, 'safety', store.data)  # what was here can be put back from 備份與還原
-            state = sync_state(store); before = {k: copy.deepcopy(store.data.get(k)) for k in ('bots', 'groups', 'knowledge', 'memories', 'deletedBots')} if replace else {}
-            try:
-                state.update(folder=folder, home=str(store.dir), lastError='', lastAt='')
-                if replace:
-                    # This Mac's own Bots, knowledge and memories make way; nothing is reported as deleted to the others.
-                    for bot in list(store.data['bots']): sync_drop_bot(store, bot)
-                    store.data['knowledge'] = []; store.data['memories'] = []
-                store.save()
-            except OSError:  # #446: not saved, so not switched on either, and nothing made way
-                state.clear(); state.update(kept)
-                for k, v in before.items():
-                    if v is None: store.data.pop(k, None)
-                    else: store.data[k] = v
-                return handler.error(500, '同步設定沒能存檔（資料夾唯讀或磁碟滿），已維持暫停。')  # #466: why, in plain words
-            try: sync_marks(store, reset=True)  # #446: only once saved; a failed save keeps what this Mac remembers, so its newer changes still win
-            except OSError: pass  # fresh in memory already; the file is written again at the next round that changes it
+        with store.lock: failed = sync_join(store, folder, replace)
+        if failed: return handler.error(*failed)  # #470③: answered once the lock is let go; everything was decided and put back inside it
         log_activity(store, 'backup', '開始同步（%s）' % ('換成同步資料夾的內容' if replace else '合併'))
         sync_pass(handler.server)
         return handler.respond(200, sync_view(store))

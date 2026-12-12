@@ -73,6 +73,8 @@ class FallbackTest(unittest.TestCase):
         self.assertEqual(self.req('PATCH', '/api/bots/' + self.bot['id'], {'fallbacks': None})[0], 200)
         self.assertEqual(self.ask('hello')[0]['content'], 'claude says hi')
         self.assertEqual(self.req('PATCH', '/api/bots/' + self.bot['id'], {'fallbacks': ['nope']})[0], 400)
+        status, out = self.req('PATCH', '/api/settings', {'fallbacks': ['claude'] * 11})  # #475④: says why, not only 無效
+        self.assertEqual((status, out['error']), (400, '備用模型最多 10 個，請先移除幾個再修改。'))
 
     def test_known_used_up_quota_skips_without_trying(self):
         self.req('PATCH', '/api/settings', {'fallbacks': ['claude']})
