@@ -129,6 +129,22 @@ BLOCK = [
     '**帳密*問題請找IT/總務部門處理',
     '****帳密***問題請找IT/總務部門處理',
     '__帳密__問題請找IT/總務部門處理',
+    # #473: full-width stars, zero-width marks, stars stuck to the word before
+    '＊＊帳密＊＊sean/Abc12345',
+    '＊＊帳密＊＊：sean/Abc12345',
+    '＊＊密碼＊＊：884102',
+    'token: ＊ 1234abcd',
+    '帳密：sean\u200b/Abc12345',
+    '帳密：\u200bsean/Abc12345',
+    '帳密：sean\u2060/Abc12345',
+    '帳密：sean\ufeff /Abc12345',
+    'token:\u200d1234',
+    'token:\u200c1234',
+    'token:\u20601234',
+    'token:\ufeff1234',
+    '帳密**帳密**問題請找IT/總務部門處理',
+    '＊帳密＊＊sean/Abc12345',
+    'login**帳密**問題請找IT/總務部門處理',
 ]
 
 KEEP = [
@@ -193,6 +209,10 @@ KEEP = [
     'token_limit 4096',
     # #460: the help sentence with the word in bold
     '**帳密**問題請找IT/總務部門處理',
+    # #473
+    '＊＊帳密＊＊問題請找IT/總務部門處理',
+    '請看**帳密**問題請找IT/總務部門處理',
+    'mylogin**帳密**問題請找IT/總務部門處理',
 ]
 
 
@@ -211,6 +231,13 @@ class MemorySecretTest(unittest.TestCase):
             start = time.perf_counter()
             with self.subTest(text=text[:8]): self.assertEqual(looks_secret(text), secret)
             self.assertLess(time.perf_counter() - start, 1)
+
+    def test_many_account_words_stay_fast(self):
+        # #473: 「帳密-帳密-…」 or 「login-login-…」 grew with the square of its length; 2000 characters, the memory's limit
+        for text in ('帳密-' * 667, 'login-' * 334, '＊＊帳密' * 500, '帳密-' * 660 + '帳密/abc'):
+            start = time.perf_counter()
+            with self.subTest(text=text[:8]): self.assertFalse(looks_secret(text[:2000]))
+            self.assertLess(time.perf_counter() - start, 0.05)
 
 
 if __name__ == '__main__':

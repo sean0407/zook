@@ -13,10 +13,10 @@ FORGET_LIST = 5
 _W = lambda w: r'(?<![A-Za-z0-9_])(?:%s|_+(?:%s)_+)(?![A-Za-z0-9_])' % (w, w)
 # Between the word and its value, within 12, only marks, brackets, quotes, spaces or linking characters (「密碼已更改為（…）」
 # 「PIN code is」); one ordinary verb or noun in between (「忘記密碼請打分機 1234」) and it is no password.
-_GAP = (r'(?:[\s:：=＝,，.。、;；~～\-_()（）\[\]［］{}｛｝【】〔〕「」『』《》〈〉<>"\'`“”‘’]'
+_GAP = (r'(?:[\s\u200b-\u200d\u2060\ufeff:：=＝,，.。、;；~～\-_()（）\[\]［］{}｛｝【】〔〕「」『』《》〈〉<>"\'`“”‘’]'
         r'|[為为是已更改成設设定置換换了修經经變变新碼码]|is|was|code|number){0,12}?')
 # Markdown bold right after the word, the colon inside or out: 「**密碼**：884102」「**密碼:** 884102」 (#445)
-_BOLD = r'\*{0,3}(?:\s*[:：=＝]\s*\*{1,3})?'
+_BOLD = r'[*＊]{0,3}(?:\s*[:：=＝]\s*[*＊]{1,3})?'
 _KEY = r'(?:金鑰|密鑰|密钥|%s)' % _W(r'token|api[ _-]?key|secret')
 SECRET_RES = [re.compile(p, re.I) for p in (
     # a password, PIN or card-number word, then 4+ digits or 6+ letters and digits with a digit in it
@@ -24,7 +24,7 @@ SECRET_RES = [re.compile(p, re.I) for p in (
     # a token, key or secret word, then 8+ letters and digits mixed (a bare number there is a count, not a key)
     _KEY + _BOLD + _GAP + r'(?=[A-Za-z0-9_\-]*\d)(?=[A-Za-z0-9_\-]*[A-Za-z])[A-Za-z0-9_\-]{8,}',
     # the same words written as a setting (「token: 123456」), whatever the value looks like
-    _KEY + r'[*`"\'「」『』“”‘’]*\s*[:=：＝][\s*]*(?=[A-Za-z0-9_\-]*\d)[A-Za-z0-9_\-]{4,}',
+    _KEY + r'[*＊`"\'「」『』“”‘’]*\s*[:=：＝][\s*＊\u200b-\u200d\u2060\ufeff]*(?=[A-Za-z0-9_\-]*\d)[A-Za-z0-9_\-]{4,}',
     # key formats; ASCII edges, since Python's \w counts Chinese and 「權杖是ghp_…」 must still match
     r'(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_\-]{16,}', r'(?<![A-Za-z0-9_])(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}',
     r'(?<![A-Za-z0-9_])AKIA[0-9A-Z]{16}(?![A-Za-z0-9_])', r'(?<![A-Za-z0-9_])xox[abprs]-[A-Za-z0-9_\-]{10,}',
@@ -33,19 +33,22 @@ SECRET_RES = [re.compile(p, re.I) for p in (
 
 # an account and its password together: 「帳密：sean/Abc12345」; only a whole sentence that sends you to a department,
 # 「帳密問題請找IT/總務部門處理」 and nothing after it, is let through (#445), the word in bold too (#460); anything else main
-# blocked stays blocked
-ACCOUNT_RE = re.compile(r'(?:帳密|账密|帳號密碼|账号密码|%s)' % _W(r'login') + _BOLD + _GAP + r'[\w.@\-]+\s*[/／]\s*\S{4,}', re.I)
+# blocked stays blocked; full-width stars 「＊＊帳密＊＊」 and zero-width marks count too, and the account is taken whole so a
+# long run of words stays fast (#473)
+ACCOUNT_RE = re.compile(r'(?:帳密|账密|帳號密碼|账号密码|%s)' % _W(r'login') + _BOLD + _GAP + r'(?=([\w.@\-]+))\1[\s\u200b-\u200d\u2060\ufeff]*[/／]\s*\S{4,}', re.I)
 _DEPT = r'(?:IT|資訊|资讯|總務|总务|人資|人资|行政|管理|部門|部门|處理|处理)+'
 _ASK_RE = re.compile(r'(?:問題|问题)?(?:請|请)?(?:找|洽|聯絡|联络)' + _DEPT + r'\s*[/／]\s*' + _DEPT + r'[。.!！]?\s*')
 
 
-_PAIR_WORD = re.compile(r'(\*{0,3})(帳密|账密|帳號密碼|账号密码|(?<![A-Za-z0-9_])_+login_+|login)', re.I)
+_PAIR_WORD = re.compile(r'([*＊]{0,3})(帳密|账密|帳號密碼|账号密码|(?<![A-Za-z0-9_])_+login_+|login)', re.I)
+_PAIR_BEFORE = re.compile(r'(?:[*＊]|帳密|账密|帳號密碼|账号密码|(?<![A-Za-z0-9])_*login_*)\Z', re.I)
 
 
 def _account_pair(text):
     for w in _PAIR_WORD.finditer(text):
-        # the help sentence may follow the word in bold, 「**帳密**問題請找…」, only when the same stars open and close it
-        bold = w.group(1) if w.start() == 0 or text[w.start() - 1] != '*' else ''
+        # the help sentence may follow the word in bold, 「**帳密**問題請找…」, only when the same stars open and close it,
+        # and not stuck to another star or account word (「帳密**帳密**…」 #473)
+        bold = '' if _PAIR_BEFORE.search(text, max(0, w.start() - 8), w.start()) else w.group(1)
         end = w.end(2) + (len(bold) if bold and text.startswith(bold, w.end(2)) else 0)
         if ACCOUNT_RE.match(text, w.start(2)) and not _ASK_RE.fullmatch(text, end): return True
     return False
