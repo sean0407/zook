@@ -423,11 +423,20 @@ def _remote(arg):
 def command_boundaries(command, depth=0):
     """Every boundary in a shell command line, in order, as (kind, title). The line as a whole (depth 0) gets the card's plain words:
     what its variables hold, and one plain line for what cannot be read through (zook_gate_plain.py); only the words, never the kinds."""
-    if depth or not isinstance(command, str) or not _PLAIN[0]: return _command_boundaries(command, depth)
+    if depth or not isinstance(command, str) or not (_PLAIN[0] or _HEREDOC[0]): return _command_boundaries(command, depth)
+    if not _PLAIN[0]: return _formula_words(command, _one_text(command, _read_once(command))[0])
+    if not _HEREDOC[0]:  # main's reading
+        _VARS[0] = line_vars(command)
+        try:
+            found = _read_once(command)
+            plain = _unclear_title(command) if any(k == 'unclear' for k, _ in found) else ''
+        finally: _VARS[0] = {}
+        return [(k, plain if k == 'unclear' else t) for k, t in found]
     _VARS[0] = line_vars(command)
     try:
-        found = _command_boundaries(command, 0)
-        plain = _unclear_title(command) if any(k == 'unclear' for k, _ in found) else ''
+        found, said = _one_text(command, _read_once(command))  # a here-document's program or file: one action (#415)
+        found = _formula_words(command, found)  # a key from an Excel formula's $B2: same kind, plain words
+        plain = (said or _unclear_title(command)) if any(k == 'unclear' for k, _ in found) else ''
     finally: _VARS[0] = {}
     return [(k, plain if k == 'unclear' else t) for k, t in found]
 
@@ -817,14 +826,23 @@ def boundary(tool, data, home=''):
 
 
 # ---- asking the user through Zook
-def ask(actions):
-    """True only when the user allowed every one of these on Zook's approval card. Only what is done and where is sent."""
+def _cut(title):
+    """A title too long for the card with each long path cut in its middle, its start and its last 60 characters kept (#415), read
+    word by word; still too long, or longer than any card could show: as it was (refused, as main)."""
+    if len(title) <= MAX_TITLE or len(title) > 4 * MAX_TITLE: return title
+    words = re.split(r'([\s「」、]+)', title)
+    return ''.join(w[:20] + '…' + w[-60:] if w.count('/') >= 3 and len(w) > 90 else w for w in words)
+
+
+def ask(actions, whole=False):
+    """True only when the user allowed every one of these on Zook's approval card. Only what is done and where is sent. whole: the
+    card is short enough only because a here-document's text was taken as one action (#415): never answered by 「總是同意」."""
     url, token = os.environ.get('ZOOK_WORKER_URL', ''), os.environ.get('ZOOK_WORKER_TOKEN', '')
     if not url.startswith('http://127.0.0.1:') or not token: return False
     try: wait = max(30, int(os.environ.get('ZOOK_TOOL_WAIT') or 660))
     except ValueError: wait = 660
     items = [{'kind': k, 'title': t} for k, t in actions]
-    body = json.dumps({'method': 'gate', 'params': dict({'actions': items}, **({'toolUseId': _TOOL_USE[0]} if _TOOL_USE[0] else {}))}).encode()
+    body = json.dumps({'method': 'gate', 'params': dict({'actions': items}, **({'toolUseId': _TOOL_USE[0]} if _TOOL_USE[0] else {}), **({'merged': True} if whole else {}))}).encode()
     # The token is never sent: the request is signed with it, and only an answer proved with it for this very request counts
     # (another program on that port can neither learn it nor approve in Zook's place).
     nonce, when = os.urandom(16).hex(), str(int(time.time() * 1000))
@@ -892,23 +910,46 @@ def held_refusal(away):
     return '沒有做：%s 不在這一則可以動的範圍，擋在 Zook 的存取範圍（不是檔案本身的問題）。%s%s' % (named or away[0], instead, tell)
 
 
+_HEREDOC = [False]  # read a here-document's text as one action (#415): only when main's reading cannot fit one card
+
+
 def decide(tool, data, home=''):
-    """(allowed, why) for one tool call."""
+    """(allowed, why) for one tool call. Read exactly as main; only a line main refuses as too much for one card (twenty openpyxl cells,
+    each 「無法判讀」) is read again with each here-document's text as one action (#415), and asked on one card when it fits."""
     away = outside_roots(tool, data, home)
     if away: return False, held_refusal(away)
+    was, _HEREDOC[0], _SEEN[0] = _HEREDOC[0], False, {}
+    try:
+        said = _verdict(tool, data, home)
+        if said[0] == 'full': said = _merged_card(tool, data, home) or said  # exactly one plain python3 - <<'PY' text, nothing else risky
+    finally: _HEREDOC[0], _SEEN[0] = was, None
+    if said[0] != 'ask': return said[1]
+    if (ask(said[1], True) if said[2] else ask(said[1])): return True, ''
+    return False, '使用者沒有允許：%s。不要改用其他方法做這件事，直接告訴使用者沒有做。' % '；'.join(t for _, t in said[1])
+
+
+def _verdict(tool, data, home):
+    """('ask', the card's actions, whether only a here-document's text made it one card), ('done', (allowed, why)), or ('full', (False,
+    why)) when one card cannot hold it. Main's reading, or with _HEREDOC each here-document's text as one action."""
+    _MERGED[0] = False
     raw = boundaries(tool, data, home)
-    if not raw: return True, ''
+    if not raw: return 'done', (True, '')
     split = [t for k, t in raw if k == 'split']
-    if split: return False, '%s。請拆成幾個指令，每次一個檔案、一個目的地，讓使用者逐一確認。' % split[0]
-    found = merged(raw)
+    if split: return 'done', (False, '%s。請拆成幾個指令，每次一個檔案、一個目的地，讓使用者逐一確認。' % split[0])
+    found = [(k, _cut(t) if k == 'unclear' else t) for k, t in merged(raw)] if _HEREDOC[0] else merged(raw)  # a long 無法判讀 cut short (#415)
+    whole = _MERGED[0] and _HEREDOC[0]
     _PLAIN[0] = False  # a card too long is measured exactly as before #234: the new words never turn a refusal into a card
     try: measured = boundaries(tool, data, home)
     finally: _PLAIN[0] = True
-    if [k for k, _ in measured] != [k for k, _ in raw]: return False, '檔案在檢查時變動了，請再試一次。'  # the two readings differ: nothing is asked
-    if len(raw) > MAX_ACTIONS or any(len(t) > MAX_TITLE for _, t in merged(measured)):  # one card could not show all of it: never approved as a batch
-        return False, '這一步同時要做 %d 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。' % len(raw)
-    if ask(found): return True, ''
-    return False, '使用者沒有允許：%s。不要改用其他方法做這件事，直接告訴使用者沒有做。' % '；'.join(t for _, t in found)
+    if [k for k, _ in measured] != [k for k, _ in raw]: return 'done', (False, '檔案在檢查時變動了，請再試一次。')  # the two readings differ: nothing is asked
+    full = len(raw) > MAX_ACTIONS or any(len(t) > MAX_TITLE for _, t in merged(measured)) if not _HEREDOC[0] else \
+        len(raw) > MAX_ACTIONS or any(len(t) > MAX_TITLE and (k != 'unclear' or '、' in t or '（共' in t) for k, t in merged(measured)) \
+        or any(len(t) > MAX_TITLE and ('、' in t or '（共' in t) for k, t in merged(raw) if k == 'unclear') \
+        or any(k == 'unclear' and len(m) > MAX_TITLE and len(f) > MAX_TITLE for (k, f), (_, m) in zip(found, merged(measured))) \
+        or len(set(t for _, t in found)) < len(set(t for _, t in merged(raw))) \
+        or any(set(t) & set('*?[') for t in [was for (_, t), (_, was) in zip(found, merged(raw)) if t != was])  # cut short alike, or a wildcard
+    if full: return 'full', (False, '這一步同時要做 %d 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。' % len(raw))
+    return 'ask', found, whole
 
 
 _TOOL_USE = ['']
@@ -950,6 +991,7 @@ def main():
 
 _load('zook_gate_shell.py')  # where a command runs and what it reads: cd, variables, xargs -a (queue #293)
 _load('zook_gate_script.py')  # a script file the command runs is read as the line would be (PR #164)
+_load('zook_gate_heredoc.py')  # a here-document's program or file is one action (#415)
 _load('zook_gate_google.py')  # the built-in Google tools' drafts and Sheet writes (#409)
 
 if __name__ == '__main__':

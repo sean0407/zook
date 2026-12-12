@@ -769,7 +769,7 @@ class RuntimeSession:
             if len(title) > 200: return False  # cut short, the card would not show the whole target
             lines.append({'kind': item['kind'], 'title': title})
         title = lines[0]['title'] if len(lines) == 1 else '%s 等 %d 件事' % (lines[0]['title'], len(lines))
-        frozen = {'title': title, 'actions': lines}
+        frozen = dict({'title': title, 'actions': lines}, **({'merged': True} if params.get('merged') is True else {}))  # #415: never 總是同意
         if isinstance(params.get('toolUseId'), str) and re.fullmatch(r'[\w-]{1,100}', params['toolUseId']): frozen['toolUseId'] = params['toolUseId']  # which call of the CLI's this is
         where = dict(category='danger', label=title, sourceLabel='CLI 內建工具')
         if self.closed or getattr(self, 'read_only', False):

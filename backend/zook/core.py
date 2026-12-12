@@ -715,7 +715,8 @@ def always_ok(approval):
     if not isinstance(approval, dict) or approval.get('plan') or approval.get('kept') or approval.get('name') in ALWAYS_ASKED: return False
     if approval.get('name') == 'zook_native_gate':
         actions = (approval.get('arguments') or {}).get('actions')
-        return isinstance(actions, list) and bool(actions) and all(isinstance(x, dict) and x.get('kind') == 'unclear' for x in actions)
+        merged = (approval.get('arguments') or {}).get('merged')  # #415: one card only because a here-document's text was one action
+        return not merged and isinstance(actions, list) and bool(actions) and all(isinstance(x, dict) and x.get('kind') == 'unclear' for x in actions)
     return approval.get('category') in ALWAYS_CATEGORIES
 
 

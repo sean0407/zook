@@ -368,7 +368,7 @@
     if (a.plan || a.kept || ['zook_update_bot', 'zook_create_bot', 'zook_create_group', 'zook_start_group_discussion', 'zook_forget'].includes(a.name)) return false;
     const j = a.job || {};  // the turns it answers for: the user's own and schedules (always_turn in core.py)
     if (j.plan || j.groupId || !['user', 'schedule'].includes(j.origin || 'user')) return false;
-    if (a.name === 'zook_native_gate') { const xs = (a.arguments || {}).actions; return Array.isArray(xs) && xs.length > 0 && xs.every(x => x && x.kind === 'unclear'); }
+    if (a.name === 'zook_native_gate') { const xs = (a.arguments || {}).actions; return !(a.arguments || {}).merged && Array.isArray(xs) && xs.length > 0 && xs.every(x => x && x.kind === 'unclear'); }
     return ALWAYS_CATEGORIES.includes(a.category);
   }
   const ALWAYS_HINT = '這個 Bot 以後同類的卡都不再問，排程也不問（刪除、對外送出、讀金鑰仍每次問）。可在「編輯 Bot」的進階設定改回。';

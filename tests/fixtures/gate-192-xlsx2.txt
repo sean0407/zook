@@ -1,0 +1,51 @@
+python3 - <<'ZOOK_END_7f3a'
+from pathlib import Path
+
+import openpyxl
+import xlsxwriter
+
+workspace = Path('/private/tmp/claude-501/s/347916062352/scratchpad/data/workspaces/8a6244c1fbb8446caf80138e28e1d50b')
+path = workspace / 'chat-files/e01a304baa0d4058a66707df9cfdcbfe/庫存.xlsx'
+header = ('品名', '庫存', '安全量')
+rows = (
+    ('滑鼠', 12, 20),
+    ('鍵盤', 45, 20),
+    ('耳機', 8, 15),
+    ('喇叭', 30, 10),
+    ('攝影機', 3, 5),
+)
+
+with xlsxwriter.Workbook(path, {'tmpdir': str(workspace / '.zook-scratch')}) as workbook:
+    sheet = workbook.add_worksheet('庫存')
+    base = {'font_name': 'Arial', 'font_size': 12, 'valign': 'vcenter'}
+    headings = workbook.add_format({**base, 'bold': True, 'font_color': '#FFFFFF', 'bg_color': '#263B52', 'align': 'center'})
+    item = workbook.add_format({**base, 'indent': 1, 'bottom': 1, 'bottom_color': '#E0E6ED'})
+    quantity = workbook.add_format({**base, 'align': 'center', 'bottom': 1, 'bottom_color': '#E0E6ED'})
+    low = workbook.add_format({'font_color': '#8F1721', 'bg_color': '#FADADD'})
+    sheet.hide_gridlines(2)
+    sheet.freeze_panes(1, 0)
+    sheet.set_column('A:A', 19)
+    sheet.set_column('B:C', 13)
+    sheet.set_row(0, 29)
+    sheet.set_default_row(25)
+    sheet.write_row(0, 0, header, headings)
+    for offset, (name, stock, threshold) in enumerate(rows, start=1):
+        sheet.write(offset, 0, name, item)
+        sheet.write_row(offset, 1, (stock, threshold), quantity)
+    sheet.conditional_format(1, 0, len(rows), 2, {
+        'type': 'formula', 'criteria': '=$B2<$C2', 'format': low
+    })
+    sheet.print_area(0, 0, len(rows), 2)
+
+check = openpyxl.load_workbook(path)
+sheet = check['庫存']
+assert tuple(sheet.values) == (header, *rows)
+condition, = sheet.conditional_formatting
+rule, = sheet.conditional_formatting[condition]
+assert str(condition.sqref) == 'A2:C6' and rule.formula == ['$B2<$C2']
+assert rule.dxf.fill.bgColor.rgb[-6:] == 'FADADD'
+assert [name for name, stock, threshold in rows if stock < threshold] == ['滑鼠', '耳機', '攝影機']
+check.close()
+print('已核對五筆明細及整列標紅規則')
+ZOOK_END_7f3a
+qlmanage -t -s 1600 -o '/private/tmp/claude-501/s/347916062352/scratchpad/data/workspaces/8a6244c1fbb8446caf80138e28e1d50b/.zook-scratch' '/private/tmp/claude-501/s/347916062352/scratchpad/data/workspaces/8a6244c1fbb8446caf80138e28e1d50b/chat-files/e01a304baa0d4058a66707df9cfdcbfe/庫存.xlsx'
