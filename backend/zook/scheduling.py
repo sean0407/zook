@@ -111,7 +111,7 @@ def joining(store, bot_id):
     state = store.data.get('sync') or {}
     if not state.get('folder') or state.get('lastAt') or sync_moved(store, state): return False
     aside = next((b for b in store.data.get('deletedBots') or [] if isinstance(b, dict) and b.get('id') == bot_id and not b.get('recovered')), None)
-    try: return bool(aside) and (datetime.datetime.fromisoformat(NOW()) - datetime.datetime.fromisoformat(aside.get('deletedAt'))).total_seconds() < JOIN_WAIT
+    try: return bool(aside) and 0 <= (datetime.datetime.fromisoformat(NOW()) - datetime.datetime.fromisoformat(aside.get('deletedAt'))).total_seconds() < JOIN_WAIT  # #463: never from the future
     except (TypeError, ValueError): return False
 JOIN_WAIT = 600
 
