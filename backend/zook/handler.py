@@ -671,7 +671,7 @@ class Handler(BaseHTTPRequestHandler):
                     except ValueError: after = 0
                     return self.respond(200, notices_for(self.server, after, device=bool(self.device)))  # a phone gets only its four kinds (phonenotice.py)
                 if self.command == 'GET' and path == '/api/diagnostics': return self.respond(200, dict(providers=provider_info(), python=__import__('platform').python_version(), system=__import__('platform').system()))
-                if self.command == 'POST' and path == '/api/export': return self.respond(200, store.data)
+                if self.command == 'POST' and path == '/api/export': return self.respond(200, sync_left_out(store.data))
                 if parts[:2] == ['api', 'backups'] or path in ('/api/activity', '/api/budget'): return upkeep_route(self, store, parts, path)
                 if self.command == 'GET' and (path == '/api/search' or (len(parts) == 4 and parts[:2] == ['api', 'bots'] and parts[3] in ('messages', 'export'))): return paging_route(self, store, parts, path)
                 if len(parts) == 3 and parts[:2] == ['api', 'jobs'] and self.command == 'GET':

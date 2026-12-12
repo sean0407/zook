@@ -156,7 +156,7 @@ def backup_make(store, kind, label=''):
     """Lock held. One backup as the settings say. With files it is written in the background; the result says so."""
     if not backup_settings(store)['withFiles']: return dict(name=backup_write(store, kind, store.data, label=label), pending=False)
     if store.__dict__.get('backup_running'): raise Busy('正在建立一份含檔案的備份，完成後再試。')
-    raw = json.dumps(store.data, ensure_ascii=False).encode('utf-8', 'surrogatepass')
+    raw = json.dumps(sync_left_out(store.data), ensure_ascii=False).encode('utf-8', 'surrogatepass')
     name = 'zook-%s-%s.zip' % (kind, datetime.datetime.now().strftime('%Y%m%d-%H%M%S'))
     store.__dict__['backup_running'] = dict(name=name, at=NOW())
     threading.Thread(target=backup_files_job, args=(store, kind, name, raw, label), daemon=True).start()

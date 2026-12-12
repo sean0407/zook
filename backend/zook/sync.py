@@ -17,9 +17,25 @@ _sync_lock = threading.Lock()
 
 def sync_state(store):
     state = store.data.setdefault('sync', {})
-    if not SYNC_ID.fullmatch(str(state.get('deviceId') or '')) or len(state['deviceId']) != 16: state['deviceId'] = secrets.token_hex(8)
+    if not SYNC_ID.fullmatch(str(state.get('deviceId') or '')) or len(state['deviceId']) != 16: state.update(deviceId=secrets.token_hex(8), home='')
     state.setdefault('deviceName', (socket.gethostname() or 'Mac').split('.')[0][:40])
+    if not state.get('home'):  # #421: the folder this device id belongs to (data from before #421: the folder it is in now)
+        state['home'] = str(store.dir); store.save()  # on disk at once: a copy made from now on is told, even before the first round
     return state
+
+
+def sync_elsewhere(store, state): return state.get('home') != str(store.dir)  # a copy, or a folder moved or put back somewhere else; unknown (an old backup): not known to be here
+
+
+def sync_moved(store, state):
+    """#421: syncing is on, but this data is not in the folder its device id belongs to. The id may be another Zook's own, so
+    nothing is read from or written to the sync folder until the user switches it back on here (as a Mac of its own)."""
+    return bool(state.get('folder')) and sync_elsewhere(store, state)
+
+
+def sync_left_out(data):
+    """The data as a backup or an export holds it: where and as which Mac this one syncs stays with this folder (#421)."""
+    return {k: v for k, v in data.items() if k != 'sync'}
 
 
 # What this Mac remembers about each item is kept beside the data, not in it: it is bookkeeping, and the window never needs it.
@@ -287,7 +303,7 @@ def sync_pass(app):
     with _sync_lock:
         with store.lock:
             state = sync_state(store); folder = state.get('folder')
-            if not folder: return dict(on=False)
+            if not folder or sync_moved(store, state): return dict(on=False)
             own = state['deviceId']
         try:
             if not os.path.isdir(folder): raise RuntimeError('找不到同步資料夾。')
@@ -298,7 +314,7 @@ def sync_pass(app):
             return dict(on=True, error=str(exc))
         now, took, conflicts = time.time(), 0, 0
         with store.lock:
-            if sync_state(store) is not state or state.get('folder') != folder: return dict(on=False)  # switched off, moved or put back from a backup meanwhile
+            if sync_state(store) is not state or state.get('folder') != folder or state['deviceId'] != own: return dict(on=False)  # switched off, moved, joined again or put back from a backup meanwhile
             marks = sync_marks(store); stamps, tombs = marks['stamps'], marks['tombs']
             before = _digest([stamps, tombs]); held = held_marks(store)
             joining = not stamps  # first round on this Mac: where both sides have the same item, the folder's version is taken
@@ -360,7 +376,7 @@ def sync_pass(app):
         target = os.path.join(folder, 'zook-sync-%s.json' % own)
         if changed or took or seen_beat(store, target, payload['schedules']) or folder in _sync_unwritten or not os.path.exists(target):
             with store.lock:  # written under the lock: a backup put back meanwhile has stopped syncing, and nothing from before it is published
-                if sync_state(store) is not state or state.get('folder') != folder: return dict(on=False)
+                if sync_state(store) is not state or state.get('folder') != folder or state['deviceId'] != own: return dict(on=False)
                 try:
                     fd, temp = tempfile.mkstemp(prefix='.zook-sync-', dir=folder)
                     try:
@@ -379,8 +395,8 @@ def sync_pass(app):
 
 def sync_view(store):
     with store.lock:
-        state = sync_state(store)
-        return dict(on=bool(state.get('folder')), folder=state.get('folder') or '', deviceName=state['deviceName'], lastAt=state.get('lastAt') or '', lastError=state.get('lastError') or '', others=list(state.get('others') or []), elsewhere=seen_view(store))
+        state = sync_state(store); moved = sync_moved(store, state)
+        return dict(on=bool(state.get('folder')) and not moved, moved=moved, folder=state.get('folder') or '', deviceName=state['deviceName'], lastAt=state.get('lastAt') or '', lastError=state.get('lastError') or '', others=list(state.get('others') or []), elsewhere=seen_view(store))
 
 
 def sync_route(handler, store, parts, path):
@@ -393,20 +409,24 @@ def sync_route(handler, store, parts, path):
         return handler.respond(200, sync_view(store))
     if path == '/api/sync/check' and method == 'POST':
         folder = sync_folder(handler.body().get('folder'))
-        with store.lock: own = sync_state(store)['deviceId']
+        with store.lock: state = sync_state(store); own = '' if sync_elsewhere(store, state) else state['deviceId']  # a copy joins as a Mac of its own
         return handler.respond(200, dict(folder=folder, others=[dict(d, schedules=None) for d, _, _ in sync_read_others(folder, own)]))
     if path == '/api/sync' and method == 'POST':
         body = handler.body(); folder = sync_folder(body.get('folder'))
         if body.get('join', 'merge') not in ('merge', 'replace'): raise ValueError('合併方式無效。')
         replace = body.get('join') == 'replace'
         with store.lock:
+            state = sync_state(store)
+            # #421: a copy or a moved folder switched back on joins as a Mac of its own. Going on under the old id would make two
+            # Zooks write one file, each overwriting the other and never reading it: the other Macs would see changes come and go.
+            if sync_elsewhere(store, state): state['deviceId'] = secrets.token_hex(8)
             if replace:
                 if any(j['status'] == 'running' for j in store.data['jobs']) or any(g.get('status') == 'running' for g in store.data['groups']): return handler.error(409, '有 Bot 正在回覆，等它結束再開始同步。')
                 own = sync_state(store)['deviceId']
                 if not sync_read_others(folder, own): raise ValueError('這個資料夾裡還沒有其他 Mac 的資料，無法取代。')
             backup_write(store, 'safety', store.data)  # what was here can be put back from 備份與還原
             state = sync_state(store)
-            state.update(folder=folder, lastError='', lastAt=''); sync_marks(store, reset=True)
+            state.update(folder=folder, home=str(store.dir), lastError='', lastAt=''); sync_marks(store, reset=True)
             if replace:
                 # This Mac's own Bots, knowledge and memories make way; nothing is reported as deleted to the others.
                 for bot in list(store.data['bots']): sync_drop_bot(store, bot)
@@ -417,7 +437,7 @@ def sync_route(handler, store, parts, path):
         return handler.respond(200, sync_view(store))
     if path == '/api/sync' and method == 'DELETE':
         with store.lock:
-            state = sync_state(store); folder, own = state.get('folder'), state['deviceId']
+            state = sync_state(store); folder, own = ('' if sync_moved(store, state) else state.get('folder')), state['deviceId']  # a copy never removes the file it shares an id with
             state.update(folder='', others=[], lastError=''); sync_marks(store, reset=True); store.save()
         if folder:
             try: os.unlink(os.path.join(folder, 'zook-sync-%s.json' % own))
