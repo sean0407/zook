@@ -172,6 +172,47 @@ class ElsewhereTest(unittest.TestCase):
         self.assertEqual((item['on'], item.get('done'), item['lastStatus'], len([n for n in self.a.notes if n.startswith('失敗')])), (False, None, 'failed', 1))
         self.assertIn('Bot 已刪除', item['lastError'])
 
+    def test_a_schedule_whose_group_is_gone_pauses_and_says_so_once(self):  # #452: as #440, for a group
+        self.real(self.a)
+        with self.a.store.lock:
+            bots = [b['id'] for b in self.a.store.data['bots']][:2]
+            self.a.store.data['groups'].append(dict(id='g1', name='小組', botIds=bots, messages=[], status='idle', runId=None, activeJobId=None))
+        sid = self.a.form(None, groupId='g1', content='一起看', time='09:00', repeat='daily')
+        with self.a.store.lock: self.a.store.data['groups'].clear(); self.a.store.save()  # gone, its schedule left behind (an older restore)
+        for day in range(3): self.day(day, self.a, sync=False)
+        item = self.a.schedule(sid)
+        self.assertEqual([n for n in self.a.notes if n.startswith('失敗')], ['失敗：群組已刪除，排程「一起看」已暫停。'])
+        self.assertEqual((item['on'], item['lastStatus'], len(item['runs'])), (False, 'failed', 1))
+        with self.assertRaisesRegex(ValueError, '群組已刪除'): self.a.form(sid, on=True)  # not turned on again while its group is gone
+        self.a.form(sid, name='改名'); self.a.form(sid, on=False)  # what else is changed is saved
+        self.a.form(sid, botId=self.bot, on=True); self.assertTrue(self.a.schedule(sid)['on'])  # a Bot chosen instead, by the user
+
+    def test_a_replace_join_at_the_due_time_does_not_pause(self):  # #452: its Bots make way for a moment and come back from the folder
+        self.real(self.a); join = self.a.m.sync_pass
+        def racing(app): self.a.tick(); return join(app)  # the schedule comes due between the Bots making way and the first round
+        self.clock[0] = START + 3600 + 30  # 09:00:30
+        with mock.patch.object(self.a.m, 'sync_pass', racing): self.a.route('POST', dict(folder=str(self.folder), join='replace'))
+        self.assertIsNotNone(self.a.store.find('bots', self.bot)); self.assertTrue(self.a.schedule(self.sid)['on'])
+        self.clock[0] += 15; self.a.tick(); item = self.a.schedule(self.sid)
+        self.assertEqual((item['on'], item['lastStatus'], self.a.sent, [n for n in self.a.notes if n.startswith('失敗')]), (True, 'sent', [self.bot], []))
+
+    def test_a_replace_join_whose_first_round_never_comes_pauses_later(self):  # #452: the wait has an end, said once
+        self.real(self.a); self.clock[0] = START + 3600 + 30
+        with mock.patch.object(self.a.m, 'sync_pass', lambda app: None): self.a.route('POST', dict(folder=str(self.folder), join='replace'))
+        self.a.tick(); self.assertTrue(self.a.schedule(self.sid)['on'])  # waiting for the Bots to come back
+        self.clock[0] += self.a.m.JOIN_WAIT; self.a.tick(); self.a.tick(); item = self.a.schedule(self.sid)
+        self.assertEqual((item['on'], len([n for n in self.a.notes if n.startswith('失敗')])), (False, 1))
+
+    def test_a_one_time_schedule_that_fails_shows_why(self):  # #452: any failure, not only a Bot gone: off, not done, said once
+        self.real(self.a)
+        def broken(*a, **k): raise RuntimeError('CLI 沒有回應。')
+        self.a.app.send_to_bot = broken
+        with self.a.store.lock: self.a.store.data['schedules'].clear()
+        sid = self.a.form(None, botId=self.bot, content='一次', time='09:00', repeat='once', date='2030-01-07')
+        self.day(0, self.a, sync=False); self.day(1, self.a, sync=False); item = self.a.schedule(sid)
+        self.assertEqual((item['on'], item.get('done'), item['lastStatus'], item['lastError']), (False, None, 'failed', 'CLI 沒有回應。'))
+        self.assertEqual([n for n in self.a.notes if n.startswith('失敗')], ['失敗：CLI 沒有回應。'])
+
     def test_a_schedule_whose_bot_is_there_runs_as_before(self):
         self.real(self.a)
         for day in range(2): self.day(day, self.a, sync=False)
