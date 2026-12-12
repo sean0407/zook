@@ -5,6 +5,7 @@
 # Each Mac's schedules are only shown on the others, read only (schedview.py).
 # Loaded by backend/server.py into one shared namespace.
 SYNC_EVERY = 30
+SYNC_UNSAVED = '同步設定沒能存檔，已暫停同步；會再試著存。'
 SYNC_FILE = re.compile(r'zook-sync-([0-9a-f]{16})\.json')
 MAX_SYNC_FILE = 100 * 1024 * 1024
 SYNC_BOT_TEXT = {'name': 100, 'color': 30, 'shape': 30, 'instructions': 10000, 'persona': 20000, 'provider': 20, 'model': 100, 'section': 100, 'jobTitle': 12}
@@ -20,7 +21,9 @@ def sync_state(store):
     if not SYNC_ID.fullmatch(str(state.get('deviceId') or '')) or len(state['deviceId']) != 16: state.update(deviceId=secrets.token_hex(8), home='')
     state.setdefault('deviceName', (socket.gethostname() or 'Mac').split('.')[0][:40])
     if not state.get('home'):  # #421: the folder this device id belongs to (data from before #421: the folder it is in now)
-        state['home'] = str(store.dir); store.save()  # on disk at once: a copy made from now on is told, even before the first round
+        state['home'] = str(store.dir)
+        try: store.save()  # on disk at once: a copy made from now on is told, even before the first round
+        except OSError: state['home'] = ''  # #446: a read-only or full disk: still unknown, so paused (sync_moved); tried again next time
     return state
 
 
@@ -396,7 +399,8 @@ def sync_pass(app):
 def sync_view(store):
     with store.lock:
         state = sync_state(store); moved = sync_moved(store, state)
-        return dict(on=bool(state.get('folder')) and not moved, moved=moved, folder=state.get('folder') or '', deviceName=state['deviceName'], lastAt=state.get('lastAt') or '', lastError=state.get('lastError') or '', others=list(state.get('others') or []), elsewhere=seen_view(store))
+        return dict(on=bool(state.get('folder')) and not moved, moved=moved, folder=state.get('folder') or '', deviceName=state['deviceName'], lastAt=state.get('lastAt') or '', lastError=state.get('lastError') or '', others=list(state.get('others') or []), elsewhere=seen_view(store),
+                    saveError='' if state.get('home') else SYNC_UNSAVED)
 
 
 def sync_route(handler, store, parts, path):
@@ -416,7 +420,7 @@ def sync_route(handler, store, parts, path):
         if body.get('join', 'merge') not in ('merge', 'replace'): raise ValueError('合併方式無效。')
         replace = body.get('join') == 'replace'
         with store.lock:
-            state = sync_state(store)
+            state = sync_state(store); kept = dict(state)
             # #421: a copy or a moved folder switched back on joins as a Mac of its own. Going on under the old id would make two
             # Zooks write one file, each overwriting the other and never reading it: the other Macs would see changes come and go.
             if sync_elsewhere(store, state): state['deviceId'] = secrets.token_hex(8)
@@ -425,13 +429,20 @@ def sync_route(handler, store, parts, path):
                 own = sync_state(store)['deviceId']
                 if not sync_read_others(folder, own): raise ValueError('這個資料夾裡還沒有其他 Mac 的資料，無法取代。')
             backup_write(store, 'safety', store.data)  # what was here can be put back from 備份與還原
-            state = sync_state(store)
-            state.update(folder=folder, home=str(store.dir), lastError='', lastAt=''); sync_marks(store, reset=True)
-            if replace:
-                # This Mac's own Bots, knowledge and memories make way; nothing is reported as deleted to the others.
-                for bot in list(store.data['bots']): sync_drop_bot(store, bot)
-                store.data['knowledge'] = []; store.data['memories'] = []
-            store.save()
+            state = sync_state(store); before = {k: copy.deepcopy(store.data.get(k)) for k in ('bots', 'groups', 'knowledge', 'memories', 'deletedBots')} if replace else {}
+            try:
+                state.update(folder=folder, home=str(store.dir), lastError='', lastAt=''); sync_marks(store, reset=True)
+                if replace:
+                    # This Mac's own Bots, knowledge and memories make way; nothing is reported as deleted to the others.
+                    for bot in list(store.data['bots']): sync_drop_bot(store, bot)
+                    store.data['knowledge'] = []; store.data['memories'] = []
+                store.save()
+            except OSError:  # #446: not saved, so not switched on either, and nothing made way
+                state.clear(); state.update(kept)
+                for k, v in before.items():
+                    if v is None: store.data.pop(k, None)
+                    else: store.data[k] = v
+                raise
         log_activity(store, 'backup', '開始同步（%s）' % ('換成同步資料夾的內容' if replace else '合併'))
         sync_pass(handler.server)
         return handler.respond(200, sync_view(store))
