@@ -91,11 +91,12 @@ class SyncTest(unittest.TestCase):
 
     def test_merge_join_keeps_both_sides(self):
         self.a.req('POST', '/api/bots', {'name': '只在A', 'provider': 'codex'}); self.b.req('POST', '/api/bots', {'name': '只在B', 'provider': 'codex'})
-        self.a.req('PATCH', '/api/settings', {'rules': 'A 的規則'})
+        self.a.req('PATCH', '/api/settings', {'rules': 'A 的規則'}); self.b.req('PATCH', '/api/settings', {'fallbacks': ['claude']})
         self.join(self.a); self.join(self.b); self.both()
         for mac in (self.a, self.b):
             self.assertIn('只在A', mac.bots()); self.assertIn('只在B', mac.bots())
             self.assertEqual(mac.state()['settings']['rules'], 'A 的規則')  # the Mac that joins takes the folder's shared settings
+            self.assertEqual(mac.state()['settings']['fallbacks'], ['claude'])  # #426: but an empty backup list there does not clear the one set here
 
     def test_both_wrote_in_one_conversation(self):
         bot = self.a.req('POST', '/api/bots', {'name': '共用', 'provider': 'codex'})[1]
@@ -206,6 +207,36 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(self.chats(self.a, '對話')[0], ['原本', 'reply'])  # the malformed version was refused whole
         self.assertNotIn('NaN', json.dumps(self.a.state()))
         self.a.ask(bot['id'], '還能繼續')
+
+    def test_backup_list_travels_but_this_macs_own_cli_stays(self):  # #426
+        backups = lambda mac: (mac.state()['settings'].get('fallbacks'), mac.state()['settings'].get('fallbackModels'))
+        mine = self.b.req('POST', '/api/accounts/custom', {'name': 'mine', 'command': '/bin/echo'})[1]['id']
+        self.b.req('PATCH', '/api/settings', {'fallbacks': ['grok', mine], 'fallbackModels': {mine: 'm1'}})
+        self.a.req('PATCH', '/api/settings', {'fallbacks': ['claude', 'grok'], 'fallbackModels': {'claude': 'opus'}})
+        self.join(self.a); self.join(self.b); self.both()
+        self.assertEqual(backups(self.a), (['claude', 'grok'], {'claude': 'opus'}))
+        self.assertEqual(backups(self.b), (['claude', 'grok', mine], {'claude': 'opus', mine: 'm1'}))  # the Mac that joins takes the folder's list; its own CLI stays here
+        self.assertNotIn('custom-', ''.join(p.read_text() for p in self.folder.glob('zook-sync-*.json')))
+        time.sleep(0.05); self.b.req('PATCH', '/api/settings', {'fallbacks': ['antigravity'], 'fallbackModels': {'antigravity': 'flash'}}); self.both()
+        self.assertEqual(backups(self.a), (['antigravity'], {'antigravity': 'flash'}))  # changed on one Mac, the same on the other
+
+    def test_two_new_macs_merge_without_twin_starter_bots(self):  # #465
+        starters = lambda mac: [b for b in mac.state()['bots']]
+        a_admin = next(b for b in starters(self.a) if b['name'] == '管理員'); self.a.ask(a_admin['id'], '你好')
+        b_research = next(b for b in starters(self.b) if b['name'] == '研究助手')
+        self.b.req('PATCH', '/api/bots/' + b_research['id'], {'persona': 'B 改過的'})
+        made = self.b.req('POST', '/api/bots', {'name': '工程師', 'provider': 'codex'})[1]  # the user's own, with a starter's name
+        self.join(self.a); self.join(self.b); self.both(3)
+        for mac in (self.a, self.b):
+            bots = starters(mac)
+            names = sorted(b['name'] for b in bots)
+            self.assertEqual(names, sorted(['管理員', '研究助手', '研究助手', '工程師', '工程師']), names)
+            admin = next(b for b in bots if b['name'] == '管理員')
+            self.assertEqual(admin['id'], a_admin['id']); self.assertTrue(admin['isAdmin'])  # the one with a conversation is kept; still this Mac's 管理員
+            self.assertEqual([m['content'] for m in admin['messages']], ['你好', 'reply'])
+            self.assertIn('B 改過的', [b['persona'] for b in bots if b['name'] == '研究助手'])  # changed by the user: never merged away
+            self.assertIn(made['id'], [b['id'] for b in bots])
+        self.assertEqual(sorted(b['id'] for b in starters(self.a)), sorted(b['id'] for b in starters(self.b)))
 
 
 if __name__ == '__main__':

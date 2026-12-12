@@ -1,6 +1,6 @@
 # Keeping several Macs alike through a folder they all see (for example iCloud Drive).
 # Each Mac writes one file of its own there and reads the others'. Newer wins, item by item.
-# Synced: Bots (who they are), their conversations, knowledge, memories, the shared rules and the sidebar groups.
+# Synced: Bots (who they are), their conversations, knowledge, memories, the shared rules, the sidebar groups and the backup list in 設定 (#426).
 # Never synced: passwords and keys, sign-ins, connectors, permissions and access (主動性, 存取範圍), schedules, group chats, files.
 # Each Mac's schedules are only shown on the others, read only (schedview.py).
 # Loaded by backend/server.py into one shared namespace.
@@ -99,6 +99,9 @@ def sync_items(store):
         items['memories:' + memory['id']] = {k: memory.get(k) for k in ('content', 'botId', 'createdBy', 'createdAt') if memory.get(k) is not None}
     settings = store.data['settings']
     items['settings:shared'] = dict(rules=settings.get('rules') or '', sections=list(settings.get('sections') or []))
+    order = [p for p in settings.get('fallbacks') or [] if p in SYNC_PROVIDERS and p not in ('', AUTO)]  # #426: a CLI set up only on this Mac stays here
+    models = settings.get('fallbackModels') if isinstance(settings.get('fallbackModels'), dict) else {}
+    items['settings:fallbacks'] = dict(order=order, models={p: models[p] for p in order if clean_model(models.get(p))})
     # What is sent is what would be accepted: both sides then agree on every item, byte for byte.
     return {key: clean for key, clean in ((key, sync_clean(key, value)) for key, value in items.items()) if clean is not None}
 
@@ -164,7 +167,51 @@ def sync_clean(key, value):
         sections = value.get('sections', [])
         if not _text(value.get('rules', ''), 10000) or not isinstance(sections, list) or len(sections) > 200 or any(not _text(s, 100) for s in sections): return None
         return dict(rules=value.get('rules', ''), sections=sections)
+    if key == 'settings:fallbacks':
+        order, models = value.get('order'), value.get('models', {})
+        if not isinstance(order, list) or len(order) > 10 or any(not isinstance(p, str) or p not in SYNC_PROVIDERS or p in ('', AUTO) for p in order) or len(set(order)) < len(order): return None
+        if not isinstance(models, dict) or any(k not in order or not clean_model(v) for k, v in models.items()): return None
+        return dict(order=order, models=dict(models))
     return None
+
+
+SEED_SAME = ('name', 'color', 'shape', 'instructions', 'persona', 'provider', 'model', 'section', 'jobTitle', 'pinned', 'createdAt')
+
+
+def seed_name(value):
+    """#465: the name of the starter Bot whose synced fields these are, exactly as Zook first makes it (seeds), or ''."""
+    return next((s['name'] for s in seeds()['bots'] if all((value.get(k) or '') == (s.get(k) or '') for k in SEED_SAME)), '')
+
+
+def seed_untouched(store, bot):
+    """Lock held. A starter Bot of this Mac's that nobody has used or changed: no conversation, nothing else refers to it."""
+    if bot['id'] in _busy_bots(store) or bot.get('preparing') or not seed_name(bot) or bot.get('allowCommands') is False: return False
+    if any(bot.get(k) for k in ('account', 'effort', 'features', 'fallbacks', 'fallbackModels', 'enabledSkills', 'enabledMcp', 'webSearch', 'queue') + AUTO_MARKERS): return False
+    if bot.get('messages') or any(c.get('messages') or c.get('kind') for c in bot.get('chats') or []): return False
+    data = store.data
+    return not any(bot['id'] in (g.get('botIds') or []) for g in data.get('groups') or []) and not any(
+        x.get('botId') == bot['id'] for k in ('knowledge', 'memories', 'schedules', 'jobs') for x in data.get(k) or [] if isinstance(x, dict))
+
+
+def seed_twin(store, bot_id, value, items):
+    """Lock held. #465: two Macs that each made the starter Bots, joined with 合併, keep one of each. A Bot from another Mac that is
+    a starter as it was made, where this Mac's own one of the same name is untouched: the one that was talked to, or else the one
+    with the smaller id, is kept everywhere. Returns 'keep' (this Mac's stays, the other is not taken), this Mac's Bot that makes
+    way, or None. A Bot the user changed or made is never one of them: a duplicate is left rather than anything lost."""
+    name = seed_name(value)
+    if not name or any(b.get('id') == bot_id for b in store.data.get('deletedBots') or []): return None
+    twin = next((b for b in store.data['bots'] if b['name'] == name and seed_untouched(store, b)), None)
+    if not twin: return None
+    talked = any(isinstance(k, str) and (k.startswith('chats:%s:' % bot_id) or k.split(':')[0] in ('knowledge', 'memories') and isinstance(v, dict) and isinstance(v.get('v'), dict) and v['v'].get('botId') == bot_id) for k, v in items.items())
+    return twin if talked or bot_id < twin['id'] else 'keep'  # used there (a conversation, knowledge or a memory): that one stays
+
+
+def seed_make_way(store, twin, bot):
+    """Lock held. This Mac's untouched starter goes; the same one from another Mac takes its place with what this Mac allowed it."""
+    for k in LOCAL_GRANTS:
+        if k in twin: bot[k] = copy.deepcopy(twin[k])
+        else: bot.pop(k, None)
+    store.data['bots'].remove(twin)
 
 
 def sync_drop_bot(store, bot):
@@ -235,6 +282,14 @@ def sync_put(store, key, value, gone=()):
         found = next((x for x in items if x['id'] == parts[1]), None)
         if found: found.update(value)
         else: items.append(dict(value, id=parts[1]))
+        return True
+    if key == 'settings:fallbacks':  # #426: this Mac's own CLIs (custom ones) stay in its list, after the shared ones
+        settings = store.data['settings']
+        own = [p for p in settings.get('fallbacks') or [] if isinstance(p, str) and p not in SYNC_PROVIDERS and P.spec(store.data, p)]
+        mine = settings.get('fallbackModels') if isinstance(settings.get('fallbackModels'), dict) else {}
+        settings['fallbacks'] = (value['order'] + own)[:10]
+        settings['fallbackModels'] = dict(value['models'], **{p: mine[p] for p in own if p in mine})
+        clean_fallback_models(settings)
         return True
     if key == 'settings:shared':
         settings = store.data['settings']
@@ -327,8 +382,8 @@ def sync_pass(app):
             for key, value in local.items():
                 digest, old = _digest(value), stamps.get(key)
                 if not old or old[0] != digest:
-                    # Never earlier than the version it replaces, even if that one came from a Mac whose clock runs ahead.
-                    stamps[key] = [digest, 0 if joining else max(now, old[1] + 0.001 if old else 0), not joining, ((old[3] + [old[0]]) if old else [])[-20:]]; tombs.pop(key, None)
+                    # A new item on a Mac just updated (#426) counts as joining: the other Macs' list wins. Never earlier than the version it replaces, even if that one came from a Mac whose clock runs ahead.
+                    stamps[key] = [digest, 0 if joining or (not old and key == 'settings:fallbacks') else max(now, old[1] + 0.001 if old else 0), not joining, ((old[3] + [old[0]]) if old else [])[-20:]]; tombs.pop(key, None)
             for key in [k for k in stamps if k not in local and not waiting(k)]:
                 tombs[key] = max(now, stamps.pop(key)[1] + 0.001)
             # 2. What is newer on the other Macs.
@@ -347,6 +402,9 @@ def sync_pass(app):
                     value = sync_clean(key, entry.get('v'))
                     if value is None: continue
                     if joining and key == 'settings:shared' and not value['rules'] and key in local: value = dict(value, rules=local[key]['rules'])
+                    if key == 'settings:fallbacks' and mine and not mine[1] and not value['order'] and (local.get(key) or {}).get('order'): continue  # #426: an empty list there never clears the one set here
+                    twin = seed_twin(store, key[5:], value, items) if key.startswith('bots:') and not store.find('bots', key[5:]) else None
+                    if twin == 'keep': continue  # looked at again each round: once it is talked to there, it is taken
                     digest, history = _digest(value), _history(entry.get('p'))
                     if mine and mine[0] == digest: stamps[key] = [digest, entry['t'], False, history]; continue
                     theirs = {m['id'] for m in value['messages']} if key.startswith('chats:') else set()
@@ -357,6 +415,7 @@ def sync_pass(app):
                         bot['chats'].append(dict(id=ID(), title=((local[key]['title'] or '對話') + '（這台 Mac 的版本）')[:200], createdAt=NOW(), updatedAt=NOW(), messages=copy.deepcopy(local[key]['messages'])))
                         conflicts += 1
                     if sync_put(store, key, value, tombs):
+                        if twin: seed_make_way(store, twin, store.find('bots', key[5:]))
                         stamps[key] = [digest, entry['t'], False, history]; tombs.pop(key, None); took += 1
             # 管理員 is never given by a name from another Mac: only by the user here, or with this Mac's own Bot coming back (sync_put).
             # 3. This Mac's file: everything it has, with when each item last changed.
