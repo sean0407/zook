@@ -106,7 +106,8 @@ def update(target, body, kind):
         value = body['fallbacks']
         if value is None and kind == 'bot': changes['fallbacks'] = None  # follow the default order
         else:
-            if not isinstance(value, list) or len(value) > 10 or any(not isinstance(x, str) or not P.spec(_active['data'], x) for x in value): raise ValueError('備用模型無效。')
+            if isinstance(value, list) and len(value) > 10: raise ValueError('備用模型最多 10 個，請先移除幾個再修改。')  # #475④: say why
+            if not isinstance(value, list) or any(not isinstance(x, str) or not P.spec(_active['data'], x) for x in value): raise ValueError('備用模型無效。')
             changes['fallbacks'] = list(dict.fromkeys(value))
     if kind in ('settings', 'bot') and 'fallbackModels' in body:  # #425: the model each backup runs on ('' or left out: as provider_chain has it)
         value = body['fallbackModels']

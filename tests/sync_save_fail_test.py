@@ -68,6 +68,40 @@ class SaveFailTest(unittest.TestCase):
         with self.store.lock: self.assertEqual(json.dumps([self.store.data.get(k) for k in ('groups', 'knowledge', 'deletedBots', 'sync')]), kept)  # nothing went to the trash, still not switched on
         self.assertTrue(self.req('GET', '/api/sync')[1]['moved'])
 
+    def test_safety_copy_that_cannot_be_written_says_why(self):
+        """#470①: the copy made before joining is written first; a read-only folder there gets the same plain words and rollback."""
+        self.broken = False; self.req('GET', '/api/sync'); was = json.dumps(self.store.data.get('sync'), sort_keys=True)
+        real = m.backup_write
+        def backup_write(*a, **k): raise OSError(errno.EROFS, 'Read-only file system')
+        m.backup_write = backup_write
+        try: status, out = self.req('POST', '/api/sync', {'folder': str(self.folder), 'join': 'merge'})
+        finally: m.backup_write = real
+        self.assertEqual((status, out['error']), (500, '同步設定沒能存檔（資料夾唯讀或磁碟滿），已維持暫停。'))
+        with self.store.lock: self.assertEqual(json.dumps(self.store.data.get('sync'), sort_keys=True), was)
+        self.assertEqual(list(self.folder.iterdir()), [])
+
+    def test_errors_are_answered_after_the_lock_is_let_go(self):
+        """#470③: a slow connection never holds the lock while the refusal is sent."""
+        self.broken = False; self.req('GET', '/api/sync'); free = []
+        real = m.Handler.error
+        def error(handler, code, message):
+            took = []
+            def take():
+                took.append(self.store.lock.acquire(timeout=2))
+                if took[0]: self.store.lock.release()
+            t = threading.Thread(target=take); t.start(); t.join()
+            free.append((code, took[0])); return real(handler, code, message)
+        (self.folder / 'zook-sync-fedcba9876543210.json').write_text(json.dumps(dict(format=1, device=dict(name='別台'), items={})), encoding='utf-8')
+        m.Handler.error = error
+        try:
+            with self.store.lock: self.store.data['jobs'].append(dict(id='j1', status='running'))
+            self.assertEqual(self.req('POST', '/api/sync', {'folder': str(self.folder), 'join': 'replace'})[0], 409)
+            with self.store.lock: self.store.data['jobs'].clear()
+            self.broken = True
+            self.assertEqual(self.req('POST', '/api/sync', {'folder': str(self.folder), 'join': 'merge'})[0], 500)
+        finally: m.Handler.error = real
+        self.assertEqual(free, [(409, True), (500, True)])
+
 
     def repick_that_cannot_save_keeps_marks(self, join):
         self.broken = False
