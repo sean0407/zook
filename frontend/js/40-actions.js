@@ -295,6 +295,7 @@
         case 'sched-more': {
           const text = el.closest('.sched-card')?.querySelector('.sched-content'), open = text?.classList.toggle('folded') === false;
           el.textContent = open ? '收起' : '展開'; el.setAttribute('aria-expanded', String(open));
+          schedOpen[open ? 'add' : 'delete'](id);  // #463②: stays open when the page is drawn again
           break;
         }
         case 'schedule-history':
@@ -361,7 +362,7 @@
           break;
         }
         case 'open-message':
-          state.query = ''; await openConversation('bot', el.dataset.bot, id);
+          state.query = ''; state.searchedFor = ''; state.searchHits = []; await openConversation('bot', el.dataset.bot, id);
           break;
         case 'chats':
           if (!(await leaveModalForm())) break;  // not while it is being saved

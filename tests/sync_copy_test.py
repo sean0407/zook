@@ -117,9 +117,7 @@ class SyncCopyTest(unittest.TestCase):
         self.assertEqual(status, 200, view); self.assertTrue(view['on']); self.assertFalse(view['moved'])
         self.assertEqual(len(list(other.glob('zook-sync-*.json'))), 1)
         self.assertNotEqual(next(other.glob('zook-sync-*.json')).name, real.name)  # as a Mac of its own
-        js = ''.join(p.read_text(encoding='utf-8') for p in sorted((Path(__file__).resolve().parents[1] / 'frontend/js').glob('*.js')))
-        paused = js[js.index('if (s.moved)'):]; paused = paused[:paused.index('\n')]
-        self.assertIn('data-up="sync-pick"', paused); self.assertIn('data-up="sync-stop"', paused)  # the paused section offers the folder chooser and 停止同步 too
+        # the paused section offers the folder chooser and 停止同步 too: drawn in sync_save_fail_test.PausedSectionTest
 
     def test_a_copy_of_older_data_that_never_synced_joins_as_another_mac(self):
         a = self.start('a'); a.req('GET', '/api/sync'); a.close()

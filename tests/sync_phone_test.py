@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """A phone paired with two Macs (#414): the Mac that takes a phone's message syncs first, so it has what the other Mac wrote
 last, and Zook syncs once more as it closes. With 多台 Mac 同步 off nothing changes."""
-import base64, hashlib, http.client, importlib.util, json, os, subprocess, sys, tempfile, threading, time, unittest
+import base64, hashlib, http.client, importlib.util, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,7 +62,13 @@ class PhoneSyncTest(unittest.TestCase):
         for k, v in self.env.items():
             if v is None: os.environ.pop(k, None)
             else: os.environ[k] = v
-        self.temp.cleanup()
+        # #458: a reply may still be writing into the folder as it is removed ("Directory not empty"): try again, then leave it.
+        for _ in range(30):
+            shutil.rmtree(self.temp.name, ignore_errors=True)
+            if not os.path.exists(self.temp.name): break
+            time.sleep(0.1)
+        try: self.temp.cleanup()  # whatever is left; a folder already gone is fine
+        except OSError: pass
 
     def wait_idle(self, mac):
         end = time.time() + 15
