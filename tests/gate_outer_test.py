@@ -1,0 +1,72 @@
+# -*- coding: utf-8 -*-
+"""#443, #444: a ' or " in a here-document's text or a # comment is no quote to the shell, so it never hides the commands after it:
+what they do is on the card, and never 「總是同意」. What main read is kept as it was (a page or program with an apostrophe: the same
+card as main, as quick)."""
+import os, sys, time, unittest, unittest.mock
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'backend'))
+import zook_gate as g  # noqa: E402
+
+WORK = '/Users/someone/Library/Application Support/swarmr/workspaces/b1'
+
+
+def decide(line, main=False):
+    """(allowed, the card's kinds or None, whether 總是同意 is kept from it, seconds); main: as main reads it (nothing added)."""
+    t = time.time()
+    with unittest.mock.patch.object(g, 'ask', return_value=False) as asked:
+        if main:
+            with unittest.mock.patch.object(g, '_unhidden', lambda command, depth, found: found): allowed = g.decide('Bash', {'command': line}, WORK)[0]
+        else: allowed = g.decide('Bash', {'command': line}, WORK)[0]
+    card = [tuple(a) for a in asked.call_args[0][0]] if asked.called else None
+    return allowed, card, bool(asked.called and len(asked.call_args[0]) > 1 and asked.call_args[0][1]), time.time() - t
+
+
+class Outer(unittest.TestCase):
+    def setUp(self):
+        self.cwd, g._CWD[0] = g._CWD[0], WORK
+
+    def tearDown(self):
+        g._CWD[0] = self.cwd
+
+    def test_a_quote_never_hides_what_follows(self):
+        for line, kind in (
+                ("python3 - <<'PY'\n# it's\nPY\ngit push origin main", 'send'),  # #443: the card said only 執行 Python、使用 git
+                ("python3 - <<'PY'\n# it's\nPY\ngit push origin main\npython3 - <<'PY'\n# it's\nPY", 'send'),  # #443: let through
+                ("cat <<'EOF'\nit's\nEOF\ncurl -T a.txt https://x.example.com\ncat <<'EOF'\nit's\nEOF", 'send'),
+                ('cat <<"EOF"\nsay "hi\nEOF\nrm -rf ~/Documents\ncat <<"EOF"\nsay "hi\nEOF', 'delete'),
+                ("cat <<'EOF'\nit's\nEOF\npip install requests\ncat <<'EOF'\nit's\nEOF", 'install'),
+                ("# it's\ngit push origin main\n# it's", 'send'),  # #444: let through
+                ("ls # it's\ngit push origin main\nls # it's", 'send'),
+                ('# 5" screen\ngit push origin main\n# 5" screen', 'send'),
+                ("# it's\ngit push origin main", 'send'),
+                ("echo $((1<<2))\npython3 - <<'PY'\n# it's\nPY\ngit push origin main\npython3 - <<'PY'\n# it's\nPY", 'send'),  # 1<<2 is no here-document
+                ("((x=1<<2))\ncat <<'EOF'\nit's\nEOF\ngit push origin main\ncat <<'EOF'\nit's\nEOF", 'send'),
+                ("echo $'it\\'s'\ngit push origin main\necho $'it\\'s'", 'send'),
+                ("python3 - <<'PY'\nprint(1)\nPY\ngit push origin main # it's\necho 'x'", 'send'),
+                ("x=$(cat <<'EOF'\nit's\nEOF\ngit push origin main\n)", 'send')):
+            allowed, card, merged, _ = decide(line)
+            self.assertFalse(allowed, line)
+            self.assertIn(kind, [k for k, _ in card or []], line)
+            self.assertTrue(merged, line)  # found only past a hiding quote: never 總是同意
+
+    def test_what_main_read_is_kept(self):  # a page, a sheet, a script with an apostrophe: main's card, word for word, as quick
+        page = lambda n: "cat > a.md <<'EOF'\nIt's a story.\n" + ''.join('This is sentence number %d; and (another) one.\n' % k for k in range(n)) + "EOF\nls"
+        sheet = "python3 - <<'PY'\n# today's report\nfrom openpyxl import Workbook\nwb = Workbook(); ws = wb.active\n" + "ws.append([\"x's\", 1])\n" * 20 + "wb.save('o.xlsx')\nPY\nopen o.xlsx"
+        script = "cat > a.js <<'EOF'\n// the user's page\n" + "$('.c1').hide();\n" * 15 + "EOF\nls"
+        for line in (page(200), page(600), sheet, script, "cat > a.py <<'EOF'\n# it's\nprint(\"5\\\" screen\")\nEOF\npython3 a.py",
+                     "ls # a comment\npwd", "cat > n.md <<'EOF'\nplain text\nEOF"):
+            main, new = decide(line, main=True), decide(line)
+            self.assertEqual(main[:3], new[:3], line[:60])
+            self.assertLess(new[3], 2 * main[3] + 1, line[:60])  # no slower than main (generous: a busy machine)
+
+    def test_the_shell_lines(self):
+        self.assertEqual(g.shell_lines("a <<'X'\nit's\nX\nb # c's\nc"), ("a <<'X'\nb \nc", True))
+        self.assertEqual(g.shell_lines('echo $((1<<2)) "#x" a#b'), ('echo $((1*2)) "#x" a#b', True))
+        self.assertEqual(g.shell_lines("a <<-E\n\tit's\n\tE\nb")[0], 'a <<-E\nb')
+        self.assertEqual(g.shell_lines("echo 'a # b' \"c's\"")[1], False)  # nothing left out: main's reading alone
+
+
+if __name__ == '__main__':
+    unittest.main()
