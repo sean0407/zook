@@ -198,7 +198,9 @@ class ElsewhereTest(unittest.TestCase):
 
     def test_a_replace_join_whose_first_round_never_comes_pauses_later(self):  # #452: the wait has an end, said once
         self.real(self.a); self.clock[0] = START + 3600 + 30
-        with mock.patch.object(self.a.m, 'sync_pass', lambda app: None): self.a.route('POST', dict(folder=str(self.folder), join='replace'))
+        def failing(app):
+            with self.a.store.lock: self.a.store.data['sync']['lastError'] = '找不到同步資料夾。'  # a first round that fails for now is tried again
+        with mock.patch.object(self.a.m, 'sync_pass', failing): self.a.route('POST', dict(folder=str(self.folder), join='replace'))
         self.a.tick(); self.assertTrue(self.a.schedule(self.sid)['on'])  # waiting for the Bots to come back
         self.clock[0] += self.a.m.JOIN_WAIT; self.a.tick(); self.a.tick(); item = self.a.schedule(self.sid)
         self.assertEqual((item['on'], len([n for n in self.a.notes if n.startswith('失敗')])), (False, 1))

@@ -107,9 +107,9 @@ class Scheduling:
 
 def joining(store, bot_id):
     """#452: a 取代 join set this Mac's Bots aside and the first round, which brings them back from the folder, has not been yet.
-    Waited for a few minutes at most: a round that never comes pauses the schedule as a Bot gone does (#440). Lock held."""
+    A round that fails is tried again; waited for a few minutes at most: one that never comes pauses the schedule as a Bot gone does (#440). Lock held."""
     state = store.data.get('sync') or {}
-    if not state.get('folder') or state.get('lastAt') or state.get('lastError') or sync_moved(store, state): return False
+    if not state.get('folder') or state.get('lastAt') or sync_moved(store, state): return False
     aside = next((b for b in store.data.get('deletedBots') or [] if isinstance(b, dict) and b.get('id') == bot_id and not b.get('recovered')), None)
     try: return bool(aside) and (datetime.datetime.fromisoformat(NOW()) - datetime.datetime.fromisoformat(aside.get('deletedAt'))).total_seconds() < JOIN_WAIT
     except (TypeError, ValueError): return False
