@@ -9,13 +9,15 @@
   const stopAllText = c => [c.replies ? c.replies + ' 則回覆' : '', c.groups ? c.groups + ' 個群組討論' : ''].filter(Boolean).join('與 ');
   const stopAllBar = () => stopAllText(stopAllCounts()) ? '<div class="stop-all-bar"><button type="button" class="text-btn stop-all-btn" data-stop-all="1" title="停止所有進行中的回覆和群組討論（⌘.）">■ 全部停止</button></div>' : '';
   let stopAllAsking = false;
+  // #482: the replies 全部停止 ended; their own 「已停止回覆」 (poll, 30-pages.js) would cover the toast that counts them all.
+  const stoppedAll = new Set(), quietStop = jobId => stoppedAll.has(jobId);
   async function stopAllAsk() {
     const counts = stopAllCounts(), what = stopAllText(counts);
     if (!what || stopAllAsking || state.modal || document.querySelector('#ask-root, .modal-overlay')) return;
     stopAllAsking = true;
     try {
       await ask({title: '全部停止？', lines: ['要停止 ' + what + '嗎？', '排隊中的訊息也會清掉。已經完成的內容會保留。'], ok: '全部停止', keep: '取消',
-                 run: async () => { const r = await post('stop-all'); toast(r.text || '已停止。'); }});
+                 run: async () => { const r = await post('stop-all'); (r.items || []).forEach(x => stoppedAll.add(x.id)); toast(r.text || '已停止。'); }});
       await refresh();  // CLIs still ending show 正在停止…
     } finally { stopAllAsking = false; }
   }

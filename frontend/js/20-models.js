@@ -322,6 +322,7 @@
       return [...new Set(rows.map(r => r.group))].map(g => `<optgroup label="${esc(g)}">${rows.filter(r => r.group === g).map(r => `<option value="${esc(at + r.id)}">${esc(name + ' · ' + r.name)}</option>`).join('')}</optgroup>`).join('');
     }).join('');
   }
+  const MODEL_WAIT_MS = 8000;
   // Every CLI's list, read once and kept until 重新整理清單; the menu is drawn at once and again as each list comes in.
   async function loadModels(form, force = false) {
     if (!form || !form.isConnected) return;
@@ -338,6 +339,11 @@
     if (force) clis.forEach(p => { delete lists[p.id]; delete waits[p.id]; });
     draw();
     const stamp = form.modelStamp = (form.modelStamp || 0) + 1, note = form.querySelector('.model-note'), left = clis.filter(p => !lists[p.id] && p.installed !== false);
+    // #480②: a CLI that is slow to answer (up to 30 s on the Mac) is said in plain words after MODEL_WAIT_MS; its list still comes in later.
+    const say = () => {
+      const failed = clis.filter(p => lists[p.id]?.error || waits[p.id]).map(p => providerShort(p.id));  // kept until 重新整理清單, so drawing the page again does not ask again
+      if (form.isConnected && form.modelStamp === stamp) note.textContent = failed.length ? `讀不到 ${failed.join('、')} 的型號清單，可以按「重新整理清單」再試一次。` : '';
+    };
     if (left.length) {
       note.textContent = '正在讀取型號清單…';
       const ask = p => {  // one request a CLI at a time; an older one that ends after 重新整理清單 asked again writes nothing
@@ -348,10 +354,11 @@
         }, () => { if (waits[p.id] === req) lists[p.id] = {models: [], error: true}; }).finally(() => { if (waits[p.id] === req) delete waits[p.id]; });
         return waits[p.id] = req;
       };
-      await Promise.all(left.map(p => (waits[p.id] || ask(p)).then(draw)));
+      const all = Promise.all(left.map(p => (waits[p.id] || ask(p)).then(draw)));
+      all.then(say);
+      await Promise.race([all, new Promise(done => setTimeout(done, MODEL_WAIT_MS))]);
     }
-    const failed = clis.filter(p => lists[p.id]?.error).map(p => providerShort(p.id));  // kept until 重新整理清單, so drawing the page again does not ask again
-    if (form.isConnected && form.modelStamp === stamp) note.textContent = failed.length ? `讀不到 ${failed.join('、')} 的型號清單，可以按「重新整理清單」再試一次。` : '';
+    say();
   }
 
   function saveBotDraft(form) {

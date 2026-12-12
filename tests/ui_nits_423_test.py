@@ -64,7 +64,8 @@ const btn = {offsetWidth: 70, closest: () => dd, setAttribute() {}, getBoundingC
 const window = {innerWidth: W, innerHeight: H}, innerWidth = W, innerHeight = H, closeDropdowns = () => {}, ddFilter = () => {}, setTimeout = () => {};
 const e = {stopPropagation() {}};
 eval(place + '\n(() => {' + src.slice(start, end) + '})()');
-console.log(JSON.stringify({left: parseFloat(menu.style.left), width: menu.offsetWidth}));
+const left = menu.style.left === 'auto' ? W / Z - parseFloat(menu.style.right) - menu.offsetWidth : parseFloat(menu.style.left);  // #481: held by its right edge
+console.log(JSON.stringify({left, width: menu.offsetWidth}));
 '''
 
     def test_menu_stays_inside_the_window_when_zoomed(self):

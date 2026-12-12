@@ -327,7 +327,7 @@
       setTimeout(() => refresh().then(startPollers).catch(() => {}), 700);  // the next message in line starts right after this one ends
       if (j.status === 'completed') loadOutputs(botId, true);  // so new files show up, and their names in the reply open a preview
       if (j.status === 'failed') toast(j.error || '回覆失敗');
-      if (j.status === 'cancelled') toast('已停止回覆')
+      if (j.status === 'cancelled' && !quietStop(jobId)) toast('已停止回覆')
     } catch (e) {
       delete state.pollers[jobId];
       toast(e.message);
@@ -375,7 +375,11 @@
         menu.style.maxHeight = '';
         const at = menuPlace(r.top, r.bottom, menu.scrollHeight + menu.offsetHeight - menu.clientHeight, innerHeight);  // with its border
         Object.assign(menu.style, {top: at.top + 'px', maxHeight: at.maxHeight + 'px'});
-        menu.style.left = Math.max(8, Math.min(r.right - Math.max(menu.offsetWidth, r.width, 220), innerWidth - menu.offsetWidth - 8)) + 'px';
+        // #481: held at the button's right edge, so a menu that grows while open (a model list coming in) grows to the left,
+        // never past the button or the window; only one with no room on the left starts at the window's left edge instead.
+        const w = Math.max(menu.offsetWidth, r.width, 220), roomy = r.right - w >= 8;
+        Object.assign(menu.style, roomy ? {left: 'auto', right: innerWidth - r.right + 'px', maxWidth: r.right - 8 + 'px'}
+          : {left: Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px', right: 'auto', maxWidth: innerWidth - 16 + 'px'});
       }
       e.stopPropagation(); return;
     }
