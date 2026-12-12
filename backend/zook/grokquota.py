@@ -8,6 +8,7 @@ import fcntl as _fcntl, pty as _pty, select as _select, signal as _signal, struc
 
 GROK_LEFT = re.compile(r'Weekly limit left:\s*(\d{1,3}(?:\.\d+)?)\s*%')
 GROK_SCREEN_WAIT = 12  # seconds Grok gets to draw its screen (it takes about one)
+GROK_PROMPT_WAIT = 3  # seconds the figure still gets once Grok's prompt 「❯」 is up (1.0.106 no longer shows it there at all)
 GROK_TRUST = 'Do you trust the contents of this directory?'
 # Every terminal code Grok sends, including the ones ended by ESC \ that the ANSI pattern elsewhere does not expect.
 GROK_CODES = re.compile(r'\x1b\[[0-9;?<>=!]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\|\x1b[()][A-Za-z0-9]|\x1b[=>78]')
@@ -87,8 +88,8 @@ def grok_only_trust_question(screen, folder):
     rest, names = screen[at + len(GROK_TRUST):], {str(folder), os.path.realpath(str(folder))}
     if not any(n in rest for n in names): return False
     for word in sorted(names | set(GROK_TRUST_WORDS), key=len, reverse=True): rest = rest.replace(word, ' ')
-    return all(t in ('y', 'n') or re.fullmatch(r'\d+(?:\.\d+)*', t) or re.fullmatch(r'[⠀-⣿─-╿]+', t) or (t.startswith('/') and t.endswith('/' + folder.name))
-               for t in rest.split())  # the logo, frame lines, the version and Grok's shortened form of the same path
+    return all(t in ('y', 'n') or re.fullmatch(r'\d+(?:\.\d+)*', t) or t in ('[stable]', '[alpha]', '[beta]') or re.fullmatch(r'[⠀-⣿─-╿]+', t) or (t.startswith('/') and t.endswith('/' + folder.name))
+               for t in rest.split())  # the logo, frame lines, the version and its channel such as [stable], and Grok's shortened form of the same path
 
 
 def grok_screen_left(path, env, folder, wait=None):
@@ -109,7 +110,7 @@ def grok_screen_left(path, env, folder, wait=None):
         os.close(master); os.close(slave); return None
     os.close(slave)
     seen, left, end = b'', None, time.monotonic() + (wait or GROK_SCREEN_WAIT)
-    sent, quiet_since = False, time.monotonic()
+    sent, quiet_since, prompt = False, time.monotonic(), False
     try:
         while time.monotonic() < end and left is None:
             if not _select.select([master], [], [], 0.3)[0]:
@@ -122,8 +123,11 @@ def grok_screen_left(path, env, folder, wait=None):
             if not chunk: break
             quiet_since = time.monotonic()
             seen = (seen + chunk)[-200000:]
-            found = GROK_LEFT.findall(GROK_CODES.sub('', seen.decode('utf-8', 'replace')))
+            text = GROK_CODES.sub('', seen.decode('utf-8', 'replace'))
+            found = GROK_LEFT.findall(text)
             if found: left = _grok_percent(float(found[-1]))  # the newest figure on the screen
+            elif not prompt and (sent or GROK_TRUST not in text) and '❯' in text[text.rfind(GROK_TRUST) + 1:]:  # past the trust question, the prompt is up: 讀不到 soon
+                prompt = True; end = min(end, time.monotonic() + GROK_PROMPT_WAIT)
     finally:
         try: os.close(master)  # Grok's terminal goes away, which ends its session
         except OSError: pass
