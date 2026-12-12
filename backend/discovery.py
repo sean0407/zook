@@ -4,6 +4,7 @@ The private part of what it returns holds credentials and must never reach the U
 import copy
 import glob
 import hashlib
+import itertools
 import json
 import os
 from pathlib import Path
@@ -51,11 +52,15 @@ def _sid(source, name):
 def _frontmatter(text):
     name, description = '', ''
     if text.startswith('---'):
-        for line in text.split('---', 2)[1].splitlines()[:80]:
+        lines = text.split('---', 2)[1].splitlines()[:80]
+        for at, line in enumerate(lines):
             if line.startswith('name:'):
                 name = line[5:].strip().strip('\"\'')
             if line.startswith('description:'):
                 description = line[12:].strip().strip('\"\'')
+                if description in ('|', '>', '|-', '>-', '|+', '>+'):  # a YAML block: the indented lines below are the text (#423)
+                    block = [x.strip() for x in itertools.takewhile(lambda x: not x.strip() or x[:1] in ' \t', lines[at + 1:])]
+                    description = ' '.join(x for x in block if x)
     return name, description
 
 

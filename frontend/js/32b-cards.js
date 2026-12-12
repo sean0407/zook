@@ -304,7 +304,7 @@
   }
   function accountCards() {
     const list = state.accounts?.providers;
-    if (!list) return `<section class="usage-block"><h2>剩餘額度</h2>${loadingBlock('正在向各家 CLI 確認登入狀態，第一次打開約需 10 秒…')}</section>`;
+    if (!list) return `<section class="usage-block"><h2>剩餘額度</h2>${loadingBlock('正在向各家 CLI 確認登入狀態，可能要等半分鐘…')}</section>`;
     const shown = list.filter(p => p.installed || p.install?.state === 'running');  // a failed install is retried from ＋ 新增模型
     const waiting = list.length - shown.length;
     const fams = usageFamilies(shown), statuses = new Map();

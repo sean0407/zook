@@ -182,14 +182,15 @@
   // #181: every card says in Chinese what it can do. A Skill described in another language gets a line from what it is for.
   const SKILL_DOES = {'公司流程': '照公司的固定流程處理工作', '文件與簡報': '製作或處理文件、簡報、試算表與翻譯', '信件與行事曆': '處理信件、行事曆與會議',
     '設計與圖像': '做設計、圖卡與圖片', '資料分析': '分析資料，做報表與圖表', '研究與知識': '查資料、整理知識與摘要', '開發': '寫程式、測試與開發相關的工作', '其他': '一套特定工作的做法'};
-  const hasChinese = text => /[\u4e00-\u9fff]/.test(text || '');
-  const skillDoes = i => hasChinese(i.description) ? '能做什麼：' + i.description.trim() : '能做什麼：' + SKILL_DOES[skillCategory(i)] + '。' + (i.description ? '原文說明：' + i.description.trim() : '');
+  // #423: a description that is mostly English (a few Chinese trigger words do not count) is not shown; the card says what it is for instead.
+  const mostlyChinese = text => { const zh = (String(text || '').match(/[\u4e00-\u9fff]/g) || []).length; return zh > 0 && zh * 4 >= (String(text).match(/[A-Za-z]/g) || []).length; };
+  const skillDoes = i => '能做什麼：' + (mostlyChinese(i.description) ? i.description.trim() : SKILL_DOES[skillCategory(i)] + '。');
   // What a Skill is for, read from its name and description. The first match wins.
   const SKILL_CATEGORIES = [
     ['公司流程', /^(logi|works)[-_ ]|logitech|沃克思|posm|報價|發票|開案|展示品|贈品|駐點|月刊|活動通知/i],
     ['文件與簡報', /docx|pptx|pdf|xlsx|word|excel|powerpoint|簡報|slides?\b|deck|試算表|spreadsheet|文件|翻譯|translate/i],
     ['信件與行事曆', /mail|gmail|信件|郵件|calendar|行事曆|早報|morning|會議|meeting/i],
-    ['設計與圖像', /design|canvas|theme|figma|圖卡|carousel|視覺|poster|海報|image|圖片|素材|pexels|art\b/i],
+    ['設計與圖像', /design|canvas|theme|figma|圖卡|carousel|視覺|poster|海報|image|圖片|素材|pexels|\bart\b/i],
     ['資料分析', /data|sql|analy|dashboard|viz|統計|報表|chart|圖表|\bbi\b/i],
     ['研究與知識', /research|wiki|notebook|obsidian|知識|研究|摘要|summar/i],
     ['開發', /code|api|mcp|git|debug|test|frontend|webapp|程式|開發|skill-creator|routing|plugin/i],
@@ -212,9 +213,9 @@
         const [cls, label] = mcpStatus(i);
         const test = state.mcpTests[i.id], failed = test?.status === 'error' ? '原因：' + (test.error || '不明') : '', blocked = mcpBlocked(i);
         const gmailOn = (inv.mcp || []).some(x => x.gmail && !x.needsSetup);  // the two Google cards are two ways in, not one account twice
-        const description = i.id === 'builtin:workspace' ? '在 Bot 自己的工作區讀寫檔案。' : i.needsKey ? '匯入時沒有帶金鑰，請貼上金鑰。' : i.copied ? 'Zook 已經有自己的一份，Bot 用的是 Zook 那一份。' : i.gmail && i.needsSetup ? '用應用程式密碼連接，可以搜尋、讀信、寫草稿和寄信。寄信前一定先問。' : i.google && i.needsSetup ? (gmailOn ? '另一種連法：用 Google 帳號登入，還能查行事曆和雲端硬碟。只要收發信的話，上面的 Gmail 已經連接好，不用登入這裡。' : '用 Google 帳號登入後，Bot 可以讀信、查行事曆和雲端硬碟。') : i.about ? '能做什麼：' + i.about : (t => t?.status === 'error' ? (i.editable ? connectorPlace(i.config) : '目前無法使用。') : t?.status === 'ready' ? '能做什麼：' + (t.tools || []).slice(0, 8).map(x => x.name.replace(/_/g, ' ')).join('、') : i.gmail ? `已連接 ${i.address}。寄信前一定先問。` : (i.editable ? connectorPlace(i.config) : sourceName(i.plugin || i.source, 'mcp') + '。'))(state.mcpTests[i.id]);
+        const description = i.id === 'builtin:workspace' ? '在 Bot 自己的工作區讀寫檔案。' : i.needsKey ? '匯入時沒有帶金鑰，請貼上金鑰。' : i.copied ? 'Zook 已經有自己的一份，Bot 用的是 Zook 那一份。' : i.gmail && i.needsSetup ? '用應用程式密碼連接，可以搜尋、讀信、寫草稿和寄信。寄信前一定先問。' : i.google && i.needsSetup ? (gmailOn ? '另一種連法：用 Google 帳號登入，還能查行事曆和雲端硬碟。只要收發信的話，上面的 Gmail 已經連接好，不用登入這裡。' : '用 Google 帳號登入後，Bot 可以讀信、查行事曆和雲端硬碟。') : i.about ? '能做什麼：' + i.about : (t => t?.status === 'error' ? (i.editable ? connectorPlace(i.config) : '目前無法使用。') : t?.status === 'ready' ? '能做什麼：' + (t.tools || []).slice(0, 8).map(x => x.name.replace(/_/g, ' ')).join('、') : i.gmail ? `${i.address}。寄信前一定先問。` : (i.editable ? connectorPlace(i.config) : sourceName(i.plugin || i.source, 'mcp') + '。'))(state.mcpTests[i.id]);
         const group = sourceName(i.plugin || i.source, 'mcp'), closed = !on && !i.copied && !i.needsKey && !i.needsSetup && group !== MCP_FOUND;
-        return {id: i.id, icon: i.icon, name: i.id === 'builtin:workspace' ? 'Bot 工作區' : i.name, description, group: closed ? MCP_CLOSED : group, meta: i.copied ? '來源設定仍保留' : i.needsKey ? '等待金鑰' : on ? (blocked ? (i.needsLogin || test?.needsLogin ? '已開啟 · 目前無法使用' : '已開啟') : '所有 Bot 共用中') : '未開啟',
+        return {id: i.id, icon: i.icon, name: i.id === 'builtin:workspace' ? 'Bot 工作區' : i.name, description, group: closed ? MCP_CLOSED : group, meta: i.copied ? '來源設定仍保留' : i.needsKey ? '等待金鑰' : on ? (blocked ? (i.needsLogin || test?.needsLogin ? '已開啟 · 目前無法使用' : '已開啟') : '所有 Bot 共用中') : closed ? MCP_CLOSED : '未開啟',  // #423: in 已關閉 it says the same word as its section
           on: on && !i.copied && !i.needsKey, toggle: 'mcp', toggleLabel: on ? (blocked ? '已開啟，但目前無法使用。按一下停用' : '停用這個連接器') : '開放給所有 Bot', status: i.copied || !label ? null : [cls, label], editable: !!i.editable, gmail: !!i.gmail, google: !!i.google, needsSetup: !!i.needsSetup,
           needsKey: !!i.needsKey, note: failed, moved: i.copied ? '已複製' : '', copyable: !!i.copyable, canLogin: !!i.canLogin && (i.signedIn || i.needsLogin || test?.status !== 'error' || !!test.needsLogin), signedIn: !!i.signedIn && !test?.needsLogin, needsLogin: !!i.needsLogin || !!test?.needsLogin, accounts: i.accounts || []};
       });

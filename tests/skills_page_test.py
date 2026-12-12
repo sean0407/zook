@@ -76,7 +76,7 @@ console.log(JSON.stringify(ctx.out));
                   {'id': 's:zh', 'name': '客服回覆', 'description': '依公司語氣回覆客戶問題。', 'source': 'zook', 'origin': 'custom', 'editable': True}]
         items, _ = self.run_page(self.state(skills, off=['s:en']), 'skills')
         self.assertTrue(items['s:en']['description'].startswith('能做什麼：製作或處理文件'))
-        self.assertIn('原文說明：Use this skill', items['s:en']['description'])
+        self.assertNotIn('Use this skill', items['s:en']['description'])  # #423: no English on the card
         self.assertEqual(items['s:zh']['description'], '能做什麼：依公司語氣回覆客戶問題。')
         self.assertTrue(items['s:zh']['writable']); self.assertNotIn('editable', items['s:zh'])  # editable is the connector card's 編輯/移除; self.assertEqual(items['s:zh']['meta'], '你寫的 Skill')
         self.assertEqual((items['s:en']['group'], items['s:zh']['group']), ('已關閉', '已開啟'))
