@@ -444,7 +444,7 @@ def command_boundaries(command, depth=0):
 def _command_boundaries(command, depth=0):
     if not isinstance(command, str): return []
     if depth > 4: return [_hit('unclear', '（指令包了太多層）')]
-    found, command = [], re.sub(r'\\\r?\n', lambda m: m.group() if '#' in command[command.rfind('\n', 0, m.start()) + 1:m.start()] else '', command)  # a backslash at the end of a line joins it to the next (r\⏎m is rm)
+    found, given, command = [], command, re.sub(r'\\\r?\n', lambda m: m.group() if '#' in command[command.rfind('\n', 0, m.start()) + 1:m.start()] else '', command)  # a backslash at the end of a line joins it to the next (r\⏎m is rm)
     _LINES.append(command)  # a cd here leads the searches of the commands inside it too
     try:
         for inner in _inner(command): found += [_hit('unclear', '（括號沒有成對）')] if inner is None else command_boundaries(inner, depth + 1)
@@ -466,7 +466,7 @@ def _command_boundaries(command, depth=0):
             found += _piped_names(parts, n, piped, words, read, stripped, command)  # … | xargs cat: names another command lists (#344)
             found += _argv_boundaries(stripped, command, depth)
     finally: _LINES.pop()
-    return found
+    return _unhidden(given, depth, found)  # what a quote in a here-document's text or a comment hid from this reading (#443, #444)
 
 
 def _without_inner(command):
@@ -918,13 +918,13 @@ def decide(tool, data, home=''):
     each 「無法判讀」) is read again with each here-document's text as one action (#415), and asked on one card when it fits."""
     away = outside_roots(tool, data, home)
     if away: return False, held_refusal(away)
-    was, _HEREDOC[0], _SEEN[0] = _HEREDOC[0], False, {}
+    was, _HEREDOC[0], _SEEN[0], _HIDDEN[0] = _HEREDOC[0], False, {}, False
     try:
         said = _verdict(tool, data, home)
         if said[0] == 'full': said = _merged_card(tool, data, home) or said  # exactly one plain python3 - <<'PY' text, nothing else risky
     finally: _HEREDOC[0], _SEEN[0] = was, None
     if said[0] != 'ask': return said[1]
-    if (ask(said[1], True) if said[2] else ask(said[1])): return True, ''
+    if (ask(said[1], True) if said[2] or _HIDDEN[0] else ask(said[1])): return True, ''  # found only past a hiding quote: never 總是同意
     return False, '使用者沒有允許：%s。不要改用其他方法做這件事，直接告訴使用者沒有做。' % '；'.join(t for _, t in said[1])
 
 
@@ -992,6 +992,7 @@ def main():
 _load('zook_gate_shell.py')  # where a command runs and what it reads: cd, variables, xargs -a (queue #293)
 _load('zook_gate_script.py')  # a script file the command runs is read as the line would be (PR #164)
 _load('zook_gate_heredoc.py')  # a here-document's program or file is one action (#415)
+_load('zook_gate_outer.py')  # the shell's own lines, here-documents' text and comments left out (#443, #444)
 _load('zook_gate_google.py')  # the built-in Google tools' drafts and Sheet writes (#409)
 
 if __name__ == '__main__':
