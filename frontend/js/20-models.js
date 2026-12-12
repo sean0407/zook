@@ -341,7 +341,8 @@
     const stamp = form.modelStamp = (form.modelStamp || 0) + 1, note = form.querySelector('.model-note'), left = clis.filter(p => !lists[p.id] && p.installed !== false);
     // #480②: a CLI that is slow to answer (up to 30 s on the Mac) is said in plain words after MODEL_WAIT_MS; its list still comes in later.
     const say = () => {
-      const failed = clis.filter(p => lists[p.id]?.error || waits[p.id]).map(p => providerShort(p.id));  // kept until 重新整理清單, so drawing the page again does not ask again
+      // #486: an answer of 'unavailable' (Grok's list past the Mac's 20 s) is no list either; a generic CLI with no list of its own is not
+      const failed = clis.filter(p => lists[p.id]?.error || waits[p.id] || lists[p.id]?.status === 'unavailable' && p.kind !== 'generic').map(p => providerShort(p.id));  // kept until 重新整理清單, so drawing the page again does not ask again
       if (form.isConnected && form.modelStamp === stamp) note.textContent = failed.length ? `讀不到 ${failed.join('、')} 的型號清單，可以按「重新整理清單」再試一次。` : '';
     };
     if (left.length) {

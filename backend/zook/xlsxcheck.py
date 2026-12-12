@@ -56,6 +56,16 @@ def _xlink(raw):
     return (m.group(1).replace("''", "'") if m.group(1) is not None else m.group(2)), _xpos(m.group(3))
 
 
+def _xlink_moved(raw, master, pos):
+    """#485: what a filled-down cell of a shared formula =F4 points at: the master's target moved by the cell's offset, $ parts kept."""
+    link = _xlink(raw)
+    if not link or not master or not pos: return None
+    ref = _XLINK.match(_xnamed(raw)).group(3)
+    row = link[1][0] + (0 if re.search(r'\$[0-9]', ref) else pos[0] - master[0])
+    col = link[1][1] + (0 if ref.startswith('$') else pos[1] - master[1])
+    return (link[0], (row, col)) if row > 0 and col > 0 else None
+
+
 def _xpos(ref):
     m = _XCELL.match(str(ref or '').upper())
     if not m: return None
@@ -169,7 +179,7 @@ def _xsheets(z, deadline, budget):
 def _xread_sheet(z, part, deadline, budget):
     """{(row, col): (number or None, is a SUM formula, is a formula, holds a value)}, {pos: [ranges of its SUM]},
     [(pos, bare formula, saved number, saved text, type)] and [(pos, SUMIFS-like calls)]."""
-    cells, sums, formulas, shared, shared_fixed, conds = {}, {}, [], {}, {}, []
+    cells, sums, formulas, shared, shared_fixed, conds, shared_link = {}, {}, [], {}, {}, [], {}
     for n, (_, el) in enumerate(_xparse(z, part, deadline, budget, {_XM + 'c'})):
         if n % 2000 == 0 and time.monotonic() > deadline: raise _XSlow()
         if el.tag == _XM + 'row': el.clear(); continue  # the cells read so far are let go
@@ -185,8 +195,9 @@ def _xread_sheet(z, part, deadline, budget):
             raw = (f.text or '').strip(); text = _xbare(raw); si = f.get('si')
             is_sum = bool(_XSUM.search(text)) if text else shared.get(si, False)
             fixed = _xfixed(raw, text) if text else shared_fixed.get(si, False)  # a shared formula's other cells carry only its index
-            if f.get('t') == 'shared' and text and si is not None: shared[si] = is_sum; shared_fixed[si] = fixed
-            formulas.append((pos, text, number, saved, kind, fixed, _xlink(raw)))
+            if f.get('t') == 'shared' and text and si is not None: shared[si] = is_sum; shared_fixed[si] = fixed; shared_link[si] = (raw, pos)
+            link = _xlink(raw) if text else (_xlink_moved(shared_link[si][0], shared_link[si][1], pos) if f.get('t') == 'shared' and si in shared_link else None)
+            formulas.append((pos, text, number, saved, kind, fixed, link))
             if pos:
                 cells[pos] = (number, is_sum, True, held)
                 if text and is_sum: sums[pos] = [r for args in _xsum_args(text) for r in _xrefs(args)]
