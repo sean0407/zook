@@ -143,7 +143,7 @@ def _abs(path):
 def _under(path, folders):
     real = os.path.realpath(_abs(path)) if path else ''
     low = real.lower()
-    return any(low == f.lower() or low.startswith(f.lower().rstrip('/') + '/') for f in {x for g in folders for x in (g, os.path.realpath(g))})
+    return any(low == f.lower() or low.startswith(f.lower().rstrip('/') + '/') for f in {x for g in folders for x in (g, _real(g))})
 
 
 def _holds_secrets(path):
@@ -429,14 +429,14 @@ def command_boundaries(command, depth=0):
         _VARS[0] = line_vars(command)
         try:
             found = _read_once(command)
-            plain = _unclear_title(command) if any(k == 'unclear' for k, _ in found) else ''
+            plain = _unclear_title(command, found) if any(k == 'unclear' for k, _ in found) else ''
         finally: _VARS[0] = {}
         return [(k, plain if k == 'unclear' else t) for k, t in found]
     _VARS[0] = line_vars(command)
     try:
         found, said = _one_text(command, _read_once(command))  # a here-document's program or file: one action (#415)
         found = _formula_words(command, found)  # a key from an Excel formula's $B2: same kind, plain words
-        plain = (said or _unclear_title(command)) if any(k == 'unclear' for k, _ in found) else ''
+        plain = (said and said + _glob_why(found) or _unclear_title(command, found)) if any(k == 'unclear' for k, _ in found) else ''
     finally: _VARS[0] = {}
     return [(k, plain if k == 'unclear' else t) for k, t in found]
 
@@ -445,7 +445,7 @@ def _command_boundaries(command, depth=0):
     if not isinstance(command, str): return []
     if depth > 4: return [_hit('unclear', '（指令包了太多層）')]
     found, given, command = [], command, re.sub(r'\\\r?\n', lambda m: m.group() if '#' in command[command.rfind('\n', 0, m.start()) + 1:m.start()] else '', command)  # a backslash at the end of a line joins it to the next (r\⏎m is rm)
-    _LINES.append(command)  # a cd here leads the searches of the commands inside it too
+    _LINES.append(command); _FOLDERS[0] = _FOLDERS[0] if depth else {}  # a cd here leads the searches inside it too; each line's folders read anew (#490)
     try:
         for inner in _inner(command): found += [_hit('unclear', '（括號沒有成對）')] if inner is None else command_boundaries(inner, depth + 1)
         parts, clear = _split(_without_inner(command)); piped = _PIPED[0]  # what runs inside $( … ) was read above, and is counted once
@@ -459,7 +459,7 @@ def _command_boundaries(command, depth=0):
             handed = ('xargs' in before or 'parallel' in before) and (prog in SHELLS | {'eval', 'source', '.'})  # xargs bash -c: from the input
             if 'parallel' in before: found += command_boundaries(' '.join(stripped[:next((k for k, w in enumerate(stripped) if w.startswith(':::')), len(stripped))]), depth + 1)  # its command is a shell line
             if (script or (prog in INTERPRETERS or prog.startswith('python')) and all(a.startswith('-') for a in stripped[1:])) and (read or n in piped) or script and '<<' in ''.join(argv) or handed:  # python <<PY: its code is read below
-                found += command_boundaries(argv[argv.index('<<<') + 1], depth + 1) if script and '<<<' in argv and not handed and not read and n not in piped else [_hit('unclear', '（要執行的程式來自另一個指令的輸出）')]  # … | bash, bash < file
+                found += _script_lines(argv[argv.index('<<<') + 1], depth + 1) if script and '<<<' in argv and not handed and not read and n not in piped else [_hit('unclear', '（要執行的程式來自另一個指令的輸出）')]  # … | bash, bash < file
             found += _redirect_hits(read, written, empty=not stripped or os.path.basename(stripped[0]) in (':', 'true') and len(stripped) == 1 and not read or stripped[:2] == ['cat', '/dev/null'])
             listed = _listed(_arg_files(words), prog, words)  # xargs -a FILE, parallel --arg-file FILE or :::: FILE: read too
             found += [_hit('secret', '讀取 ' + _names(listed))] if listed else []
@@ -631,7 +631,7 @@ def _argv_boundaries(argv, whole, depth):
         after = next((args[i + 1:] for i, a in enumerate(args) if re.fullmatch(r'-[a-z]*c[a-z]*', a)), [])  # bash -c [options] [--] '…'
         script = next((after[k + 1] if x == '--' else x for k, x in enumerate(after) if x == '--' and k + 1 < len(after) or x[:1] != '-'), None) if name in SHELLS else ' '.join(args)
         if script is None and name in SHELLS and any(re.fullmatch(r'-[a-z]*c[a-z]*', a) for a in args): return [_hit('unclear', '（shell -c 沒有寫出要執行的內容）')]
-        if script: return ([_hit('unclear', '（指令內容由外層填入變數或 $( … ) 的輸出，可能改變引號或多出指令）')] if _requoted(script) else []) + command_boundaries(script, depth + 1)
+        if script: return ([_hit('unclear', '（指令內容由外層填入變數或 $( … ) 的輸出，可能改變引號或多出指令）')] if _requoted(script) else []) + _script_lines(script, depth + 1)
     if name in INTERPRETERS or re.fullmatch(r'python3(\.\d+)?', name):
         code = next((args[i + 1] for i, a in enumerate(args[:-1]) if a in INLINE_FLAGS), None)
         if code is None and ('-' in args or not plain) and '<<' in whole: code = whole  # the program comes from a here-document

@@ -10,8 +10,11 @@ import bisect
 _OUTER_READ = [False]  # reading the shell's own lines now: never once more inside it
 _HIDDEN = [False]  # within one decide(): something was found only by reading the shell's own lines: never 「總是同意」
 GLOB_COST = 20000  # #468: the glob reading is read through only while its length × (its ( + 1) stays within this (quick)
+COMMENT = re.compile(r'(?:^|[\s;&|(])#')  # #469: where a comment may start, in a shell -c or eval text
+GLOB_WHY = '括號裡的 # 是註解還是萬用字元，無法確定'  # #491: said on the card
 HIDE_CHARS = set('\'"`\\$(){}')  # in a here-document's text or a comment, what may make main's reading take later lines as quoted text
 MARK_WORD = re.compile(r'''(?:[^ \t\n;&|<>()'"\\$]|\\.|\$(?!['"])|\$?'[^'\n]*'|\$?"[^"\n]*")+''')  # a marker as written: shells split words on space and tab only
+SHELL_RUNS = re.compile(r'''(?:^|[\s;&|(`=])(?:[^\s;&|()`<>]*/)?(?:sh|bash|zsh|dash|ksh|fish|csh|tcsh|ash|mksh|busybox|eval|su|xargs|parallel|(?:source|\.)(?=[ \t]+[^\s;&|<>])|(?:sudo|doas)(?=[^\n;&|]*[ \t]-[A-Za-z]*[si](?=[\s;&|]|$)))(?=[\s;&|()`<>]|$)''')  # #471
 ANSI = {'n': '\n', 't': '\t', 'r': '\r', 'e': '\x1b', 'E': '\x1b', 'a': '\a', 'b': '\b', 'f': '\f', 'v': '\v', '\\': '\\', "'": "'", '"': '"', '?': '?'}
 
 
@@ -46,15 +49,17 @@ def _marker(word):
     return out
 
 
-def shell_lines(command, glob=False):
+def shell_lines(command, glob=False, fed=None):
     """(the line as the shell runs it: here-documents' text and the lines ending them, and # comments left out, $'…' as '…';
     whether something left out holds a quote, backslash or backtick, or was rewritten; whether a part could not be read for sure).
     Arithmetic ($(( … )), (( … )), $[ … ]) and ${ … } hold no here-document nor comment; a here-document whose end is not found is
     not taken as one (the lines after it stay). One pass, but for an arithmetic that turns out to be $( ( … ) … ), read again once.
     glob: a # inside ( … ) or `…`, or right after its ), is a letter, not a comment, as in a pattern (#468: bash's extglob @(a|#b),
-    zsh's *(#q.), (a|b)#); without it, a comment, as in a subshell."""
+    zsh's *(#q.), (a|b)#); without it, a comment, as in a subshell.
+    fed: a list given gets each here-document's text when a shell may run it (#471: a shell, source, ., eval, su, sudo, xargs named
+    anywhere on the shell's own lines: bash <<'EOF', cat <<'EOF' | sh, cat > x.sh <<'EOF' … bash x.sh)."""
     out, i, n, stack, pending, tricky, start, esc, unsure = [], 0, len(command), [''], [], False, 0, -1, False
-    closed, index = -1, None  # closed: where a $( … ), $(( … )) or $[ … ] ended (a # right after it is a letter of the word)
+    closed, index, texts = -1, None, []  # closed: where a $( … ), $(( … )) or $[ … ] ended (a # right after it is a letter of the word)
     while i < n:
         c, top = command[i], stack[-1]
         if top == "'":
@@ -126,13 +131,14 @@ def shell_lines(command, glob=False):
                 pending, unsure = [], True; i += 1; continue
             out.append(command[start:i + 1])  # each text left out, its end line kept: the line around reads as a here-document with no text
             for k, (a, b) in enumerate(ends):
-                tricky = tricky or bool(set(command[a:b]) & HIDE_CHARS)
+                tricky = tricky or bool(set(command[a:b]) & HIDE_CHARS); texts.append(command[a:b])
                 stop = ends[k + 1][0] if k + 1 < len(ends) else j
                 out.append(command[b:stop])
             pending, i = [], j; start = i; continue
         i += 1
     if pending: unsure = True  # the last line's here-document never ended
     out.append(command[start:])
+    if fed is not None and texts and SHELL_RUNS.search(re.sub(r'''['"\\]''', '', ''.join(out))): fed += texts  # 'bash', b\ash: bash
     return ''.join(out), tricky or unsure, unsure
 
 
@@ -149,26 +155,61 @@ def _unhidden(command, depth, found):
     the card, and one 「無法判讀」 when main has none and that reading has one, or a here-document's end was not found. Only when
     something left out could have hidden lines from main's reading."""
     if _OUTER_READ[0] or not isinstance(command, str) or not set(command) & set('#<$'): return found
-    outer, tricky, unsure = shell_lines(command)
+    fed = []
+    outer, tricky, unsure = shell_lines(command, fed=fed)
     if not tricky or outer == command and not unsure: return found
-    glob = shell_lines(command, True)[0] if '(' in command or '`' in command else outer  # #468: a # in a pattern is a letter
     _OUTER_READ[0] = True
-    try:
-        more = _command_boundaries(outer, depth) + ([_hit('unclear', '（here-document 的結尾找不到）')] if unsure else [])
-        other = [] if glob == outer else [_hit('unclear', '（括號裡的 # 是註解還是萬用字元，無法確定）')]
-        if other and len(glob) * (glob.count('(') + 1) <= GLOB_COST: other = _command_boundaries(glob, depth) + other  # more: 無法判讀 alone (quick)
+    try: more, other, unsure = _own_lines(command, outer, unsure, fed, depth)
     finally: _OUTER_READ[0] = False
-    add, left = [], list(found)  # each of main's hits answers one of this reading's, once: the same count in both wordings of a card
+    add = _added(found, more)  # each of main's hits answers one of this reading's, once: the same count in both wordings of a card
+    add += _added(found + add, other)  # the glob reading: each hit already on the card answers one of its, once
+    _HIDDEN[0] = _HIDDEN[0] or bool(add) or unsure or bool(other)  # not read for sure: never 總是同意 either
+    return found + add
+
+
+def _own_lines(command, outer, unsure, fed, depth):
+    """(what the shell's own lines hold, what the glob reading holds, whether a here-document's end was not found): outer is the line
+    read so (shell_lines). Each text a shell runs (fed, #471) is read the same way, as that shell's own lines, where the line's cd leads."""
+    glob = shell_lines(command, True)[0] if '(' in command or '`' in command else outer  # #468: a # in a pattern is a letter
+    more = _command_boundaries(outer, depth) + ([_hit('unclear', '（here-document 的結尾找不到）')] if unsure else [])
+    other = [] if glob == outer else [_hit('unclear', '（%s）' % GLOB_WHY)]
+    if other and len(glob) * (glob.count('(') + 1) <= GLOB_COST: other = _command_boundaries(glob, depth) + other  # more: 無法判讀 alone (quick)
+    if fed and depth >= 4: more.append(_hit('unclear', '（指令包了太多層）')); fed = []
+    _LINES.append(outer)
+    try:
+        for text in fed:
+            inner = []
+            lines, _, end = shell_lines(text, fed=inner)
+            m, o, end = _own_lines(text, lines, end, inner, depth + 1)
+            more += m; other += o; unsure = unsure or end
+    finally: _LINES.pop()
+    return more, other, unsure
+
+
+def _added(found, more):
+    """What of more is not on the card yet: each hit already on it answers one of more's, once; one 「無法判讀」 at most, and the glob
+    reading's own reason once (#491: the card says it, from a text read inside too)."""
+    add, left = [], list(found)
     for hit in more:
         same = hit if hit in left else _covered(hit, left)
         if same: left.remove(same); continue
-        if hit[0] == 'unclear' and any(k == 'unclear' for k, _ in found + add): continue
+        if hit[0] == 'unclear' and any(k == 'unclear' for k, _ in found + add) and not (GLOB_WHY in hit[1] and not any(GLOB_WHY in t for _, t in found + add)): continue
         add.append(hit)
-    left = found + add  # the glob reading: each hit already on the card answers one of its, once
-    for hit in other:
-        same = hit if hit in left else _covered(hit, left)
-        if same: left.remove(same); continue
-        if hit[0] == 'unclear' and any(k == 'unclear' for k, _ in found + add): continue
-        add.append(hit)
-    _HIDDEN[0] = _HIDDEN[0] or bool(add) or unsure or bool(other)  # not read for sure: never 總是同意 either
+    return add
+
+
+def _script_lines(script, depth):
+    """#469: what a shell -c or eval runs (bash -c "…", eval '…'). main's _split read its newlines as ' ; ', so a # comment with a quote
+    in it took every line after it: read once more with each ' ; ' a new line, and what only that finds is added (never 總是同意)."""
+    found = command_boundaries(script, depth)
+    start = COMMENT.search(script)  # the first comment: what follows it holds every later one's text (one look, linear)
+    rest = script[start.end():] if start else ''
+    hiding = bool(set(rest) & set('\'"`')) or '$(' in rest
+    if ' ; ' not in script or depth > 4 or not (hiding or '<<' in script or "$'" in script): return found  # nothing to hide lines
+    was, _OUTER_READ[0] = _OUTER_READ[0], False
+    try: add = _added(found, command_boundaries(script.replace(' ; ', '\n'), depth))
+    finally: _OUTER_READ[0] = was
+    if hiding and ' ; ' in rest:  # a comment holding ' ; ' and a quote: which ' ; ' was a new line is not known
+        add += _added(found + add, [_hit('unclear', '（shell -c 或 eval 的內容換行位置無法確定）')]); _HIDDEN[0] = True
+    _HIDDEN[0] = _HIDDEN[0] or bool(add)
     return found + add

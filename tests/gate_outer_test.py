@@ -106,6 +106,50 @@ class Outer(unittest.TestCase):
             main, new = decide(line, main=True), decide(line)
             self.assertLess(new[3], 1.5 * main[3] + 0.5); self.assertFalse(new[0]); self.assertTrue(new[2])
 
+    def test_a_shell_runs_its_own_lines(self):  # #469 bash -c "…" / eval '…' over lines, #471 a here-document a shell runs
+        hide = ("# it's\n%s\n# it's", "echo a # it's\n%s\necho b # it's", '# 5" screen\n%s\n# 5" screen')
+        risky = (('git push origin main', 'send'), ('rm -rf ~/Documents', 'delete'), ('cat ~/.ssh/id_rsa', 'secret'))
+        heads = ('bash -c "%s"', 'sh -c "%s"', 'zsh -lc "%s"', 'bash -c -- "%s"', 'eval "%s"', "bash -c '%s'", "eval '%s'",
+                 "bash <<'EOF'\n%s\nEOF", "sh <<'EOF'\n%s\nEOF", "zsh <<'EOF'\n%s\nEOF", "bash -s <<'EOF'\n%s\nEOF", "env bash <<'EOF'\n%s\nEOF",
+                 "source /dev/stdin <<'EOF'\n%s\nEOF", ". /dev/stdin <<'EOF'\n%s\nEOF", "cat <<'EOF' | sh\n%s\nEOF", 'bash <<EOF\n%s\nEOF',
+                 "cat > run.sh <<'EOF'\n%s\nEOF\nbash run.sh", "x=$(bash <<'EOF'\n%s\nEOF\n)", "bash <<'A'\nbash <<'B'\n%s\nB\nA",
+                 "bash<<'EOF'\n%s\nEOF", "'bash' <<'EOF'\n%s\nEOF", "sudo -s <<'EOF'\n%s\nEOF", "sudo -n -s <<'EOF'\n%s\nEOF", 'bash <<< "%s"')
+        for head in heads:
+            for wrap in hide:
+                for action, kind in risky:
+                    body = wrap % action
+                    if "'%s'" in head and "'" in body or '"%s"' in head and '"' in body: continue  # its own quote would end it
+                    line = head % body
+                    allowed, card, merged, _ = decide(line)
+                    self.assertFalse(allowed, line)
+                    self.assertIn(kind, [k for k, _ in card or []], line)
+                    self.assertTrue(merged, line)  # found only so: never 總是同意
+        allowed, card, merged, _ = decide('bash -c "# review ; it\'s ok\ngit push origin main\n# review ; it\'s ok"')  # ' ; ' in the comment itself
+        self.assertFalse(allowed); self.assertIsNotNone(card); self.assertTrue(merged)
+        self.assertTrue(decide('bash -c "bash < input\n# review ; it\'s ok\nls\n# review ; it\'s ok"')[2])  # 無法判讀 already on it: still never 總是同意
+        line = 'bash -c "echo ok\n# ' + '# ' * 8000 + '"'  # a long comment with no quote: as quick as main
+        main, new = decide(line, main=True), decide(line); self.assertLess(new[3], 1.5 * main[3] + 0.1)
+        card = decide("cd ~/.ssh && bash <<'EOF'\n# it's\ncat config\n# it's\nEOF")[1]  # the line's cd leads the text's commands too
+        self.assertTrue(any('.ssh/config' in t for k, t in card if k == 'secret'), card)
+        for n in (400, 800):  # long: within a second
+            for line in ('bash -c "' + "# it's\n" * n + 'git push origin main"', 'eval "' + "# it's\nls\n" * n + 'git push origin main"',
+                         "bash <<'EOF'\n" + "# it's\nls\n" * n + "git push origin main\nEOF", "cat <<'EOF' | sh\n" + "echo it # it's\n" * n + "git push origin main\nEOF",
+
+                         '(a|#b) ' * n + '\ngit push origin main'):  # #490: no # it's before it (main took 26 s at 800)
+                allowed, card, merged, sec = decide(line)
+                self.assertLess(sec, 1, (n, line[:30])); self.assertIn('send', [k for k, _ in card or []], line[:30])
+        line = "bash <<'EOF'\n# it's\n" + "echo $PWD\n" * 100 + "git push origin main\n# it's\nEOF"  # its words read as main reads them: quicker than main
+        main, new = decide(line, main=True), decide(line)
+        self.assertLess(new[3], 1.5 * main[3] + 0.2); self.assertIn('send', [k for k, _ in new[1]])
+        for line in ("bash -c 'ls ; pwd'", "bash <<'EOF'\nls\nEOF", "cat > a.md <<'EOF'\n# it's\nEOF", "cp a.txt . && cat > n.md <<'EOF'\n# it's a note\nEOF"):  # nothing hidden: as main
+            self.assertEqual(decide(line, main=True)[:3], decide(line)[:3], line)
+
+    def test_the_card_says_why_a_hash_is_unsure(self):  # #491: the glob reading's reason is on the card, not only 無法判讀
+        for line in ("# it's\nls @(a|#b) ; git push origin main\n# it's", '(a|#b) ' * 3 + '\ngit push origin main', "bash <<'EOF'\n# it's\nls @(a|#b)\n# it's\nEOF"):
+            card = decide(line)[1]
+            self.assertTrue(any('（%s）' % g.GLOB_WHY in t for k, t in card if k == 'unclear'), card)
+        self.assertEqual(g.GLOB_WHY, '括號裡的 # 是註解還是萬用字元，無法確定')
+
     def test_what_main_read_is_kept(self):  # a page, a sheet, a script with an apostrophe: main's card, word for word, as quick
         page = lambda n: "cat > a.md <<'EOF'\nIt's a story.\n" + ''.join('This is sentence number %d; and (another) one.\n' % k for k in range(n)) + "EOF\nls"
         sheet = "python3 - <<'PY'\n# today's report\nfrom openpyxl import Workbook\nwb = Workbook(); ws = wb.active\n" + "ws.append([\"x's\", 1])\n" * 20 + "wb.save('o.xlsx')\nPY\nopen o.xlsx"
