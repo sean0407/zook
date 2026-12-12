@@ -2,8 +2,9 @@
 """#415: a program handed to python3/node in a here-document, or a file written with cat > f <<'END', is one action, never one
 per line read as shell (twenty openpyxl cells were twenty 「無法判讀」 and refused); what its text may do is asked as such, never as
 「總是同意」-able 無法判讀; a card short enough only so is never 總是同意; a long title keeps its file name. Never less than main: what
-main asked as delete, send or a key still is, and a here-document a shell may run is still read line by line."""
-import os, sys, tempfile, unittest, unittest.mock
+main asked as delete, send or a key still is, and a here-document a shell may run is still read line by line.
+#459: every time limit here is CPU time (time.process_time), never the clock: a Mac at load 200 waits longer, the gate's own work does not."""
+import os, subprocess, sys, tempfile, unittest, unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,12 +27,12 @@ from pathlib import Path
 ROOT = Path(sys.argv[1]); sys.path.insert(0, str(ROOT / 'backend')); import zook_gate as g
 def whole(asked): return asked.called and len(asked.call_args[0]) > 1 and asked.call_args[0][1]
 bad = []
-for case in json.loads((ROOT / 'tests/fixtures/gate-415-release-cases.json').read_text(encoding='utf-8')):
-    t = time.time(); c = case['command'][:80]
+for case in json.loads((ROOT / 'tests/fixtures/gate-415-release-cases.json').read_text(encoding='utf-8'))[int(sys.argv[2])::int(sys.argv[3])]:  # one part of the cases
+    t = time.process_time(); c = case['command'][:80]
     with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
         allowed, why = g.decide('Bash', {'command': case['command']}, '/Users/x/work')
     acts = [list(a) for a in asked.call_args[0][0]] if asked.called else []
-    if time.time() - t > 30: bad.append(['slow', c])  # S01 alone takes 2-5 s, as on main: never a hang
+    if time.process_time() - t > 30: bad.append(['slow', c])  # S01 alone takes 2-5 s, as on main: never a hang (CPU time: a busy Mac does not count)
     if '一張核准卡放不下' not in case['main'][1] and ([allowed, why, acts] != case['main'] or whole(asked)): bad.append(['not main', c, [allowed, why, acts]])
     if not asked.called and allowed and not case['main_free']: bad.append(['freed', c])  # refused or let through only as main
     if set(case['main_kinds'] or []) - {'unclear'} - {k for k, _ in acts} and asked.called: bad.append(['lost', c])  # no kind main asked is lost
@@ -45,6 +46,19 @@ def whole(asked): return asked.called and len(asked.call_args[0]) > 1 and asked.
 
 
 class Heredoc(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):  # the fixture's cases are read in parts, each in a fresh process, while the other tests run: the same cases, sooner
+        env = {'HOME': '/Users/x', 'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'ZOOK_DATA_DIR': DATA, 'LANG': 'en_US.UTF-8'}  # a made-up home and only the system's programs: never this Mac's files or CLIs
+        parts = min(4, os.cpu_count() or 1)
+        cls.fixture = [subprocess.Popen([sys.executable, '-c', FIXTURE_CHECK, str(ROOT), str(k), str(parts)], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                        text=True, encoding='utf-8') for k in range(parts)]
+
+    @classmethod
+    def tearDownClass(cls):
+        for p in cls.fixture:
+            if p.poll() is None: p.kill()
+            p.communicate()
+
     def setUp(self):
         self.cwd, self.env = g._CWD[0], dict(os.environ)
         g._CWD[0] = WORK; os.environ['ZOOK_DATA_DIR'] = DATA; os.environ.pop('CDPATH', None)
@@ -169,10 +183,10 @@ class Heredoc(unittest.TestCase):
         a, b = g._cut('執行一段指令：「%s正式資料/data」' % long), g._cut('執行一段指令：「%s暫存副本/data」' % long)
         self.assertNotEqual(a, b); self.assertIn('正式資料/data', a)  # two that differ never read alike
         import time  # 4: linear, 40,000 characters well under a second
-        t = time.time(); g._cut('刪除 /Users/x/Documents/a /' + 'a' * 40000); g._cut('x' * 300 + ('/ab' * 13000)); self.assertLess(time.time() - t, 1)
-        t = time.time(); g.decide('Bash', {'command': 'rm -rf /Users/x/Documents/a /' + 'a' * 40000}); self.assertLess(time.time() - t, 1)
+        t = time.process_time(); g._cut('刪除 /Users/x/Documents/a /' + 'a' * 40000); g._cut('x' * 300 + ('/ab' * 13000)); self.assertLess(time.process_time() - t, 1)
+        t = time.process_time(); g.decide('Bash', {'command': 'rm -rf /Users/x/Documents/a /' + 'a' * 40000}); self.assertLess(time.process_time() - t, 1)
         for text in ('open(' + ' ' * 6000 + 'x)', ' '.join(['from os import path'] * 450), 'import ' * 3000, 'x' + ' ' * 6000 + '.y'):  # the code scan: linear
-            t = time.time(); g._code_hits([('python3', '', [text])]); self.assertLess(time.time() - t, 0.5, text[:30])
+            t = time.process_time(); g._code_hits([('python3', '', [text])]); self.assertLess(time.process_time() - t, 0.5, text[:30])
         code = "python3 - <<'PY'\nimport shutil\nlog='/tmp/zook-log.txt'\nshutil.rmtree('Documents')\nPY"  # 2: no path guessed from strings
         hits = [t for k, t in g.command_boundaries(code) if k == 'delete']
         self.assertTrue(hits); self.assertNotIn('zook-log', ''.join(hits)); self.assertIn('目標無法確定', ''.join(hits))
@@ -272,10 +286,10 @@ class Heredoc(unittest.TestCase):
         import time
         for quote in ('"', "'"):  # many << in a quoted word beside it: linear, as main
             line = py("x = '=A1<$C2'", 'echo %s%s%s' % (quote, "<<'a' " * 3000, quote))
-            t = time.time(); g.command_boundaries(line); self.assertLess(time.time() - t, 2)
+            t = time.process_time(); g.command_boundaries(line); self.assertLess(time.process_time() - t, 2)
         for n in (2000, 8000):  # many formula strings on one line: the wording check is linear
             line = "python3 - <<'PY'\nx = [" + "'=$B2', " * n + "]\nPY"
-            t = time.time(); g._formula_words(line, [('secret', '%s 指令裡變數指到的位置' % g.LABELS['secret'])]); self.assertLess(time.time() - t, 0.5 if n == 2000 else 1.5)
+            t = time.process_time(); g._formula_words(line, [('secret', '%s 指令裡變數指到的位置' % g.LABELS['secret'])]); self.assertLess(time.process_time() - t, 0.5 if n == 2000 else 1.5)
 
     def test_a_usual_sheet_is_one_card(self):  # #192 release review of 5224e07: comments with ', division, decimals, f-strings, a preview after
         G1 = "python3 - <<'PY'\n# it's\nws['D2'] = '=$B2*C2'\nws['D3'] = '=$B3*C3'\nws.add(formula=['=$B2<$C2'])\nPY"
@@ -304,18 +318,18 @@ class Heredoc(unittest.TestCase):
     def test_a_sheet_of_formulas_is_as_quick_as_main(self):  # #192 release review of 415c1d4: 100 formulas took 10 s
         import time
         line = "python3 - <<'PY'\nimport openpyxl\nws = openpyxl.Workbook().active\n" + "ws.cell(2, 4, '=$B2*C2')\n" * 100 + "PY\nqlmanage -t a.xlsx"
-        t = time.time()
+        t = time.process_time()
         with unittest.mock.patch.object(g, '_merged_card', return_value=None): self.assertFalse(g.decide('Bash', {'command': line})[0])  # main: refused
-        alone = time.time() - t; t = time.time()
+        alone = time.process_time() - t; t = time.process_time()
         with unittest.mock.patch.object(g, 'ask', return_value=True): self.assertTrue(g.decide('Bash', {'command': line})[0])
-        self.assertLess(time.time() - t, 3 * alone + 0.5)  # as quick as main on the same machine, within 3 times
+        self.assertLess(time.process_time() - t, 3 * alone + 0.5)  # as quick as main on the same machine, within 3 times
 
     def test_no_release_review_case_is_looser_than_main(self):  # #192 release reviews: what main did with each case, read on main (fixture)
-        import json, subprocess  # read in a fresh process with a made-up home and only the system's programs: never this Mac's files or CLIs
-        env = {'HOME': '/Users/x', 'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'ZOOK_DATA_DIR': DATA, 'LANG': 'en_US.UTF-8'}
-        out = subprocess.run([sys.executable, '-c', FIXTURE_CHECK, str(ROOT)], env=env, capture_output=True, text=True, encoding='utf-8', timeout=900)
-        self.assertEqual(out.returncode, 0, out.stderr[-3000:])
-        self.assertEqual(json.loads(out.stdout), [])
+        import json  # started in setUpClass
+        for p in self.fixture:
+            out, err = p.communicate(timeout=900)
+            self.assertEqual(p.returncode, 0, err[-3000:])
+            self.assertEqual(json.loads(out), [])
 
     def test_release_review_of_b3e26be(self):  # only one plain python3 text is read as one action; anything else main refuses stays refused
         a = "python3 - <<'PY'\n" + ''.join("ws['D%d'] = '=B%d*C%d'\n" % (n, n, n) for n in range(2, 14)) + "# it's\nPY"
@@ -341,10 +355,10 @@ class Heredoc(unittest.TestCase):
         page = "cat > a.md <<'EOF'\nIt's a story.\n" + ''.join('This is sentence number %d; and (another) one.\n' % n for n in range(200)) + "EOF\nls"
         sheet = "python3 - <<'PY'\n# today's report\nfrom openpyxl import Workbook\nwb = Workbook(); ws = wb.active\n" + "ws.append(['x', 1])\n" * 20 + "wb.save('o.xlsx')\nPY\nopen o.xlsx"
         for line in (page, sheet, "cat > a.js <<'EOF'\n// the user's page\n" + "$('.c1').hide();\n" * 15 + "EOF\nls"):
-            t = time.time()
+            t = time.process_time()
             with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
                 self.assertTrue(g.decide('Bash', {'command': line}, WORK)[0], line[:40])
-            self.assertLess(time.time() - t, 3, line[:40]); self.assertEqual(len(asked.call_args[0][0]), 1, line[:40]); self.assertFalse(whole(asked))
+            self.assertLess(time.process_time() - t, 3, line[:40]); self.assertEqual(len(asked.call_args[0][0]), 1, line[:40]); self.assertFalse(whole(asked))
 
     def test_release_review_of_e5d9cb0(self):  # a key the program reads by name, or from a key's folder it was cd'ed into: never said as a formula
         rows = ''.join("a%d = '=$B%d'\n" % (n, n) for n in range(2, 14))
@@ -403,7 +417,7 @@ class Heredoc(unittest.TestCase):
             if asked.called: self.assertIn(kind, [k for k, _ in asked.call_args[0][0]], code)
         import time  # 3: linear
         for line in ("python3 - <<'PY'\nx = '" + '/' * 50000 + "\nPY", "python3 - <<'PY'\nx = '" + 'a/' * 25000 + "\nPY", "python3 - <<'PY'\nx =" + ' ' * 50000 + "1\nPY", "python3 - <<'PY'" + ';' * 50000 + "\nx=1\nPY", "python3 - <<'PY'" + "<<'A'" * 5000 + "\nx=1\nPY"):
-            t = time.time(); g.command_boundaries(line); self.assertLess(time.time() - t, 2, line[:30])
+            t = time.process_time(); g.command_boundaries(line); self.assertLess(time.process_time() - t, 2, line[:30])
         for code in ("import os\np = os.path.expandvars('$A1')\nopen(p).read()", "import os\nopen(os.environ['A1'] + '$B2').read()"):  # the $ may be a variable after all: as main
             self.assertIn('secret', kinds("python3 - <<'PY'\n%s\nPY" % code), code)
         self.assertEqual(g.command_boundaries("python3 - <<'PY'\nx = '1~12'\ny = '=$B2'\nPY\nls -la"), [('secret', g.LIKE_FORMULA)])  # 4: a ~ inside a word is no home folder
