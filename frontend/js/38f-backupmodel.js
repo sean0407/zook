@@ -6,7 +6,7 @@
   const backupShort = (p, chosen) => { const m = backupModelOf(p, chosen); return providerShort(p) + (m ? ' · ' + (state.modelNames?.[p]?.[m] || modelWords(m, p) || m) : ''); };
   function backupModelOptions(p, current) {
     const base = backupBaseModel(p), models = state.modelLists?.[p]?.models || [];
-    const rows = [{id: '', name: base ? (state.modelNames?.[p]?.[base] || modelWords(base, p) || base) + '（預設）' : '建議的型號'}, ...models.filter(m => m.id !== base).map(m => ({id: m.id, name: m.name || m.id}))];
+    const rows = [{id: p === 'claude' && current === base ? current : '', name: base ? (state.modelNames?.[p]?.[base] || modelWords(base, p) || base) + '（預設）' : '建議的型號'}, ...models.filter(m => m.id !== base).map(m => ({id: m.id, name: m.name || m.id}))];  // #457: Claude's backup is always Sonnet, so 'sonnet' chosen by name is the same line, kept as saved
     if (current && !rows.some(r => r.id === current)) rows.push({id: current, name: modelWords(current, p) || current});  // the list is not read yet, or no longer has it
     return rows;
   }
