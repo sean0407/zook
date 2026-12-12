@@ -887,7 +887,8 @@ class Handler(BaseHTTPRequestHandler):
                     trash_bot(store, bot)  # kept aside, so it can be brought back
                     store.data['bots'].remove(bot); store.save(); return self.respond(200, {'ok': True})
                 if path == '/api/settings' and self.command == 'PATCH':
-                    body = self.body(); settings_patch(store, body)  # with the change count of a connector switched on or off (myskills.py)
+                    body = self.body()
+                    if settings_patch(store, body) is None: return self.error(409, '備用模型已在別處改過（另一台 Mac 或另一個視窗），這次沒有存。已載入最新的清單，請再選一次。')  # with the change count of a connector switched on or off (myskills.py)
                     if 'remote' in body: threading.Thread(target=self.server.sync_remote, daemon=True).start()
                     return self.respond(200, store.data['settings'])
                 if path == '/api/knowledge' or (len(parts) == 3 and parts[:2] == ['api', 'knowledge']): return knowledge_route(self, store, parts, path)  # 知識庫 (knowledge.py)

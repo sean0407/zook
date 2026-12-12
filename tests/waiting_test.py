@@ -15,6 +15,27 @@ print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 't
 '''
 
 
+def remove_temp(temp, tries=20):
+    """#474: the server has exited, but a fake CLI it started may still be writing its last file: the folder can be briefly not empty."""
+    for left in range(tries - 1, -1, -1):
+        try: return temp.cleanup()
+        except OSError:
+            if not left: raise
+            time.sleep(0.25)
+
+
+class RemoveTempTest(unittest.TestCase):
+    def test_a_folder_still_being_written_is_tried_again(self):
+        class Temp:
+            calls = 0
+            def cleanup(self):
+                Temp.calls += 1
+                if Temp.calls < 3: raise OSError(66, 'Directory not empty')
+        remove_temp(Temp()); self.assertEqual(Temp.calls, 3)
+        Temp.calls = -100
+        with self.assertRaises(OSError): remove_temp(Temp(), tries=2)
+
+
 class WaitingTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(); self.root = Path(self.temp.name)
@@ -33,7 +54,7 @@ class WaitingTest(unittest.TestCase):
         self.proc.terminate(); self.proc.wait(timeout=5); self.proc.stdout.close(); self.proc.stderr.close()
 
     def tearDown(self):
-        self.stop(); self.temp.cleanup()
+        self.stop(); remove_temp(self.temp)  # stop waits until the server has exited
 
     def req(self, method, path, body=None):
         conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=15)

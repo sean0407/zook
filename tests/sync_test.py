@@ -220,6 +220,41 @@ class SyncTest(unittest.TestCase):
         time.sleep(0.05); self.b.req('PATCH', '/api/settings', {'fallbacks': ['antigravity'], 'fallbackModels': {'antigravity': 'flash'}}); self.both()
         self.assertEqual(backups(self.a), (['antigravity'], {'antigravity': 'flash'}))  # changed on one Mac, the same on the other
 
+    def test_a_backup_list_changed_elsewhere_is_not_saved_over(self):  # #472②
+        settings = lambda mac: mac.state()['settings']
+        self.a.req('PATCH', '/api/settings', {'fallbacks': ['claude'], 'fallbackModels': {'claude': 'opus'}})
+        self.join(self.a); self.join(self.b); self.both()
+        drawn = {'fallbacks': ['claude'], 'fallbackModels': {'claude': 'opus'}}  # B's page, drawn before A changed the list
+        time.sleep(0.05); self.a.req('PATCH', '/api/settings', {'fallbacks': ['claude', 'grok'], 'fallbackModels': {}}); self.both()
+        self.assertEqual(settings(self.b)['fallbacks'], ['claude', 'grok'])
+        status, out = self.b.req('PATCH', '/api/settings', {'fallbacks': ['antigravity'], 'fallbackModels': {'claude': 'opus'}, 'fallbacksBase': drawn})
+        self.assertEqual(status, 409, out)
+        self.assertEqual((settings(self.b)['fallbacks'], settings(self.b).get('fallbackModels')), (['claude', 'grok'], None))
+        status, out = self.b.req('PATCH', '/api/settings', {'fallbacks': ['antigravity', 'grok'], 'fallbackModels': {}, 'fallbacksBase': {'fallbacks': ['claude', 'grok'], 'fallbackModels': {}}})
+        self.assertEqual((status, out['fallbacks']), (200, ['antigravity', 'grok'])); self.assertNotIn('fallbacksBase', out)
+
+    def test_an_empty_backup_list_on_a_mac_just_set_up_does_not_clear_the_others(self):  # #472③
+        self.a.req('PATCH', '/api/settings', {'fallbacks': ['claude'], 'fallbackModels': {'claude': 'opus'}})
+        self.join(self.a)
+        aside = self.root / 'aside'; aside.mkdir(); mine = next(self.folder.glob('zook-sync-*.json')); mine.rename(aside / mine.name)
+        time.sleep(0.05); self.join(self.b); self.b.sync()  # B has not seen A's file yet: its empty list is written there first
+        (aside / mine.name).rename(mine); self.both()
+        for mac in (self.a, self.b): self.assertEqual(mac.state()['settings'].get('fallbacks'), ['claude'])
+        # A Mac still on 0.25.82 wrote its never-set empty list with a time: newer, it still clears nothing, and takes the list.
+        old = dict(format=1, device=dict(id='c' * 16, name='C'), at='', items={'settings:fallbacks': dict(t=time.time() + 60, h='0' * 24, p=[], v=dict(order=[], models={}))}, tombs={})
+        (self.folder / ('zook-sync-%s.json' % ('c' * 16))).write_text(json.dumps(old)); self.both()
+        for mac in (self.a, self.b): self.assertEqual(mac.state()['settings'].get('fallbacks'), ['claude'])
+        self.assertTrue(all(json.loads(p.read_text())['items']['settings:fallbacks']['t'] > old['items']['settings:fallbacks']['t'] for p in self.folder.glob('zook-sync-*.json') if 'c' * 16 not in p.name))
+
+    def test_a_backup_list_cleared_on_purpose_still_travels(self):  # #472③: only an empty list never set is passed over
+        self.a.req('PATCH', '/api/settings', {'fallbacks': ['claude']}); self.join(self.a)
+        time.sleep(0.05); self.a.req('PATCH', '/api/settings', {'fallbacks': []}); self.a.sync()
+        self.b.req('PATCH', '/api/settings', {'fallbacks': ['grok']}); self.join(self.b); self.both()
+        for mac in (self.a, self.b): self.assertEqual(mac.state()['settings'].get('fallbacks'), [])
+        old = dict(format=1, device=dict(id='c' * 16, name='C'), at='', items={'settings:fallbacks': dict(t=time.time() + 60, h='0' * 24, p=[], v=dict(order=[], models={}))}, tombs={})
+        (self.folder / ('zook-sync-%s.json' % ('c' * 16))).write_text(json.dumps(old)); self.both()
+        self.assertTrue(all(json.loads(p.read_text())['items']['settings:fallbacks']['p'] for p in self.folder.glob('zook-sync-*.json') if 'c' * 16 not in p.name))  # how it was cleared is not lost
+
 
 if __name__ == '__main__':
     unittest.main()
