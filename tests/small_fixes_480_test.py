@@ -26,10 +26,12 @@ MODELS = r"""
 const fs = require('fs'), src = fs.readFileSync(process.argv[2], 'utf8');
 const start = src.indexOf('  async function loadModels'), end = src.indexOf('\n  function saveBotDraft', start);
 const code = src.slice(start, end);
-const state = {data: {settings: {provider: 'codex'}}, providers: [{id: 'codex', installed: true}, {id: 'grok', installed: true}], modelNames: {}};
+const state = {data: {settings: {provider: 'codex'}}, providers: [{id: 'codex', installed: true}, {id: 'grok', installed: true}, {id: 'gemini', kind: 'generic', installed: true}], modelNames: {}};
 let grokDone;
-const api = url => url.includes('grok') ? new Promise(r => { grokDone = () => r({models: [{id: 'grok-4'}]}); }) : Promise.resolve({models: [{id: 'gpt-x'}]});
-const providerShort = id => ({codex: 'Codex', grok: 'Grok'})[id], modelMenu = () => '', mirrorSelects = () => {}, redrawBackupModels = () => {}, esc = s => s, modelWords = () => '';
+const late = JSON.parse(process.argv[3] || '{"models": [{"id": "grok-4"}]}');  // what the Mac says about Grok in the end
+const api = url => url.includes('grok') ? new Promise(r => { grokDone = () => r(late); }) : url.includes('gemini') ? Promise.resolve({models: [], source: 'none', status: 'unavailable'})
+  : Promise.resolve({models: [{id: 'gpt-x'}]});  // a generic CLI with no list of its own is not 讀不到
+const providerShort = id => ({codex: 'Codex', grok: 'Grok', gemini: 'Gemini'})[id], modelMenu = () => '', mirrorSelects = () => {}, redrawBackupModels = () => {}, esc = s => s, modelWords = () => '';
 const note = {textContent: ''};
 const form = {id: 'settings-form', isConnected: true, elements: {provider: {value: ''}, model: {value: ''}, modelSelect: {}}, querySelector: () => note};
 const MODEL_WAIT_MS = 60;  // the page waits 8 s; a short wait here
@@ -89,6 +91,12 @@ class SlowModelList(unittest.TestCase):
         self.assertEqual(o['slow'], '讀不到 Grok 的型號清單，可以按「重新整理清單」再試一次。')
         self.assertEqual(o['later'], '')  # the list came in after all: nothing left to say
         self.assertEqual(o['grok'], ['grok-4'])
+
+    def test_a_list_the_mac_could_not_read_in_time_keeps_the_note(self):
+        # #486: grok models past the Mac's 20 s comes back 200 with no models and status 'unavailable'; the note must stay.
+        o = run_node(MODELS, str(JS / '20-models.js'), json.dumps({'models': [], 'source': 'none', 'status': 'unavailable'}))
+        self.assertEqual(o['slow'], '讀不到 Grok 的型號清單，可以按「重新整理清單」再試一次。')
+        self.assertEqual(o['later'], o['slow'])  # main: cleared at 20 s as if the list had come in
 
 
 @unittest.skipUnless(NODE, 'needs node to run the page code')

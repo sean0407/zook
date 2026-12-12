@@ -86,6 +86,20 @@ class Checks(unittest.TestCase):
                  cell('K8', 0, 'B1'), cell('K9', 0, '其他!A1'), cell('K10', 0, 'F4*0'), cell('K11', 0, '[1]彙總!F4')]
         self.assertEqual(self.issues(sound), [])  # a real 0, an empty or text cell, a sheet it does not have, arithmetic, another workbook
 
+    def test_filled_down_chart_helper_is_checked_cell_by_cell(self):
+        # #485: K4:K8 filled down from =F4 is one shared formula; only K4 carries the text, the others must still be compared.
+        def fill(col, first, last, formula, saved, si=0):
+            return ['<c r="%s%d"><f t="shared" si="%d"%s>%s</f><v>%s</v></c>' % (col, r, si, ' ref="%s%d:%s%d"' % (col, first, col, last) if r == first else '',
+                                                                               formula if r == first else '', saved[r - first]) for r in range(first, last + 1)]
+        data = [cell('F4', 100), cell('F5', 200), cell('F6', 0), cell('F7', 300)]
+        found = ' '.join(self.issues(data + fill('K', 4, 8, 'F4', [100, 0, 0, 0, 0])))
+        self.assertIn('有 2 格公式存的值和重算結果不符', found)  # K5 (F5) and K7 (F7); K6 is a real 0, K8 points at an empty F8
+        self.assertIn('業績!K5：存的是 0，Excel 重算會是 200', found); self.assertIn('業績!K7', found)
+        self.assertEqual(self.issues(data + fill('K', 4, 8, 'F4', [100, 200, 0, 300, 0])), [])
+        fixed = data + fill('K', 4, 6, '$F$4', [100, 0, 100]) + fill('M', 1, 2, "'其他'!B$1", [5, 0], si=1)
+        found = ' '.join(self.issues(None, sheets=[('業績', fixed), ('其他', [cell('B1', 5), cell('B2', 9)])]))
+        self.assertIn('有 2 格', found); self.assertIn('K5：存的是 0，Excel 重算會是 100', found); self.assertIn('M2：存的是 0，Excel 重算會是 5', found)  # $ parts stay
+
     def test_references_eaten_by_the_shell(self):
         found = ' '.join(self.issues([cell('B5', 0, 'SUMIF(費用報銷明細表!:, A5, 費用報銷明細表!:)')]))
         self.assertIn('公式看起來不完整', found); self.assertIn('B5', found)
