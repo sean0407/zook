@@ -1,7 +1,9 @@
   // #57① #83① #327 #310③ #320: a reply shows a file's name, not where Zook or the Bot keeps it (the group's folder, /private/tmp,
   // the Mac's temporary folders, .zook-scratch, Zook's own data). The name stays a button that opens the preview; a group's file
   // says 「（群組檔案）」. A place the user named in the conversation stays as written. Only what is shown changes, never the saved words.
-  const INNER_WORD = /(?:file:\/\/)?\/(?:[^\s`'"<>()（）「」『』，、。：；！？*|[\]]| (?=Support\/))+/g;
+  const INNER_WORD = /(?:file:\/\/)?\/(?:[^\s`'"<>()（）「」『』，、。：；！？*|[\]]|["'](?=[^\s`<>()（）「」『』，、。：；！？*|[\]/]*?\.[A-Za-z0-9]{1,8}(?![^\s`'"<>()（）「」『』，、。：；！？*|[\]/.,;:!?]|[.,;:!?]+[^\s`'"<>()（）「」『』，、。：；！？*|[\]]))| (?=Support\/))+/g;
+  // #487: a quote inside a file's name (報"價.xlsx: up to its extension) is part of it; the quote that opened the path ("/tmp/a.txt") still ends it.
+  const openQuote = (word, at, all) => { const q = /["']/.test(all[at - 1] || '') ? word.indexOf(all[at - 1]) : -1; return q >= 0 ? word.slice(0, q) : word; };
   const INNER_SKIP = /\[([^[\]]+)\]\((\s*<[^<>\n]*>[^()\n]*|(?:[^()\n]|\([^()\n]*\))*)\)|`[^`\n]+`/g;  // a Markdown link (as MD_LINK) or a code span
   const placeOf = p => String(p).replace(/^file:\/\//i, '').replace(/\/+$/, '').replace(/^\/private(?=\/(tmp|var)(\/|$))/, '');
   function innerKind(path) {
@@ -17,7 +19,7 @@
     const kept = saidPlaces.get(list);
     if (kept && kept.n === list.length) return kept.own;
     const own = [];
-    for (const m of list) if (m && m.role === 'user') for (const w of String(m.content || '').match(INNER_WORD) || []) own.push(placeOf(w.replace(/[.,;:!?]+$/, '')));
+    for (const m of list) if (m && m.role === 'user') for (const w of String(m.content || '').matchAll(INNER_WORD)) own.push(placeOf(openQuote(w[0], w.index, w.input).replace(/[.,;:!?]+$/, '')));
     saidPlaces.set(list, {n: list.length, own});
     return own;
   }
@@ -25,8 +27,12 @@
     const own = userPlaces(messages);
     const mine = p => { const at = placeOf(p); return own.some(u => u && (at === u || at.startsWith(u + '/'))); };
     // how: 'link' (a button with the name), 'name' (inside code or a link's words: just the name)
-    const swap = (chunk, how) => chunk.replace(INNER_WORD, (word, at, all) => {
-      if (at && /[\w:/.~-]/.test(all[at - 1])) return word;  // part of a web address or a longer word
+    const swap = (chunk, how) => chunk.replace(INNER_WORD, (whole, at, all) => {
+      if (at && /[\w:/.~-]/.test(all[at - 1])) return whole;  // part of a web address or a longer word
+      const word = openQuote(whole, at, all), after = whole.slice(word.length);
+      return named(word, how) + after;
+    });
+    const named = (word, how) => {
       const tail = (word.match(/[.,;:!?]+$/) || [''])[0], path = word.slice(0, word.length - tail.length), kind = innerKind(path);
       if (!kind || mine(path)) return word;
       const folder = /\/$/.test(path) || /\/group-files(\/[^/]+)?$/.test(path) || /\/\.zook-scratch$/.test(path);  // a file may have no extension (LICENSE)
@@ -34,7 +40,7 @@
       let name = path.split('/').pop(); try { name = decodeURIComponent(name); } catch (_) {}
       if (how === 'name') return name + tail;
       return `[${name.replace(/[[\]]/g, '')}](<${path.replace(/^file:\/\//i, '')}>)` + (kind === 'group' ? '（群組檔案）' : '') + tail;
-    });
+    };
     const plain = chunk => {
       let out = '', last = 0;
       chunk.replace(INNER_SKIP, (whole, label, target, at) => {
