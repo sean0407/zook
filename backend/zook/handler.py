@@ -258,7 +258,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(obj, dict): raise ValueError()
             self.last_body = self.body_read = obj; self.body_for = self.path
             return obj
-        except (ValueError, UnicodeError): raise ValueError('無效或過大的 JSON。')
+        except (ValueError, UnicodeError, RecursionError): raise ValueError('無效或過大的 JSON。')  # RecursionError: nested too deep (#478)
     def dispatch(self):
         self.stops = stop_count(self.server)  # first of all, before anything can wait (stopall.py)
         self.body_read = None; path = urlsplit(self.path).path
