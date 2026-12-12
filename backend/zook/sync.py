@@ -364,7 +364,11 @@ def sync_pass(app):
                     value = sync_clean(key, entry.get('v'))
                     if value is None: continue
                     if joining and key == 'settings:shared' and not value['rules'] and key in local: value = dict(value, rules=local[key]['rules'])
-                    if key == 'settings:fallbacks' and mine and not mine[1] and not value['order'] and (local.get(key) or {}).get('order'): continue  # #426: an empty list there never clears the one set here
+                    if key == 'settings:fallbacks' and mine and not value['order'] and not _history(entry.get('p')):
+                        # #426, #472③: an empty list never set there (a Mac just updated or joining, also one dated by 0.25.82) clears nothing here, and this list goes there instead.
+                        # Cleared on purpose, it grew from a list (p): that one is taken.
+                        if (local.get(key) or {}).get('order'): stamps[key] = [mine[0], max(now, entry['t'] + 0.001), True, mine[3]]
+                        continue
                     digest, history = _digest(value), _history(entry.get('p'))
                     if mine and mine[0] == digest: stamps[key] = [digest, entry['t'], False, history]; continue
                     theirs = {m['id'] for m in value['messages']} if key.startswith('chats:') else set()
@@ -382,7 +386,7 @@ def sync_pass(app):
             for key, value in final.items():
                 digest, old = _digest(value), stamps.get(key)
                 if not old or old[0] != digest: stamps[key] = [digest, max(now, old[1] + 0.001 if old else 0), True, ((old[3] + [old[0]]) if old else [])[-20:]]  # what taking the others' changes made here
-                elif old[1] == 0: old[1] = now
+                elif old[1] == 0 and (key != 'settings:fallbacks' or value['order']): old[1] = now  # #472③: an empty backup list never set here (a Mac just updated or joining) stays undated, so it never replaces another Mac's
             for key in list(tombs):
                 if now - tombs[key] > 180 * 86400: tombs.pop(key)  # a Mac that has been away for half a year starts over
             payload = dict(format=1, device=dict(id=own, name=state['deviceName']), at=NOW(), schedules=seen_mine(store),

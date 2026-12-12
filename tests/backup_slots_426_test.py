@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""#426: 設定 shows two backup slots; a longer list (this Mac's own CLI after a synced list) keeps what the slots do not show when one is changed."""
+"""#426, #472: 設定 shows a slot for each backup (at least two); saving sends the list as drawn, so one changed meanwhile is not overwritten."""
 import json, shutil, subprocess, unittest
 from pathlib import Path
 
@@ -16,17 +16,19 @@ const post = async (path, body) => { sent = body; return body; };
 const box = (p, m) => ({dataset: {backupModel: p}, querySelector: () => ({value: m})});
 const document = {addEventListener: (k, f) => { listener = f; }, querySelectorAll: () => slots.map(([p, m]) => ({value: p, closest: () => ({querySelector: () => box(p, m)})}))};
 ''' % (json.dumps(settings), json.dumps(slots))
-        code += JS + '\nlistener({target: {closest: () => null, dataset: {fallbackSlot: ""}}}).then(() => console.log(JSON.stringify(sent)));'
+        base = {'dataset': {'fallbackBase': json.dumps([settings.get('fallbacks', []), settings.get('fallbackModels', {})])}}
+        code += JS + '\nlistener({target: {closest: s => s === "[data-fallback-base]" ? %s : null, dataset: {fallbackSlot: ""}}}).then(() => console.log(JSON.stringify(sent)));' % json.dumps(base)
         out = subprocess.run(['node', '-e', code], capture_output=True, text=True, timeout=30)
         if out.returncode: raise AssertionError(out.stderr)
         return json.loads(out.stdout)
 
-    def test_what_the_slots_do_not_show_is_kept(self):
+    def test_every_backup_has_its_slot_and_any_can_be_removed(self):  # #472①: a third one and after can be set to 不使用 too
         settings = {'fallbacks': ['claude', 'grok', 'custom-mine'], 'fallbackModels': {'claude': 'opus', 'custom-mine': 'm1'}}
-        self.assertEqual(self.save(settings, [['antigravity', 'flash'], ['grok', '']]),
-                         {'fallbacks': ['antigravity', 'grok', 'custom-mine'], 'fallbackModels': {'antigravity': 'flash', 'custom-mine': 'm1'}})
-        self.assertEqual(self.save(settings, [['', ''], ['', '']]), {'fallbacks': ['custom-mine'], 'fallbackModels': {'custom-mine': 'm1'}})
-        self.assertEqual(self.save({'fallbacks': ['claude']}, [['grok', ''], ['', '']]), {'fallbacks': ['grok'], 'fallbackModels': {}})
+        base = {'fallbacks': settings['fallbacks'], 'fallbackModels': settings['fallbackModels']}
+        self.assertEqual(self.save(settings, [['antigravity', 'flash'], ['grok', ''], ['custom-mine', 'm1']]),
+                         {'fallbacks': ['antigravity', 'grok', 'custom-mine'], 'fallbackModels': {'antigravity': 'flash', 'custom-mine': 'm1'}, 'fallbacksBase': base})
+        self.assertEqual(self.save(settings, [['claude', 'opus'], ['grok', ''], ['', '']]), {'fallbacks': ['claude', 'grok'], 'fallbackModels': {'claude': 'opus'}, 'fallbacksBase': base})
+        self.assertEqual(self.save({'fallbacks': ['claude']}, [['grok', ''], ['', '']]), {'fallbacks': ['grok'], 'fallbackModels': {}, 'fallbacksBase': {'fallbacks': ['claude'], 'fallbackModels': {}}})
 
 
 if __name__ == '__main__':

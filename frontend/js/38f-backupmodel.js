@@ -35,15 +35,14 @@
       picks.push(p);
       if (box?.dataset.backupModel === p && box.querySelector('input').value) models[p] = box.querySelector('input').value;
     });
-    const st = state.data.settings, saved = st.fallbackModels || {};
-    (st.fallbacks || []).slice(2).forEach(p => {  // #426: what the two slots do not show (this Mac's own CLI after a synced list) stays as it is
-      if (picks.includes(p)) return;
-      picks.push(p);
-      if (saved[p]) models[p] = saved[p];
-    });
+    // #472②: sent with the list as drawn; changed meanwhile (another Mac, by sync) it is not saved, and the page shows the new list
+    const drawn = e.target.closest('[data-fallback-base]')?.dataset.fallbackBase, [fallbacks, fallbackModels] = drawn ? JSON.parse(drawn) : [];
     try {
-      state.data.settings = await post('settings', {fallbacks: picks, fallbackModels: models}, 'PATCH');
+      state.data.settings = await post('settings', {fallbacks: picks, fallbackModels: models, ...(drawn ? {fallbacksBase: {fallbacks, fallbackModels}} : {})}, 'PATCH');
       toast(picks.length ? '備用順序：' + picks.map(p => backupShort(p, models)).join(' → ') : '已關閉自動換模型');
-    } catch (err) { toast(err.message); }
+    } catch (err) {
+      toast(err.message);
+      if (err.status === 409) try { await refresh(); } catch (_) {}
+    }
     render(true);
   });

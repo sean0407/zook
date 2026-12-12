@@ -168,8 +168,11 @@ def connector_publish(store, record, written):
 
 def settings_patch(store, body):
     """設定 changed from the page. Under the lock with the change count, so a connector the user switches off while a test is
-    finishing stays off: either the test sees the change, or the user's list is saved after it."""
+    finishing stays off: either the test sees the change, or the user's list is saved after it.
+    None: the backup list changed since the page drew it (another Mac, by sync); nothing is saved."""
     with store.lock:
+        base, st = body.pop('fallbacksBase', None), store.data['settings']  # #472②: the backup list as the page drew it, never stored
+        if isinstance(base, dict) and [base.get('fallbacks') or [], base.get('fallbackModels') or {}] != [st.get('fallbacks') or [], st.get('fallbackModels') or {}]: return None
         was = list(store.data['settings'].get('sharedMcp') or [])
         update(store.data['settings'], body, 'settings'); shared_touch(was, store.data['settings'].get('sharedMcp')); store.save()
         return store.data['settings']
