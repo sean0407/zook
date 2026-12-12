@@ -70,7 +70,7 @@ class GroupPrompt(unittest.TestCase):
 class Screens(unittest.TestCase):
     def test_sidebar_line_is_short_and_never_the_instructions(self):
         chat = (JS / '10-chat.js').read_text(encoding='utf-8')
-        code = block(chat, 'const plainPreview', 'function matches') + r"""
+        code = (JS / '35b-paths.js').read_text(encoding='utf-8') + block(chat, 'const plainPreview', 'function matches') + r"""
 const long = '# 結論\n\n' + '很長的回覆'.repeat(40) + '\n第二行';
 console.log(JSON.stringify([messagePreview({instructions: '你是一位行政助理，負責…很長的系統提示', messages: []}),
   messagePreview({messages: [{content: long}]}), messagePreview({messages: [{content: '**好的**，[報表](x.xlsx) 做好了'}]})]));"""
