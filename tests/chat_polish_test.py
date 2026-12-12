@@ -129,7 +129,7 @@ class SkillTool(unittest.TestCase):
             finally: session.close()
         for name in ('zook_read_skill', 'zook_read_skill_resource'):
             self.assertIn('skill_id', tools[name]['description'])
-            self.assertIn('not the name', tools[name]['description'])
+            self.assertIn('not skill_name', tools[name]['description'])
 
 
 if __name__ == '__main__':

@@ -521,13 +521,14 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             sent = resume and (quick or not mark)  # the notes below were given before; a changed preamble sends them again too
             with store.lock: job.update(preamble=mark, briefTurn=quick, briefOn=resume if quick else '')
             # Messages the user added while an earlier attempt was answering: a new attempt is told them too, also after the short prompt of a CLI conversation that goes on (#277).
+            if not selected: prompt = prompt.replace(FILE_DELIVERY_CORE, FILE_DELIVERY_NOTE)  # #420: no zook_read_skill to read 交檔細節 with
             if added: prompt += '\n\n使用者在回覆途中補充了以下訊息，請一併照做%s：\n' % ('（這段對話裡已經收到過的，不要重複做）' if resume else '') + '\n'.join('- ' + x for x in added)
             if selected:
                 runtime = runtime_module(); inventory = inventory or inventory_for(store)
                 with store.lock: skill_ids = shared_skill_ids(store, inventory); mcp_ids = shared_mcp_ids(store, inventory)
                 session = runtime.RuntimeSession(skill_ids, mcp_ids, bot['allowCommands'], root if scope == 'folder' else workspace,
                     lambda *a: self.approve(job_id, *a), lambda event: self.record_event(job_id, event), inventory=inventory,
-                    extra_tools=(plan_safe if planning else list)(self.app_tools(bot, runtime, job.get('groupId'), job.get('origin') or 'user', job_id) + git_tools(store, bot, scope, root, runtime, kind, job_id) + ([] if job.get('groupId') or job.get('internal') else question_tools(self, job_id, runtime, job.get('origin') or 'user')) + browser_tools(self, job_id, bot, kind, job.get('origin') or 'user', runtime) + task_tools(self, job_id, runtime) + scratch_tools(store, bot, runtime, scratch)), permission_mode=lambda bot_id=bot['id']: self.live_permission(bot_id, job_id))
+                    extra_tools=(plan_safe if planning else list)(self.app_tools(bot, runtime, job.get('groupId'), job.get('origin') or 'user', job_id) + git_tools(store, bot, scope, root, runtime, kind, job_id) + ([] if job.get('groupId') or job.get('internal') else question_tools(self, job_id, runtime, job.get('origin') or 'user')) + browser_tools(self, job_id, bot, kind, job.get('origin') or 'user', runtime) + task_tools(self, job_id, runtime) + scratch_tools(store, bot, runtime, scratch)), permission_mode=lambda bot_id=bot['id']: self.live_permission(bot_id, job_id), docs={DELIVERY_DOC: FILE_DELIVERY_NOTE})
                 session.read_only = planning; session.file_roots = None if scope == 'full' else [str(root if scope == 'folder' else workspace)]; session.chat_box = str(pathlib.Path(workspace) / 'attachments'); session.attachment_files = (job.get('attachments') or []) + ([str(group_copy_folder(store, bot['id']))] if job.get('groupFiles') else [])  # this reply's own
                 with store.lock:
                     job = store.find('jobs', job_id)
@@ -546,7 +547,8 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 env['ZOOK_TOOL_WAIT'] = str(wait)
                 env['MCP_TOOL_TIMEOUT'] = str(wait * 1000)  # Claude Code, in milliseconds
                 env['ZOOK_WORKER_URL'] = 'http://127.0.0.1:%d/api/worker/%s' % (self.server_address[1], job_id)
-                descriptions = ['- %s（%s）：%s' % (x['name'], x['id'], (x.get('description') or '')[:150].replace('\n', ' ')) for x in inventory['skills'] if x['id'] in skill_ids]
+                about = {x['id']: x.get('description') for x in inventory['skills']}  # #420: named, not by id, and in short; zook_read_skill takes the name
+                descriptions = ['- %s：%s' % (label, skill_brief(about.get(ident))) for label, ident in runtime.skill_labels(inventory, skill_ids, [DELIVERY_DOC]).items()]
                 if descriptions: prompt += '\n共用 Skills 的選用：%s。' % SKILL_PICK_NOTE if sent else '\n共用 Skills（%s）：\n' % SKILL_PICK_NOTE + '\n'.join(descriptions)  # a continued conversation may have older rules
                 if bot.get('isAdmin') and not sent: prompt += '\n你是團隊總管：可以用 zook_list_team 查看所有 Bot 和群組，用 zook_create_bot 新增 Bot，用 zook_update_bot 修改既有 Bot（名稱、工作、模型、帳號、思考強度；要改的 Bot 放在同一次呼叫，合成一張核准卡；送出卡片就結束回覆，使用者按允許後 Zook 會自己改），用 zook_create_group 把 Bot 拉成群組，用 zook_start_group_discussion 在群組發起討論。新增前先確認沒有重複的 Bot。'
                 if not sent: prompt += feature_note(features, kind)

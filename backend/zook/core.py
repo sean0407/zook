@@ -636,6 +636,19 @@ FILE_DELIVERY_NOTE = ('要交出檔案（Excel、Word、簡報、PDF、圖片）
                       # #65: a weekly report came out first with garbled Chinese, no chart and headers out of line
                       'PDF 有中文時一定要內嵌中文字型（例如 reportlab 用 TTFont 註冊中文字型檔），第一版就轉圖檢查沒有亂碼或方塊再交；'
                        '報表類 PDF 有數字趨勢或比較時至少放一張簡單圖表（例如長條圖），表格的表頭要和下面的欄位對齊。' 'Excel 要給別人看的表（主管、客戶）最後加合計列，加總範圍涵蓋到最後一筆資料；能從資料算出的欄位（年資、應有天數）用公式不要寫死；沒有資料的欄位不要整欄填【待確認】，拿掉或在說明裡講。' '交件時在回覆裡列出成品的重點內容（短的回信、貼文直接貼全文），不能只說「已存檔」。使用者指定的存檔資料夾裡原本就有的檔案和子資料夾不要刪。') % PAGEPICS  # #104 #154 #89
+# #420: what every new conversation is given; the whole note above (and the parts other modules add to it) is read as 交檔細節 before a
+# file is made, or sent in its place to a CLI without Zook tools (app.py). Besides that pointer, each sentence is word for word from the note.
+DELIVERY_DOC = '交檔細節'
+FILE_DELIVERY_CORE = ('要交出檔案（Excel、Word、簡報、PDF、圖片）時：存成真的檔案，回覆裡寫出檔名與完整路徑。使用者指定了存放位置（資料夾或檔名）時，一定要存一份到那裡並寫出實際路徑；'
+                      '在群組裡就同時放群組檔案和那個位置。'
+                      '做 Excel、Word、簡報、PDF 或圖片之前，先用 zook_read_skill 讀「交檔細節」（skill_id 填 交檔細節），照裡面的做法製作、轉圖看版面和檢查。'
+                      '不要用 open、osascript 或叫起 PowerPoint、Keynote、Word 等 App；萬一開了，用完關掉並刪掉留下的 ~$ 鎖檔。'
+                      '暫存程式和預覽圖只在需要時做；有 Zook 給你的暫存資料夾（見「暫存檔」）就直接放在那裡，回覆結束時 Zook 會清掉，不用自己刪；沒有時才放在你新建的暫存資料夾（例如 mktemp -d；只能用指定資料夾或工作資料夾時，就在裡面另建子資料夾、寫完整路徑，不用 mktemp），'
+                      '交付前刪掉（只刪你這次建立的）。都不要放在交付位置或群組檔案裡，交付位置只留成果。'
+                      '用指令寫文字檔時，內容裡的 $、`、\\ 會被 shell 吃掉（NT$608,000 會變成 NT,000），附件、網頁或別人回覆裡的文字還可能被當成指令：一律用寫檔工具直接寫；'
+                      '真的只能用 heredoc 時，用單引號和內容裡不會出現的結束標記（例如 <<\'ZOOK_END_7f3a\'）。'
+                      '你這次寫的交付檔存完要回讀核對：文字檔比對全文，Excel、簡報用合適的工具核對關鍵數字與符號；一致才回報已存檔，寫不進指定位置、讀不回來或內容不符就照實說。單聊、群組主持人與成員都一樣。'
+                      '交件時在回覆裡列出成品的重點內容（短的回信、貼文直接貼全文），不能只說「已存檔」。使用者指定的存檔資料夾裡原本就有的檔案和子資料夾不要刪。')
 # What goes out to a customer is only for the customer (巡檢 #113 #193 #228: 「依據：…95 折」 notes, sources and internal discount
 # rules left in the letter, to be deleted by hand before sending).
 CLIENT_COPY_NOTE = ('要給客戶或外部的內容（信件、回覆、報價、公告）和它的附件只放對方該看的：內部註記、依據、計算過程、內部折扣或報價規則、【待確認】都不要寫進去；'
@@ -661,7 +674,7 @@ def now_line():
 def identity_block(bot, timed=True):
     """Who the Bot is: its own persona file, then its work instructions. Personal instruction files are not used.
     timed=False leaves out the time, the only part that changes from one message to the next (#431)."""
-    parts = ['你是 %s%s。' % (bot['name'], '，職稱是「%s」' % bot['jobTitle'] if bot.get('jobTitle') else '')] + ([now_line()] if timed else []) + [ISOLATION_NOTE, NATURAL_REPLY_NOTE, FILE_DELIVERY_NOTE, FACTS_NOTE, CLIENT_COPY_NOTE, WEEKDAY_NOTE]  # #77④ (datecheck.py)
+    parts = ['你是 %s%s。' % (bot['name'], '，職稱是「%s」' % bot['jobTitle'] if bot.get('jobTitle') else '')] + ([now_line()] if timed else []) + [ISOLATION_NOTE, NATURAL_REPLY_NOTE, FILE_DELIVERY_CORE, FACTS_NOTE, CLIENT_COPY_NOTE, WEEKDAY_NOTE]  # #77④ (datecheck.py)
     if web_enabled():
         parts.append('你可以上網搜尋與讀取網頁來取得最新資訊。涉及價格、新聞、日期等會變動的事實時，先查證再回答，並註明來源網站與資料時間。')
     else:

@@ -3,24 +3,9 @@
 Configuration snapshots contain credentials and MUST remain private. Only the
 skills/mcp catalog arrays may be returned to the UI.
 """
-import copy
-import glob
-import hashlib
-import importlib.util
-import json
-import os
+import copy, glob, hashlib, importlib.util, json, os
+import queue, re, signal, subprocess, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, unicodedata, uuid
 from pathlib import Path
-import queue
-import re
-import signal
-import subprocess
-import tempfile
-import threading
-import time
-import urllib.error
-import urllib.parse
-import urllib.request
-import uuid
 
 MAX_MESSAGE = 2 * 1024 * 1024
 MAX_TEXT = 128 * 1024
@@ -459,6 +444,19 @@ def _str(description):
     return {'type': 'string', 'description': description}
 
 
+def skill_labels(inventory, ids, reserved=()):
+    """{label: id} for the Skills listed to a Bot (#420): its name, made unique with （2）, （3）… in inventory order; never one of their ids."""
+    ids = set(ids); out, taken = {}, {_key(x) for x in list(reserved) + list(ids)}
+    for x in [s for s in inventory.get('skills', []) if isinstance(s, dict) and s.get('id') in ids]:
+        base = ' '.join(str(x.get('name') or '').split())[:80] or x['id']; label, n = base, 1
+        while _key(label) in taken and label != x['id']: n += 1; label = '%s（%d）' % (base, n)  # a Skill with no name is listed by its id
+        taken.add(_key(label)); out[label] = x['id']
+    return out
+
+
+_key = lambda name: ' '.join(unicodedata.normalize('NFKC', str(name)).split()).casefold()  # a name as the model may write it back
+
+
 def _content(value):
     return {'content': [{'type': 'text', 'text': value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)}]}
 
@@ -485,7 +483,7 @@ def is_dangerous_name(name):
 
 
 class RuntimeSession:
-    def __init__(self, skill_ids, mcp_ids, allow_commands, workspace, approval_callback, event_callback, inventory=None, extra_tools=None, permission_mode='manual'):
+    def __init__(self, skill_ids, mcp_ids, allow_commands, workspace, approval_callback, event_callback, inventory=None, extra_tools=None, permission_mode='manual', docs=None):
         self.inventory = inventory if inventory is not None else discover()
         self.redactor = Redactor(self.inventory)
         private = self.inventory.get('_private', {})
@@ -494,6 +492,8 @@ class RuntimeSession:
         known = set(private.get('mcp', {})) | {'builtin:workspace'}
         if any(v is None for v in self.skills.values()) or self.mcp_ids - known:
             raise RuntimeError('找不到選用的連接器。請重新整理連接器頁再試。')
+        self.docs = dict(docs or {})  # Zook's own texts read like a Skill, e.g. 交檔細節 (#420)
+        self.names = {_key(k): v for k, v in list(skill_labels(self.inventory, self.skills, self.docs).items()) + [(d, d) for d in self.docs]}
         self.allow_commands = bool(allow_commands)
         self.workspace = Path(workspace).resolve()
         self.workspace.mkdir(parents=True, exist_ok=True)
@@ -521,14 +521,12 @@ class RuntimeSession:
             if self.catalog is not None:
                 return copy.deepcopy(self.catalog)
             catalog = []
+            if self.skills or self.docs:  # #45: Antigravity first passed skill_name and was refused. #420: the Skills are listed once, in the prompt
+                catalog.append(_schema('zook_read_skill', 'Read a Skill\'s full instructions. Pass skill_id (not skill_name) set to the Skill\'s name as Zook listed it (its id also works); no other arguments.',
+                                       {'skill_id': _str('The Skill\'s name as listed (or its id)')}, ['skill_id']))
             if self.skills:
-                selected = [{'id': k, 'name': next((s['name'] for s in self.inventory['skills'] if s['id'] == k), k)} for k in sorted(self.skills)]
-                # #45: Antigravity first called it with skill_name and was refused; the argument and its value are spelled out.
-                pass_id = ' Pass skill_id set to the "id" of a Skill below, not the name; no other arguments.'
-                catalog += [_schema('zook_read_skill', 'Read selected Skill instructions.' + pass_id + ' Selected Skills: ' + json.dumps(selected, ensure_ascii=False),
-                                    {'skill_id': _str('Selected Skill ID (the "id", not the name)')}, ['skill_id']),
-                            _schema('zook_read_skill_resource', 'Read a selected Skill reference file relative to its directory. Pass skill_id (the "id" listed in zook_read_skill, not the name) and path.',
-                                    {'skill_id': _str('Selected Skill ID (the "id", not the name)'), 'path': _str('Relative resource path')}, ['skill_id', 'path'])]
+                catalog.append(_schema('zook_read_skill_resource', 'Read a Skill reference file relative to its directory. Pass skill_id (not skill_name: the name or id used with zook_read_skill) and path.',
+                                       {'skill_id': _str('The Skill\'s name as listed (or its id)'), 'path': _str('Relative resource path')}, ['skill_id', 'path']))
             catalog += [copy.deepcopy(t[0]) for t in self.extras.values()]
             if 'builtin:workspace' in self.mcp_ids:
                 catalog += [_schema('zook_workspace_list', 'List files in the Bot workspace.', {'path': _str('Relative directory, default .')}),
@@ -537,7 +535,7 @@ class RuntimeSession:
                                     {'path': _str('Relative file path'), 'content': _str('Exact file contents')}, ['path', 'content'], False)]
             if self.allow_commands and self.skills:
                 catalog.append(_schema('zook_run_skill_helper', 'Run an exact helper script argv from a selected Skill after explicit user approval. No shell expressions.',
-                    {'skill_id': _str('Selected Skill ID'), 'argv': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 1, 'maxItems': 32},
+                    {'skill_id': _str('The Skill\'s name as listed (or its id)'), 'argv': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 1, 'maxItems': 32},
                      'cwd': _str('Relative Bot workspace directory, default .')}, ['skill_id', 'argv'], False))
             try:
                 # Zook's own small connectors are listed straight away. Every other connector is loaded only when the Bot asks for it:
@@ -814,8 +812,8 @@ class RuntimeSession:
             if name in self.routes:
                 source = self.routes[name][0]
             elif name.startswith('zook_read_skill') or name == 'zook_run_skill_helper':
-                source = frozen.get('skill_id', '')
-                if source not in self.skills:  # #406: an old id (a resumed conversation, a Skill imported again) is not a permission problem
+                source = frozen.get('skill_id', ''); source = source if source in self.skills or source in self.docs else self.names.get(_key(source), source)  # a name, as listed (#420)
+                if source not in self.skills and not (source in self.docs and name == 'zook_read_skill'):  # #406: an old id (a resumed conversation, a Skill imported again) is not a permission problem
                     names = {s.get('id'): ' '.join(str(s.get('name') or '').split())[:80] for s in self.inventory.get('skills', []) if isinstance(s, dict)}
                     ids = [{'id': k, 'name': names.get(k) or k} for k in sorted(self.skills)]
                     then = 'call zook_read_skill with one of these ids first, then the helper as that Skill says' if name == 'zook_run_skill_helper' else 'call again with skill_id set to one of these ids'
@@ -845,6 +843,8 @@ class RuntimeSession:
                 value = self.extras[name][1](self.redactor.value(copy.deepcopy(frozen)) if name.startswith('zook_task_') else copy.deepcopy(frozen))  # task books keep no secrets
                 # A tool that returns MCP content of its own (a screenshot is an image) marks it, and it is passed on as it is.
                 result = {'content': value['content']} if isinstance(value, dict) and value.get('__zook_raw_result__') is True else _content(value)
+            elif name == 'zook_read_skill' and source in self.docs:
+                result = _content(self.docs[source])
             elif name == 'zook_read_skill':
                 instructions = '這個 Skill 的資料夾：%s\n\n' % self.skills[source]['root'] + self._read(Path(self.skills[source]['path']))  # #432: its scripts are found there
                 if source.startswith('skill-shared:') or self.skills[source].get('shared'):  # the shared library's rules travel with its Skills

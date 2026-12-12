@@ -19,21 +19,22 @@ class FileDelivery(unittest.TestCase):
     def setUp(self): m._active['data'] = {'settings': {}, 'rules': []}
 
     def test_every_bot_hears_it(self):
-        text = m.identity_block(dict(name='業務小幫'))
-        self.assertIn('完整路徑', text); self.assertIn('xlsxwriter', text); self.assertIn('轉成圖片', text); self.assertIn('qlmanage', text); self.assertIn('暫存程式', text); self.assertIn('【待確認', text)
+        text, detail = m.identity_block(dict(name='業務小幫')), m.FILE_DELIVERY_NOTE  # #420: the details are read as 交檔細節
+        self.assertIn('完整路徑', text); self.assertIn('暫存程式', text); self.assertIn('【待確認', text); self.assertIn('zook_read_skill 讀「交檔細節」', text)
+        self.assertIn('xlsxwriter', detail); self.assertIn('轉成圖片', detail); self.assertIn('qlmanage', detail)
 
     def test_named_location_previews_without_windows_and_scratch_cleanup(self):
         """巡檢 #22 #24 #25 #27 #28."""
-        text = m.identity_block(dict(name='業務小幫'))
+        text, detail = m.identity_block(dict(name='業務小幫')), m.FILE_DELIVERY_NOTE
         self.assertIn('指定了存放位置', text); self.assertIn('同時放群組檔案和那個位置', text)  # #24
-        self.assertIn(str(PAGEPICS), text); self.assertIn('不開視窗', text); self.assertIn('osascript', text); self.assertIn('~$', text)  # #25 #27
-        self.assertIn('每一頁', text); self.assertIn('對比', text); self.assertIn('16:9', text)  # #27
+        self.assertIn(str(PAGEPICS), detail); self.assertIn('不開視窗', detail); self.assertIn('osascript', text); self.assertIn('~$', text)  # #25 #27
+        self.assertIn('每一頁', detail); self.assertIn('對比', detail); self.assertIn('16:9', detail)  # #27
         self.assertIn('mktemp -d', text); self.assertIn('不要放在交付位置或群組檔案裡', text); self.assertIn('群組主持人與成員', text)  # #22
         self.assertIn('Skill 的內部規則', text)  # #28
         self.assertIn('內部備註（不要寄出）', text)  # #113 #193 #228: nothing internal in what goes to a customer
         self.assertIn('旋轉不滲漏', text); self.assertIn('沒有來源的數字', text)  # #41 #127: no made-up product facts or prices
         self.assertIn("ZOOK_END_7f3a", text); self.assertIn('NT$608,000', text); self.assertIn('交付檔存完要回讀核對', text)  # #55: $ eaten by the shell
-        self.assertIn('讀不到、失敗時', text); self.assertIn('沒轉出的頁', text)  # a Bot limited to one folder cannot read the helper in the app
+        self.assertIn('讀不到、失敗時', detail); self.assertIn('沒轉出的頁', detail)  # a Bot limited to one folder cannot read the helper in the app
 
     def test_group_and_task_prompts_carry_it(self):
         """Group hosts and members and task-engine members all get the shared rules, plus the user's named location."""
