@@ -49,8 +49,8 @@ class SaveFailTest(unittest.TestCase):
 
     def test_switching_back_on_while_it_cannot_save_stays_paused(self):
         self.req('GET', '/api/sync')
-        status, _ = self.req('POST', '/api/sync', {'folder': str(self.folder), 'join': 'merge'})  # 接回同步
-        self.assertGreaterEqual(status, 400)
+        status, out = self.req('POST', '/api/sync', {'folder': str(self.folder), 'join': 'merge'})  # 接回同步
+        self.assertGreaterEqual(status, 400); self.assertEqual(out['error'], '同步設定沒能存檔（資料夾唯讀或磁碟滿），已維持暫停。')  # #466: not the general 處理要求時發生錯誤
         view = self.req('GET', '/api/sync')[1]
         self.assertFalse(view['on']); self.assertTrue(view['moved'])
         self.assertEqual(m.sync_pass(self.app), dict(on=False))
@@ -62,8 +62,8 @@ class SaveFailTest(unittest.TestCase):
         self.assertIn(bot['id'], bots)
         other = self.folder / 'zook-sync-fedcba9876543210.json'  # another Mac is there to take its place from
         other.write_text(json.dumps(dict(format=1, device=dict(name='別台'), items={})), encoding='utf-8')
-        status, _ = self.req('POST', '/api/sync', {'folder': str(self.folder), 'join': 'replace'})
-        self.assertGreaterEqual(status, 400)
+        status, out = self.req('POST', '/api/sync', {'folder': str(self.folder), 'join': 'replace'})  # 換成同步資料夾的內容
+        self.assertGreaterEqual(status, 400); self.assertEqual(out['error'], '同步設定沒能存檔（資料夾唯讀或磁碟滿），已維持暫停。')
         with self.store.lock: self.assertEqual(([b['id'] for b in self.store.data['bots']], len(self.store.data['memories'])), (bots, 1))
         with self.store.lock: self.assertEqual(json.dumps([self.store.data.get(k) for k in ('groups', 'knowledge', 'deletedBots', 'sync')]), kept)  # nothing went to the trash, still not switched on
         self.assertTrue(self.req('GET', '/api/sync')[1]['moved'])

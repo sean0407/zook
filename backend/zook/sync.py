@@ -442,7 +442,7 @@ def sync_route(handler, store, parts, path):
                 for k, v in before.items():
                     if v is None: store.data.pop(k, None)
                     else: store.data[k] = v
-                raise
+                return handler.error(500, '同步設定沒能存檔（資料夾唯讀或磁碟滿），已維持暫停。')  # #466: why, in plain words
             try: sync_marks(store, reset=True)  # #446: only once saved; a failed save keeps what this Mac remembers, so its newer changes still win
             except OSError: pass  # fresh in memory already; the file is written again at the next round that changes it
         log_activity(store, 'backup', '開始同步（%s）' % ('換成同步資料夾的內容' if replace else '合併'))

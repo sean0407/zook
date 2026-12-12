@@ -529,7 +529,7 @@ def state_view(store, whole=False):
     view.pop('usageArchive', None); view.pop('usageDaily', None); view['rings'] = usage_rings(store); view['bots'] = bots_with_backup(store, view['bots'])  # #132: what a reply really tries next
     view['cliTable'] = cli_table_view(store)  # #246: every menu of models, levels and access is made from it (clitable.py)
     view['knowledge'] = knowledge_view(store)  # a file's text only as a preview (knowledge.py)
-    view['deletedBots'] = [{k: b.get(k) for k in ('id', 'name', 'color', 'shape', 'deletedAt')} for b in store.data.get('deletedBots') or []]  # their conversations stay on disk
+    view['deletedBots'] = [{k: b.get(k) for k in ('id', 'name', 'color', 'shape', 'deletedAt')} for b in store.data.get('deletedBots') or [] if isinstance(b, dict)]  # their conversations stay on disk
     return view
 
 
@@ -590,7 +590,7 @@ def trash_bot(store, bot):
     """Lock held. Called just before a Bot is removed from the list."""
     kept = copy.deepcopy(bot); kept['deletedAt'] = NOW(); kept.pop('queue', None)  # what was waiting for it is not sent later by surprise
     trash = store.data.setdefault('deletedBots', [])
-    trash[:] = [b for b in trash if b.get('id') != bot['id']] + [kept]
+    trash[:] = [b for b in trash if isinstance(b, dict) and b.get('id') != bot['id']] + [kept]
     gone = trash[:-TRASH_KEEP]; del trash[:-TRASH_KEEP]
     forget_trashed_copies(store, gone)  # gone for good: Zook's copies of group files in its workspace go too (#213)
 

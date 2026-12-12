@@ -178,6 +178,7 @@ class StoreBase:
             recovered = recover_data(self)
         else:
             self.data = seeds()
+        if 'deletedBots' in self.data: self.data['deletedBots'] = [b for b in self.data['deletedBots'] if isinstance(b, dict)] if isinstance(self.data['deletedBots'], list) else []  # #467: only Bots are kept aside
         self.load_conversations(existed, layout, recovered)
         for bot in self.data.get('bots', []):
             bot.setdefault('enabledSkills', []); bot.setdefault('enabledMcp', []); bot.setdefault('allowCommands', True)
