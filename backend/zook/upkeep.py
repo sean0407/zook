@@ -529,7 +529,7 @@ def state_view(store, whole=False):
     view.pop('usageArchive', None); view.pop('usageDaily', None); view['rings'] = usage_rings(store); view['bots'] = bots_with_backup(store, view['bots'])  # #132: what a reply really tries next
     view['cliTable'] = cli_table_view(store)  # #246: every menu of models, levels and access is made from it (clitable.py)
     view['knowledge'] = knowledge_view(store)  # a file's text only as a preview (knowledge.py)
-    view['deletedBots'] = [{k: b.get(k) for k in ('id', 'name', 'color', 'shape', 'deletedAt')} for b in store.data.get('deletedBots') or []]  # their conversations stay on disk
+    view['deletedBots'] = [{k: b.get(k) for k in ('id', 'name', 'color', 'shape', 'deletedAt')} for b in store.data.get('deletedBots') or [] if isinstance(b, dict)]  # their conversations stay on disk
     return view
 
 
@@ -589,8 +589,9 @@ TRASH_KEEP = 30
 def trash_bot(store, bot):
     """Lock held. Called just before a Bot is removed from the list."""
     kept = copy.deepcopy(bot); kept['deletedAt'] = NOW(); kept.pop('queue', None)  # what was waiting for it is not sent later by surprise
+    kept['place'] = next((i for i, b in enumerate(store.data['bots']) if b is bot), None)  # #451④: 復原 puts it back where it was
     trash = store.data.setdefault('deletedBots', [])
-    trash[:] = [b for b in trash if b.get('id') != bot['id']] + [kept]
+    trash[:] = [b for b in trash if isinstance(b, dict) and b.get('id') != bot['id']] + [kept]
     gone = trash[:-TRASH_KEEP]; del trash[:-TRASH_KEEP]
     forget_trashed_copies(store, gone)  # gone for good: Zook's copies of group files in its workspace go too (#213)
 
@@ -612,7 +613,10 @@ def restore_bot(store, bot_id):
     ensure_chats(bot)
     section = bot.get('section') or '我的 Bots'
     if section not in store.data['settings'].setdefault('sections', []): store.data['settings']['sections'].append(section)
-    store.data['bots'].append(bot); trash.remove(kept)
+    place, bots = bot.pop('place', None), store.data['bots']
+    if type(place) is int and place >= 0: bots.insert(min(place, len(bots)), bot)  # from a file: anything else, or too big, goes last
+    else: bots.append(bot)
+    trash.remove(kept)
     return bot
 
 

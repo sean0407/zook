@@ -1,6 +1,6 @@
 # Keeping several Macs alike through a folder they all see (for example iCloud Drive).
 # Each Mac writes one file of its own there and reads the others'. Newer wins, item by item.
-# Synced: Bots (who they are), their conversations, knowledge, memories, the shared rules and the sidebar groups.
+# Synced: Bots (who they are), their conversations, knowledge, memories, the shared rules, the sidebar groups and the backup list in 設定 (#426).
 # Never synced: passwords and keys, sign-ins, connectors, permissions and access (主動性, 存取範圍), schedules, group chats, files.
 # Each Mac's schedules are only shown on the others, read only (schedview.py).
 # Loaded by backend/server.py into one shared namespace.
@@ -99,6 +99,9 @@ def sync_items(store):
         items['memories:' + memory['id']] = {k: memory.get(k) for k in ('content', 'botId', 'createdBy', 'createdAt') if memory.get(k) is not None}
     settings = store.data['settings']
     items['settings:shared'] = dict(rules=settings.get('rules') or '', sections=list(settings.get('sections') or []))
+    order = [p for p in settings.get('fallbacks') or [] if p in SYNC_PROVIDERS and p not in ('', AUTO)]  # #426: a CLI set up only on this Mac stays here
+    models = settings.get('fallbackModels') if isinstance(settings.get('fallbackModels'), dict) else {}
+    items['settings:fallbacks'] = dict(order=order, models={p: models[p] for p in order if clean_model(models.get(p))})
     # What is sent is what would be accepted: both sides then agree on every item, byte for byte.
     return {key: clean for key, clean in ((key, sync_clean(key, value)) for key, value in items.items()) if clean is not None}
 
@@ -164,6 +167,11 @@ def sync_clean(key, value):
         sections = value.get('sections', [])
         if not _text(value.get('rules', ''), 10000) or not isinstance(sections, list) or len(sections) > 200 or any(not _text(s, 100) for s in sections): return None
         return dict(rules=value.get('rules', ''), sections=sections)
+    if key == 'settings:fallbacks':
+        order, models = value.get('order'), value.get('models', {})
+        if not isinstance(order, list) or len(order) > 10 or any(not isinstance(p, str) or p not in SYNC_PROVIDERS or p in ('', AUTO) for p in order) or len(set(order)) < len(order): return None
+        if not isinstance(models, dict) or any(k not in order or not clean_model(v) for k, v in models.items()): return None
+        return dict(order=order, models=dict(models))
     return None
 
 
@@ -235,6 +243,15 @@ def sync_put(store, key, value, gone=()):
         found = next((x for x in items if x['id'] == parts[1]), None)
         if found: found.update(value)
         else: items.append(dict(value, id=parts[1]))
+        return True
+    if key == 'settings:fallbacks':  # #426: this Mac's own CLIs (custom ones) stay in its list, after the shared ones
+        settings = store.data['settings']
+        own = [p for p in settings.get('fallbacks') or [] if isinstance(p, str) and p not in SYNC_PROVIDERS and P.spec(store.data, p)]
+        mine = settings.get('fallbackModels') if isinstance(settings.get('fallbackModels'), dict) else {}
+        settings['fallbacks'] = value['order'] + own  # never cut short: a list of 10 there would drop this Mac's own
+        models = dict(value['models'], **{p: mine[p] for p in own if clean_model(mine.get(p))})  # both already checked: none is cut off
+        if models: settings['fallbackModels'] = models
+        else: settings.pop('fallbackModels', None)
         return True
     if key == 'settings:shared':
         settings = store.data['settings']
@@ -327,8 +344,8 @@ def sync_pass(app):
             for key, value in local.items():
                 digest, old = _digest(value), stamps.get(key)
                 if not old or old[0] != digest:
-                    # Never earlier than the version it replaces, even if that one came from a Mac whose clock runs ahead.
-                    stamps[key] = [digest, 0 if joining else max(now, old[1] + 0.001 if old else 0), not joining, ((old[3] + [old[0]]) if old else [])[-20:]]; tombs.pop(key, None)
+                    # A new item on a Mac just updated (#426) counts as joining: the other Macs' list wins. Never earlier than the version it replaces, even if that one came from a Mac whose clock runs ahead.
+                    stamps[key] = [digest, 0 if joining or (not old and key == 'settings:fallbacks') else max(now, old[1] + 0.001 if old else 0), not joining, ((old[3] + [old[0]]) if old else [])[-20:]]; tombs.pop(key, None)
             for key in [k for k in stamps if k not in local and not waiting(k)]:
                 tombs[key] = max(now, stamps.pop(key)[1] + 0.001)
             # 2. What is newer on the other Macs.
@@ -347,6 +364,7 @@ def sync_pass(app):
                     value = sync_clean(key, entry.get('v'))
                     if value is None: continue
                     if joining and key == 'settings:shared' and not value['rules'] and key in local: value = dict(value, rules=local[key]['rules'])
+                    if key == 'settings:fallbacks' and mine and not mine[1] and not value['order'] and (local.get(key) or {}).get('order'): continue  # #426: an empty list there never clears the one set here
                     digest, history = _digest(value), _history(entry.get('p'))
                     if mine and mine[0] == digest: stamps[key] = [digest, entry['t'], False, history]; continue
                     theirs = {m['id'] for m in value['messages']} if key.startswith('chats:') else set()
@@ -442,7 +460,7 @@ def sync_route(handler, store, parts, path):
                 for k, v in before.items():
                     if v is None: store.data.pop(k, None)
                     else: store.data[k] = v
-                raise
+                return handler.error(500, '同步設定沒能存檔（資料夾唯讀或磁碟滿），已維持暫停。')  # #466: why, in plain words
             try: sync_marks(store, reset=True)  # #446: only once saved; a failed save keeps what this Mac remembers, so its newer changes still win
             except OSError: pass  # fresh in memory already; the file is written again at the next round that changes it
         log_activity(store, 'backup', '開始同步（%s）' % ('換成同步資料夾的內容' if replace else '合併'))

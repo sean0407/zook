@@ -315,7 +315,7 @@ def provider_usage(store, provider, account_id=''):
 
 def bot_usage(store):
     """Token totals per Bot from Zook's own jobs (only replies made after usage tracking began)."""
-    alive = {b['id'] for b in store.data['bots']}; gone = {b['id']: b for b in store.data.get('deletedBots') or [] if b.get('id') not in alive}
+    alive = {b['id'] for b in store.data['bots']}; gone = {b['id']: b for b in store.data.get('deletedBots') or [] if isinstance(b, dict) and b.get('id') not in alive}
     names = dict(gone, **{b['id']: b for b in store.data['bots']})  # a deleted Bot that is kept aside still has its name and looks
     today = datetime.datetime.now().astimezone().date()
     days = [(today - datetime.timedelta(days=i)).isoformat() for i in range(6, -1, -1)]

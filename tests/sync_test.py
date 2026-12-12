@@ -91,11 +91,12 @@ class SyncTest(unittest.TestCase):
 
     def test_merge_join_keeps_both_sides(self):
         self.a.req('POST', '/api/bots', {'name': '只在A', 'provider': 'codex'}); self.b.req('POST', '/api/bots', {'name': '只在B', 'provider': 'codex'})
-        self.a.req('PATCH', '/api/settings', {'rules': 'A 的規則'})
+        self.a.req('PATCH', '/api/settings', {'rules': 'A 的規則'}); self.b.req('PATCH', '/api/settings', {'fallbacks': ['claude']})
         self.join(self.a); self.join(self.b); self.both()
         for mac in (self.a, self.b):
             self.assertIn('只在A', mac.bots()); self.assertIn('只在B', mac.bots())
             self.assertEqual(mac.state()['settings']['rules'], 'A 的規則')  # the Mac that joins takes the folder's shared settings
+            self.assertEqual(mac.state()['settings']['fallbacks'], ['claude'])  # #426: but an empty backup list there does not clear the one set here
 
     def test_both_wrote_in_one_conversation(self):
         bot = self.a.req('POST', '/api/bots', {'name': '共用', 'provider': 'codex'})[1]
@@ -206,6 +207,18 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(self.chats(self.a, '對話')[0], ['原本', 'reply'])  # the malformed version was refused whole
         self.assertNotIn('NaN', json.dumps(self.a.state()))
         self.a.ask(bot['id'], '還能繼續')
+
+    def test_backup_list_travels_but_this_macs_own_cli_stays(self):  # #426
+        backups = lambda mac: (mac.state()['settings'].get('fallbacks'), mac.state()['settings'].get('fallbackModels'))
+        mine = self.b.req('POST', '/api/accounts/custom', {'name': 'mine', 'command': '/bin/echo'})[1]['id']
+        self.b.req('PATCH', '/api/settings', {'fallbacks': ['grok', mine], 'fallbackModels': {mine: 'm1'}})
+        self.a.req('PATCH', '/api/settings', {'fallbacks': ['claude', 'grok'], 'fallbackModels': {'claude': 'opus'}})
+        self.join(self.a); self.join(self.b); self.both()
+        self.assertEqual(backups(self.a), (['claude', 'grok'], {'claude': 'opus'}))
+        self.assertEqual(backups(self.b), (['claude', 'grok', mine], {'claude': 'opus', mine: 'm1'}))  # the Mac that joins takes the folder's list; its own CLI stays here
+        self.assertNotIn('custom-', ''.join(p.read_text() for p in self.folder.glob('zook-sync-*.json')))
+        time.sleep(0.05); self.b.req('PATCH', '/api/settings', {'fallbacks': ['antigravity'], 'fallbackModels': {'antigravity': 'flash'}}); self.both()
+        self.assertEqual(backups(self.a), (['antigravity'], {'antigravity': 'flash'}))  # changed on one Mac, the same on the other
 
 
 if __name__ == '__main__':
