@@ -9,8 +9,8 @@ FORGET_LIST = 5
 
 # 「記住…」 refuses what plainly looks like a password or a key (#419): a Bot once said it would not keep a card PIN and saved it
 # to shared memory anyway. Few, precise rules, so ordinary memories (an extension, an order number, a date) still save.
-# a whole word: max_token or 1Password is not one, but Markdown bold __token__ is (#445)
-_W = lambda w: r'(?<![A-Za-z0-9_])(?:%s|__(?:%s)__)(?![A-Za-z0-9_])' % (w, w)
+# a whole word: max_token or 1Password is not one, but Markdown bold __token__ (#445) and italic _token_ (#454) are
+_W = lambda w: r'(?<![A-Za-z0-9_])(?:%s|_+(?:%s)_+)(?![A-Za-z0-9_])' % (w, w)
 # Between the word and its value, within 12, only marks, brackets, quotes, spaces or linking characters (「密碼已更改為（…）」
 # 「PIN code is」); one ordinary verb or noun in between (「忘記密碼請打分機 1234」) and it is no password.
 _GAP = (r'(?:[\s:：=＝,，.。、;；~～\-_()（）\[\]［］{}｛｝【】〔〕「」『』《》〈〉<>"\'`“”‘’]'
@@ -24,7 +24,7 @@ SECRET_RES = [re.compile(p, re.I) for p in (
     # a token, key or secret word, then 8+ letters and digits mixed (a bare number there is a count, not a key)
     _KEY + _BOLD + _GAP + r'(?=[A-Za-z0-9_\-]*\d)(?=[A-Za-z0-9_\-]*[A-Za-z])[A-Za-z0-9_\-]{8,}',
     # the same words written as a setting (「token: 123456」), whatever the value looks like
-    _KEY + r'[*`"\'「」『』“”‘’]*\s*[:=：＝]\s*\**\s*(?=[A-Za-z0-9_\-]*\d)[A-Za-z0-9_\-]{4,}',
+    _KEY + r'[*`"\'「」『』“”‘’]*\s*[:=：＝][\s*]*(?=[A-Za-z0-9_\-]*\d)[A-Za-z0-9_\-]{4,}',
     # key formats; ASCII edges, since Python's \w counts Chinese and 「權杖是ghp_…」 must still match
     r'(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_\-]{16,}', r'(?<![A-Za-z0-9_])(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}',
     r'(?<![A-Za-z0-9_])AKIA[0-9A-Z]{16}(?![A-Za-z0-9_])', r'(?<![A-Za-z0-9_])xox[abprs]-[A-Za-z0-9_\-]{10,}',
@@ -32,14 +32,15 @@ SECRET_RES = [re.compile(p, re.I) for p in (
 
 
 # an account and its password together: 「帳密：sean/Abc12345」; only a whole sentence that sends you to a department,
-# 「帳密問題請找IT/總務部門處理」 and nothing after it, is let through (#445); anything else main blocked stays blocked
+# 「帳密問題請找IT/總務部門處理」 and nothing after it, is let through (#445), the word in bold too (#460); anything else main
+# blocked stays blocked
 ACCOUNT_RE = re.compile(r'(?:帳密|账密|帳號密碼|账号密码|%s)' % _W(r'login') + _BOLD + _GAP + r'[\w.@\-]+\s*[/／]\s*\S{4,}', re.I)
 _DEPT = r'(?:IT|資訊|资讯|總務|总务|人資|人资|行政|管理|部門|部门|處理|处理)+'
-_ASK_RE = re.compile(r'(?:問題|问题)?(?:請|请)?(?:找|洽|聯絡|联络)' + _DEPT + r'\s*[/／]\s*' + _DEPT + r'[。.!！]?\s*')
+_ASK_RE = re.compile(r'[*_]{0,3}(?:問題|问题)?(?:請|请)?(?:找|洽|聯絡|联络)' + _DEPT + r'\s*[/／]\s*' + _DEPT + r'[。.!！]?\s*')
 
 
 def _account_pair(text):
-    for w in re.finditer(r'帳密|账密|帳號密碼|账号密码|__login__|login', text, re.I):
+    for w in re.finditer(r'帳密|账密|帳號密碼|账号密码|(?<![A-Za-z0-9_])_+login_+|login', text, re.I):
         if ACCOUNT_RE.match(text, w.start()) and not _ASK_RE.fullmatch(text, w.end()): return True
     return False
 
