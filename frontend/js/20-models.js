@@ -342,8 +342,10 @@
     // #480②: a CLI that is slow to answer (up to 30 s on the Mac) is said in plain words after MODEL_WAIT_MS; its list still comes in later.
     const say = () => {
       // #486: an answer of 'unavailable' (Grok's list past the Mac's 20 s) is no list either; a generic CLI with no list of its own is not
-      const failed = clis.filter(p => lists[p.id]?.error || waits[p.id] || lists[p.id]?.status === 'unavailable' && p.kind !== 'generic').map(p => providerShort(p.id));  // kept until 重新整理清單, so drawing the page again does not ask again
-      if (form.isConnected && form.modelStamp === stamp) note.textContent = failed.length ? `讀不到 ${failed.join('、')} 的型號清單，可以按「重新整理清單」再試一次。` : '';
+      // #488: Antigravity or Cursor with no list is mostly not signed in; the Mac's own words (「請確認已登入…」) say so, not 重新整理清單
+      const signIn = p => !waits[p.id] && (p.kind === 'antigravity' || p.kind === 'cursor') && lists[p.id]?.status === 'unavailable' && lists[p.id].note || '';
+      const failed = clis.filter(p => !signIn(p) && (lists[p.id]?.error || waits[p.id] || lists[p.id]?.status === 'unavailable' && p.kind !== 'generic')).map(p => providerShort(p.id));  // kept until 重新整理清單, so drawing the page again does not ask again
+      if (form.isConnected && form.modelStamp === stamp) note.textContent = (failed.length ? `讀不到 ${failed.join('、')} 的型號清單，可以按「重新整理清單」再試一次。` : '') + clis.map(signIn).join('');  // textContent: shown as text, never as HTML
     };
     if (left.length) {
       note.textContent = '正在讀取型號清單…';
