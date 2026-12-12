@@ -79,6 +79,24 @@ class Outer(unittest.TestCase):
             self.assertIn(kind, [k for k, _ in card or []], line)
             self.assertTrue(merged, line)  # found only past a hiding quote: never 總是同意
 
+    def test_a_hash_in_a_pattern_is_no_comment(self):  # #468: bash's extglob @( … ), zsh's *(#q.) and (a|#b): its # is a letter
+        for line in ("# it's\nshopt -s extglob\nls @(a|#b) ; git push origin main\n# it's",
+                     "# it's\nshopt -s extglob\nls ?(#b) ; git push origin main\n# it's",
+                     "# it's\nshopt -s extglob\nls *(a|#b) ; git push origin main\n# it's",
+                     "# it's\nshopt -s extglob\nls +(a #b) ; git push origin main\n# it's",
+                     "# it's\nshopt -s extglob\nls !(#b) ; git push origin main\n# it's",
+                     "# it's\nshopt -s extglob\nls @(a)#b ; git push origin main\n# it's",
+                     "# it's\nsetopt extendedglob\nls *(#q.) ; git push origin main\n# it's",
+                     "# it's\nsetopt extendedglob\nls (a|b)#c ; git push origin main\n# it's",
+                     "# it's\nls (a|#b) ; git push origin main\n# it's",
+                     "# it's\necho `ls @(a|#b) ; git push origin main`\n# it's"):
+            allowed, card, merged, _ = decide(line)
+            self.assertFalse(allowed, line)
+            self.assertIn('send', [k for k, _ in card or []], line)
+            self.assertTrue(merged, line)
+        allowed, card, merged, _ = decide("# it's\necho $(ls @(a|#b) ; git push origin main)\n# it's")  # its ) not found: 無法判讀
+        self.assertFalse(allowed); self.assertIsNotNone(card); self.assertTrue(merged)
+
     def test_what_main_read_is_kept(self):  # a page, a sheet, a script with an apostrophe: main's card, word for word, as quick
         page = lambda n: "cat > a.md <<'EOF'\nIt's a story.\n" + ''.join('This is sentence number %d; and (another) one.\n' % k for k in range(n)) + "EOF\nls"
         sheet = "python3 - <<'PY'\n# today's report\nfrom openpyxl import Workbook\nwb = Workbook(); ws = wb.active\n" + "ws.append([\"x's\", 1])\n" * 20 + "wb.save('o.xlsx')\nPY\nopen o.xlsx"

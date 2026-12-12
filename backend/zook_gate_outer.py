@@ -45,11 +45,13 @@ def _marker(word):
     return out
 
 
-def shell_lines(command):
+def shell_lines(command, glob=False):
     """(the line as the shell runs it: here-documents' text and the lines ending them, and # comments left out, $'…' as '…';
     whether something left out holds a quote, backslash or backtick, or was rewritten; whether a part could not be read for sure).
     Arithmetic ($(( … )), (( … )), $[ … ]) and ${ … } hold no here-document nor comment; a here-document whose end is not found is
-    not taken as one (the lines after it stay). One pass, but for an arithmetic that turns out to be $( ( … ) … ), read again once."""
+    not taken as one (the lines after it stay). One pass, but for an arithmetic that turns out to be $( ( … ) … ), read again once.
+    glob: a # inside ( … ) or `…`, or right after its ), is a letter, not a comment, as in a pattern (#468: bash's extglob @(a|#b),
+    zsh's *(#q.), (a|b)#); without it, a comment, as in a subshell."""
     out, i, n, stack, pending, tricky, start, esc, unsure = [], 0, len(command), [''], [], False, 0, -1, False
     closed, index = -1, None  # closed: where a $( … ), $(( … )) or $[ … ] ended (a # right after it is a letter of the word)
     while i < n:
@@ -59,7 +61,7 @@ def shell_lines(command):
         elif top == '`':  # a comment in `…` ends at its closing `
             if c == '`': stack.pop()
             elif c == '\\': i += 1
-            elif c == '#' and command[i - 1] in ' \t\n;&|(':
+            elif c == '#' and command[i - 1] in ' \t\n;&|(' and not glob:
                 end = i
                 while end < n and command[end] not in '`\n': end += 2 if command[end] == '\\' else 1
                 out.append(command[start:i]); tricky = tricky or bool(set(command[i:end]) & HIDE_CHARS); i = start = min(end, n); continue
@@ -99,8 +101,8 @@ def shell_lines(command):
             elif command.startswith('${', i): stack.append('}'); i += 1
             elif command.startswith('$(', i): stack.append('$('); i += 1
             elif c == '(': stack.append('$(' if command[i - 1:i] in ('<', '>', '=') else '(')  # <( … ), >( … ), zsh's =( … ): a word
-            elif c == ')' and top in ('(', '$('): closed = i if stack.pop() == '$(' else closed
-            elif c == '#' and (i == 0 or command[i - 1] in ' \t\n;&|()' and (esc != i - 1 or command[i - 1] == '\n' and command[i - 3:i - 2] in ('', ' ', '\t', '\n', ';', '&', '|')) and closed != i - 1):  # a comment, to the end of its line
+            elif c == ')' and top in ('(', '$('): closed = i if stack.pop() == '$(' or glob else closed
+            elif c == '#' and (i == 0 or command[i - 1] in ' \t\n;&|()' and (esc != i - 1 or command[i - 1] == '\n' and command[i - 3:i - 2] in ('', ' ', '\t', '\n', ';', '&', '|')) and closed != i - 1 and not (glob and top == '(')):  # a comment, to its line's end
                 end = command.find('\n', i); end = n if end < 0 else end
                 out.append(command[start:i]); tricky = tricky or bool(set(command[i:end]) & HIDE_CHARS); i = start = end; continue
             elif command.startswith('<<', i) and not command.startswith('<<<', i) and command[i - 1:i] != '<':
@@ -148,8 +150,11 @@ def _unhidden(command, depth, found):
     if _OUTER_READ[0] or not isinstance(command, str) or not set(command) & set('#<$'): return found
     outer, tricky, unsure = shell_lines(command)
     if not tricky or outer == command and not unsure: return found
+    glob = shell_lines(command, True)[0] if '(' in command or '`' in command else outer  # #468: a # in a pattern is a letter
     _OUTER_READ[0] = True
-    try: more = _command_boundaries(outer, depth) + ([_hit('unclear', '（here-document 的結尾找不到）')] if unsure else [])
+    try:
+        more = _command_boundaries(outer, depth) + ([_hit('unclear', '（here-document 的結尾找不到）')] if unsure else [])
+        other = _command_boundaries(glob, depth) + [_hit('unclear', '（括號裡的 # 是註解還是萬用字元，無法確定）')] if glob != outer else []
     finally: _OUTER_READ[0] = False
     add, left = [], list(found)  # each of main's hits answers one of this reading's, once: the same count in both wordings of a card
     for hit in more:
@@ -157,5 +162,8 @@ def _unhidden(command, depth, found):
         if same: left.remove(same); continue
         if hit[0] == 'unclear' and any(k == 'unclear' for k, _ in found + add): continue
         add.append(hit)
-    _HIDDEN[0] = _HIDDEN[0] or bool(add) or unsure  # not read for sure: never 總是同意 either
+    for hit in other:  # the glob reading: only what neither main's nor the first reading has
+        if hit in found + add or _covered(hit, found + add) or hit[0] == 'unclear' and any(k == 'unclear' for k, _ in found + add): continue
+        add.append(hit)
+    _HIDDEN[0] = _HIDDEN[0] or bool(add) or unsure or bool(other)  # not read for sure: never 總是同意 either
     return found + add
