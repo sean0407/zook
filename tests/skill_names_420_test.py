@@ -27,6 +27,9 @@ ROWS = [('skill-claude:0123456789abcdef0123', '週報', '每週五做週報簡�
         ('skill-claude:aaaa', '交檔細節', 'A Skill that happens to have the built-in name.', 'FOURTH clash')]
 
 
+SIGNOFF_489 = ('署名、承辦人、簽核欄不要填 Bot 的名稱', '說明哪些版面沒有看到', '說看過版面，就要真的轉過圖')
+
+
 class ByName(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(); self.inventory = skills_in(self.temp.name, ROWS)
@@ -168,6 +171,7 @@ class EveryCli(unittest.TestCase):
     def test_a_cli_without_zook_tools_gets_the_whole_note(self):
         m, seen = self.run_one('gemini', ROWS[:1])
         self.assertIn(m.FILE_DELIVERY_NOTE, seen['prompt']); self.assertNotIn('讀「交檔細節」', seen['prompt'])
+        for line in SIGNOFF_489: self.assertEqual(seen['prompt'].count(line), 1, line)  # #489: in the core, not twice once the note replaces it
 
 
 class CoreRules(unittest.TestCase):
@@ -188,6 +192,9 @@ class CoreRules(unittest.TestCase):
         self.assertIn('不要記錄密碼、金鑰或一次性的內容', Path(ROOT / 'backend/zook/app.py').read_text(encoding='utf-8'))
         for sentence in m.FILE_DELIVERY_CORE.replace('。', '。\n').replace('；', '；\n').splitlines():
             if '交檔細節' not in sentence: self.assertIn(sentence, m.FILE_DELIVERY_NOTE)  # nothing reworded
+
+    def test_signoff_and_layout_rules_are_in_the_core(self):  # #489
+        for line in SIGNOFF_489: self.assertIn(line, self.m.FILE_DELIVERY_CORE); self.assertEqual(self.m.FILE_DELIVERY_NOTE.count(line), 1, line)
 
     def test_skill_descriptions_are_cut_short(self):
         brief = self.m.skill_brief
