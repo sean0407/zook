@@ -184,10 +184,10 @@ def seed_name(value):
 
 
 def seed_untouched(store, bot):
-    """Lock held. A starter Bot of this Mac's that nobody has used or changed: no conversation, nothing else refers to it."""
-    if bot['id'] in _busy_bots(store) or bot.get('preparing') or not seed_name(bot) or bot.get('allowCommands') is False: return False
+    """Lock held. A starter Bot of this Mac's (made by Zook here, or one that took its place) that nobody has used or changed: no conversation, nothing else refers to it."""
+    if not bot.get('starter') or bot['id'] in _busy_bots(store) or bot.get('preparing') or not seed_name(bot) or bot.get('allowCommands') is False: return False
     if any(bot.get(k) for k in ('account', 'effort', 'features', 'fallbacks', 'fallbackModels', 'enabledSkills', 'enabledMcp', 'webSearch', 'queue') + AUTO_MARKERS): return False
-    if bot.get('messages') or any(c.get('messages') or c.get('kind') for c in bot.get('chats') or []): return False
+    if bot.get('messages') or any(c.get('messages') or c.get('kind') or c.get('title') for c in bot.get('chats') or []): return False
     data = store.data
     return not any(bot['id'] in (g.get('botIds') or []) for g in data.get('groups') or []) and not any(
         x.get('botId') == bot['id'] for k in ('knowledge', 'memories', 'schedules', 'jobs') for x in data.get(k) or [] if isinstance(x, dict))
@@ -211,7 +211,7 @@ def seed_make_way(store, twin, bot):
     for k in LOCAL_GRANTS:
         if k in twin: bot[k] = copy.deepcopy(twin[k])
         else: bot.pop(k, None)
-    store.data['bots'].remove(twin)
+    bot['starter'] = True; store.data['bots'].remove(twin)
 
 
 def sync_drop_bot(store, bot):
@@ -287,9 +287,10 @@ def sync_put(store, key, value, gone=()):
         settings = store.data['settings']
         own = [p for p in settings.get('fallbacks') or [] if isinstance(p, str) and p not in SYNC_PROVIDERS and P.spec(store.data, p)]
         mine = settings.get('fallbackModels') if isinstance(settings.get('fallbackModels'), dict) else {}
-        settings['fallbacks'] = (value['order'] + own)[:10]
-        settings['fallbackModels'] = dict(value['models'], **{p: mine[p] for p in own if p in mine})
-        clean_fallback_models(settings)
+        settings['fallbacks'] = value['order'] + own  # never cut short: a list of 10 there would drop this Mac's own
+        models = dict(value['models'], **{p: mine[p] for p in own if clean_model(mine.get(p))})  # both already checked: none is cut off
+        if models: settings['fallbackModels'] = models
+        else: settings.pop('fallbackModels', None)
         return True
     if key == 'settings:shared':
         settings = store.data['settings']

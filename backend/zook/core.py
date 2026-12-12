@@ -93,7 +93,7 @@ def seeds():
         ('研究助手', '#14b8a6', 'square', '協助研究並清楚區分事實與推論。'),
         ('工程師', '#ff6d0c', 'triangle', '協助軟體工程問題並說明實作與驗證。')]:
         bots.append(dict(id=ID(), name=name, color=color, shape=shape, instructions=instructions,
-                         provider='', model='', pinned=False, section='團隊', messages=[]))
+                         provider='', model='', pinned=False, section='團隊', messages=[], starter=True))  # starter: made by Zook, not the user (#465)
     return dict(bots=bots, knowledge=[], settings=dict(provider='codex', model=''), jobs=[])
 
 
