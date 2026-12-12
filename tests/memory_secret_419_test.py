@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """#419: a Bot said it would not keep a card PIN, yet zook_remember saved it to the memory every Bot shares.
 The save itself now refuses what plainly looks like a password or a key, whatever the Bot says."""
-import pathlib, unittest
+import pathlib, time, unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ns = {}
@@ -114,6 +114,21 @@ BLOCK = [
     '**密碼:** 884102',
     '**Token:** abc12345xyz',
     '**帳密：** sean/Abc12345',
+    # #454: the word in underscore italics
+    '_token_: 123456',
+    '___token___: 123456',
+    '_password_：hunter22',
+    '_PIN_ 884102',
+    '_api key_: AbC123dEf456',
+    '_login_: sean/Abc12345',
+    # #460: a help sentence with the word in bold still blocks a value
+    '**帳密**問題請找IT/總務部門處理，Abc12345',
+    '**帳密**：請找bob/一二三四',
+    '**帳密**請找IT/一二三四',
+    '帳密**問題請找IT/總務部門處理',  # stars that do not wrap the word
+    '**帳密*問題請找IT/總務部門處理',
+    '****帳密***問題請找IT/總務部門處理',
+    '__帳密__問題請找IT/總務部門處理',
 ]
 
 KEEP = [
@@ -176,6 +191,8 @@ KEEP = [
     '密碼更新：* 2026-12-11',
     '密碼更新：* 02-2345-6789',
     'token_limit 4096',
+    # #460: the help sentence with the word in bold
+    '**帳密**問題請找IT/總務部門處理',
 ]
 
 
@@ -187,6 +204,13 @@ class MemorySecretTest(unittest.TestCase):
     def test_keeps_ordinary_memories(self):
         for text in KEEP:
             with self.subTest(text=text): self.assertFalse(looks_secret(text))
+
+    def test_long_spaces_stay_fast(self):
+        # #460: 「token:」 then a long run of spaces took time growing with its square; so would underscores before login
+        for text, secret in (('token:' + ' ' * 20000 + 'abc123', True), ('token:' + ' ' * 20000 + '!', False), ('_' * 20000 + 'login', False)):
+            start = time.perf_counter()
+            with self.subTest(text=text[:8]): self.assertEqual(looks_secret(text), secret)
+            self.assertLess(time.perf_counter() - start, 1)
 
 
 if __name__ == '__main__':
