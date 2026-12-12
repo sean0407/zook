@@ -187,6 +187,7 @@ def seed_untouched(store, bot):
     """Lock held. A starter Bot of this Mac's (made by Zook here, or one that took its place) that nobody has used or changed: no conversation, nothing else refers to it."""
     if not bot.get('starter') or bot['id'] in _busy_bots(store) or bot.get('preparing') or not seed_name(bot) or bot.get('allowCommands') is False: return False
     if any(bot.get(k) for k in ('account', 'effort', 'features', 'fallbacks', 'fallbackModels', 'enabledSkills', 'enabledMcp', 'webSearch', 'queue') + AUTO_MARKERS): return False
+    if any(k in bot for k in LOCAL_GRANTS if k not in ('isAdmin', 'scripts')) or bot.get('scripts'): return False  # what this Mac allows it is still the default
     if bot.get('messages') or any(c.get('messages') or c.get('kind') or c.get('title') for c in bot.get('chats') or []): return False
     data = store.data
     return not any(bot['id'] in (g.get('botIds') or []) for g in data.get('groups') or []) and not any(
@@ -207,10 +208,9 @@ def seed_twin(store, bot_id, value, items):
 
 
 def seed_make_way(store, twin, bot):
-    """Lock held. This Mac's untouched starter goes; the same one from another Mac takes its place with what this Mac allowed it."""
-    for k in LOCAL_GRANTS:
-        if k in twin: bot[k] = copy.deepcopy(twin[k])
-        else: bot.pop(k, None)
+    """Lock held. This Mac's untouched starter goes; the same one from another Mac takes its place, with the defaults it had here."""
+    for k in LOCAL_GRANTS: bot.pop(k, None)  # the defaults, as the one it replaces had (seed_untouched)
+    bot.update(isAdmin=bool(twin.get('isAdmin')), scripts=False)  # 管理員 stays the same starter Bot, as the one another Mac could already edit
     bot['starter'] = True; store.data['bots'].remove(twin)
 
 
