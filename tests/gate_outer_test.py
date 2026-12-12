@@ -65,6 +65,7 @@ class Outer(unittest.TestCase):
                 ("echo $(cat <<'EOF'\nit's\nEOF\n) # it's\ngit push origin main", 'send'),
                 ("cat <<'EOF'\n$((\nEOF\ngit push origin main", 'send'),
                 ("echo a\n# $(\ngit push origin main", 'send'),
+                ("((1))# it's\ngit push origin main\n((1))# it's", 'send'),  # (( … )) ends a command: its # is a comment
                 ("a[1<<2]=3\n# it's\ngit push origin main\n# it's\n2]=3", 'send'),
                 ('echo "${x:-it\'s}"\ngit push origin main\n# it\'s', 'send')):
             allowed, card, merged, _ = decide(line)

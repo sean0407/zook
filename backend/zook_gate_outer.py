@@ -74,7 +74,7 @@ def shell_lines(command):
             elif c in '\'"`': stack.append(c)
             elif command.startswith('${', i): stack.append(top); i += 1
         elif isinstance(top, tuple):  # arithmetic; its << written as * (main takes 1<<2 for a here-document)
-            if command.startswith(top[0], i): stack.pop(); i += len(top[0]); closed = i - 1; continue  # top: (its end, where to read again, out so far, $)
+            if command.startswith(top[0], i): stack.pop(); i += len(top[0]); closed = i - 1 if top[3] else closed; continue  # top: (its end, where to read again, out so far, $)
             if c == ')' and top[0] == '))':  # $((echo a) | cat), ((a); b): no arithmetic, but $( or ( holding a ( … ): read it again so
                 stack[-1:] = ['$(' if top[3] else '(', '(']; del out[top[2]:]; start = i = top[1]; tricky = True; continue
             if command.startswith('<<', i): out.append(command[start:i] + '*'); i = start = i + 2; tricky = True; continue
