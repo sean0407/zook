@@ -9,12 +9,15 @@ class Scheduling:
         try:
             if item.get('groupId'):
                 group = self.store.find('groups', item['groupId'])
-                if not group: raise RuntimeError('找不到這個群組。')
+                if not group:  # #452: as a Bot gone (#440), paused and said once
+                    item['on'] = False
+                    raise RuntimeError('群組已刪除，排程「%s」已暫停。' % schedule_title(item))
                 if group['status'] == 'running': raise Busy('群組正在討論，等討論結束再執行。')
                 run['runId'] = self.post_group_message(group, item['content'] + extra, author='排程')
                 run['messageId'] = next(m['id'] for m in reversed(group['messages']) if m['role'] == 'user')
             else:
                 bot = self.store.find('bots', item.get('botId'))
+                if not bot and joining(self.store, item.get('botId')): raise Busy('正在換成同步資料夾的內容，稍後再執行。')  # #452: back in a moment
                 if not bot:  # #440: deleted here or on another Mac. Paused, so it is said once and not each time it comes due; turned on again by hand
                     item['on'] = False
                     raise RuntimeError('Bot 已刪除，排程「%s」已暫停。' % schedule_title(item))
@@ -100,6 +103,17 @@ class Scheduling:
                     backup_daily(self.store); sweep_uploads(self.store); sweep_previews_later(self.store)  # attachments never sent, once an hour even when nothing replies (uploadkeep.py)
                     if time.monotonic() - self.store.__dict__.get('_chat_swept', 0) >= CHAT_SWEEP_EVERY: self.store.save_chats()  # the once-a-minute look happens even when nothing else saves
             except Exception: pass
+
+
+def joining(store, bot_id):
+    """#452: a 取代 join set this Mac's Bots aside and the first round, which brings them back from the folder, has not been yet.
+    A round that fails is tried again; waited for a few minutes at most: one that never comes pauses the schedule as a Bot gone does (#440). Lock held."""
+    state = store.data.get('sync') or {}
+    if not state.get('folder') or state.get('lastAt') or sync_moved(store, state): return False
+    aside = next((b for b in store.data.get('deletedBots') or [] if isinstance(b, dict) and b.get('id') == bot_id and not b.get('recovered')), None)
+    try: return bool(aside) and (datetime.datetime.fromisoformat(NOW()) - datetime.datetime.fromisoformat(aside.get('deletedAt'))).total_seconds() < JOIN_WAIT
+    except (TypeError, ValueError): return False
+JOIN_WAIT = 600
 
 
 def number_same_schedule(store, record):

@@ -371,7 +371,7 @@
         if (trigger === 'folder') data.watchFolder = d.get('watchFolder');
         if (trigger === 'mail') { data.mailFrom = d.get('mailFrom'); data.mailSubject = d.get('mailSubject'); }
         // Problems stay under the form until fixed, instead of a toast that fades (#166, #168)
-        const err = form.querySelector('.sched-err'), problem = !String(data.content || '').trim() ? '請填寫要 Bot 做的事。'
+        const err = form.querySelector('.sched-err'), problem = !targetId ? '請選擇對象。' : !String(data.content || '').trim() ? '請填寫要 Bot 做的事。'
           : data.on && repeat === 'once' && trigger === 'time' && new Date(`${data.date}T${data.time}:00`) <= new Date() ? '這個時間已經過了，請改日期或時間。' : '';
         if (err) { err.textContent = problem; err.hidden = !problem; if (problem) err.scrollIntoView({block: 'nearest'}); }
         if (problem) return;
