@@ -14,7 +14,19 @@ COMMENT = re.compile(r'(?:^|[\s;&|(])#')  # #469: where a comment may start, in 
 GLOB_WHY = '括號裡的 # 是註解還是萬用字元，無法確定'  # #491: said on the card
 HIDE_CHARS = set('\'"`\\$(){}')  # in a here-document's text or a comment, what may make main's reading take later lines as quoted text
 MARK_WORD = re.compile(r'''(?:[^ \t\n;&|<>()'"\\$]|\\.|\$(?!['"])|\$?'[^'\n]*'|\$?"[^"\n]*")+''')  # a marker as written: shells split words on space and tab only
-SHELL_RUNS = re.compile(r'''(?:^|[\s;&|(`=])(?:[^\s;&|()`<>]*/)?(?:sh|bash|zsh|dash|ksh|fish|csh|tcsh|ash|mksh|busybox|eval|su|xargs|parallel|(?:source|\.)(?=[ \t]+[^\s;&|<>])|(?:sudo|doas)(?=[^\n;&|]*[ \t]-[A-Za-z]*[si](?=[\s;&|]|$)))(?=[\s;&|()`<>]|$)''')  # #471
+SHELL_RUNS = re.compile(r'''(?:^|[\s;&|(`=])(?:[^\s;&|()`<>=]*/)?(?:sh|bash|zsh|dash|ksh|fish|csh|tcsh|ash|mksh|busybox|eval|su|xargs|parallel|(?:source|\.)(?=[ \t]+[^\s;&|<>]))(?=[\s;&|()`<>]|$)''')  # #471 (a path's part never holds =: each start looks only to the next =)
+AS_ROOT = re.compile(r'''(?:^|[\s;&|(`=])(?:[^\s;&|()`<>=]*/)?(?:sudo|doas)(?=[\s;&|()`<>]|$)''')  # sudo -s, doas -s: a shell reading what it is given
+ROOT_SHELL = re.compile(r'''[ \t](?:-[A-Za-z]*[si]|--shell|--login)''')  # -s, -i, -sH, -nu root -s, --shell: any word so begun (no end looked for: linear)
+
+
+def _shell_runs(text):
+    """A shell may run a here-document's text on these lines (#471): a shell, eval, source, su, xargs named, or sudo or doas with
+    -s, -i, --shell or --login anywhere after it on the lines (rather too many than one missed: sudo -p 'x;y' -s). Linear: one look each."""
+    if SHELL_RUNS.search(text): return True
+    m = AS_ROOT.search(text)  # the first sudo: every later word is after it
+    return bool(m and ROOT_SHELL.search(text, m.end()))
+
+
 ANSI = {'n': '\n', 't': '\t', 'r': '\r', 'e': '\x1b', 'E': '\x1b', 'a': '\a', 'b': '\b', 'f': '\f', 'v': '\v', '\\': '\\', "'": "'", '"': '"', '?': '?'}
 
 
@@ -138,7 +150,7 @@ def shell_lines(command, glob=False, fed=None):
         i += 1
     if pending: unsure = True  # the last line's here-document never ended
     out.append(command[start:])
-    if fed is not None and texts and SHELL_RUNS.search(re.sub(r'''['"\\]''', '', ''.join(out))): fed += texts  # 'bash', b\ash: bash
+    if fed is not None and texts and _shell_runs(re.sub(r'''['"\\]''', '', ''.join(out))): fed += texts  # 'bash', b\ash: bash
     return ''.join(out), tricky or unsure, unsure
 
 

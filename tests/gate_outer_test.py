@@ -113,7 +113,9 @@ class Outer(unittest.TestCase):
                  "bash <<'EOF'\n%s\nEOF", "sh <<'EOF'\n%s\nEOF", "zsh <<'EOF'\n%s\nEOF", "bash -s <<'EOF'\n%s\nEOF", "env bash <<'EOF'\n%s\nEOF",
                  "source /dev/stdin <<'EOF'\n%s\nEOF", ". /dev/stdin <<'EOF'\n%s\nEOF", "cat <<'EOF' | sh\n%s\nEOF", 'bash <<EOF\n%s\nEOF',
                  "cat > run.sh <<'EOF'\n%s\nEOF\nbash run.sh", "x=$(bash <<'EOF'\n%s\nEOF\n)", "bash <<'A'\nbash <<'B'\n%s\nB\nA",
-                 "bash<<'EOF'\n%s\nEOF", "'bash' <<'EOF'\n%s\nEOF", "sudo -s <<'EOF'\n%s\nEOF", "sudo -n -s <<'EOF'\n%s\nEOF", 'bash <<< "%s"')
+                 "bash<<'EOF'\n%s\nEOF", "'bash' <<'EOF'\n%s\nEOF", "sudo -s <<'EOF'\n%s\nEOF", "sudo -n -s <<'EOF'\n%s\nEOF", "sudo -sH <<'EOF'\n%s\nEOF", "sudo -sn <<'EOF'\n%s\nEOF",
+                 "sudo --shell <<'EOF'\n%s\nEOF", "sudo --login <<'EOF'\n%s\nEOF", "sudo -n --shell <<'EOF'\n%s\nEOF", "sudo -u root -s <<'EOF'\n%s\nEOF", "sudo -nu root -s <<'EOF'\n%s\nEOF",
+                 "sudo -p 'a b' -s <<'EOF'\n%s\nEOF", "sudo -p 'x;y' -s <<'EOF'\n%s\nEOF", "sudo -u $(id -un) -s <<'EOF'\n%s\nEOF", 'bash <<< "%s"')
         for head in heads:
             for wrap in hide:
                 for action, kind in risky:
@@ -141,6 +143,10 @@ class Outer(unittest.TestCase):
         line = "bash <<'EOF'\n# it's\n" + "echo $PWD\n" * 100 + "git push origin main\n# it's\nEOF"  # its words read as main reads them: quicker than main
         main, new = decide(line, main=True), decide(line)
         self.assertLess(new[3], 1.5 * main[3] + 0.2); self.assertIn('send', [k for k, _ in new[1]])
+        head = "cat <<'EOF'\nx\nEOF\necho "  # #236 release review: which program runs a text, read once over the line (it was N squared)
+        for tail in ('=' * 100000, 'a=' * 50000, 'sudo ' * 100000, ' /' * 50000, 'sudo -u ' * 12500, 'sudo -' + 's' * 100000 + '!', 'sudo -' + 'n' * 100000 + '!'):
+            main, new = decide(head + tail, main=True), decide(head + tail)
+            self.assertLess(new[3], 2, tail[:6]); self.assertLess(new[3], 1.5 * main[3] + 0.2, tail[:6])
         for line in ("bash -c 'ls ; pwd'", "bash <<'EOF'\nls\nEOF", "cat > a.md <<'EOF'\n# it's\nEOF", "cp a.txt . && cat > n.md <<'EOF'\n# it's a note\nEOF"):  # nothing hidden: as main
             self.assertEqual(decide(line, main=True)[:3], decide(line)[:3], line)
 
