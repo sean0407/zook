@@ -159,12 +159,17 @@ def _plain_steps(command):
     return plain_steps(command, type('Gate', (), {k: staticmethod(v) if callable(v) else v for k, v in globals().items() if not k.startswith('__')}), HERE)
 
 
-def _unclear_title(command):
+def _unclear_title(command, found=()):
     """The one line for a command whose every effect cannot be read from it: what it does and which files, in plain words (#234),
-    never 「無法判讀」. Why it is asked is said by the card itself."""
+    never 「無法判讀」. Why it is asked is said by the card itself; a # that may be a pattern's letter is said too (#491)."""
     steps = _plain_steps(command)
     shown = '、'.join(steps[:3]) + ('等 %d 個步驟' % len(steps) if len(steps) > 3 else '')
-    return '%s：%s' % (LABELS['unclear'], _short(shown, 150)) if steps else '%s（Zook 看不出它會做什麼）' % LABELS['unclear']
+    return ('%s：%s' % (LABELS['unclear'], _short(shown, 150)) if steps else '%s（Zook 看不出它會做什麼）' % LABELS['unclear']) + _glob_why(found)
+
+
+def _glob_why(found):
+    """（括號裡的 # …無法確定） when the glob reading's reason is among the hits, for the card's one line (#491); else ''."""
+    return '（%s）' % GLOB_WHY if any(GLOB_WHY in t for _, t in found) else ''
 
 
 def _where_plain(path):

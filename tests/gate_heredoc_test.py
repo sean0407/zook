@@ -21,7 +21,18 @@ CELLS = ''.join("s['A%d']=%d\n" % (i, i) for i in range(1, 21))
 EXCEL = "python3 - <<'PY'\nfrom openpyxl import Workbook\nwb=Workbook(); s=wb.active\n" + CELLS + "wb.save('o.xlsx')\nPY"
 
 
-FIXTURE_CHECK = r"""
+HOLDS = """
+def holds_all(want, got):  # #469: every item of want in got, as many times (two pushes made one is looser, and caught)
+    left = list(got)
+    for a in want:
+        if a not in left: return False
+        left.remove(a)
+    return True
+"""
+exec(HOLDS)
+
+
+FIXTURE_CHECK = HOLDS + r"""
 import json, sys, time, unittest.mock
 from pathlib import Path
 ROOT = Path(sys.argv[1]); sys.path.insert(0, str(ROOT / 'backend')); import zook_gate as g
@@ -33,7 +44,7 @@ for case in json.loads((ROOT / 'tests/fixtures/gate-415-release-cases.json').rea
         allowed, why = g.decide('Bash', {'command': case['command']}, '/Users/x/work')
     acts = [list(a) for a in asked.call_args[0][0]] if asked.called else []
     if time.process_time() - t > 30: bad.append(['slow', c])  # S01 alone takes 2-5 s, as on main: never a hang (CPU time: a busy Mac does not count)
-    more = [allowed, why] == case['main'][:2] and all(a in acts for a in case['main'][2]) and whole(asked)  # #443 #444: what a quote hid added, or a here-document not ended: never 總是同意
+    more = [allowed, why] == case['main'][:2] and holds_all(case['main'][2], acts) and whole(asked)  # #443 #444: what a quote hid added, or a here-document not ended: never 總是同意
     if '一張核准卡放不下' not in case['main'][1] and ([allowed, why, acts] != case['main'] or whole(asked)) and not more: bad.append(['not main', c, [allowed, why, acts]])
     if not asked.called and allowed and not case['main_free']: bad.append(['freed', c])  # refused or let through only as main
     if set(case['main_kinds'] or []) - {'unclear'} - {k for k, _ in acts} and asked.called: bad.append(['lost', c])  # no kind main asked is lost
@@ -335,6 +346,10 @@ class Heredoc(unittest.TestCase):
             n, bad = json.loads(out); read += n
             self.assertEqual(bad, [])
         self.assertEqual(read, len(json.loads((ROOT / 'tests/fixtures/gate-415-release-cases.json').read_text(encoding='utf-8'))))  # every case read, once
+
+    def test_the_fixture_counts_each_item(self):  # #469: an item main asked twice, merged into one, is looser
+        self.assertFalse(holds_all([['send', 'x'], ['send', 'x']], [['send', 'x']]))
+        self.assertTrue(holds_all([['send', 'x']], [['unclear', 'y'], ['send', 'x']]))
 
     def test_release_review_of_b3e26be(self):  # only one plain python3 text is read as one action; anything else main refuses stays refused
         a = "python3 - <<'PY'\n" + ''.join("ws['D%d'] = '=B%d*C%d'\n" % (n, n, n) for n in range(2, 14)) + "# it's\nPY"

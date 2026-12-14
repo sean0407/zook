@@ -15,13 +15,40 @@ def _as_before(path):
 
 
 def _sources():
-    """A command of the line being read runs eval, source or . : it may set any variable (queue #344)."""
-    return not _AS_BEFORE[0] and any(_strip(_redirects(part)[0])[:1] in (['eval'], ['source'], ['.']) for line in _LINES for part in _split(_without_inner(line))[0])
+    """A command of the line being read runs eval, source or . : it may set any variable (queue #344). Once a reading (#490)."""
+    if _AS_BEFORE[0]: return False
+    key = ('sources', tuple(_LINES))
+    if key not in _FOLDERS[0]: _FOLDERS[0][key] = _read_sources()
+    return _FOLDERS[0][key]
+
+
+def _read_sources():
+    return any(_strip(_redirects(part)[0])[:1] in (['eval'], ['source'], ['.']) for line in _LINES for part in _split(_without_inner(line))[0])
+
+
+_FOLDERS = [{}]  # #490: _folders of the lines being read, once a reading (a line read at depth 0 empties it: each reading looks again)
+
+
+def _real(folder):
+    """os.path.realpath of a folder checked against (a folder of keys …): once a reading while a line is read (#490: asked for each of
+    its commands), looked up again for each new reading and outside one."""
+    if not _LINES: return os.path.realpath(folder)
+    key = ('real', folder)
+    if key not in _FOLDERS[0]: _FOLDERS[0][key] = os.path.realpath(folder)
+    return _FOLDERS[0][key]
 
 
 def _folders():
     """Every folder a command of the line being read may run in, after each cd, pushd or chdir of it (in any order: one may fail);
-    None when one cannot be known (a variable, cd -, popd, env -C, a name CDPATH may lead to keys, eval of what is not plain text)."""
+    None when one cannot be known (a variable, cd -, popd, env -C, a name CDPATH may lead to keys, eval of what is not plain text).
+    Read once for each line within one reading: asked for each command, it read the whole line each time (#490, quadratic)."""
+    key = (tuple(_LINES), _CWD[0], _AS_BEFORE[0], os.environ.get('CDPATH'), HOME)
+    if key not in _FOLDERS[0]: _FOLDERS[0][key] = _read_folders()
+    found = _FOLDERS[0][key]
+    return None if found is None else list(found)
+
+
+def _read_folders():
     found, stack, lines = [_CWD[0]], 0, list(_LINES)  # stack: pushd's of this line not yet undone; a popd goes back to a folder of this line only then
     for line in lines:
         for part in _split(_without_inner(line))[0]:
@@ -282,3 +309,15 @@ def _piped_names(parts, n, piped, words, read, stripped, command):
     if read or any(w.startswith('<<') for w in parts[n]):  # < <( … ), <<< "$( … )": a command inside the line hands the names on
         feeders += [p for x in _all_inner(command) for p in _split(_without_inner(x))[0]]
     return [_hit('secret', '讀取 （另一個指令列出的檔案，範圍包含家目錄）')] if any(map(_reaches, feeders)) else []
+
+
+_read_secret_path = _secret_path  # zook_gate.py's own
+
+
+def _secret_path(path):
+    """Whether the path is a key's or sign-in's (zook_gate.py's _secret_path), once a reading for each path and folder while a line is
+    read (#490: a long word of a line asked for each of its variables), looked up again for each new reading and outside one."""
+    if not _LINES or not isinstance(path, str): return _read_secret_path(path)
+    key = ('secret', path, _CWD[0], os.environ.get('ZOOK_DATA_DIR', ''))
+    if key not in _FOLDERS[0]: _FOLDERS[0][key] = _read_secret_path(path)
+    return _FOLDERS[0][key]
