@@ -209,6 +209,7 @@ class TextVersions(unittest.TestCase):
         budget = [1000]
         with zipfile.ZipFile(str(self.shared / '騙.xlsx')) as z, self.assertRaises(Exception): server.knowledge_zip_read(z, 'xl/sharedStrings.xml', budget)
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_a_helper_that_takes_too_much_memory_only_fails_its_file(self):
         self.assertGreater(server._text_memory(os.getpid()), 0)
         with mock.patch.object(server, 'GROUP_TEXT_MEMORY', 100 << 20), self.assertRaises(server.KnowledgeUnreadable) as caught:

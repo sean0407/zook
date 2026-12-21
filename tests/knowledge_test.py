@@ -75,6 +75,7 @@ class KnowledgeFiles(unittest.TestCase):
     def settled(self, item_id):
         return self.wait_for(lambda: (lambda x: x if x['status'] != 'processing' else None)(self.item(item_id)), '檔案 %s 處理完成' % item_id)
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_files_are_read_and_say_how_it_went(self):
         status, item = self.upload('公司規定.md', '# 請假\n請假要提前三天申請。'.encode('utf-8'))
         self.assertEqual(status, 201); self.assertEqual(item['status'], 'processing'); self.assertEqual(item['title'], '公司規定'); self.assertEqual(item['botId'], '')

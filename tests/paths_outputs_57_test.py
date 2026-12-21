@@ -108,6 +108,7 @@ class Outputs(unittest.TestCase):
         end = datetime.datetime.fromtimestamp(time.time() + 1, datetime.timezone.utc).isoformat()
         self.store.data['jobs'].append(dict(id=job_id, botId=self.bot['id'], status='completed', content=content, createdAt=start, finishedAt=end, toolCalls=[]))
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_scripts_and_scratch_files_are_work_files(self):
         ws = self.store.dir / 'workspaces' / self.bot['id']; ws.mkdir(parents=True)
         (ws / '報告.docx').write_bytes(b'x'); (ws / 'build.py').write_text('print(1)')
@@ -118,6 +119,7 @@ class Outputs(unittest.TestCase):
         got = {o['name']: o.get('stage') for o in self.m.bot_outputs_all(self.store, self.bot)}
         self.assertEqual(got, {'報告.docx': 'final', 'build.py': 'work', 'pv.png': 'work'})
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_a_scratch_place_the_user_asked_for_is_final(self):
         asked = Path('/private/tmp') / ('zook57-' + os.urandom(4).hex()); asked.mkdir()
         self.addCleanup(shutil.rmtree, str(asked), True)

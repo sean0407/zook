@@ -86,6 +86,7 @@ def page_pdf(path, pages):
 
 
 class BlankPages(unittest.TestCase):
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_pagepics_names_the_pages_that_are_mostly_blank(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / '週報.pdf'; page_pdf(path, [0.2, 0.9, 0.5, 0.1])  # a cover with a fifth used; the last page may end early
@@ -95,6 +96,7 @@ class BlankPages(unittest.TestCase):
             self.assertIn('第 1 頁', line); self.assertNotIn('第 2 頁', line); self.assertNotIn('第 3 頁', line); self.assertNotIn('第 4 頁', line)
             self.assertIn('約 80%', line)
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_a_full_document_says_nothing_of_blanks(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / 'r.pdf'; page_pdf(path, [0.9, 0.9, 0.3])

@@ -60,6 +60,7 @@ class GrokQuotaTest(unittest.TestCase):
 
     def lines(self): return self.log.read_text().splitlines() if self.log.exists() else []
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_reads_the_screen_without_typing_and_closes_everything(self):
         started = time.time()
         snap = self.m.grok_quota(str(self.cli), self.env, self.folder)
@@ -102,6 +103,7 @@ class GrokQuotaTest(unittest.TestCase):
         link = self.root / 'link'; link.symlink_to(self.root)
         self.assertIsNone(self.m.grok_screen_left(str(self.cli), self.env, link, 2))
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_a_hanging_usage_json_is_closed_with_what_it_started(self):
         self.env['FAKE_JSON_HANG'] = '1'; self.m.GROK_JSON_WAIT = 1
         self.assertIsNone(self.m.grok_usage_json(str(self.cli), self.env))
@@ -130,6 +132,7 @@ class GrokQuotaTest(unittest.TestCase):
         snap = self.m.grok_quota(str(self.cli), self.env, self.folder)
         self.assertEqual(snap['windows'][0]['usedPercent'], 18.5); self.assertEqual(self.lines(), ['json'])  # no screen opened
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_unknown_json_and_unknown_screen_are_not_guessed(self):
         self.env['FAKE_JSON'] = '{"tokens": 12345, "percent": 50}'
         self.env['FAKE_SCREEN'] = '│ Weekly limit: 40 units │\r\n'

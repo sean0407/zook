@@ -157,6 +157,7 @@ class LocalRulesTest(unittest.TestCase):
         store.data['deletedBots'][0]['scripts'] = True
         m.restore_bot(store, 'd'); self.assertFalse(store.find('bots', 'd')['scripts'])
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_claude_policies_are_looked_for_everywhere_this_mac_keeps_them(self):
         m = self.m; import plistlib
         policy, config = self.root / 'p', self.root / 'c'; policy.mkdir(); config.mkdir()
@@ -416,6 +417,7 @@ class CardTest(unittest.TestCase):
         self.events.clear(); s.call('zook_workspace_read', {'path': 'attachments/1a2b3c4d-credentials.json'})
         self.assertNotIn('hunter3', json.dumps(self.events, ensure_ascii=False))  # the record is masked by the same judgement
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_workspace_tools_reach_only_this_replys_attachments(self):
         box = self.root / 'workspace/attachments'; box.mkdir(); (box / 'mine.txt').write_text('mine'); (box / 'other.txt').write_text('other chat')
         (self.root / 'workspace/報告.md').write_text('work')

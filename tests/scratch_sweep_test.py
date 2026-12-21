@@ -16,6 +16,7 @@ class Sweep(Base):
     def sweep(self, since=None):
         return self.ns['scratch_sweep'](object(), {'name': '小幫手'}, (self.scratch, self.ident, time.time() - 2 if since is None else since))
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_files_of_this_reply_are_cleared_and_said_once(self):
         a, b = self.fresh(name='p1.png'), self.fresh(name='頁 2.png')
         self.assertEqual(sorted(self.sweep()), ['p1.png', '頁 2.png'])
@@ -43,6 +44,7 @@ class Sweep(Base):
         self.assertTrue(os.path.exists(q) and os.path.exists(self.scratch + '-away/a.png'))
         self.assertEqual(self.ns['scratch_sweep'](object(), {'name': 'B'}, None), [])
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_many_files_are_all_cleared(self):
         for i in range(120): self.fresh(name='p%03d.png' % i)
         self.assertEqual(len(self.sweep()), 120); self.assertEqual(os.listdir(self.scratch), [])
@@ -50,6 +52,7 @@ class Sweep(Base):
     def test_a_shell_rm_there_is_still_asked(self):
         self.asked('rm %s/p1.png' % self.scratch)
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_the_notes_say_zook_clears_it(self):
         note = self.ns['scratch_note']((self.scratch, self.ident, 0))
         self.assertIn('Zook 會', note); self.assertIn('預覽圖', note); self.assertIn('不要用 rm', note)

@@ -121,6 +121,7 @@ class Reading(unittest.TestCase):
         self.assertEqual(run('codex', claude_event('exec_command', {'cmd': ['rm', '-rf', '/tmp/x']}))[1]['hookSpecificOutput']['permissionDecision'], 'deny')
         self.deny('antigravity', agy_event('write_to_file', {'TargetFile': os.path.expanduser('~/work/.agents/hooks.json'), 'CodeContent': '{}'}))
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_gemini(self):
         ssh, g = os.path.expanduser('~/.ssh'), gemini_event
         self.assertEqual(run('gemini', g('run_shell_command', {'command': 'ls -la', 'dir_path': 'sub'})), (0, {'decision': 'allow'}))

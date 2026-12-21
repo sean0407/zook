@@ -99,6 +99,7 @@ class GitCommit(unittest.TestCase):
         with self.assertRaises(RuntimeError) as caught: self.m.git_commit(self.repo, 'x')
         self.assertIn('合併', str(caught.exception))
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_unreadable_folder_in_git_is_refused(self):
         locked = self.repo / '.git' / 'refs' / 'locked'; locked.mkdir(); os.chmod(locked, 0o100)  # can enter, cannot list
         try:

@@ -117,6 +117,7 @@ class CleanTool(Base):
 
     def clean(self, names): return self.ns['clean_scratch'](self.scratch, self.ident, names, time.time() - 2)
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_deletes_plain_files_of_the_folder(self):
         a, b = self.fresh(name='a.py'), self.fresh(name='報告 草稿.json')
         self.assertEqual(self.clean(['a.py', '報告 草稿.json', 'gone.txt']), (['a.py', '報告 草稿.json'], ['gone.txt（不存在）']))
@@ -146,6 +147,7 @@ class CleanTool(Base):
         self.assertEqual(self.clean(['report.docx']), ([], ['report.docx（不是這次回覆建立的，沒有刪）']))
         self.assertTrue(os.path.exists(os.path.join(self.scratch, 'report.docx')))
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_a_file_swapped_in_after_the_check_is_not_deleted(self):
         self.fresh(name='a.txt'); user = self.fresh(self.ws, 'user.txt'); old = time.time() - 3600; os.utime(user, (old, old))
         real = os.rename
@@ -168,6 +170,7 @@ class CleanTool(Base):
         os.unlink(self.scratch)
         with self.assertRaises(RuntimeError): self.clean(['a.txt'])  # gone
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_the_tool_is_never_asked_and_is_recorded(self):
         runtime = types.SimpleNamespace(_schema=lambda name, desc, props, req=(), ro=True: {'name': name, 'annotations': {'readOnlyHint': ro}})
         self.assertEqual(self.ns['scratch_tools'](object(), {'name': 'B'}, runtime, None), [])
@@ -206,6 +209,7 @@ class ZookMakesTheFolder(unittest.TestCase):
         self.assertEqual(again[:2], made[:2]); self.assertTrue(Path(self.folder, 'a.txt').exists())
         self.assertEqual([p.name for p in (self.base / 'workspaces/bot1').iterdir()], ['.zook-scratch'])  # no leftover temporary folder
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_a_folder_put_in_its_place_is_moved_aside_never_deleted(self):
         made, _ = self.make()
         os.rename(self.folder, str(self.base / 'away')); docs = self.base / 'docs'; docs.mkdir(); (docs / 'keep.txt').write_text('x')

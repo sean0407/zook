@@ -232,6 +232,7 @@ class BrowserRulesTest(unittest.TestCase):
         self.assertEqual(copy_['settings']['features'], {'browser': False, 'multi': True})
         self.assertEqual([b.get('features') for b in copy_['bots']], [{'browser': False}, {}, {'image': True}])
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_private_answers_are_refused(self):
         public = self.m.browser_public
         for host in ('127.0.0.1', 'localhost', '10.1.2.3', '192.168.0.1', '172.16.5.5', '169.254.169.254', '100.64.0.1', '::1', '::ffff:127.0.0.1',

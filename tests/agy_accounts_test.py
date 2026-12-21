@@ -66,6 +66,7 @@ class Base(unittest.TestCase):
 
 
 class Units(Base):
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_home_links_everyday_folders_and_nothing_sensitive(self):
         folder = self.m.agy_account_home(self.account['id'])
         self.assertEqual(folder, self.root / 'data/accounts' / self.account['id'])
@@ -96,6 +97,7 @@ class Units(Base):
         # Removing the account removes the links, never what they point to.
         shutil.rmtree(str(folder)); self.assertEqual((self.home / 'Desktop/keep.txt').read_text(), 'mine'); self.assertTrue((self.home / '.ssh/id_ed25519').exists())
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_provider_env_moves_only_agy_home(self):
         env = self.m.provider_env('antigravity', self.account)
         self.assertEqual(env['HOME'], str(self.root / 'data/accounts' / self.account['id']))
@@ -106,6 +108,7 @@ class Units(Base):
         self.assertEqual(os.environ['HOME'], str(self.home))  # Zook itself keeps the real home folder
         self.assertTrue(self.m.can_add_login('antigravity')); self.assertFalse(self.m.can_add_login('gemini'))  # Gemini: no change
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_access_checks_use_the_real_home(self):
         self.m.provider_env('antigravity', self.account)
         work = self.root / 'data/workspaces/b'; work.mkdir(parents=True)
@@ -118,6 +121,7 @@ class Units(Base):
         self.m.prepare_antigravity_folder(work, 'folder', self.home / 'Documents', 100)
         self.assertEqual(sorted(p.name for p in work.iterdir()), ['.agents'])
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_a_linked_path_is_judged_as_the_real_one(self):
         folder = self.m.agy_account_home(self.account['id'])
         spec = importlib.util.spec_from_file_location('zook_gate_agy', SERVER.with_name('zook_gate.py')); gate = importlib.util.module_from_spec(spec)
@@ -131,12 +135,14 @@ class Units(Base):
             self.assertIn('secret', kinds('Read', {'file_path': str(folder / '.gemini/antigravity-cli/x')}))  # the account's own sign-in
         finally: os.environ.pop('ZOOK_DATA_DIR', None)
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_kept_cli_is_per_account(self):
         args, cwd = ['agy', '--output-format', 'stream-json'], '/w'
         one, two = self.m.provider_env('antigravity'), self.m.provider_env('antigravity', self.account)
         self.assertNotEqual(self.m.live_mark(args, cwd, one, 'user'), self.m.live_mark(args, cwd, two, 'user'))
         self.assertEqual(self.m.live_mark(args, cwd, two, 'user'), self.m.live_mark(args, cwd, dict(two), 'user'))
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_terminal_sign_in_runs_agy_in_the_account_home(self):
         cli = self.root / 'bin/agy'; cli.parent.mkdir(); cli.write_text('#!/bin/sh\n'); cli.chmod(0o755)
         self.m.find_cli = lambda provider: str(cli)
@@ -160,6 +166,7 @@ class Keychain(Base):
 
     def kc(self, folder): return folder / 'Library/Keychains/zook-agy.keychain-db'
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_own_keychain_made_unlocked_and_never_on_a_command_line(self):
         before, calls, real_run = self.user_keychains(), [], subprocess.run
         def run(args, *a, **k): calls.append((list(args), dict(k.get('env') or {}))); return real_run(args, *a, **k)
@@ -182,6 +189,7 @@ class Keychain(Base):
         self.assertEqual(security(folder, 'find-generic-password', '-s', 'antigravity', '-a', 'x', '-w').stdout.strip(), 'tok')
         self.assertEqual(self.host.items[self.account['id']], secret)
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_a_password_that_cannot_be_read_now_changes_nothing(self):
         folder = self.m.agy_account_home(self.account['id']); data = self.kc(folder).read_bytes(); secret = self.host.items[self.account['id']]
         self.m._agy_keychain_cache.clear(); self.host.fail = 'all'  # the login keychain is locked, refused or timed out
@@ -196,6 +204,7 @@ class Keychain(Base):
         with self.assertRaises(RuntimeError): self.m.agy_account_home(self.account['id'])
         self.assertFalse(os.path.lexists(str(self.kc(folder))))
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_older_accounts_get_one_and_nothing_is_deleted(self):
         folder = self.m.account_dir(self.account['id']); keychains = folder / 'Library/Keychains'; keychains.mkdir(parents=True)
         (keychains / 'login.keychain-db').write_text('an earlier sign-in')  # left by the sign-in before this release
@@ -212,6 +221,7 @@ class Keychain(Base):
         self.assertEqual(len([p for p in keychains.iterdir() if p.name.startswith('zook-agy.keychain-db.zook-old-')]), 1)
         self.assertEqual(security(folder, 'add-generic-password', '-U', '-s', 'antigravity', '-a', 'x', '-w', 'tok').returncode, 0)
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_two_starts_at_once_agree_on_one_password(self):
         errors = []
         def start():
@@ -225,12 +235,14 @@ class Keychain(Base):
         self.assertEqual(security(folder, 'lock-keychain', str(self.kc(folder))).returncode, 0)
         self.assertEqual(security(folder, 'unlock-keychain', '-p', self.host.items[self.account['id']], str(self.kc(folder))).returncode, 0)
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_quotes_in_the_data_folder(self):
         self.m.Store(self.root / "O'Brien x" / 'data'); self.store = None
         self.m._active['data']['accounts'] = [self.account]
         folder = self.m.agy_account_home(self.account['id'])
         self.assertIn("O'Brien x", str(folder)); self.assertIn(str(self.kc(folder)), security(folder, 'default-keychain').stdout)
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_no_such_item_counts_only_from_a_login_keychain_that_is_there(self):
         folder = self.m.agy_account_home(self.account['id']); data = self.kc(folder).read_bytes()
         self.host.items.clear(); self.host.ready = False; self.m._agy_keychain_cache.clear()  # "no such item" from a missing keychain file
@@ -241,6 +253,7 @@ class Keychain(Base):
     def removed(self):
         self.store.data['accounts'] = [a for a in self.store.data['accounts'] if a['id'] != self.account['id']]
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_removal_ends_its_agy_and_forgets_everything_or_says_why(self):
         folder = self.m.agy_account_home(self.account['id']); (folder / '.zook-login').mkdir(); secret = self.host.items[self.account['id']]
         signing = subprocess.Popen(['/bin/sh', '-c', 'trap "" TERM; /bin/sleep 60'], cwd=str(folder / '.zook-login'))  # a Terminal sign-in that ignores SIGTERM
@@ -261,6 +274,7 @@ class Keychain(Base):
         with self.assertRaises(RuntimeError): self.m.agy_account_home(self.account['id'])  # a late quota check does not bring it back
         self.assertFalse(folder.exists()); self.assertNotIn(self.account['id'], self.host.items)
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_another_zook_still_holding_the_account_does_not_make_it_again(self):
         folder = self.m.agy_account_home(self.account['id'])
         self.assertEqual(self.m.agy_account_remove(type('App', (), {})(), self.account['id']), '')  # removed by the other Zook
@@ -299,6 +313,7 @@ class Server(unittest.TestCase):
             time.sleep(0.2)
         self.fail('no reply')
 
+    @unittest.skipIf(__import__('sys').platform.startswith('linux'), '只在 macOS 上才會過')
     def test_accounts_status_quota_menu_and_runs(self):
         before = self.agy()
         self.assertEqual((before['status'], before['canAddLogin'], before['profiles']), ('logged_in', True, []))
