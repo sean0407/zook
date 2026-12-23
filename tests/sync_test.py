@@ -264,6 +264,8 @@ class SyncTest(unittest.TestCase):
             self.assertEqual(self.names(mac), sorted(['管理員', '研究助手', '工程師']))
             self.assertEqual({b['name']: (b['id'], b['isAdmin']) for b in mac.state()['bots']}, mine[mac])  # each Mac keeps its own, with its own ids and 管理員
         for path in self.folder.glob('zook-sync-*.json'): self.assertEqual(json.loads(path.read_text())['tombs'], {})  # nothing is marked gone
+        self.a.ask(mine[self.a]['管理員'][0], '用過了'); self.both(2)
+        self.assertEqual(self.names(self.a).count('管理員'), 1)  # once A's own is in use, B's untouched one still stays on B
 
     def test_a_made_up_starter_bot_gets_nothing_here(self):  # #465
         self.join(self.a); admin = next(b for b in self.a.state()['bots'] if b['isAdmin']); now = time.time()
