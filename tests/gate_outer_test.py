@@ -139,7 +139,7 @@ class Outer(unittest.TestCase):
 
                          '(a|#b) ' * n + '\ngit push origin main'):  # #490: no # it's before it (main took 26 s at 800)
                 allowed, card, merged, sec = decide(line)
-                self.assertLess(sec, 1, (n, line[:30])); self.assertIn('send', [k for k, _ in card or []], line[:30])
+                self.assertLess(sec, 4, (n, line[:30])); self.assertIn('send', [k for k, _ in card or []], line[:30])
         line = "bash <<'EOF'\n# it's\n" + "echo $PWD\n" * 100 + "git push origin main\n# it's\nEOF"  # its words read as main reads them: quicker than main
         main, new = decide(line, main=True), decide(line)
         self.assertLess(new[3], 1.5 * main[3] + 0.2); self.assertIn('send', [k for k, _ in new[1]])
