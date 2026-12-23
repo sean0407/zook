@@ -754,7 +754,7 @@ def _argv_boundaries(argv, whole, depth):
     bare = (plain or ['.'] * (name in BARE_LISTS)) if roots is None and (_folders() != [_CWD[0]] or _secret_path(_CWD[0])) else []  # after a cd, a bare name may be in a folder of keys (not a search's words)
     bare += [a for i, a in enumerate(args) if ('$' in a or GLUED in a) and a[:1] != '-' and '://' not in a and not (i and args[i - 1] in ('-m', '--message', '-e', '--regexp', '-t', '--title', '-b', '--body', '-p', '--pattern', '-c', '--command', '-d', '--data', '-H', '--header', '-u', '--user')) and not greps]  # a file named by a variable (not an option's value)
     hits = [x for x in list(map(_secret_any, touched)) + [_secret_any(a, name not in ('echo', 'printf', 'test', '[', '[[', 'export', 'cd', 'pushd', 'chdir', 'ls')) for a in bare] if x]
-    if not any(k == 'secret' for k, _ in found) and hits: found.append(_hit('secret', _names(hits)))
+    if extra := [h for h in hits if not any(k == 'secret' and _where(h) in t for k, t in found)]: found.append(_hit('secret', _names(extra)))  # a key not on the card yet (cp ~/.ssh/a ~/.s?h/b)
     return found
 
 

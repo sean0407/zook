@@ -40,8 +40,9 @@ class KeyPaths(unittest.TestCase):
             self.assertEqual(kinds(line), [], line)
 
     def test_a_wildcard_that_may_name_keys(self):
-        for line in ('cat ~/.s?h/id_?sa', 'cat ~/.ss*/id_*', 'ls ~/.s*', 'ls /Users/*/.ssh'.replace('/Users', os.path.dirname(HOME)), 'cat ~/.aw[s]/credentials'):
+        for line in ('cat ~/.s?h/id_?sa', 'cat ~/.ss*/id_*', 'ls ~/.s*', 'ls /Users/*/.ssh'.replace('/Users', os.path.dirname(HOME)), 'cat ~/.aw[s]/credentials', 'shopt -s dotglob; cat ~/*/config'):
             self.assertIn('secret', kinds(line), line)
+        self.assertIn('secret', kinds('ls ~/.s[[:lower:]]h'))
         for line in ('ls *.py', 'ls ~/Documents/*', 'ls ~/*'):
             self.assertEqual(kinds(line), [], line)
 
@@ -55,6 +56,13 @@ class KeyPaths(unittest.TestCase):
         self.assertIn('secret', [k for k, _ in g.boundaries('Bash', {'command': 'ls'}, HOME + '/.ssh')])
         self.assertIn('secret', kinds('cd ~/.ssh && ls'))
         g._CWD[0] = self.temp.name; self.assertEqual(kinds('ls'), [])
+
+    def test_a_key_read_stays_on_the_card_when_the_target_is_one_too(self):  # review: the new target hit hid the source
+        for target in ('/System/Volumes/Data%s/.ssh/b' % HOME, '~/.s?h/b'):
+            self.assertIn('~/.ssh/config', ' '.join(t for _, t in g.command_boundaries('cp ~/.ssh/config ' + target)), target)
+            with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
+                self.assertFalse(g.decide('Bash', {'command': 'cp ~/.ssh/' + 'a' * 201 + ' ' + target}, self.temp.name)[0])  # too long to show: refused, as main
+            self.assertFalse(asked.called)
 
 
 if __name__ == '__main__': unittest.main()

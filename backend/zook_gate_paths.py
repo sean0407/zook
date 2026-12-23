@@ -24,9 +24,9 @@ def _startup_file(path):
     return False
 
 
-def _component_match(name, pattern):
-    """One part of a path against one part of a wildcard, as the shell matches it: a leading dot only by a dot."""
-    if name.startswith('.') and not pattern.startswith('.'): return False
+def _component_match(name, pattern, dots):
+    """One part of a path against one part of a wildcard, as the shell matches it: a leading dot only by a dot, unless dots."""
+    if name.startswith('.') and not pattern.startswith('.') and not dots: return False
     return fnmatch.fnmatchcase(name.lower(), pattern.lower())
 
 
@@ -34,12 +34,13 @@ def _secret_glob(path):
     """A wildcard (* ? [ ]) that may name a folder of keys, a sign-in file, or something in them: ~/.s?h, /Users/*/.ssh, ~/.ss*/id_*
     (#439). Read from the words alone, whatever is on this Mac."""
     if not isinstance(path, str) or not set(path) & set('*?['): return False
+    dots = any(re.search(r'(?i)dot_?glob|glob_?dots', line) for line in _LINES)  # dotglob, GLOB_DOTS: * takes .ssh too
     places = SECRET_DIRS + CREDENTIALS + _accounts_folder()
-    for p in _firm(os.path.normpath(_abs(path))):
+    for p in _firm(os.path.normpath(_abs(re.sub(r'\[(?:\[:\w+:\]|[^]/])+\]', '?', path)))):  # [sh], [[:lower:]]: one character, any
         parts = p.split('/')
         for place in {x for d in places for x in (d, os.path.realpath(d))}:
             need = place.rstrip('/').split('/')
-            if len(parts) >= len(need) and all(_component_match(n, w) for n, w in zip(need, parts)): return True
+            if len(parts) >= len(need) and all(_component_match(n, w, dots) for n, w in zip(need, parts)): return True
     return False
 
 
