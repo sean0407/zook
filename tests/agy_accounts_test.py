@@ -96,6 +96,19 @@ class Units(Base):
         # Removing the account removes the links, never what they point to.
         shutil.rmtree(str(folder)); self.assertEqual((self.home / 'Desktop/keep.txt').read_text(), 'mine'); self.assertTrue((self.home / '.ssh/id_ed25519').exists())
 
+    def test_extra_account_python_finds_the_users_packages(self):
+        # #434: python3's own packages (pip --user) are under ~/Library/Python; with HOME moved to the account folder they were lost.
+        python = '/usr/bin/python3' if os.path.exists('/usr/bin/python3') else sys.executable
+        where = subprocess.run([python, '-c', 'import site; print(site.getusersitepackages())'], env=dict(os.environ, HOME=str(self.home)),
+                               stdout=subprocess.PIPE, universal_newlines=True).stdout.strip()
+        if not where.startswith(str(self.home / 'Library/Python') + '/'): self.skipTest('this python keeps its packages elsewhere: ' + where)
+        Path(where).mkdir(parents=True); (Path(where) / 'zook_fake_pkg.py').write_text('OK = 1\n')
+        env = self.m.provider_env('antigravity', self.account)
+        self.assertEqual(env['HOME'], str(self.m.account_dir(self.account['id'])))
+        run = subprocess.run([python, '-c', 'import zook_fake_pkg'], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(os.readlink(str(self.m.account_dir(self.account['id']) / 'Library/Python')), str(self.home / 'Library/Python'))
+
     def test_provider_env_moves_only_agy_home(self):
         env = self.m.provider_env('antigravity', self.account)
         self.assertEqual(env['HOME'], str(self.root / 'data/accounts' / self.account['id']))
