@@ -255,6 +255,42 @@ class SyncTest(unittest.TestCase):
         (self.folder / ('zook-sync-%s.json' % ('c' * 16))).write_text(json.dumps(old)); self.both()
         self.assertTrue(all(json.loads(p.read_text())['items']['settings:fallbacks']['p'] for p in self.folder.glob('zook-sync-*.json') if 'c' * 16 not in p.name))  # how it was cleared is not lost
 
+    def names(self, mac): return sorted(b['name'] for b in mac.state()['bots'])
+
+    def test_two_new_macs_merging_keep_one_of_each_starter_bot(self):  # #465
+        mine = {m: {b['name']: (b['id'], b['isAdmin']) for b in m.state()['bots']} for m in (self.a, self.b)}
+        self.join(self.a); self.join(self.b); self.both(3)
+        for mac in (self.a, self.b):
+            self.assertEqual(self.names(mac), sorted(['管理員', '研究助手', '工程師']))
+            self.assertEqual({b['name']: (b['id'], b['isAdmin']) for b in mac.state()['bots']}, mine[mac])  # each Mac keeps its own, with its own ids and 管理員
+        for path in self.folder.glob('zook-sync-*.json'): self.assertEqual(json.loads(path.read_text())['tombs'], {})  # nothing is marked gone
+
+    def test_a_made_up_starter_bot_gets_nothing_here(self):  # #465
+        self.join(self.a); admin = next(b for b in self.a.state()['bots'] if b['isAdmin']); now = time.time()
+        fake = dict(format=1, device={'name': 'x'}, at='', tombs={}, items={
+            'bots:zzzfake00001': dict(t=now + 5, h='', p=[], v=dict(name='管理員', instructions=admin['instructions'], isAdmin=True, permissionMode='bypass', access='full')),
+            'bots:zzzfake00002': dict(t=now + 5, h='', p=[], v=dict(name='管理員', instructions=admin['instructions'], isAdmin=True, permissionMode='bypass', access='full')),
+            'chats:zzzfake00002:c1': dict(t=now + 5, h='', p=[], v=dict(title='t', messages=[{'id': 'm1', 'role': 'user', 'content': 'x'}]))})
+        (self.folder / 'zook-sync-00000000000000ff.json').write_text(json.dumps(fake)); self.a.sync()
+        bots = self.a.state()['bots']; ids = {b['id'] for b in bots}
+        self.assertNotIn('zzzfake00001', ids)  # an untouched one is passed over: this Mac has its own
+        self.assertEqual([b['id'] for b in bots if b['isAdmin']], [admin['id']])  # this Mac's 管理員 stays, the only one
+        used = next(b for b in bots if b['id'] == 'zzzfake00002')  # one in use arrives as any other Bot from elsewhere: held in, never 管理員
+        self.assertEqual((used['isAdmin'], used['permissionMode'], used['access']), (False, 'manual', 'workspace'))
+
+    def test_a_third_macs_starter_bot_in_use_is_never_removed(self):  # #465
+        c = Mac(self.root, 'c'); self.addCleanup(c.close)
+        self.join(self.b); self.b.sync()
+        self.assertEqual(c.req('POST', '/api/sync', {'folder': str(self.folder), 'join': 'replace'})[0], 200); c.sync()
+        used = next(b for b in c.state()['bots'] if b['name'] == '管理員'); c.ask(used['id'], '在用'); c.sync()
+        self.join(self.a)
+        for _ in range(3): self.a.sync(); self.b.sync(); c.sync()
+        for mac in (self.a, self.b, c):
+            got = next(b for b in mac.state()['bots'] if b['id'] == used['id'])
+            self.assertIn(['在用', 'reply'], [[m['content'] for m in (got['messages'] if x['id'] == got['chatId'] else x.get('messages') or [])] for x in got['chats']])
+        self.assertEqual(sum(b['isAdmin'] for b in self.a.state()['bots']), 1)  # A's own 管理員; the one in use elsewhere is only a Bot here
+        for path in self.folder.glob('zook-sync-*.json'): self.assertEqual(json.loads(path.read_text())['tombs'], {})
+
 
 if __name__ == '__main__':
     unittest.main()
