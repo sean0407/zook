@@ -165,7 +165,7 @@ def _secret_any(path, unsure=True):
     if found is None:  # a variable is shown by its name only: never the rest of the word, which may be anything
         named = re.search(r'\$\{?\w+\}?', path); named = '$ZOOKSUB' if GLUED in path or '`' in path else named.group() if named else ''
         return _secret_path(path) and path or ((named or '$PWD/' + _expand(path)) if unsure else '')
-    return next((x for x in found if _secret_path(x)), '')
+    return next((x for x in found if _secret_main(x)), '') or next((x for x in found if _secret_path(x)), '')  # what main named first (#439: never a short ~/.s?h/a* for a long file)
 
 
 def _read_file(path):

@@ -8,6 +8,7 @@ FIRM = '/system/volumes/data/'  # macOS shows the same files under /System/Volum
 STARTUP_NAMES = {'.zshrc', '.zshenv', '.zprofile', '.zlogin', '.zlogout', '.bashrc', '.bash_profile', '.bash_login', '.bash_logout', '.profile',
                  '.kshrc', '.cshrc', '.tcshrc', '.login', '.gitconfig'}
 STARTUP_PARTS = re.compile(r'(?i)/(?:\.config/(?:fish|git)|Library/Launch(?:Agents|Daemons)|\.git/hooks)(?:/|$)|/\.git/config$')
+_MAIN = [False]  # reading as main did, without the forms below
 BARE_LISTS = ('ls', 'tree')  # with no folder named: lists the one it runs in (#441)
 
 
@@ -58,3 +59,15 @@ def _secret_firm(path):
 def _holds_any(path):
     """_holds_secrets, and the same under /System/Volumes/Data (#441). Only where holding keys is asked, never where it lets through."""
     return _holds_secrets(path) or any(map(_holds_secrets, _firm_forms(path)))
+
+
+def _secret_new(path):
+    """A key named by a wildcard or under /System/Volumes/Data: what main did not see (#439, #441)."""
+    return not _MAIN[0] and (_secret_glob(path) or _secret_firm(path))
+
+
+def _secret_main(path):
+    """zook_gate's _secret_path as on main, so what main showed first is still shown (and measured) first."""
+    was, _MAIN[0] = _MAIN[0], True
+    try: return _read_secret_path(path)
+    finally: _MAIN[0] = was

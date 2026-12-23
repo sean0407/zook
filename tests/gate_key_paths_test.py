@@ -64,5 +64,15 @@ class KeyPaths(unittest.TestCase):
                 self.assertFalse(g.decide('Bash', {'command': 'cp ~/.ssh/' + 'a' * 201 + ' ' + target}, self.temp.name)[0])  # too long to show: refused, as main
             self.assertFalse(asked.called)
 
+    def test_what_main_showed_is_still_shown(self):  # review round 2: a new hit never hides main's own
+        with unittest.mock.patch.object(g.glob, 'glob', return_value=[HOME + '/.ssh/' + 'a' * 201]), unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
+            self.assertFalse(g.decide('Bash', {'command': 'cat ~/.s?h/a*'}, self.temp.name)[0])  # the long file main measured: refused, as main
+        self.assertFalse(asked.called)
+        with unittest.mock.patch.object(g.glob, 'glob', return_value=[]):  # nothing on this Mac: asked all the same
+            found = ' '.join(t for _, t in g.command_boundaries('rg -uuu x ~ ~/.s?h/missing'))
+        self.assertIn('~/.s?h/missing', found); self.assertIn('範圍包含', found)
+        found = ' '.join(t for _, t in g.boundaries('Grep', {'paths': [HOME, 'file://' + HOME + '/.ssh/config'], 'pattern': 'x'}))
+        self.assertIn('~/.ssh/config', found); self.assertIn('範圍包含', found)
+
 
 if __name__ == '__main__': unittest.main()

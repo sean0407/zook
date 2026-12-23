@@ -160,7 +160,7 @@ def _accounts_folder():
 def _secret_path(path):
     if not isinstance(path, str) or not path.strip(): return False
     if (os.path.normpath(_abs(path)) + os.sep).startswith(os.path.join(HOME, '.grok', 'bin') + os.sep): return False  # the program itself, not its sign-in
-    return _under(path, SECRET_DIRS + CREDENTIALS + _accounts_folder()) or secret_name(path) or _secret_glob(path) or _secret_firm(path)  # ~/.s?h/id_* (#439), /System/Volumes/Data/Users/… (#441)
+    return _under(path, SECRET_DIRS + CREDENTIALS + _accounts_folder()) or secret_name(path) or _secret_new(path)  # ~/.s?h/id_* (#439), /System/Volumes/Data/Users/… (#441)
 
 
 ATTACHED = re.compile(r'^[0-9A-Za-z]{8}-(.+)$')  # an attachment is kept as 「8 characters of its id」-「the name it was uploaded with」
@@ -655,8 +655,8 @@ def _argv_boundaries(argv, whole, depth):
             found.append(_hit('delete', '（find 在 %s 裡找到的檔案）' % (_names(starts) or '目前資料夾')))
         rooted, unknown = _rooted(starts)  # a relative folder from wherever the line's cds led
         if any(_secret_path(s) for s in rooted + starts): found.append(_hit('secret', '讀取 ' + _names([s for s in rooted + starts if _secret_path(s)])))
-        elif reads and any(_holds_any(s) for s in rooted): found.append(_hit('secret', '（搜尋 %s，範圍包含 ~/.ssh 等金鑰資料夾）' % _names([s for s in rooted if _holds_any(s)])))
-        elif unknown: found.append(_hit('secret', '（搜尋的資料夾要執行時才知道，可能包含 ~/.ssh 等金鑰資料夾）'))
+        if reads and not any(map(_secret_main, rooted + starts)) and any(_holds_any(s) for s in rooted): found.append(_hit('secret', '（搜尋 %s，範圍包含 ~/.ssh 等金鑰資料夾）' % _names([s for s in rooted if _holds_any(s)])))
+        elif unknown and not any(map(_secret_main, rooted + starts)): found.append(_hit('secret', '（搜尋的資料夾要執行時才知道，可能包含 ~/.ssh 等金鑰資料夾）'))
         if name == 'find':
             for i, a in enumerate(args):
                 if a in ('-exec', '-execdir', '-ok', '-okdir'):
@@ -809,7 +809,7 @@ def boundaries(tool, data, home=''):
     found = []
     secret = [p for p in paths if _secret_path(p)]
     if secret: found.append(_hit('secret', '%s %s' % ('讀取' if low in READ_TOOLS else '修改', _names(secret))))
-    elif low in ('grep', 'semanticsearch', 'codebasesearch', 'filesearch') and any(_holds_any(p) for p in (paths or [_CWD[0]])):
+    if low in ('grep', 'semanticsearch', 'codebasesearch', 'filesearch') and not any(_secret_main(_abs(p)) for p in _paths(data)) and any(_holds_any(p) for p in (paths or [_CWD[0]])):
         found.append(_hit('secret', '（搜尋 %s，範圍包含 ~/.ssh 等金鑰資料夾）' % _names([p for p in (paths or [_CWD[0]]) if _holds_any(p)])))
     if low in WRITE_TOOLS:
         for p in paths:
