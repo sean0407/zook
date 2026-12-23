@@ -109,6 +109,21 @@ class Units(Base):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(os.readlink(str(self.m.account_dir(self.account['id']) / 'Library/Python')), str(self.home / 'Library/Python'))
 
+    def test_python_link_only_to_a_real_folder_never_over_the_accounts_own(self):
+        # #434: a file or a dangling link at ~/Library/Python is not linked; neither is one that really leads to keys.
+        lib = self.home / 'Library/Python'; folder = self.m.account_dir(self.account['id'])
+        lib.write_text('not a folder'); self.m.agy_account_home(self.account['id'])
+        self.assertFalse(os.path.lexists(str(folder / 'Library/Python')))
+        lib.unlink(); os.symlink(str(self.home / 'nowhere'), str(lib)); self.m.agy_account_home(self.account['id'])
+        self.assertFalse(os.path.lexists(str(folder / 'Library/Python')))
+        lib.unlink(); os.symlink(str(self.home / '.ssh'), str(lib)); self.m.agy_account_home(self.account['id'])
+        self.assertFalse(os.path.lexists(str(folder / 'Library/Python')))
+        self.assertIsNone(self.m.agy_link_target(self.home, 'Library/Python'))
+        # A real Library/Python already in the account folder (an older account's own) is kept, not replaced by the link.
+        lib.unlink(); lib.mkdir(); own = folder / 'Library/Python/mine.py'; own.parent.mkdir(); own.write_text('own')
+        self.m.agy_account_home(self.account['id'])
+        self.assertFalse((folder / 'Library/Python').is_symlink()); self.assertEqual(own.read_text(), 'own')
+
     def test_provider_env_moves_only_agy_home(self):
         env = self.m.provider_env('antigravity', self.account)
         self.assertEqual(env['HOME'], str(self.root / 'data/accounts' / self.account['id']))
