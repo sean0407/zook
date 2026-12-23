@@ -73,6 +73,11 @@ class KeyPaths(unittest.TestCase):
         self.assertIn('~/.s?h/missing', found); self.assertIn('範圍包含', found)
         found = ' '.join(t for _, t in g.boundaries('Grep', {'paths': [HOME, 'file://' + HOME + '/.ssh/config'], 'pattern': 'x'}))
         self.assertIn('~/.ssh/config', found); self.assertIn('範圍包含', found)
+        listed = os.path.join(self.temp.name, 'list'); Path(listed).write_text(HOME + '/.ssh/' + 'a' * 201 + '\n')  # review round 3
+        for line, globbed in (('tar -cf out.tar -T ~/.s?h/list', [listed]), ('cp ~/.ssh/a ~/.ssh/' + 'b' * 180 + ' ~/.s?h/backup~/.ssh/a2', [])):
+            with unittest.mock.patch.object(g.glob, 'glob', return_value=globbed), unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
+                self.assertFalse(g.decide('Bash', {'command': line}, self.temp.name)[0], line)  # too long for a card on main: still refused
+            self.assertFalse(asked.called, line)
 
 
 if __name__ == '__main__': unittest.main()

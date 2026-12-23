@@ -71,3 +71,10 @@ def _secret_main(path):
     was, _MAIN[0] = _MAIN[0], True
     try: return _read_secret_path(path)
     finally: _MAIN[0] = was
+
+
+def _main_any(path):
+    """_secret_any as on main: whether main found a key there (and so did not read on)."""
+    was, _MAIN[0] = _MAIN[0], True
+    try: return _secret_any(path)
+    finally: _MAIN[0] = was
