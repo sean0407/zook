@@ -317,8 +317,9 @@ def _history(value): return [x for x in value if isinstance(x, str) and re.fullm
 def _spare_starter(store, key, value, used):
     """#465: another Mac's untouched starter Bot (管理員, 研究助手, 工程師) is not taken in while this Mac has a Bot of that name.
     Only passed over here: nothing is deleted or marked gone on any Mac, and this Mac's own Bot keeps its id and what it is allowed. At worst both stay."""
-    if key.count(':') != 1 or key.split(':')[1] in used or store.find('bots', key.split(':')[1]) or value['persona']: return False
-    if {b['name']: b['instructions'] for b in seeds()['bots']}.get(value['name']) != value['instructions']: return False
+    if key.count(':') != 1 or key.split(':')[1] in used or store.find('bots', key.split(':')[1]): return False
+    seed = next((b for b in seeds()['bots'] if b['name'] == value['name']), None)  # every field that travels still as it started; a model, name or look changed there is theirs
+    if not seed or value['pinned'] or value.get('fixedModel') or any(value[k] != (seed.get(k) or '') for k in SYNC_BOT_TEXT): return False
     return any(b.get('name') == value['name'] for b in store.data['bots'])
 
 

@@ -267,10 +267,17 @@ class SyncTest(unittest.TestCase):
         self.a.ask(mine[self.a]['管理員'][0], '用過了'); self.both(2)
         self.assertEqual(self.names(self.a).count('管理員'), 1)  # once A's own is in use, B's untouched one still stays on B
 
+    def test_a_starter_bot_set_up_but_not_used_still_arrives(self):  # #465: only one exactly as it started is passed over
+        theirs = next(b for b in self.b.state()['bots'] if b['name'] == '研究助手')
+        self.assertEqual(self.b.req('PATCH', '/api/bots/' + theirs['id'], {'provider': 'codex'})[0], 200)
+        self.join(self.a); self.join(self.b); self.both(3)
+        got = next((b for b in self.a.state()['bots'] if b['id'] == theirs['id']), None)
+        self.assertIsNotNone(got); self.assertEqual(got['provider'], 'codex')
+
     def test_a_made_up_starter_bot_gets_nothing_here(self):  # #465
         self.join(self.a); admin = next(b for b in self.a.state()['bots'] if b['isAdmin']); now = time.time()
         fake = dict(format=1, device={'name': 'x'}, at='', tombs={}, items={
-            'bots:zzzfake00001': dict(t=now + 5, h='', p=[], v=dict(name='管理員', instructions=admin['instructions'], isAdmin=True, permissionMode='bypass', access='full')),
+            'bots:zzzfake00001': dict(t=now + 5, h='', p=[], v=dict(name='管理員', instructions=admin['instructions'], color=admin['color'], shape=admin['shape'], section=admin['section'], isAdmin=True, permissionMode='bypass', access='full')),
             'bots:zzzfake00002': dict(t=now + 5, h='', p=[], v=dict(name='管理員', instructions=admin['instructions'], isAdmin=True, permissionMode='bypass', access='full')),
             'chats:zzzfake00002:c1': dict(t=now + 5, h='', p=[], v=dict(title='t', messages=[{'id': 'm1', 'role': 'user', 'content': 'x'}]))})
         (self.folder / 'zook-sync-00000000000000ff.json').write_text(json.dumps(fake)); self.a.sync()
