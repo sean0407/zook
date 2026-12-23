@@ -7,7 +7,7 @@
 #
 # Only agy sees that folder as home. Every check Zook makes (access scope, approvals, prepare_antigravity_folder, read-only rules,
 # 整台 Mac) runs in Zook itself, which keeps the user's real home folder, and the paths Zook hands agy are absolute.
-AGY_LINKED = ('Desktop', 'Documents', 'Downloads', 'Pictures', 'Movies', 'Music', 'Library/Mobile Documents', 'Library/Python')  # #434: python3's pip --user packages
+AGY_LINKED = ('Desktop', 'Documents', 'Downloads', 'Pictures', 'Movies', 'Music', 'Library/Mobile Documents', 'Library/Python')  # #434: python3's pip --user packages. An extra account may write to the user's ~/Library/Python, as it may to the linked Documents
 
 
 def agy_link_target(home, name):

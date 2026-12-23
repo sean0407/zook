@@ -274,6 +274,15 @@ class Keychain(Base):
         with self.assertRaises(RuntimeError): self.m.agy_account_home(self.account['id'])  # a late quota check does not bring it back
         self.assertFalse(folder.exists()); self.assertNotIn(self.account['id'], self.host.items)
 
+    def test_python_packages_linked_later_and_kept_after_removal(self):
+        # #434: a ~/Library/Python that appears after the account folder is linked on the next run; removing the account never removes it.
+        folder = self.m.agy_account_home(self.account['id']); self.assertFalse(os.path.lexists(str(folder / 'Library/Python')))
+        pkg = self.home / 'Library/Python/3.9/lib/python/site-packages/keep.py'; pkg.parent.mkdir(parents=True); pkg.write_text('OK = 1\n')
+        self.m.provider_env('antigravity', self.account)  # what every agy run does
+        self.assertEqual(os.readlink(str(folder / 'Library/Python')), str(self.home / 'Library/Python'))
+        self.removed(); self.assertEqual(self.m.agy_account_remove(type('App', (), {})(), self.account['id']), '')
+        self.assertFalse(folder.exists()); self.assertEqual(pkg.read_text(), 'OK = 1\n')
+
     def test_another_zook_still_holding_the_account_does_not_make_it_again(self):
         folder = self.m.agy_account_home(self.account['id'])
         self.assertEqual(self.m.agy_account_remove(type('App', (), {})(), self.account['id']), '')  # removed by the other Zook
