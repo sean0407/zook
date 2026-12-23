@@ -283,7 +283,7 @@ def _reaches(argv):
     if name not in LISTERS: return False
     starts = (_positional(words[1:], set()) or ['.']) if name in ('ls', 'gls') else _search_roots('find' if name == 'gfind' else name, words[1:])[0]
     rooted, unknown = _rooted(starts)
-    return unknown or any(_secret_path(s) or _holds_secrets(s) for s in rooted + starts)
+    return unknown or any(_secret_path(s) or _holds_any(s) for s in rooted + starts)
 
 
 def _all_inner(text, depth=0):
