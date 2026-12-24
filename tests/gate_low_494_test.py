@@ -135,6 +135,21 @@ class GateLow494(unittest.TestCase):
         for line in ('unzip -l a.zip', 'unzip -t a.zip', "awk -i inplace '{print}' notes.txt"):  # listing; the program is no file
             self.assertEqual([k for k, _ in gate.boundaries('Bash', {'command': line}, FAKE)], [], line)
 
+    def test_release_review_of_8f556f3(self):
+        os.makedirs(os.path.join(FAKE, 'proj'), exist_ok=True); os.makedirs(os.path.join(FAKE, 'My Project'), exist_ok=True)
+        def asked(line):
+            with unittest.mock.patch.object(gate, 'ask', return_value=True) as m:
+                ok, why = gate.decide('Bash', {'command': line}, FAKE)
+            return (m.call_args[0][0] if m.called else None), ok, why
+        for line in ('cd proj && tar xzf a.tgz 2>&1 | tail -3', 'cd proj && unzip -q a.zip 2>&1', 'cd proj && tar xf a.tar &> log', 'cd "My Project" && tar xf a.tar'):
+            self.assertEqual(asked(line), (None, True, ''), line)  # 1: unpacked in the project only
+        for line in ("awk -i inplace --source='{print}' ~/.zshrc", "awk -i inplace -e'{print}' ~/.zshrc", 'unzip -Pletmein a.zip -d ~'):
+            card = asked(line)[0]  # 2: the program given by -e/--source; -P's letters are a password, not -l
+            self.assertTrue(card and 'system' in [k for k, _ in card], line)
+        for line, most in (('cd proj && ' + ' && '.join(['true'] * 800), 0.5), ('sponge ' + ' '.join('.husky/f%d' % i for i in range(400)), 4)):
+            start = time.process_time(); gate.decide('Bash', {'command': line}, FAKE)  # 3: no quadratic work
+            self.assertLess(time.process_time() - start, most, line[:30])
+
     def test_long_unclosed_bracket_is_quick(self):
         for path in ('[' * 20000, ']' + '[' * 20000, '[a' * 10000, '[[:a' * 5000, 'x/' + '[' * 20000 + '/y*'):
             start = time.time(); gate._secret_glob(path)

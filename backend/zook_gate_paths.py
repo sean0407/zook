@@ -154,11 +154,23 @@ def _wget_words(args):
     return values, addresses
 
 
+def _unzip_lists(args):
+    """unzip only lists, tests or prints (-l, -t, -v, -Z, -p, -c, -z): its option letters, never what -P (password) or -d takes."""
+    skip = False
+    for a in args:
+        if skip: skip = False; continue
+        if not a.startswith('-') or a.startswith('--'): continue
+        for k, ch in enumerate(a[1:], 2):
+            if ch in 'Pd': skip = k == len(a); break  # the value: the rest of the word, or the next one
+            if ch in 'ltvZpcz': return True
+    return False
+
+
 def _write_targets(name, args, plain, targets):
     """(files, folders) a command writes that main did not read as writing (#494): awk -i inplace, sponge, git clone, wget's file and
     -P folder, patch's folder (its files come from the diff), and the folder tar or unzip unpacks into (already in targets)."""
     spaced = lambda key: [args[i + 1] for i, a in enumerate(args[:-1]) if a == key] + [a.split('=', 1)[1] for a in args if a.startswith(key + '=')]
-    listing = name == 'unzip' and any(re.fullmatch(r'-[a-zA-Z]*[ltvZpcz][a-zA-Z]*', a) for a in args)  # unzip -l, -t, -p: nothing unpacked
+    listing = name == 'unzip' and _unzip_lists(args)  # unzip -l, -t, -p: nothing unpacked
     files, folders = [], list(targets) if name in TARS or name == 'unzip' and not listing else []
     if name in TARS and any(a in ('--extract', '--get') or re.fullmatch(r'-?[a-zA-Z]*x[a-zA-Z]*', a) for a in args[:1] + [a for a in args if a[:1] == '-']):
         folders += spaced('--directory')  # tar x --directory ~ (main read only --directory=); packing or listing writes nothing there
@@ -166,8 +178,9 @@ def _write_targets(name, args, plain, targets):
         words, i, script = [], 0, False
         while i < len(args):
             a = args[i]; i += 1
-            if a in ('-i', '--include', '-v', '--assign', '-f', '--file', '-F', '--field-separator', '-E', '--exec'): script |= a in ('-f', '--file', '-E', '--exec'); i += 1
-            elif a.startswith('-'): script |= a.startswith(('-f', '--file=', '-E', '--exec='))
+            if a in ('-i', '--include', '-v', '--assign', '-f', '--file', '-F', '--field-separator', '-E', '--exec', '-e', '--source'):
+                script |= a in ('-f', '--file', '-E', '--exec', '-e', '--source'); i += 1
+            elif a.startswith('-'): script |= a.startswith(('-f', '--file=', '-E', '--exec=', '-e', '--source='))  # the program given (-e, --source)
             else: words.append(a)
         files += words if script else words[1:]  # the files after the program (-f FILE: no program word), not the program
     if name == 'sponge': files += plain
@@ -209,12 +222,14 @@ def _more_hits(files, folders, found):
     """The lines for what only #494 reads as written, each kind added only when the card has none yet: what main found stays as it
     was (a new file never takes the place of main's line)."""
     files, folders = _after_cd(files), _after_cd(folders)
+    if not files and not folders: return []
     inside = [os.path.join(f, '_') for f in folders]  # what is written in a folder, not the folder (a Bot's own workspace is its work)
     have, out = {k for k, _ in found}, []
     guard = _once([t for t, x in zip(files + folders, files + inside) if _guard_path(x)])
     if 'guard' not in have and guard: out.append(_hit('guard', '修改 ' + _names(guard)))
     risky = _once([t for t, x in zip(files + folders, files + inside) if _system_path(x)] + [f for f in folders if _startup_folder(f)])
-    risky = [t for t in risky if not any(_same(t) != _same(f) and _under(t, [_same(f)]) for f in risky)] or risky  # a folder, not also each file in it
+    held = {_same(f) for f in folders} & {_same(t) for t in risky}  # only a folder holds what else is listed
+    risky = [t for t in risky if not any(_same(t) != f and _under(t, [f]) for f in held)] or risky  # a folder, not also each file in it
     if 'system' not in have and risky: out.append(_hit('system', '寫入 ' + _names(risky)))
     return out
 
@@ -241,12 +256,16 @@ def _more_secret(files, folders, found):
 def _after_cd(paths):
     """Where each relative path is after the line's cds: the folder the line starts in only when no cd leads elsewhere (cd proj &&
     tar xf a.tar unpacks in proj, not also here)."""
+    if not paths: return []
+    key = ('after', tuple(paths), _CWD[0], tuple(_LINES))
+    if _LINES and key in _FOLDERS[0]: return list(_FOLDERS[0][key])
     out, simple = [], _one_cd()
     for t in paths:
         found = _resolved(t) or _as_before(t) or [t]
         start = os.path.normpath(os.path.join(_CWD[0], _expand(t)))
         later = [x for x in found if os.path.normpath(_abs(x)) != start] if simple else []
         out += later or found
+    if _LINES: _FOLDERS[0][key] = list(out)
     return out
 
 
@@ -257,5 +276,5 @@ def _one_cd():
     """The line is only `cd X && …` with no other cd anywhere (nor ; || ( or a newline): what follows runs in X or not at all."""
     if not _LINES: return False
     inner = _LINES[-1]
-    if not re.match(r'\s*cd\s+[^\s;&|()`$<>]+\s*&&', inner) or re.search(r';|\|\||\n|\(|`|(?<![&|])&(?![&])', inner): return False
+    if not re.match(r'''\s*cd\s+(?:"[^"$`\\]+"|'[^']+'|[^\s;&|()`$<>"']+)\s*&&''', inner) or re.search(r';|\|\||\n|\(|`|(?<![&|<>])&(?![&>])', inner): return False  # 2>&1, &> are no background
     return all(len(CD_WORDS.findall(line)) == 1 for line in _LINES)
