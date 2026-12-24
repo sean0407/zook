@@ -681,6 +681,7 @@ def _argv_boundaries(argv, whole, depth):
     bare += [a for i, a in enumerate(args) if ('$' in a or GLUED in a) and a[:1] != '-' and '://' not in a and not (i and args[i - 1] in ('-m', '--message', '-e', '--regexp', '-t', '--title', '-b', '--body', '-p', '--pattern', '-c', '--command', '-d', '--data', '-H', '--header', '-u', '--user')) and not greps]  # a file named by a variable (not an option's value)
     hits = [x for x in list(map(_secret_any, touched)) + [_secret_any(a, name not in ('echo', 'printf', 'test', '[', '[[', 'export', 'cd', 'pushd', 'chdir', 'ls')) for a in bare] if x]
     if extra := [h for h in hits if not any(k == 'secret' and _where(h) in {x.split(' ')[-1] for x in t.split('、')} for k, t in found)]: found.append(_hit('secret', _names(extra)))  # a key not on the card yet (cp ~/.ssh/a ~/.s?h/b)
+    found += _more_secret(more, unpacked, found)  # wget -P ~/.ssh … (#494): after every key line main finds
     return found
 
 
@@ -852,6 +853,7 @@ def decide(tool, data, home=''):
     try:
         said = _verdict(tool, data, home)
         if said[0] == 'full': said = _merged_card(tool, data, home) or said  # exactly one plain python3 - <<'PY' text, nothing else risky
+        if said[0] == 'full': said = _without_494(tool, data, home) or said  # #494's lines never turn a card into a refusal
     finally: _HEREDOC[0], _SEEN[0] = was, None
     if said[0] != 'ask': return said[1]
     if (ask(said[1], True) if said[2] or _HIDDEN[0] else ask(said[1])): return True, ''  # found only past a hiding quote: never 總是同意

@@ -8,7 +8,10 @@ FIRM = '/system/volumes/data/'  # macOS shows the same files under /System/Volum
 STARTUP_NAMES = {'.zshrc', '.zshenv', '.zprofile', '.zlogin', '.zlogout', '.bashrc', '.bash_profile', '.bash_login', '.bash_logout', '.profile',
                  '.kshrc', '.cshrc', '.tcshrc', '.login', '.gitconfig', '.envrc', '.bash_aliases', '.vimrc', '.tmux.conf'}  # #494: direnv, vim, tmux
 STARTUP_PARTS = re.compile(r'(?i)/(?:\.config/(?:fish|git)|Library/Launch(?:Agents|Daemons)|\.git/hooks|\.husky)(?:/|$)|/\.git/config$')
+STARTUP_ADDED = {'.envrc', '.bash_aliases', '.vimrc', '.tmux.conf'}  # #494's, left out (with .husky) when only main's card is measured
+STARTUP_PARTS_BEFORE = re.compile(r'(?i)/(?:\.config/(?:fish|git)|Library/Launch(?:Agents|Daemons)|\.git/hooks)(?:/|$)|/\.git/config$')
 _MAIN = [False]  # reading as main did, without the forms below
+_NEW = [True]  # #494's own reading (off only to see whether the card main's reading made still fits on one)
 BARE_LISTS = ('ls', 'tree')  # with no folder named: lists the one it runs in (#441)
 
 
@@ -33,7 +36,7 @@ def _component_match(name, pattern, dots):
 
 def _dots():
     """* takes .ssh too in the lines being read: dotglob, GLOB_DOTS, GLOBIGNORE (#494)."""
-    return any(re.search(r'(?i)dot_?glob|glob_?dots|globignore', line) for line in _LINES)
+    return any(re.search(r'(?i)dot_?glob|glob_?dots' + ('|globignore' if _NEW[0] else ''), line) for line in _LINES)
 
 
 def _secret_glob(path):
@@ -158,15 +161,22 @@ def _write_targets(name, args, plain, targets):
     """(files, folders) a command writes that main did not read as writing (#494): awk -i inplace, sponge, git clone, wget's file and
     -P folder, patch's folder (its files come from the diff), and the folder tar or unzip unpacks into (already in targets)."""
     spaced = lambda key: [args[i + 1] for i, a in enumerate(args[:-1]) if a == key] + [a.split('=', 1)[1] for a in args if a.startswith(key + '=')]
-    files, folders = [], list(targets) if name in TARS or name == 'unzip' else []
+    listing = name == 'unzip' and any(re.fullmatch(r'-[a-zA-Z]*[ltvZpcz][a-zA-Z]*', a) for a in args)  # unzip -l, -t, -p: nothing unpacked
+    files, folders = [], list(targets) if name in TARS or name == 'unzip' and not listing else []
     if name in TARS and any(a in ('--extract', '--get') or re.fullmatch(r'-?[a-zA-Z]*x[a-zA-Z]*', a) for a in args[:1] + [a for a in args if a[:1] == '-']):
         folders += spaced('--directory')  # tar x --directory ~ (main read only --directory=); packing or listing writes nothing there
     if name in ('awk', 'gawk') and any(re.fullmatch(r'inplace(?:\.awk)?', v) for v in spaced('--include') + spaced('-i') + [a[2:] for a in args if a.startswith('-i')]):
-        files += plain  # the inplace extension (-i inplace, --include=inplace), not the word in a program
+        words, i, script = [], 0, False
+        while i < len(args):
+            a = args[i]; i += 1
+            if a in ('-i', '--include', '-v', '--assign', '-f', '--file', '-F', '--field-separator', '-E', '--exec'): script |= a in ('-f', '--file', '-E', '--exec'); i += 1
+            elif a.startswith('-'): script |= a.startswith(('-f', '--file=', '-E', '--exec='))
+            else: words.append(a)
+        files += words if script else words[1:]  # the files after the program (-f FILE: no program word), not the program
     if name == 'sponge': files += plain
     at = _git_command(args) if name == 'git' else None
     if at is not None and args[at] == 'clone':  # the command itself, not a word after it (git log --grep clone)
-        base = os.path.join('', *[v for i in range(at) for v in [_short_value(args[:at], i, set(), 'C')] if v])  # git -C a -C b: in a/b
+        base = os.path.join('', *[_expand(v) for i in range(at) for v in [_short_value(args[:at], i, set(), 'C')] if v])  # git -C a -C b: in a/b
         rest, i = [], at + 1
         while i < len(args):
             a = args[i]; i += 1
@@ -181,7 +191,7 @@ def _write_targets(name, args, plain, targets):
         if not values.get('O') and not any(a.startswith('--output-document') for a in args):  # -O FILE: only that file is written (main reads it)
             folders += where
             files += [os.path.join(w, n) for a in addresses for n in [_url_name(a)] if n for w in where or ['.']]
-    if name == 'patch' and not set(args) & {'--version', '-v', '--help'}:  # those only print
+    if name == 'patch' and args not in (['--version'], ['-v'], ['--help']):  # those alone only print
         folders += [v for i in range(len(args)) for v in [_short_value(args, i, set(), 'd')] if v] + spaced('--directory') or ['.']
     return files, folders
 
@@ -198,27 +208,70 @@ def _startup_folder(path):
     return False
 
 
+def _without_494(tool, data, home):
+    """The verdict without #494's lines, when with them one card cannot hold it: the card main's reading made is asked instead."""
+    global STARTUP_NAMES, STARTUP_PARTS
+    seen, names, parts = _SEEN[0], STARTUP_NAMES, STARTUP_PARTS
+    _NEW[0], _SEEN[0], STARTUP_NAMES, STARTUP_PARTS = False, {}, names - STARTUP_ADDED, STARTUP_PARTS_BEFORE  # main's reading, read anew
+    try:
+        said = _verdict(tool, data, home)
+        if said[0] == 'full': said = _merged_card(tool, data, home) or said
+        return None if said[0] == 'full' else said
+    finally: _NEW[0], _SEEN[0], STARTUP_NAMES, STARTUP_PARTS = True, seen, names, parts
+
+
 def _more_hits(files, folders, found):
     """The lines for what only #494 reads as written, each kind added only when the card has none yet: what main found stays as it
     was (a new file never takes the place of main's line)."""
+    if not _NEW[0]: return []
     files, folders = _after_cd(files), _after_cd(folders)
     inside = [os.path.join(f, '_') for f in folders]  # what is written in a folder, not the folder (a Bot's own workspace is its work)
     have, out = {k for k, _ in found}, []
-    guard = list(dict.fromkeys(t for t, x in zip(files + folders, files + inside) if _guard_path(x)))
+    guard = _once([t for t, x in zip(files + folders, files + inside) if _guard_path(x)])
     if 'guard' not in have and guard: out.append(_hit('guard', '修改 ' + _names(guard)))
-    risky = list(dict.fromkeys([t for t, x in zip(files + folders, files + inside) if _system_path(x)] + [f for f in folders if _startup_folder(f)]))
-    risky = [t for t in risky if not any(t != f and _under(t, [f]) for f in risky)] or risky  # a folder, not also each file in it
+    risky = _once([t for t, x in zip(files + folders, files + inside) if _system_path(x)] + [f for f in folders if _startup_folder(f)])
+    risky = [t for t in risky if not any(_same(t) != _same(f) and _under(t, [_same(f)]) for f in risky)] or risky  # a folder, not also each file in it
     if 'system' not in have and risky: out.append(_hit('system', '寫入 ' + _names(risky)))
     return out
+
+
+def _same(path):
+    return _real(os.path.normpath(_abs(path)))
+
+
+def _once(paths):
+    """Each place once, however it is written (~/.zshrc and ./.zshrc from ~ are one)."""
+    return list({_same(p): p for p in reversed(paths)}.values())[::-1]
+
+
+def _more_secret(files, folders, found):
+    """A key's place written only #494 reads (wget -P ~/.ssh, cd ~ && wget …/.netrc): only where the place is certain, and only when the
+    card holds no key line at all, so both readings of a card (#234) count the same lines."""
+    if not _NEW[0] or any(k == 'secret' for k, _ in found): return []
+    files, folders = _after_cd(files), _after_cd(folders)
+    sure = lambda p: '$' not in p and os.path.isabs(_expand(p))
+    keys = _once([t for t in files if sure(t) and _secret_path(t)] + [f for f in folders if sure(f) and _secret_path(os.path.join(f, '_'))])
+    return [_hit('secret', '寫入 ' + _names(keys))] if keys else []
 
 
 def _after_cd(paths):
     """Where each relative path is after the line's cds: the folder the line starts in only when no cd leads elsewhere (cd proj &&
     tar xf a.tar unpacks in proj, not also here)."""
-    out = []
+    out, simple = [], _one_cd()
     for t in paths:
         found = _resolved(t) or _as_before(t) or [t]
         start = os.path.normpath(os.path.join(_CWD[0], _expand(t)))
-        later = [x for x in found if os.path.normpath(_abs(x)) != start]
+        later = [x for x in found if os.path.normpath(_abs(x)) != start] if simple else []
         out += later or found
     return out
+
+
+CD_WORDS = re.compile(r'(?:^|[\s;&|(`])(?:cd|pushd|popd|chdir)(?=$|[\s;&|)`])')
+
+
+def _one_cd():
+    """The line is only `cd X && …` with no other cd anywhere (nor ; || ( or a newline): what follows runs in X or not at all."""
+    if not _LINES: return False
+    inner = _LINES[-1]
+    if not re.match(r'\s*cd\s+[^\s;&|()`$<>]+\s*&&', inner) or re.search(r';|\|\||\n|\(|`|(?<![&|])&(?![&])', inner): return False
+    return all(len(CD_WORDS.findall(line)) == 1 for line in _LINES)
