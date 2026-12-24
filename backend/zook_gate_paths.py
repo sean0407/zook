@@ -20,7 +20,7 @@ def _firm(path):
 def _startup_file(path):
     """A file a shell, launchd or git runs by itself: as named, and what it really is (after links)."""
     full = os.path.normpath(_abs(path))
-    for p in _firm(full) + _firm(os.path.realpath(full)):
+    for p in _firm(full) + _firm(_real(full)):
         if os.path.basename(p).lower() in STARTUP_NAMES or STARTUP_PARTS.search(p): return True
     return False
 
@@ -48,7 +48,7 @@ def _secret_glob(path):
 def _firm_forms(path):
     """The path without /System/Volumes/Data in front, as named and as it really is (after links); [] when it has none."""
     full = os.path.normpath(_abs(path))
-    return list(dict.fromkeys(_firm(full)[1:] + _firm(os.path.realpath(full))[1:]))
+    return list(dict.fromkeys(_firm(full)[1:] + _firm(_real(full))[1:]))
 
 
 def _secret_firm(path):
