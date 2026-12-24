@@ -3,11 +3,15 @@
 # agy keeps its sign-in under $HOME (~/.gemini/antigravity-cli) and no other variable moves it, so an extra account runs agy with
 # HOME set to the account's own folder (accounts/<id>). The user's everyday folders are linked into it, so ~/Desktop and the like
 # still mean the user's own files. Nothing that holds keys or settings is linked: not ~/.ssh, not ~/.config, not ~/Library as a
-# whole (only iCloud Drive inside it).
+# whole (only iCloud Drive and python3's own packages inside it).
 #
 # Only agy sees that folder as home. Every check Zook makes (access scope, approvals, prepare_antigravity_folder, read-only rules,
 # 整台 Mac) runs in Zook itself, which keeps the user's real home folder, and the paths Zook hands agy are absolute.
-AGY_LINKED = ('Desktop', 'Documents', 'Downloads', 'Pictures', 'Movies', 'Music', 'Library/Mobile Documents')
+AGY_LINKED = ('Desktop', 'Documents', 'Downloads', 'Pictures', 'Movies', 'Music', 'Library/Mobile Documents', 'Library/Python')
+# #434: Library/Python holds python3's pip --user packages, so python3 run by agy finds what the user installed. Not tested with a real
+# agy: whether a Bot with a folder or workspace scope can write through this link depends on whether agy's sandbox checks the real path
+# or the path as written; only that sandbox stands in the way. With the whole Mac it can write there anyway; read-only turns cannot.
+# The risk: a .pth file or usercustomize.py written into site-packages runs whenever the user starts python3 themselves.
 
 
 def agy_link_target(home, name):

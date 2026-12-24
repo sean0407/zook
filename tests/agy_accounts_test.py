@@ -96,6 +96,34 @@ class Units(Base):
         # Removing the account removes the links, never what they point to.
         shutil.rmtree(str(folder)); self.assertEqual((self.home / 'Desktop/keep.txt').read_text(), 'mine'); self.assertTrue((self.home / '.ssh/id_ed25519').exists())
 
+    def test_extra_account_python_finds_the_users_packages(self):
+        # #434: python3's own packages (pip --user) are under ~/Library/Python; with HOME moved to the account folder they were lost.
+        python = '/usr/bin/python3' if os.path.exists('/usr/bin/python3') else sys.executable
+        where = subprocess.run([python, '-c', 'import site; print(site.getusersitepackages())'], env=dict(os.environ, HOME=str(self.home)),
+                               stdout=subprocess.PIPE, universal_newlines=True).stdout.strip()
+        if not where.startswith(str(self.home / 'Library/Python') + '/'): self.skipTest('this python keeps its packages elsewhere: ' + where)
+        Path(where).mkdir(parents=True); (Path(where) / 'zook_fake_pkg.py').write_text('OK = 1\n')
+        env = self.m.provider_env('antigravity', self.account)
+        self.assertEqual(env['HOME'], str(self.m.account_dir(self.account['id'])))
+        run = subprocess.run([python, '-c', 'import zook_fake_pkg'], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(os.readlink(str(self.m.account_dir(self.account['id']) / 'Library/Python')), str(self.home / 'Library/Python'))
+
+    def test_python_link_only_to_a_real_folder_never_over_the_accounts_own(self):
+        # #434: a file or a dangling link at ~/Library/Python is not linked; neither is one that really leads to keys.
+        lib = self.home / 'Library/Python'; folder = self.m.account_dir(self.account['id'])
+        lib.write_text('not a folder'); self.m.agy_account_home(self.account['id'])
+        self.assertFalse(os.path.lexists(str(folder / 'Library/Python')))
+        lib.unlink(); os.symlink(str(self.home / 'nowhere'), str(lib)); self.m.agy_account_home(self.account['id'])
+        self.assertFalse(os.path.lexists(str(folder / 'Library/Python')))
+        lib.unlink(); os.symlink(str(self.home / '.ssh'), str(lib)); self.m.agy_account_home(self.account['id'])
+        self.assertFalse(os.path.lexists(str(folder / 'Library/Python')))
+        self.assertIsNone(self.m.agy_link_target(self.home, 'Library/Python'))
+        # A real Library/Python already in the account folder (an older account's own) is kept, not replaced by the link.
+        lib.unlink(); lib.mkdir(); own = folder / 'Library/Python/mine.py'; own.parent.mkdir(); own.write_text('own')
+        self.m.agy_account_home(self.account['id'])
+        self.assertFalse((folder / 'Library/Python').is_symlink()); self.assertEqual(own.read_text(), 'own')
+
     def test_provider_env_moves_only_agy_home(self):
         env = self.m.provider_env('antigravity', self.account)
         self.assertEqual(env['HOME'], str(self.root / 'data/accounts' / self.account['id']))
@@ -260,6 +288,15 @@ class Keychain(Base):
         self.assertFalse(folder.exists()); self.assertNotIn(self.account['id'], self.host.items)
         with self.assertRaises(RuntimeError): self.m.agy_account_home(self.account['id'])  # a late quota check does not bring it back
         self.assertFalse(folder.exists()); self.assertNotIn(self.account['id'], self.host.items)
+
+    def test_python_packages_linked_later_and_kept_after_removal(self):
+        # #434: a ~/Library/Python that appears after the account folder is linked on the next run; removing the account never removes it.
+        folder = self.m.agy_account_home(self.account['id']); self.assertFalse(os.path.lexists(str(folder / 'Library/Python')))
+        pkg = self.home / 'Library/Python/3.9/lib/python/site-packages/keep.py'; pkg.parent.mkdir(parents=True); pkg.write_text('OK = 1\n')
+        self.m.provider_env('antigravity', self.account)  # what every agy run does
+        self.assertEqual(os.readlink(str(folder / 'Library/Python')), str(self.home / 'Library/Python'))
+        self.removed(); self.assertEqual(self.m.agy_account_remove(type('App', (), {})(), self.account['id']), '')
+        self.assertFalse(folder.exists()); self.assertEqual(pkg.read_text(), 'OK = 1\n')
 
     def test_another_zook_still_holding_the_account_does_not_make_it_again(self):
         folder = self.m.agy_account_home(self.account['id'])
