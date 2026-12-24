@@ -853,7 +853,6 @@ def decide(tool, data, home=''):
     try:
         said = _verdict(tool, data, home)
         if said[0] == 'full': said = _merged_card(tool, data, home) or said  # exactly one plain python3 - <<'PY' text, nothing else risky
-        if said[0] == 'full': said = _without_494(tool, data, home) or said  # #494's lines never turn a card into a refusal
     finally: _HEREDOC[0], _SEEN[0] = was, None
     if said[0] != 'ask': return said[1]
     if (ask(said[1], True) if said[2] or _HIDDEN[0] else ask(said[1])): return True, ''  # found only past a hiding quote: never 總是同意

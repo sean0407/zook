@@ -8,10 +8,7 @@ FIRM = '/system/volumes/data/'  # macOS shows the same files under /System/Volum
 STARTUP_NAMES = {'.zshrc', '.zshenv', '.zprofile', '.zlogin', '.zlogout', '.bashrc', '.bash_profile', '.bash_login', '.bash_logout', '.profile',
                  '.kshrc', '.cshrc', '.tcshrc', '.login', '.gitconfig', '.envrc', '.bash_aliases', '.vimrc', '.tmux.conf'}  # #494: direnv, vim, tmux
 STARTUP_PARTS = re.compile(r'(?i)/(?:\.config/(?:fish|git)|Library/Launch(?:Agents|Daemons)|\.git/hooks|\.husky)(?:/|$)|/\.git/config$')
-STARTUP_ADDED = {'.envrc', '.bash_aliases', '.vimrc', '.tmux.conf'}  # #494's, left out (with .husky) when only main's card is measured
-STARTUP_PARTS_BEFORE = re.compile(r'(?i)/(?:\.config/(?:fish|git)|Library/Launch(?:Agents|Daemons)|\.git/hooks)(?:/|$)|/\.git/config$')
 _MAIN = [False]  # reading as main did, without the forms below
-_NEW = [True]  # #494's own reading (off only to see whether the card main's reading made still fits on one)
 BARE_LISTS = ('ls', 'tree')  # with no folder named: lists the one it runs in (#441)
 
 
@@ -36,7 +33,7 @@ def _component_match(name, pattern, dots):
 
 def _dots():
     """* takes .ssh too in the lines being read: dotglob, GLOB_DOTS, GLOBIGNORE (#494)."""
-    return any(re.search(r'(?i)dot_?glob|glob_?dots' + ('|globignore' if _NEW[0] else ''), line) for line in _LINES)
+    return any(re.search(r'(?i)dot_?glob|glob_?dots|globignore', line) for line in _LINES)
 
 
 def _secret_glob(path):
@@ -208,22 +205,9 @@ def _startup_folder(path):
     return False
 
 
-def _without_494(tool, data, home):
-    """The verdict without #494's lines, when with them one card cannot hold it: the card main's reading made is asked instead."""
-    global STARTUP_NAMES, STARTUP_PARTS
-    seen, names, parts = _SEEN[0], STARTUP_NAMES, STARTUP_PARTS
-    _NEW[0], _SEEN[0], STARTUP_NAMES, STARTUP_PARTS = False, {}, names - STARTUP_ADDED, STARTUP_PARTS_BEFORE  # main's reading, read anew
-    try:
-        said = _verdict(tool, data, home)
-        if said[0] == 'full': said = _merged_card(tool, data, home) or said
-        return None if said[0] == 'full' else said
-    finally: _NEW[0], _SEEN[0], STARTUP_NAMES, STARTUP_PARTS = True, seen, names, parts
-
-
 def _more_hits(files, folders, found):
     """The lines for what only #494 reads as written, each kind added only when the card has none yet: what main found stays as it
     was (a new file never takes the place of main's line)."""
-    if not _NEW[0]: return []
     files, folders = _after_cd(files), _after_cd(folders)
     inside = [os.path.join(f, '_') for f in folders]  # what is written in a folder, not the folder (a Bot's own workspace is its work)
     have, out = {k for k, _ in found}, []
@@ -247,7 +231,7 @@ def _once(paths):
 def _more_secret(files, folders, found):
     """A key's place written only #494 reads (wget -P ~/.ssh, cd ~ && wget …/.netrc): only where the place is certain, and only when the
     card holds no key line at all, so both readings of a card (#234) count the same lines."""
-    if not _NEW[0] or any(k == 'secret' for k, _ in found): return []
+    if any(k == 'secret' for k, _ in found): return []
     files, folders = _after_cd(files), _after_cd(folders)
     sure = lambda p: '$' not in p and os.path.isabs(_expand(p))
     keys = _once([t for t in files if sure(t) and _secret_path(t)] + [f for f in folders if sure(f) and _secret_path(os.path.join(f, '_'))])
