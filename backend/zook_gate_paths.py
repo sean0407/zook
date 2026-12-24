@@ -107,22 +107,32 @@ def _redirects(argv):
 STARTUP_HOMES = ('', '.config/fish', '.config/git', 'Library/LaunchAgents')  # where a shell or launchd finds what it runs by itself
 
 
+def _url_name(url):
+    """The file name wget saves an address as (index.html for a bare site): '' when the address cannot be read."""
+    try: return os.path.basename(urllib.parse.urlsplit(url if '://' in url else 'http://' + url).path)
+    except ValueError: return ''
+
+
 def _write_targets(name, args, plain, targets):
     """(files, folders) a command writes that main did not read as writing (#494): awk -i inplace, sponge, git clone, wget's file and
     -P folder, patch's folder (its files come from the diff), and the folder tar or unzip unpacks into (already in targets)."""
+    spaced = lambda key: [args[i + 1] for i, a in enumerate(args[:-1]) if a == key] + [a.split('=', 1)[1] for a in args if a.startswith(key + '=')]
     files, folders = [], list(targets) if name in TARS or name == 'unzip' else []
+    if name in TARS: folders += spaced('--directory')  # tar --directory ~ (main read only --directory=)
     if name in ('awk', 'gawk') and any('inplace' in a for a in args): files += plain
     if name == 'sponge': files += plain
     if name == 'git' and 'clone' in args:
-        rest = [a for a in args[args.index('clone') + 1:] if not a.startswith('-')]
-        files += rest + [re.sub(r'\.git$', '', re.split(r'[/:]', a.rstrip('/'))[-1]) for a in rest[:1]]  # the folder named, or from the address
+        at = args.index('clone'); bases = [v for i in range(at) for v in [_short_value(args[:at], i, set(), 'C')] if v] or ['']  # git -C ~/.config clone
+        rest = [a for a in args[at + 1:] if not a.startswith('-')]  # an option's value too: each word may be the folder or the address
+        names = rest + [re.sub(r'\.git$', '', re.split(r'[/:]', a.rstrip('/'))[-1]) for a in rest]
+        files += [os.path.join(b, n) for b in bases for n in names if n]
     if name == 'wget':
-        where = [v for i in range(len(args)) for v in [_short_value(args, i, set(), 'P')] if v] + [a.split('=', 1)[1] for a in args if a.startswith('--directory-prefix=')]
-        where += [args[i + 1] for i, a in enumerate(args[:-1]) if a == '--directory-prefix']
+        where = [v for i in range(len(args)) for v in [_short_value(args, i, set(), 'P')] if v] + spaced('--directory-prefix')
         folders += where
-        files += [os.path.join(w, os.path.basename(urllib.parse.urlsplit(a).path)) for a in args if '://' in a for w in where or ['.']]
+        given = any(_short_value(args, i, set(), 'O') for i in range(len(args))) or any(a.startswith(('--output-document', '-O')) for a in args)
+        files += [] if given else [os.path.join(w, n) for a in _curl_addresses(args) for n in [_url_name(a)] if n for w in where or ['.']]
     if name == 'patch':
-        folders += [v for i in range(len(args)) for v in [_short_value(args, i, set(), 'd')] if v] + [a.split('=', 1)[1] for a in args if a.startswith('--directory=')] or ['.']
+        folders += [v for i in range(len(args)) for v in [_short_value(args, i, set(), 'd')] if v] + spaced('--directory') or ['.']
     return files, folders
 
 
@@ -138,8 +148,14 @@ def _startup_folder(path):
     return False
 
 
-def _folder_hits(folders, found):
-    """A system line for writing into such a folder, when the card has none yet."""
+def _more_hits(files, folders, found):
+    """The lines for what only #494 reads as written, each kind added only when the card has none yet: what main found stays as it
+    was (a new file never takes the place of main's line)."""
+    files = [x for t in files for x in _resolved(t) or _as_before(t) or [t]]
     folders = [x for t in folders for x in _resolved(t) or _as_before(t) or [t]]
-    risky = [f for f in folders if _startup_folder(f)]
-    return [_hit('system', '寫入 ' + _names(risky))] if risky and not any(k == 'system' for k, _ in found) else []
+    have, out = {k for k, _ in found}, []
+    if 'secret' not in have and any(map(_secret_any, files)): out.append(_hit('secret', '寫入 ' + _names(map(_secret_any, files))))
+    if 'guard' not in have and any(map(_guard_path, files)): out.append(_hit('guard', '修改 ' + _names([t for t in files if _guard_path(t)])))
+    risky = [t for t in files if _system_path(t)] + [f for f in folders if _startup_folder(f)]
+    if 'system' not in have and risky: out.append(_hit('system', '寫入 ' + _names(risky)))
+    return out

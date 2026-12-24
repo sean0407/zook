@@ -43,6 +43,17 @@ class GateLow494(unittest.TestCase):
                      'patch -d ~ -p1 -i /tmp/d.diff', 'cd ~ && patch -p1 < /tmp/d.diff'):
             self.assertIn('system', kinds(line), line)
 
+    def test_found_by_review(self):
+        self.assertEqual(sorted(kinds('wget -O ~/.zshrc -P ~/.claude http://x.example/a')), ['system'])  # main's line stays, nothing made up
+        self.assertIn('system', kinds('wget -O ~/.zshrc https://x.example/.claude.json'))
+        for line in ('cd ~/.config && git clone --depth 1 https://x.example/fish.git', 'cd ~/.config && git clone -b main https://x.example/fish.git',
+                     'git -C ~/.config clone https://x.example/fish.git', 'tar xf a.tar --directory ~/.config/fish', 'tar xf a.tar --directory ~',
+                     'patch --directory ~ -p1 -i d.diff', 'cd ~ && wget x.example/.zshrc'):
+            self.assertIn('system', kinds(line), line)
+        self.assertIsInstance(gate.command_boundaries('wget "http://["'), list)  # an address that cannot be read: still read, no error
+        found = [k for k, _ in gate.boundaries('Glob', {'pattern': 'file://localhost%s/.s?h/config' % FAKE}, self.work)]
+        self.assertIn('secret', found)
+
     def test_writing_elsewhere_is_not_asked(self):
         for line in ('tar xf a.tar -C out', 'wget -P out http://x.example/a', 'git clone https://x.example/a.git out', 'awk -i inplace 1 notes.txt',
                      'sort x | sponge out.txt', 'patch -p1 < d.diff'):
