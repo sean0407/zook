@@ -78,3 +78,14 @@ def _main_any(path):
     was, _MAIN[0] = _MAIN[0], True
     try: return _secret_any(path)
     finally: _MAIN[0] = was
+
+
+_redirects_main = _redirects
+
+
+def _redirects(argv):
+    """zook_gate's _redirects, and zsh's >! and >>! (read as > then !): the word after the ! is written too. Main's reading is kept
+    whole (the word stays a word as well): this only adds."""
+    words, read, written = _redirects_main(argv)
+    written += [argv[i + 2] for i, w in enumerate(argv[:-2]) if set(w) <= set('<>&|') and '>' in w and argv[i + 1] == '!']
+    return words, read, written
