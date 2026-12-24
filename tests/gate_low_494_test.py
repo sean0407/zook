@@ -91,6 +91,7 @@ class GateLow494(unittest.TestCase):
             if was is None: os.environ.pop('ZOOK_DATA_DIR', None)
             else: os.environ['ZOOK_DATA_DIR'] = was
         os.makedirs(os.path.join(FAKE, 'proj'), exist_ok=True)
+        self.assertEqual([k for k, _ in gate.boundaries('Bash', {'command': 'patch --version'}, FAKE)], [])  # only prints
         for line in ('cd proj && tar xf a.tar', 'cd proj && unzip a.zip'):  # 3: unpacked in proj, not in the home folder it started in
             self.assertEqual([k for k, _ in gate.boundaries('Bash', {'command': line}, FAKE)], [], line)
         found = gate.boundaries('Bash', {'command': 'wget -P .git/hooks http://x.example/.zshrc'}, self.work)  # 4: each place once, fits a card

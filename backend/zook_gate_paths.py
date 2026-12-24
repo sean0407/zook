@@ -181,7 +181,7 @@ def _write_targets(name, args, plain, targets):
         if not values.get('O') and not any(a.startswith('--output-document') for a in args):  # -O FILE: only that file is written (main reads it)
             folders += where
             files += [os.path.join(w, n) for a in addresses for n in [_url_name(a)] if n for w in where or ['.']]
-    if name == 'patch':
+    if name == 'patch' and not set(args) & {'--version', '-v', '--help'}:  # those only print
         folders += [v for i in range(len(args)) for v in [_short_value(args, i, set(), 'd')] if v] + spaced('--directory') or ['.']
     return files, folders
 
