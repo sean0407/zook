@@ -65,14 +65,14 @@ def _abs(path):
 
 
 def _under(path, folders):
-    real = os.path.realpath(_abs(path)) if path else ''
+    real = _real(_abs(path)) if path else ''
     low = real.lower()
     return any(low == f.lower() or low.startswith(f.lower().rstrip('/') + '/') for f in {x for g in folders for x in (g, _real(g))})
 
 
 def _holds_secrets(path):
     """The folder is, or holds, a folder of keys or a sign-in: a search from it reads them."""
-    real = os.path.realpath(_abs(path)).rstrip('/') or '/'
+    real = _real(_abs(path)).rstrip('/') or '/'
     return any(s == real or s.startswith(real.rstrip('/') + '/') for d in SECRET_DIRS + CREDENTIALS + _accounts_folder() for s in {d, os.path.realpath(d)})
 
 
@@ -110,7 +110,7 @@ def secret_name(path, original=None):
     """Whether a file is a key, password or sign-in by its name: the name asked for, the name of what it really is (after links), and
     an attachment's name as the user uploaded it. The one judgement for the CLIs' tools and Zook's own file tools (runtime.py)."""
     names = [os.path.basename(_expand(path).rstrip('/'))]
-    try: full = os.path.realpath(_abs(path)); names.append(os.path.basename(full))
+    try: full = _real(_abs(path)); names.append(os.path.basename(full))
     except (OSError, ValueError): full = ''
     if original: names.append(os.path.basename(str(original)))
     if 'attachments' in os.path.normpath(_abs(path)).split(os.sep) + full.split(os.sep):
@@ -139,7 +139,7 @@ def _app_folders():
 def _guard_path(path):
     """Writing or deleting here changes what checks the Bot: Zook's app, Zook's data, or a CLI's hooks and settings."""
     if not isinstance(path, str) or not path.strip(): return False
-    real = os.path.realpath(_abs(path))
+    real = _real(_abs(path))
     parts = [p.lower() for p in real.split(os.sep)]
     if re.search(r'/\.cursor/projects/[^/]+/agent-tools(/|$)', '/'.join(parts)): return False  # Cursor's own long tool results, not settings
     if os.path.basename(real) == '.claude.json' or set(parts) & CLI_FOLDERS: return True
