@@ -25,7 +25,17 @@ class LongPathRealpath(unittest.TestCase):
         self.assertTrue(seen)
         self.assertEqual(set(seen.values()), {1}, seen.values())  # 0.25.104: 8 and 2
 
-    def test_times_one_realpath(self):
+    def test_lstat_calls(self):  # the main bar: counted, not timed. 0.25.103 100,608, 0.25.104 250,642, now about 50,600
+        stat, seen = os.lstat, [0]
+        def counted(*a, **k):
+            seen[0] += 1
+            return stat(*a, **k)
+        os.lstat = counted
+        try: gate.command_boundaries(LINE)
+        finally: os.lstat = stat
+        self.assertLess(seen[0], 60000, seen[0])
+
+    def test_times_one_realpath(self):  # a help beside the count
         best = []
         for _ in range(3):
             t = time.process_time(); os.path.realpath(os.path.join(gate._CWD[0], WORD)); one = time.process_time() - t
