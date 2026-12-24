@@ -133,6 +133,27 @@ def _git_command(args):
     return None
 
 
+WGET_VALUED = set('eoaiBtOTwQPlARDXIU')  # wget's short options that take a value: the rest of the word, or the next word (getopt)
+
+
+def _wget_words(args):
+    """({letter: [values]}, addresses) of a wget command read as getopt does: -oOUT.log is -o OUT.log, -nc and -nv are one option."""
+    values, addresses, i = {}, [], 0
+    while i < len(args):
+        a = args[i]; i += 1
+        if a == '--': addresses += args[i:]; break
+        if a.startswith('--') or a == '-': continue
+        if not a.startswith('-'): addresses.append(a); continue
+        if a.startswith('-n'): continue  # -nc, -nv, -nd, -nH, -np
+        for k, ch in enumerate(a[1:], 2):
+            if ch in WGET_VALUED:
+                value = a[k:]
+                if not value and i < len(args): value = args[i]; i += 1
+                values.setdefault(ch, []).append(value)
+                break
+    return values, addresses
+
+
 def _write_targets(name, args, plain, targets):
     """(files, folders) a command writes that main did not read as writing (#494): awk -i inplace, sponge, git clone, wget's file and
     -P folder, patch's folder (its files come from the diff), and the folder tar or unzip unpacks into (already in targets)."""
@@ -145,7 +166,7 @@ def _write_targets(name, args, plain, targets):
     if name == 'sponge': files += plain
     at = _git_command(args) if name == 'git' else None
     if at is not None and args[at] == 'clone':  # the command itself, not a word after it (git log --grep clone)
-        bases = [v for i in range(at) for v in [_short_value(args[:at], i, set(), 'C')] if v] or ['']  # git -C ~/.config clone
+        base = os.path.join('', *[v for i in range(at) for v in [_short_value(args[:at], i, set(), 'C')] if v])  # git -C a -C b: in a/b
         rest, i = [], at + 1
         while i < len(args):
             a = args[i]; i += 1
@@ -153,12 +174,13 @@ def _write_targets(name, args, plain, targets):
             elif not a.startswith('-'): rest.append(a)
         named = lambda a: re.sub(r'\.git$', '', re.split(r'[/:]', a.rstrip('/'))[-1])
         names = rest[-1:] if len(rest) == 2 else rest + [named(a) for a in rest]  # source and folder: only the folder; else every word may be
-        files += [os.path.join(b, n) for b in bases for n in names if n]
+        files += [os.path.join(base, n) for n in dict.fromkeys(names) if n]
     if name == 'wget' and '--spider' not in args:  # --spider only looks
-        where = [v for i in range(len(args)) for v in [_short_value(args, i, set(), 'P')] if v] + spaced('--directory-prefix')
-        given = any(_short_value(args, i, set(), 'O') for i in range(len(args))) or any(a.startswith(('--output-document', '-O')) for a in args)
-        folders += [] if given else where  # -O FILE: what -P names is not written
-        files += [] if given else [os.path.join(w, n) for a in args if a[:1] != '-' for n in [_url_name(a)] if n for w in where or ['.']]  # every word may be an address
+        values, addresses = _wget_words(args)
+        where = values.get('P', []) + spaced('--directory-prefix')
+        if not values.get('O') and not any(a.startswith('--output-document') for a in args):  # -O FILE: only that file is written (main reads it)
+            folders += where
+            files += [os.path.join(w, n) for a in addresses for n in [_url_name(a)] if n for w in where or ['.']]
     if name == 'patch':
         folders += [v for i in range(len(args)) for v in [_short_value(args, i, set(), 'd')] if v] + spaced('--directory') or ['.']
     return files, folders
@@ -179,11 +201,24 @@ def _startup_folder(path):
 def _more_hits(files, folders, found):
     """The lines for what only #494 reads as written, each kind added only when the card has none yet: what main found stays as it
     was (a new file never takes the place of main's line)."""
-    files = [x for t in files for x in _resolved(t) or _as_before(t) or [t]]
-    folders = [x for t in folders for x in _resolved(t) or _as_before(t) or [t]]
+    files, folders = _after_cd(files), _after_cd(folders)
+    inside = [os.path.join(f, '_') for f in folders]  # what is written in a folder, not the folder (a Bot's own workspace is its work)
     have, out = {k for k, _ in found}, []
-    if 'secret' not in have and any(map(_secret_any, files)): out.append(_hit('secret', '寫入 ' + _names(map(_secret_any, files))))
-    if 'guard' not in have and any(map(_guard_path, files + folders)): out.append(_hit('guard', '修改 ' + _names([t for t in files + folders if _guard_path(t)])))
-    risky = [t for t in files + folders if _system_path(t)] + [f for f in folders if _startup_folder(f)]
+    guard = list(dict.fromkeys(t for t, x in zip(files + folders, files + inside) if _guard_path(x)))
+    if 'guard' not in have and guard: out.append(_hit('guard', '修改 ' + _names(guard)))
+    risky = list(dict.fromkeys([t for t, x in zip(files + folders, files + inside) if _system_path(x)] + [f for f in folders if _startup_folder(f)]))
+    risky = [t for t in risky if not any(t != f and _under(t, [f]) for f in risky)] or risky  # a folder, not also each file in it
     if 'system' not in have and risky: out.append(_hit('system', '寫入 ' + _names(risky)))
+    return out
+
+
+def _after_cd(paths):
+    """Where each relative path is after the line's cds: the folder the line starts in only when no cd leads elsewhere (cd proj &&
+    tar xf a.tar unpacks in proj, not also here)."""
+    out = []
+    for t in paths:
+        found = _resolved(t) or _as_before(t) or [t]
+        start = os.path.normpath(os.path.join(_CWD[0], _expand(t)))
+        later = [x for x in found if os.path.normpath(_abs(x)) != start]
+        out += later or found
     return out
