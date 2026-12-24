@@ -1,0 +1,59 @@
+# -*- coding: utf-8 -*-
+"""#494: what the review of PR #239 found the gate let through. GLOBIGNORE (* takes .ssh too), a Glob pattern written as file://,
+files run by themselves that were missing (.envrc, .vimrc, .husky …), writing commands it did not read as writing (awk -i inplace,
+sponge, tar x -C ~, wget -P, git clone, patch), and a long unclosed [ that took seconds. Read with a made-up HOME, never run."""
+import os, sys, tempfile, time, unittest
+from pathlib import Path
+
+FAKE = tempfile.mkdtemp(prefix='zook-494-home-')
+os.environ['HOME'] = FAKE  # before the gate is read: its ~ is this folder
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'backend'))
+import zook_gate as gate  # noqa: E402
+
+
+def kinds(line):
+    return [k for k, _ in gate.command_boundaries(line)]
+
+
+class GateLow494(unittest.TestCase):
+    def setUp(self):
+        self.was = gate._CWD[0]; self.work = tempfile.mkdtemp(prefix='zook-494-work-'); gate._CWD[0] = self.work
+
+    def tearDown(self):
+        gate._CWD[0] = self.was
+
+    def test_globignore_lets_star_take_dot_folders(self):
+        for line in ('GLOBIGNORE=x; cat ~/*/config', 'export GLOBIGNORE=.:..; cat ~/*/id_rsa', 'GLOBIGNORE=x bash -c "cat ~/*/config"'):
+            self.assertIn('secret', kinds(line), line)
+
+    def test_glob_pattern_as_file_url(self):
+        for pattern in ('file://%s/.ssh/*' % FAKE, 'file://%s/.s?h/id_*' % FAKE):
+            self.assertIn('secret', [k for k, _ in gate.boundaries('Glob', {'pattern': pattern}, self.work)], pattern)
+
+    def test_more_files_run_by_themselves(self):
+        for name in ('.envrc', '.bash_aliases', '.vimrc', '.tmux.conf', 'proj/.husky/pre-commit', 'proj/.husky'):
+            self.assertIn('system', [k for k, _ in gate.boundaries('Write', {'file_path': os.path.join(FAKE, name), 'content': 'x'}, FAKE)], name)
+
+    def test_writing_commands(self):
+        for line in ('awk -i inplace "{print}" ~/.zshrc', 'gawk -iinplace 1 ~/.bashrc', 'awk --include=inplace 1 ~/.vimrc', 'echo x | sponge ~/.zshrc',
+                     'sponge -a ~/.bash_aliases', 'tar xf a.tar -C ~', 'tar x -C ~', 'cd ~ && tar xf a.tar', 'unzip a.zip -d ~', 'tar xf a.tar -C ~/.config',
+                     'wget -P ~ http://x.example/a', 'wget -P ~/.config/fish http://x.example/config.fish', 'wget --directory-prefix=~ http://x.example/a',
+                     'cd ~ && wget http://x.example/.zshrc', 'git clone https://x.example/fish.git ~/.config/fish', 'cd ~/.config && git clone https://x.example/fish.git',
+                     'patch -d ~ -p1 -i /tmp/d.diff', 'cd ~ && patch -p1 < /tmp/d.diff'):
+            self.assertIn('system', kinds(line), line)
+
+    def test_writing_elsewhere_is_not_asked(self):
+        for line in ('tar xf a.tar -C out', 'wget -P out http://x.example/a', 'git clone https://x.example/a.git out', 'awk -i inplace 1 notes.txt',
+                     'sort x | sponge out.txt', 'patch -p1 < d.diff'):
+            self.assertEqual(kinds(line), [], line)
+
+    def test_long_unclosed_bracket_is_quick(self):
+        for path in ('[' * 20000, ']' + '[' * 20000, '[a' * 10000, '[[:a' * 5000, 'x/' + '[' * 20000 + '/y*'):
+            start = time.time(); gate._secret_glob(path)
+            self.assertLess(time.time() - start, 0.5, path[:8])
+        self.assertTrue(gate._secret_glob('~/.[s]sh/id_*')); self.assertTrue(gate._secret_glob('~/.s[[:lower:]]h/' + '[' * 300))
+
+
+if __name__ == '__main__':
+    unittest.main()

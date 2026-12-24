@@ -656,6 +656,7 @@ def _argv_boundaries(argv, whole, depth):
     targets += [v for i in range(len(args)) for v in [_short_value(args, i, set(), letter) if letter else None] if v] + [a.split('=', 1)[1] for a in args if a.startswith(('--output=', '--output-document=')) and name in ('sort', 'curl', 'wget')]
     if name == 'unzip' and not any(a.startswith('-') and 'd' in a for a in args) or name in TARS and any(a in ('--extract', '--get') or re.fullmatch(r'-?[a-zA-Z]*x[a-zA-Z]*', a) for a in args[:1] + [a for a in args if a[:1] == '-']):
         targets += [v for i in range(len(args)) for v in [_short_value(args, i, {'-f', '-b', '-T', '-X', '-s'}, 'C') if name in TARS else None] if v] + [a[12:] for a in args if a.startswith('--directory=')] or ['.']  # unpacking here
+    more, unpacked = _write_targets(name, args, plain, targets); targets += more  # awk -i inplace, sponge, git clone, wget, patch (#494)
     if name == 'truncate' and any(re.fullmatch(r'(-s|--size=?)0?', a) or a in ('-s0', '--size=0') for a in args) and ('0' in args or any(a.endswith('0') for a in args)):
         found.append(_hit('delete', '清空 %s 的內容' % _names([a for a in plain if a != '0'])))
     if name in ('cp', 'mv') and plain[:1] == ['/dev/null'] and len(plain) == 2 and _nonempty(plain[1]): found.append(_hit('delete', '清空 %s 的內容' % _names(plain[1:])))
@@ -663,6 +664,7 @@ def _argv_boundaries(argv, whole, depth):
     if any(map(_secret_any, targets)) and not any(k == 'secret' for k, _ in found): found.append(_hit('secret', '寫入 ' + _names(map(_secret_any, targets))))  # sort -boauth.json
     if any(_guard_path(t) for t in targets): found.append(_hit('guard', '修改 ' + _names([t for t in targets if _guard_path(t)])))
     elif name not in DELETE_COMMANDS and any(_system_path(t) for t in targets) and name not in ('touch', 'mkdir'): found.append(_hit('system', '寫入 ' + _names([t for t in targets if _system_path(t)])))
+    found += _folder_hits(unpacked, found)  # unpacking or patching in ~, ~/.config, ~/Library (#494)
     if any(_guard_path(t) for t in removed): found.append(_hit('guard', '刪除 ' + _names([t for t in removed if _guard_path(t)])))
     local = [_file_url(a) if a.lower().startswith('file://') else a for a in args]  # file:// is a file on this Mac, checked like one
     web = set(_curl_addresses(args)) if name in ('curl', 'wget') else set()  # an address without https:// is still not a file here
@@ -729,7 +731,9 @@ def boundaries(tool, data, home=''):
         return command_boundaries(data.get('command') or '')
     paths = [_abs(x) for p in _paths(data) for x in dict.fromkeys([p, _file_url(p) if p.lower().startswith('file://') else p])]  # file:///…/.ssh/config too (#441)
     if low == 'delete': return [_hit('delete', _names(paths) or '檔案')] + ([_hit('guard', '刪除 ' + _names([p for p in paths if _guard_path(p)]))] if any(_guard_path(p) for p in paths) else [])
-    if low == 'glob' and isinstance(data.get('pattern'), str): paths.append(data['pattern'] if os.path.isabs(_expand(data['pattern'])) else os.path.join(paths[0] if paths else _CWD[0], data['pattern']))
+    if low == 'glob' and isinstance(data.get('pattern'), str):  # file:///…/.ssh/* as the file it names too (#494)
+        base, pat = paths[0] if paths else _CWD[0], data['pattern']
+        paths += [x if os.path.isabs(_expand(x)) else os.path.join(base, x) for x in dict.fromkeys([pat] + ([_file_url(pat), urllib.parse.unquote(pat[7:])] if pat.lower().startswith('file://') else []))]  # ? is a wildcard, not a query
     found = []
     secret = [p for p in paths if _secret_path(p)]
     if secret: found.append(_hit('secret', '%s %s' % ('讀取' if low in READ_TOOLS else '修改', _names(secret))))
@@ -815,7 +819,9 @@ def outside_roots(tool, data, home=''):
         named = _command_paths(data.get('command') or '')
         return [p for p in named if p.startswith('（') or not _under(p, [str(r) for r in roots if isinstance(r, str) and r])]
     paths = [_abs(p) for p in _paths(data)]
-    if low == 'glob' and isinstance(data.get('pattern'), str): paths.append(data['pattern'] if os.path.isabs(_expand(data['pattern'])) else os.path.join(paths[0] if paths else _CWD[0], data['pattern']))
+    if low == 'glob' and isinstance(data.get('pattern'), str):  # file:///…/.ssh/* as the file it names too (#494)
+        base, pat = paths[0] if paths else _CWD[0], data['pattern']
+        paths += [x if os.path.isabs(_expand(x)) else os.path.join(base, x) for x in dict.fromkeys([pat] + ([_file_url(pat), urllib.parse.unquote(pat[7:])] if pat.lower().startswith('file://') else []))]  # ? is a wildcard, not a query
     if low in ('grep', 'glob', 'ls', 'listdir', 'list_dir') and not paths: paths = [_CWD[0]]  # its default: where it started
     if not paths and low not in READ_TOOLS | WRITE_TOOLS | {'delete'}: return []
     return [p for p in (paths or ['（沒有路徑）']) if not (isinstance(roots, list) and _under(re.split(r'[*?\[{]', p)[0] or '/', [str(r) for r in roots if isinstance(r, str) and r]))]
