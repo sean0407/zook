@@ -29,7 +29,7 @@ def _read_sources():
 _FOLDERS = [{}]  # #490: _folders of the lines being read, once a reading (a line read at depth 0 empties it: each reading looks again)
 
 
-def _real(folder):
+def _real(folder):  # also each path read (#239 read a long one several times: realpath only once a reading)
     """os.path.realpath of a folder checked against (a folder of keys …): once a reading while a line is read (#490: asked for each of
     its commands), looked up again for each new reading and outside one."""
     if not _LINES: return os.path.realpath(folder)
