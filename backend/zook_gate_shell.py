@@ -318,6 +318,6 @@ def _secret_path(path):
     """Whether the path is a key's or sign-in's (zook_gate.py's _secret_path), once a reading for each path and folder while a line is
     read (#490: a long word of a line asked for each of its variables), looked up again for each new reading and outside one."""
     if not _LINES or not isinstance(path, str): return _read_secret_path(path)
-    key = ('secret', path, _CWD[0], os.environ.get('ZOOK_DATA_DIR', ''), _MAIN[0])
+    key = ('secret', path, _CWD[0], os.environ.get('ZOOK_DATA_DIR', ''), _MAIN[0], bool(set(path) & set('*?[')) and _dots())  # a script's GLOBIGNORE (#494)
     if key not in _FOLDERS[0]: _FOLDERS[0][key] = _read_secret_path(path)
     return _FOLDERS[0][key]

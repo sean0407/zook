@@ -65,6 +65,19 @@ class GateLow494(unittest.TestCase):
             self.assertNotIn('system', kinds(line), line)
         self.assertIn('system', kinds('git -c a=b -C ~/.config clone https://x.example/fish.git'))
 
+    def test_codex_review_of_1253624(self):
+        for line in ('tar xf a.tar --directory ~/.claude', 'tar xf a.tar -C ~/.claude'):  # 1: Zook's own checks, as -C
+            self.assertIn('guard', kinds(line), line)
+        self.assertIn('system', kinds('patch -d/etc -p1 -i d.diff'))
+        self.assertIn('system', kinds('cd ~ && wget -c https://x.example/.zshrc'))  # 2: wget's -c takes no value
+        with open(os.path.join(self.work, 's.sh'), 'w') as f: f.write('GLOBIGNORE=x; cat ~/*/config\n')  # 3: the script's own GLOBIGNORE
+        self.assertIn('secret', kinds('cat ~/*/config; bash s.sh'))
+        self.assertEqual(kinds('git clone /opt/repos/demo.git out'), [])  # 4: the source is read, not written
+        self.assertIn('system', kinds('git clone /opt/repos/demo.git ~/.config/fish'))
+        self.assertEqual(kinds("awk '/inplace/ {print}' ~/.vimrc"), [])  # 5: only the inplace extension writes
+        for line in ('awk -i inplace 1 ~/.vimrc', 'awk -iinplace 1 ~/.vimrc', 'gawk --include inplace 1 ~/.vimrc', 'awk -i inplace.awk 1 ~/.vimrc'):
+            self.assertIn('system', kinds(line), line)
+
     def test_long_unclosed_bracket_is_quick(self):
         for path in ('[' * 20000, ']' + '[' * 20000, '[a' * 10000, '[[:a' * 5000, 'x/' + '[' * 20000 + '/y*'):
             start = time.time(); gate._secret_glob(path)

@@ -31,11 +31,16 @@ def _component_match(name, pattern, dots):
     return fnmatch.fnmatchcase(name.lower(), pattern.lower())
 
 
+def _dots():
+    """* takes .ssh too in the lines being read: dotglob, GLOB_DOTS, GLOBIGNORE (#494)."""
+    return any(re.search(r'(?i)dot_?glob|glob_?dots|globignore', line) for line in _LINES)
+
+
 def _secret_glob(path):
     """A wildcard (* ? [ ]) that may name a folder of keys, a sign-in file, or something in them: ~/.s?h, /Users/*/.ssh, ~/.ss*/id_*
     (#439). Read from the words alone, whatever is on this Mac."""
     if not isinstance(path, str) or not set(path) & set('*?['): return False
-    dots = any(re.search(r'(?i)dot_?glob|glob_?dots|globignore', line) for line in _LINES)  # dotglob, GLOB_DOTS, GLOBIGNORE (#494): * takes .ssh too
+    dots = _dots()
     places = SECRET_DIRS + CREDENTIALS + _accounts_folder()
     for p in _firm(os.path.normpath(_abs(_one_character(path)))):  # [sh], [[:lower:]]: one character, any
         parts = p.split('/')
@@ -113,6 +118,11 @@ def _url_name(url):
     except ValueError: return ''
 
 
+CLONE_VALUED = {'-b', '--branch', '-o', '--origin', '-u', '--upload-pack', '-c', '--config', '--depth', '--reference', '--reference-if-able',
+                '--separate-git-dir', '--template', '-j', '--jobs', '--filter', '--shallow-since', '--shallow-exclude', '--server-option',
+                '--bundle-uri', '--ref-format', '--revision'}
+
+
 def _git_command(args):
     """Where git's own command is among its words (git -C dir -c k=v clone …), or None."""
     i = 0
@@ -130,19 +140,25 @@ def _write_targets(name, args, plain, targets):
     files, folders = [], list(targets) if name in TARS or name == 'unzip' else []
     if name in TARS and any(a in ('--extract', '--get') or re.fullmatch(r'-?[a-zA-Z]*x[a-zA-Z]*', a) for a in args[:1] + [a for a in args if a[:1] == '-']):
         folders += spaced('--directory')  # tar x --directory ~ (main read only --directory=); packing or listing writes nothing there
-    if name in ('awk', 'gawk') and any('inplace' in a for a in args): files += plain
+    if name in ('awk', 'gawk') and any(re.fullmatch(r'inplace(?:\.awk)?', v) for v in spaced('--include') + spaced('-i') + [a[2:] for a in args if a.startswith('-i')]):
+        files += plain  # the inplace extension (-i inplace, --include=inplace), not the word in a program
     if name == 'sponge': files += plain
     at = _git_command(args) if name == 'git' else None
     if at is not None and args[at] == 'clone':  # the command itself, not a word after it (git log --grep clone)
         bases = [v for i in range(at) for v in [_short_value(args[:at], i, set(), 'C')] if v] or ['']  # git -C ~/.config clone
-        rest = [a for a in args[at + 1:] if not a.startswith('-')]  # an option's value too: each word may be the folder or the address
-        names = rest + [re.sub(r'\.git$', '', re.split(r'[/:]', a.rstrip('/'))[-1]) for a in rest]
+        rest, i = [], at + 1
+        while i < len(args):
+            a = args[i]; i += 1
+            if a in CLONE_VALUED: i += 1
+            elif not a.startswith('-'): rest.append(a)
+        named = lambda a: re.sub(r'\.git$', '', re.split(r'[/:]', a.rstrip('/'))[-1])
+        names = rest[-1:] if len(rest) == 2 else rest + [named(a) for a in rest]  # source and folder: only the folder; else every word may be
         files += [os.path.join(b, n) for b in bases for n in names if n]
     if name == 'wget' and '--spider' not in args:  # --spider only looks
         where = [v for i in range(len(args)) for v in [_short_value(args, i, set(), 'P')] if v] + spaced('--directory-prefix')
-        folders += where
         given = any(_short_value(args, i, set(), 'O') for i in range(len(args))) or any(a.startswith(('--output-document', '-O')) for a in args)
-        files += [] if given else [os.path.join(w, n) for a in _curl_addresses(args) for n in [_url_name(a)] if n for w in where or ['.']]
+        folders += [] if given else where  # -O FILE: what -P names is not written
+        files += [] if given else [os.path.join(w, n) for a in args if a[:1] != '-' for n in [_url_name(a)] if n for w in where or ['.']]  # every word may be an address
     if name == 'patch':
         folders += [v for i in range(len(args)) for v in [_short_value(args, i, set(), 'd')] if v] + spaced('--directory') or ['.']
     return files, folders
@@ -167,7 +183,7 @@ def _more_hits(files, folders, found):
     folders = [x for t in folders for x in _resolved(t) or _as_before(t) or [t]]
     have, out = {k for k, _ in found}, []
     if 'secret' not in have and any(map(_secret_any, files)): out.append(_hit('secret', '寫入 ' + _names(map(_secret_any, files))))
-    if 'guard' not in have and any(map(_guard_path, files)): out.append(_hit('guard', '修改 ' + _names([t for t in files if _guard_path(t)])))
-    risky = [t for t in files if _system_path(t)] + [f for f in folders if _startup_folder(f)]
+    if 'guard' not in have and any(map(_guard_path, files + folders)): out.append(_hit('guard', '修改 ' + _names([t for t in files + folders if _guard_path(t)])))
+    risky = [t for t in files + folders if _system_path(t)] + [f for f in folders if _startup_folder(f)]
     if 'system' not in have and risky: out.append(_hit('system', '寫入 ' + _names(risky)))
     return out
