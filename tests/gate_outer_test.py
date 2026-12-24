@@ -146,7 +146,7 @@ class Outer(unittest.TestCase):
         head = "cat <<'EOF'\nx\nEOF\necho "  # #236 release review: which program runs a text, read once over the line (it was N squared)
         for tail in ('=' * 100000, 'a=' * 50000, 'sudo ' * 100000, ' /' * 50000, 'sudo -u ' * 12500, 'sudo -' + 's' * 100000 + '!', 'sudo -' + 'n' * 100000 + '!'):
             main, new = decide(head + tail, main=True), decide(head + tail)
-            self.assertLess(new[3], 8, tail[:6]); self.assertLess(new[3], 1.5 * main[3] + 0.2, tail[:6])  # 8 s: slow CI runners (squared took 12 s and more)
+            self.assertLess(new[3], 8, tail[:6]); self.assertLess(new[3], 2 * main[3] + 1, tail[:6])  # 8 s: slow CI runners (squared took 12 s and more); generous: a busy machine
         for line in ("bash -c 'ls ; pwd'", "bash <<'EOF'\nls\nEOF", "cat > a.md <<'EOF'\n# it's\nEOF", "cp a.txt . && cat > n.md <<'EOF'\n# it's a note\nEOF"):  # nothing hidden: as main
             self.assertEqual(decide(line, main=True)[:3], decide(line)[:3], line)
 

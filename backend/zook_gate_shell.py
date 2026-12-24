@@ -165,7 +165,7 @@ def _secret_any(path, unsure=True):
     if found is None:  # a variable is shown by its name only: never the rest of the word, which may be anything
         named = re.search(r'\$\{?\w+\}?', path); named = '$ZOOKSUB' if GLUED in path or '`' in path else named.group() if named else ''
         return _secret_path(path) and path or ((named or '$PWD/' + _expand(path)) if unsure else '')
-    return next((x for x in found if _secret_path(x)), '')
+    return next((x for x in found if _secret_main(x)), '') or next((x for x in found if _secret_path(x)), '')  # what main named first (#439: never a short ~/.s?h/a* for a long file)
 
 
 def _read_file(path):
@@ -179,7 +179,7 @@ def _listed(files, prog, words=(), bases=None):
     out = [x for x in map(_secret_any, files) if x]
     marks = [v for i, w in enumerate(words) for v in [w.split('=', 1)[1] if w.startswith(('--delimiter=', '--colsep=')) else ''.join(words[i + 1:i + 2]) if w in ('--delimiter', '--colsep') else _short_value(words, i, set(), 'dC')] if v is not None]
     out += ['（%s 列出的檔案）' % f for f in files if _writes(f)]  # written first on the line: what is in it now is not what is read
-    for f in [] if out or prog in ('echo', 'printf') else files:
+    for f in [] if any(map(_main_any, files)) or any(map(_writes, files)) or prog in ('echo', 'printf') else files:  # read on as main did (#439)
         where = [x for x in _resolved(f) or [] if os.path.isfile(_abs(x))]
         for one in where or [None]:  # every folder the line may run in: the list there
             try:
@@ -283,7 +283,7 @@ def _reaches(argv):
     if name not in LISTERS: return False
     starts = (_positional(words[1:], set()) or ['.']) if name in ('ls', 'gls') else _search_roots('find' if name == 'gfind' else name, words[1:])[0]
     rooted, unknown = _rooted(starts)
-    return unknown or any(_secret_path(s) or _holds_secrets(s) for s in rooted + starts)
+    return unknown or any(_secret_path(s) or _holds_any(s) for s in rooted + starts)
 
 
 def _all_inner(text, depth=0):
@@ -318,6 +318,6 @@ def _secret_path(path):
     """Whether the path is a key's or sign-in's (zook_gate.py's _secret_path), once a reading for each path and folder while a line is
     read (#490: a long word of a line asked for each of its variables), looked up again for each new reading and outside one."""
     if not _LINES or not isinstance(path, str): return _read_secret_path(path)
-    key = ('secret', path, _CWD[0], os.environ.get('ZOOK_DATA_DIR', ''))
+    key = ('secret', path, _CWD[0], os.environ.get('ZOOK_DATA_DIR', ''), _MAIN[0])
     if key not in _FOLDERS[0]: _FOLDERS[0][key] = _read_secret_path(path)
     return _FOLDERS[0][key]

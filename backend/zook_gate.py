@@ -160,7 +160,7 @@ def _accounts_folder():
 def _secret_path(path):
     if not isinstance(path, str) or not path.strip(): return False
     if (os.path.normpath(_abs(path)) + os.sep).startswith(os.path.join(HOME, '.grok', 'bin') + os.sep): return False  # the program itself, not its sign-in
-    return _under(path, SECRET_DIRS + CREDENTIALS + _accounts_folder()) or secret_name(path)
+    return _under(path, SECRET_DIRS + CREDENTIALS + _accounts_folder()) or secret_name(path) or _secret_new(path)  # ~/.s?h/id_* (#439), /System/Volumes/Data/Users/… (#441)
 
 
 ATTACHED = re.compile(r'^[0-9A-Za-z]{8}-(.+)$')  # an attachment is kept as 「8 characters of its id」-「the name it was uploaded with」
@@ -200,7 +200,7 @@ def secret_name(path, original=None):
 def _system_path(path):
     if not isinstance(path, str) or not path.strip(): return False
     p = _abs(path)
-    return _under(p, SYSTEM_DIRS) and not _under(p, TEMP_DIRS)
+    return _under(p, SYSTEM_DIRS) and not _under(p, TEMP_DIRS) or _startup_file(p)  # ~/.zshrc, a git hook: run by itself (#436)
 
 
 def _app_folders():
@@ -655,8 +655,8 @@ def _argv_boundaries(argv, whole, depth):
             found.append(_hit('delete', '（find 在 %s 裡找到的檔案）' % (_names(starts) or '目前資料夾')))
         rooted, unknown = _rooted(starts)  # a relative folder from wherever the line's cds led
         if any(_secret_path(s) for s in rooted + starts): found.append(_hit('secret', '讀取 ' + _names([s for s in rooted + starts if _secret_path(s)])))
-        elif reads and any(_holds_secrets(s) for s in rooted): found.append(_hit('secret', '（搜尋 %s，範圍包含 ~/.ssh 等金鑰資料夾）' % _names([s for s in rooted if _holds_secrets(s)])))
-        elif unknown: found.append(_hit('secret', '（搜尋的資料夾要執行時才知道，可能包含 ~/.ssh 等金鑰資料夾）'))
+        if reads and not any(map(_secret_main, rooted + starts)) and any(_holds_any(s) for s in rooted): found.append(_hit('secret', '（搜尋 %s，範圍包含 ~/.ssh 等金鑰資料夾）' % _names([s for s in rooted if _holds_any(s)])))
+        elif unknown and not any(map(_secret_main, rooted + starts)): found.append(_hit('secret', '（搜尋的資料夾要執行時才知道，可能包含 ~/.ssh 等金鑰資料夾）'))
         if name == 'find':
             for i, a in enumerate(args):
                 if a in ('-exec', '-execdir', '-ok', '-okdir'):
@@ -751,10 +751,10 @@ def _argv_boundaries(argv, whole, depth):
         files = [a.split('=', 1)[1] if '=' in a else args[i + 1] if i + 1 < len(args) else '' for i, a in enumerate(opts) if a.split('=', 1)[0] in ('--file', '--exclude-from', '--include-from', '--ignore-file')]
         files += [v for v in (_short_value(args, i, valued, 'f') for i in range(len(opts))) if v]
         if any(map(_read_file, files)): found.append(_hit('secret', '讀取 ' + _names(map(_read_file, files))))
-    bare = plain if roots is None and (_folders() != [_CWD[0]] or _secret_path(_CWD[0])) else []  # after a cd, a bare name may be in a folder of keys (not a search's words)
+    bare = (plain or ['.'] * (name in BARE_LISTS)) if roots is None and (_folders() != [_CWD[0]] or _secret_path(_CWD[0])) else []  # after a cd, a bare name may be in a folder of keys (not a search's words)
     bare += [a for i, a in enumerate(args) if ('$' in a or GLUED in a) and a[:1] != '-' and '://' not in a and not (i and args[i - 1] in ('-m', '--message', '-e', '--regexp', '-t', '--title', '-b', '--body', '-p', '--pattern', '-c', '--command', '-d', '--data', '-H', '--header', '-u', '--user')) and not greps]  # a file named by a variable (not an option's value)
     hits = [x for x in list(map(_secret_any, touched)) + [_secret_any(a, name not in ('echo', 'printf', 'test', '[', '[[', 'export', 'cd', 'pushd', 'chdir', 'ls')) for a in bare] if x]
-    if not any(k == 'secret' for k, _ in found) and hits: found.append(_hit('secret', _names(hits)))
+    if extra := [h for h in hits if not any(k == 'secret' and _where(h) in {x.split(' ')[-1] for x in t.split('、')} for k, t in found)]: found.append(_hit('secret', _names(extra)))  # a key not on the card yet (cp ~/.ssh/a ~/.s?h/b)
     return found
 
 
@@ -803,14 +803,14 @@ def boundaries(tool, data, home=''):
     _CWD[0] = home or os.getcwd()
     if low in SHELL_TOOLS or (isinstance(data.get('command'), str) and low not in READ_TOOLS | WRITE_TOOLS):
         return command_boundaries(data.get('command') or '')
-    paths = [_abs(p) for p in _paths(data)]
+    paths = [_abs(x) for p in _paths(data) for x in dict.fromkeys([p, _file_url(p) if p.lower().startswith('file://') else p])]  # file:///…/.ssh/config too (#441)
     if low == 'delete': return [_hit('delete', _names(paths) or '檔案')] + ([_hit('guard', '刪除 ' + _names([p for p in paths if _guard_path(p)]))] if any(_guard_path(p) for p in paths) else [])
     if low == 'glob' and isinstance(data.get('pattern'), str): paths.append(data['pattern'] if os.path.isabs(_expand(data['pattern'])) else os.path.join(paths[0] if paths else _CWD[0], data['pattern']))
     found = []
     secret = [p for p in paths if _secret_path(p)]
     if secret: found.append(_hit('secret', '%s %s' % ('讀取' if low in READ_TOOLS else '修改', _names(secret))))
-    elif low in ('grep', 'semanticsearch', 'codebasesearch', 'filesearch') and any(_holds_secrets(p) for p in (paths or [_CWD[0]])):
-        found.append(_hit('secret', '（搜尋 %s，範圍包含 ~/.ssh 等金鑰資料夾）' % _names([p for p in (paths or [_CWD[0]]) if _holds_secrets(p)])))
+    if low in ('grep', 'semanticsearch', 'codebasesearch', 'filesearch') and not any(_secret_main(_abs(p)) for p in _paths(data)) and any(_holds_any(p) for p in (paths or [_CWD[0]])):
+        found.append(_hit('secret', '（搜尋 %s，範圍包含 ~/.ssh 等金鑰資料夾）' % _names([p for p in (paths or [_CWD[0]]) if _holds_any(p)])))
     if low in WRITE_TOOLS:
         for p in paths:
             if _guard_path(p): found.append(_hit('guard', '修改 ' + _names([p])))
@@ -994,6 +994,7 @@ _load('zook_gate_script.py')  # a script file the command runs is read as the li
 _load('zook_gate_heredoc.py')  # a here-document's program or file is one action (#415)
 _load('zook_gate_outer.py')  # the shell's own lines, here-documents' text and comments left out (#443, #444)
 _load('zook_gate_google.py')  # the built-in Google tools' drafts and Sheet writes (#409)
+_load('zook_gate_paths.py')  # keys behind a wildcard or /System/Volumes/Data, files run by themselves (#436, #439, #441)
 
 if __name__ == '__main__':
     sys.exit(main())
