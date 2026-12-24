@@ -314,6 +314,15 @@ def _stamp_ok(entry): return isinstance(entry, dict) and isinstance(entry.get('t
 def _history(value): return [x for x in value if isinstance(x, str) and re.fullmatch(r'[0-9a-f]{24}', x)][-20:] if isinstance(value, list) else []
 
 
+def _spare_starter(store, key, value, used):
+    """#465: another Mac's untouched starter Bot (管理員, 研究助手, 工程師) is not taken in while this Mac has a Bot of that name.
+    Only passed over here: nothing is deleted or marked gone on any Mac, and this Mac's own Bot keeps its id and what it is allowed. At worst both stay."""
+    if key.count(':') != 1 or key.split(':')[1] in used or store.find('bots', key.split(':')[1]): return False
+    seed = next((b for b in seeds()['bots'] if b['name'] == value['name']), None)  # every field that travels still as it started; a model, name or look changed there is theirs
+    if not seed or value['pinned'] or value.get('fixedModel') or any(value[k] != (seed.get(k) or '') for k in SYNC_BOT_TEXT): return False
+    return any(b.get('name') == value['name'] for b in store.data['bots'])
+
+
 def sync_pass(app):
     """One round: note what changed here, take what is newer elsewhere, then write this Mac's file. Returns what happened.
 
@@ -340,6 +349,7 @@ def sync_pass(app):
             joining = not stamps  # first round on this Mac: where both sides have the same item, the folder's version is taken
             local = sync_items(store); busy = _busy_bots(store)
             waiting = lambda key: key.split(':')[0] in ('bots', 'chats') and key.split(':')[1] in busy
+            used = {k.split(':')[1] for _, items, _ in others for k in items if isinstance(k, str) and k.startswith('chats:')} | {e['v']['botId'] for _, items, _ in others for e in items.values() if isinstance(e, dict) and isinstance(e.get('v'), dict) and isinstance(e['v'].get('botId'), str)}  # #465: Bots in use on some Mac
             # 1. What changed on this Mac since the last round.
             for key, value in local.items():
                 digest, old = _digest(value), stamps.get(key)
@@ -362,7 +372,7 @@ def sync_pass(app):
                     mine = stamps.get(key)
                     if entry['t'] <= max(mine[1] if mine else -1, tombs.get(key, -1)): continue
                     value = sync_clean(key, entry.get('v'))
-                    if value is None: continue
+                    if value is None or (key.startswith('bots:') and _spare_starter(store, key, value, used)): continue
                     if joining and key == 'settings:shared' and not value['rules'] and key in local: value = dict(value, rules=local[key]['rules'])
                     if key == 'settings:fallbacks' and mine and not value['order'] and not _history(entry.get('p')):
                         # #426, #472③: an empty list never set there (a Mac just updated or joining, also one dated by 0.25.82) clears nothing here, and this list goes there instead.

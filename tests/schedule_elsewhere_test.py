@@ -52,8 +52,10 @@ class ElsewhereTest(unittest.TestCase):
         self.folder = root / 'cloud'; self.folder.mkdir(); self.clock = [START]
         self.a = Mac(root, 'a', self.folder, self.clock); self.b = Mac(root, 'b', self.folder, self.clock)
         for mac in (self.a, self.b): self.addCleanup(mac.app.server_close)
+        with self.a.store.lock:  # #465: a starter Bot left untouched on A stays there, B has its own
+            bot = next(b for b in self.a.store.data['bots'] if not b.get('isAdmin')); bot['name'] = '排程'; self.a.store.save()
         self.rounds()
-        self.bot = next(b for b in self.a.store.data['bots'] if not b.get('isAdmin'))['id']
+        self.bot = bot['id']
         self.sid = self.a.form(None, botId=self.bot, content='整理今天的信', time='09:00', repeat='daily')
         self.mine = self.b.form(None, botId=self.bot, content='B 的', time='09:00', repeat='daily')
         self.rounds()
