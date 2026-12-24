@@ -59,6 +59,12 @@ class GateLow494(unittest.TestCase):
                      'sort x | sponge out.txt', 'patch -p1 < d.diff'):
             self.assertEqual(kinds(line), [], line)
 
+    def test_not_writing_is_not_read_as_writing(self):  # PR #242 review: packing or listing, clone as a word, wget --spider
+        for line in ('tar czf x.tgz --directory ~ Documents', 'tar -tf a.tar --directory ~', 'git log --grep clone ~/.zshrc', 'git grep clone .envrc',
+                     'git checkout -b clone ~/.zshrc', 'wget --spider https://x.example/.zshrc', 'cd ~ && wget --spider https://x.example/.zshrc'):
+            self.assertNotIn('system', kinds(line), line)
+        self.assertIn('system', kinds('git -c a=b -C ~/.config clone https://x.example/fish.git'))
+
     def test_long_unclosed_bracket_is_quick(self):
         for path in ('[' * 20000, ']' + '[' * 20000, '[a' * 10000, '[[:a' * 5000, 'x/' + '[' * 20000 + '/y*'):
             start = time.time(); gate._secret_glob(path)

@@ -113,20 +113,32 @@ def _url_name(url):
     except ValueError: return ''
 
 
+def _git_command(args):
+    """Where git's own command is among its words (git -C dir -c k=v clone …), or None."""
+    i = 0
+    while i < len(args):
+        if args[i] in ('-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env'): i += 2; continue
+        if args[i].startswith('-'): i += 1; continue
+        return i
+    return None
+
+
 def _write_targets(name, args, plain, targets):
     """(files, folders) a command writes that main did not read as writing (#494): awk -i inplace, sponge, git clone, wget's file and
     -P folder, patch's folder (its files come from the diff), and the folder tar or unzip unpacks into (already in targets)."""
     spaced = lambda key: [args[i + 1] for i, a in enumerate(args[:-1]) if a == key] + [a.split('=', 1)[1] for a in args if a.startswith(key + '=')]
     files, folders = [], list(targets) if name in TARS or name == 'unzip' else []
-    if name in TARS: folders += spaced('--directory')  # tar --directory ~ (main read only --directory=)
+    if name in TARS and any(a in ('--extract', '--get') or re.fullmatch(r'-?[a-zA-Z]*x[a-zA-Z]*', a) for a in args[:1] + [a for a in args if a[:1] == '-']):
+        folders += spaced('--directory')  # tar x --directory ~ (main read only --directory=); packing or listing writes nothing there
     if name in ('awk', 'gawk') and any('inplace' in a for a in args): files += plain
     if name == 'sponge': files += plain
-    if name == 'git' and 'clone' in args:
-        at = args.index('clone'); bases = [v for i in range(at) for v in [_short_value(args[:at], i, set(), 'C')] if v] or ['']  # git -C ~/.config clone
+    at = _git_command(args) if name == 'git' else None
+    if at is not None and args[at] == 'clone':  # the command itself, not a word after it (git log --grep clone)
+        bases = [v for i in range(at) for v in [_short_value(args[:at], i, set(), 'C')] if v] or ['']  # git -C ~/.config clone
         rest = [a for a in args[at + 1:] if not a.startswith('-')]  # an option's value too: each word may be the folder or the address
         names = rest + [re.sub(r'\.git$', '', re.split(r'[/:]', a.rstrip('/'))[-1]) for a in rest]
         files += [os.path.join(b, n) for b in bases for n in names if n]
-    if name == 'wget':
+    if name == 'wget' and '--spider' not in args:  # --spider only looks
         where = [v for i in range(len(args)) for v in [_short_value(args, i, set(), 'P')] if v] + spaced('--directory-prefix')
         folders += where
         given = any(_short_value(args, i, set(), 'O') for i in range(len(args))) or any(a.startswith(('--output-document', '-O')) for a in args)
