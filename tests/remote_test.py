@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Remote access: what the backend allows a paired device to do, pairing rules, and (when the local relay
 and the zook-remote program are available) the whole path device -> relay -> Mac."""
-import base64, hashlib, http.client, importlib.util, json, os, socket, subprocess, sys, tempfile, threading, time, unittest
+import base64, hashlib, http.client, importlib.util, json, os, socket, subprocess, sys, tempfile, threading, time, unittest, unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,6 +48,24 @@ class BackendRulesTest(unittest.TestCase):
         self.assertEqual(self.store.data['settings']['remote'], {'enabled': False, 'relayUrl': ''})
         self.assertEqual(self.store.data['remoteDevices'], [])
 
+    def test_a_connection_that_ended_is_started_again(self):
+        tool = Path(self.temp.name) / 'fake-remote'; tool.write_text('#!/bin/sh\nread token\nexec sleep 60\n'); tool.chmod(0o755)
+        self.app.remote_try = {}
+        with unittest.mock.patch.dict(os.environ, {'ZOOK_REMOTE_TOOL': str(tool)}):
+            m.remote_keep(self.app, 0); self.assertIsNone(self.app.remote_proc)  # switched off: nothing is started
+            self.store.data['settings']['remote'] = {'enabled': True, 'relayUrl': 'ws://127.0.0.1:9'}
+            try:
+                self.app.sync_remote(); first = self.app.remote_proc; self.assertIsNone(first.poll())
+                m.remote_keep(self.app, 100); self.assertIs(self.app.remote_proc, first)  # still there: left alone
+                first.kill(); first.wait(); m.remote_keep(self.app, 200)
+                second = self.app.remote_proc; self.assertIsNot(second, first); self.assertIsNone(second.poll())
+                second.kill(); second.wait(); m.remote_keep(self.app, 201); self.assertIs(self.app.remote_proc, second)  # one that keeps ending waits longer each time
+                m.remote_keep(self.app, 231); third = self.app.remote_proc; self.assertIsNot(third, second)
+                third.kill(); third.wait(); m.remote_keep(self.app, 270); self.assertIs(self.app.remote_proc, third)
+                m.remote_keep(self.app, 292); self.assertIsNone(self.app.remote_proc.poll())
+                last = self.app.remote_proc; self.app.closing = True; last.kill(); last.wait(); m.remote_keep(self.app, 9999); self.assertIs(self.app.remote_proc, last)  # not while Zook closes
+            finally: self.app.stop_remote()
+
     def test_pairing_needs_the_current_secret_and_is_single_use(self):
         self.assertEqual(self.req('GET', '/api/remote/bridge/pairing', token='bridge-token')[0], 404)  # nothing in progress
         self.app.pairing = dict(secret='one-time', expiresAt=time.time() + 60, lookups=0)
@@ -63,6 +81,31 @@ class BackendRulesTest(unittest.TestCase):
         self.app.pairing = dict(secret='one-time', expiresAt=time.time() + 60, lookups=0)
         codes = [self.req('GET', '/api/remote/bridge/pairing', token='bridge-token')[0] for _ in range(12)]
         self.assertEqual(codes[:10], [200] * 10); self.assertEqual(codes[10:], [404, 404])
+
+    def test_pairing_link_is_not_among_the_arguments(self):
+        tool, log = Path(self.temp.name) / 'fake-remote', Path(self.temp.name) / 'args'
+        tool.write_text('#!/usr/bin/python3\nimport json, sys\nopen(%r, "a").write(json.dumps(sys.argv[1:]) + "\\n")\n'
+                        'if sys.argv[1] == "info": print(json.dumps(dict(room="r" * 32, publicKey="key")))\n'
+                        'elif sys.argv[1] == "qr": sys.stdout.write("PNG:" + sys.stdin.read())\n' % str(log))
+        tool.chmod(0o755)
+        old = os.environ.get('ZOOK_REMOTE_TOOL'); os.environ['ZOOK_REMOTE_TOOL'] = str(tool)
+        try:
+            self.store.data['settings']['remote'] = dict(enabled=True, relayUrl='ws://127.0.0.1:1')
+            made = self.app.start_pairing()
+        finally:
+            if old is None: del os.environ['ZOOK_REMOTE_TOOL']
+            else: os.environ['ZOOK_REMOTE_TOOL'] = old
+        self.assertEqual(base64.b64decode(made['qr'].split(',')[1]).decode(), 'PNG:' + made['url'])
+        self.assertEqual([json.loads(line)[0] for line in log.read_text().splitlines()], ['info', 'qr'])
+        self.assertNotIn('zook://', log.read_text()); self.assertNotIn(self.app.pairing['secret'], log.read_text())
+
+    def test_phones_paired_before_a_new_identity_are_marked(self):
+        self.pair()
+        self.assertIs(self.req('GET', '/api/remote')[1]['devices'][0]['stale'], False)
+        (Path(self.temp.name) / ('remote-host.damaged-%d.json' % (time.time() + 5))).write_text('{')
+        self.assertIs(self.req('GET', '/api/remote')[1]['devices'][0]['stale'], True)
+        self.store.data['remoteDevices'][0]['createdAt'] = self.ago(-1)  # paired again since
+        self.assertIs(self.req('GET', '/api/remote')[1]['devices'][0]['stale'], False)
 
     def test_device_can_do_daily_things_only(self):
         self.pair()

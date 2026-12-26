@@ -52,7 +52,7 @@
   // #379: 回合上限 and 驗收方式 are under 更多選項; the defaults are enough for most groups.
   function groupMoreRows(g, chosen) {
     const host = g.id ? groupHostId(g) : '', limit = g.turnLimit || 4;
-    return `<div class="setting-list in-form">${settingRow('回合上限', '要回答的成員都回一次算 1 回合；自動轉交和追問也算在內，到了就先停下（「自動」做到目標達成為止）', dropdown('turnLimit', String(limit), [4, 5, 8, 12, 16].map(n => ({id: String(n), name: n + ' 回合'}))))}${settingRow('驗收方式', '成員交件後要不要請另一位成員查核', dropdown('checkMode', checkModeOf(g), checkModeOptions(g)))}<div data-checker-field ${checkModeOf(g) === 'pick' ? '' : 'hidden'}>${checkerRow([...chosen], host, g.checkerId || '')}</div></div><p class="muted small" data-check-hint hidden></p>`;
+    return `<div class="setting-list in-form">${settingRow('回合上限', '要回答的成員都回一次算 1 回合；自動轉交、追問和插話後的回覆也算在內，到了就先停下，按「繼續」再做同樣的回合。「自動」不受這個上限，每 10 回合先問你要不要繼續', dropdown('turnLimit', String(limit), [4, 5, 8, 12, 16].map(n => ({id: String(n), name: n + ' 回合'}))))}${settingRow('驗收方式', '成員交件後要不要請另一位成員查核；只 @ 某位成員時不會查核', dropdown('checkMode', checkModeOf(g), checkModeOptions(g)))}<div data-checker-field ${checkModeOf(g) === 'pick' ? '' : 'hidden'}>${checkerRow([...chosen], host, g.checkerId || '')}</div></div><p class="muted small" data-check-hint hidden></p>`;
   }
   function syncGroupHost(form) {
     const ids = new FormData(form).getAll('botIds'), slot = form.querySelector('[data-host-field]'), now = form.elements.hostId.value;
@@ -68,10 +68,13 @@
   document.addEventListener('keydown', e => { if (e.key === 'Enter' && 'memberSearch' in (e.target.dataset || {})) e.preventDefault(); });  // Enter does not create the group
   // What the form shows under the settings: why 自動 cannot be saved yet, and a hint when every member is the same vendor (#218).
   const botFamily = b => { const p = b.provider || state.data.settings.provider || ''; return p === 'auto' ? '' : (state.providers || []).find(x => x.id === p)?.kind || p; };
-  function groupFormNote(form) {
+  function groupFormNote(form, saving = false) {
     const ids = new FormData(form).getAll('botIds'), mode = form.elements.mode?.value, host = form.elements.hostId?.value;
     const members = ids.map(id => state.data.bots.find(b => b.id === id)).filter(Boolean);
-    const problem = form.elements.checkMode?.value === 'pick' && !form.elements.checkerId?.value ? '「指定查核員」要選一位查核員，或改用其他驗收方式。' : mode !== 'auto' ? '' : !host ? '「自動」要由主持人拆工作、派給成員：請在「主持人」選一位成員，或改用其他討論方式。' : members.length < 2 ? '「自動」至少要 2 位成員，請再選一位。' : '';
+    form.querySelector('[data-member-count]').textContent = `已選 ${members.length} 位`;
+    const wrongCount = members.length < 2 ? `群組要 2–10 位成員，目前選了 ${members.length} 位，請在下面再選。` : members.length > 10 ? `群組最多 10 位成員，目前選了 ${members.length} 位，請在下面取消幾位。` : '';
+    if (saving) form.dataset.tried = '1';  // said once 建立 or 儲存 was pressed, not on a form just opened
+    const problem = form.dataset.tried && wrongCount ? wrongCount : form.elements.checkMode?.value === 'pick' && !form.elements.checkerId?.value ? '「指定查核員」要選一位查核員，或改用其他驗收方式。' : mode !== 'auto' ? '' : !host ? '「自動」要由主持人拆工作、派給成員：請在「主持人」選一位成員，或改用其他討論方式。' : members.length < 2 ? '「自動」至少要 2 位成員，請再選一位。' : '';
     const families = members.map(botFamily), one = members.length >= 2 && families.every(f => f && f === families[0]);
     const el = form.querySelector('[data-group-problem]'), hint = form.querySelector('[data-group-hint]');
     if (el) { el.textContent = problem; el.hidden = !problem; }
@@ -106,6 +109,7 @@
 
   function groupRunBar(g) {
     if (g.status === 'running' || !g.paused) return '';
+    if (g.paused.why) return `<div class="group-bar"><span>討論先停在這裡，等主持人有空再往下做。</span><button type="button" class="secondary small-btn" data-action="group-discard">結束</button><button type="button" class="primary small-btn" data-action="group-continue">繼續</button></div>`;
     return `<div class="group-bar"><span>這次詢問已達 ${esc(String(g.turnLimit || 4))} 回合上限，討論還沒結束。按「繼續」再進行 ${esc(String(g.turnLimit || 4))} 回合。</span><button type="button" class="secondary small-btn" data-action="group-discard">結束</button><button type="button" class="primary small-btn" data-action="group-continue">繼續</button></div>`;
   }
 

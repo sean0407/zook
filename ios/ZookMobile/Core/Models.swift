@@ -65,7 +65,7 @@ struct ProviderOption: Codable, Identifiable, Equatable { var id: String, name: 
 struct SwitchItem: Codable, Identifiable, Equatable { var id: String, name: String, on: Bool }
 struct PairedDevice: Codable, Identifiable, Equatable { var id: String, name: String, lastSeenAt: String? }
 struct MacSettings: Codable, Equatable {
-    var mac: String, permissionMode: String, webSearch: Bool, model: String
+    var mac: String, webSearch: Bool, model: String
     var connectors: [SwitchItem], skills: [SwitchItem], devices: [PairedDevice], thisDevice: String?
 }
 struct ProviderList: Codable, Equatable { var providers: [ProviderOption] }
@@ -124,9 +124,9 @@ struct ZookAPI {
     func answer(_ question: String, _ text: String) async throws { try await post("/api/questions/" + question, ["answer": text]) }
     func decide(_ approval: String, approve: Bool) async throws { try await post("/api/approvals/" + approval, ["decision": approve ? "approve" : "deny"]) }
     func providers() async throws -> [ProviderOption] { let list: ProviderList = try await get("/api/providers"); return list.providers }
-    /// `provider` empty means the Mac's default model.
-    func createBot(name: String, instructions: String, provider: String, color: String, shape: String) async throws {
-        try await post("/api/mobile/bots", ["name": name, "instructions": instructions, "provider": provider, "color": color, "shape": shape])
+    /// `provider` empty means the Mac's default model. Sent again with the same `clientId`, the Bot is made only once.
+    func createBot(name: String, instructions: String, provider: String, color: String, shape: String, clientId: String) async throws {
+        try await post("/api/mobile/bots", ["name": name, "instructions": instructions, "provider": provider, "color": color, "shape": shape, "clientId": clientId])
     }
     func settings() async throws -> MacSettings { try await get("/api/mobile/settings") }
     func stop(job id: String) async throws { try await post("/api/jobs/" + id + "/cancel", [:]) }

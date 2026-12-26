@@ -36,15 +36,22 @@ def quota_last_answer(store, provider, account_id=''):
 def _quota_clock(at): return datetime.datetime.fromtimestamp(at).strftime('%H:%M')
 
 
-def quota_view(store, provider, account_id='', now=None):
+def model_windows(provider, windows, model=''):
+    """The limits that count for this model: Claude has a weekly one each for Opus and Sonnet. All of them when the model is not known."""
+    family = re.search(r'(?<![a-z])(opus|sonnet|haiku)(?![a-z])', str(model or '').lower()) if provider == 'claude' else None
+    other = [x for x in ('（Opus）', '（Sonnet）') if family and family.group(1) not in x.lower()]
+    return [w for w in windows or [] if not (isinstance(w, dict) and any(x in str(w.get('label') or '') for x in other))]
+
+
+def quota_view(store, provider, account_id='', now=None, model=''):
     """Lock held. What is left of one account's limits, the one reading every screen and every reply goes by.
     level: 'ok', 'low' (under 20%), 'out' (cannot be used now), 'unknown' (無法確定: note says why) or '' (no figures).
-    windows: each limit with left in percent (None when not known), as the cards draw them."""
+    windows: each limit with left in percent (None when not known), as the cards draw them. model: only the limits it is held to."""
     snap = (store.data.get('quota') or {}).get(provider + '@' + account_id if account_id else provider)
     snap = snap if isinstance(snap, dict) else {}
     now = time.time() if now is None else now
     read, limit_now, stale, rows = _quota_time(snap.get('updatedAt')), limit_reached_now(snap), False, []
-    for w in snap.get('windows') or []:
+    for w in model_windows(provider, snap.get('windows'), model):
         used = w.get('usedPercent') if isinstance(w, dict) else None
         if not isinstance(used, (int, float)) or isinstance(used, bool): continue
         left = round(max(0.0, min(100.0, 100 - used)), 1)
@@ -70,11 +77,11 @@ def quota_view(store, provider, account_id='', now=None):
     return view
 
 
-def quota_exhausted(store, key):
+def quota_exhausted(store, key, model=''):
     """True when the account ('codex' or 'codex@<id>') cannot be used now: the CLI said so lately, or a limit is used up and has not reset."""
     provider, _, account = str(key).partition('@')
     if provider == 'antigravity': return False  # its limits are per model group; a used-up group simply fails over
-    return quota_view(store, provider, account)['level'] == 'out'
+    return quota_view(store, provider, account, model=model)['level'] == 'out'
 
 
 def quota_left(store, provider, account_id=''):
@@ -130,10 +137,10 @@ def detect_report(store, started, out):
     return out
 
 
-def quota_low(store, provider, account_id, under):
+def quota_low(store, provider, account_id, under, model=''):
     """Lock held. Less than under% left in a limit by the shared reading, or the CLI said the limit is reached; 無法確定 is not low.
     Antigravity goes by its Gemini limits, the model Zook runs by default."""
-    view = quota_view(store, provider, account_id)
+    view = quota_view(store, provider, account_id, model=model)
     if view['level'] == 'unknown': return False
     if view['limitNow']: return True
     rows = [r for r in view['windows'] if r['left'] is not None]
@@ -182,7 +189,7 @@ def next_backup(store, bot):
     status, kept = store.data.get('autoStatus') or {}, [first] + chain
     for p, m, a, check in [first] + chain:  # as _run_job: one that cannot be used is dropped, but the last one left is still tried
         own = None if a is not None else bot_account(bot, p)
-        if (not find_cli(p) or quota_exhausted(store, p + '@' + (a or own['id']) if a or own else p) or budget_blocks(store, p)) and len(kept) > 1: kept.remove((p, m, a, check))
+        if (not find_cli(p) or quota_exhausted(store, p + '@' + (a or own['id']) if a or own else p, m) or budget_blocks(store, p)) and len(kept) > 1: kept.remove((p, m, a, check))
     rest = backups_with_room(store, bot, kept[1:] if kept[0] == first else kept)
     for p, m, a, check in rest:  # the first that passes the check right before it runs (run_problem); a check that is only old counts, as it is asked again then
         known = status.get(auto_billing_keys(store, bot, [(p, m, a, check)])[0]) or {}

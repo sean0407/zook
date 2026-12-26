@@ -2,9 +2,8 @@
   // clicking a Bot further down, or a reply arriving, made the list jump and looked like the Bots had changed order.
   // The order itself never follows clicks: it is the user's own arrangement (drag and drop, 已釘選 first).
   function sideScrollKeep() {
-    const before = document.querySelector('.side-scroll'), y = before ? before.scrollTop : 0;
+    const kept = ['.side-scroll', '.sidebar'].map(s => { const before = document.querySelector(s); return [s, before, before ? before.scrollTop : 0]; });  // on a low window the whole sidebar scrolls (style.css)
     return () => {
-      const now = document.querySelector('.side-scroll');
-      if (now && now !== before && y) now.scrollTop = y;
+      for (const [s, before, y] of kept) { const now = document.querySelector(s); if (now && now !== before && y) now.scrollTop = y; }
     };
   }

@@ -30,6 +30,10 @@ struct RemoteKeys {
     }
 }
 
+/// How long the Mac keeps a connection it has heard nothing from: the relay has a limited number of places. The phone uses it to
+/// tell that apart from a refusal.
+let greetingSeconds = 15.0
+
 func randomBytes(_ count: Int) -> Data {
     var bytes = [UInt8](repeating: 0, count: count)
     _ = SecRandomCopyBytes(kSecRandomDefault, count, &bytes)

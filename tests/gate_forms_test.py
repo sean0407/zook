@@ -2,7 +2,7 @@
 """One action written in different ways is asked the same way, and the card names what is really changed: options joined to their values,
 marks written together, settings and launchers before a command, variables, another folder, a program's own code. Each table has its
 plain neighbours, which are not asked. Nothing here is run: every line is only read (zook_gate.py)."""
-import json, os, sys, tempfile, threading, time, unittest
+import json, os, sys, tempfile, threading, time, unittest, unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, os.environ.get('GATE_BACKEND') or str(Path(__file__).resolve().parents[1] / 'backend'))
@@ -22,6 +22,8 @@ class Forms(unittest.TestCase):
             g._CWD[0], g.ask = was
             if path is not None: os.environ['CDPATH'] = path
         self.addCleanup(back)
+        held = {k: v for k, v in os.environ.items() if k not in g.TOOL_HOMES}  # what tools this Mac has decides nothing here
+        env = unittest.mock.patch.dict(os.environ, held, clear=True); env.start(); self.addCleanup(env.stop)
         self.cards = []
         g.ask = lambda actions, whole=False: self.cards.append(actions) or True
 
@@ -257,7 +259,7 @@ class Forms(unittest.TestCase):
 
     # ---- held to folders
     def test_the_program_a_launcher_starts_is_a_place_too(self):
-        for line in ('lockf lockfile /outside/tool', 'lockf -k lockfile /outside/tool a', 'env A=1 lockf lockfile /outside/tool'): self.assertIn('/outside/tool', g._command_paths(line), line)
+        for line in ('lockf lockfile /outside/tool', 'lockf -k lockfile /outside/tool a', 'env A=1 lockf lockfile /outside/tool', 'arch -arch arm64 /outside/tool', 'gtimeout 5 /outside/tool', 'gtimeout -k 2 5 /outside/tool a'): self.assertIn('/outside/tool', g._command_paths(line), line)
 
     def test_a_line_whose_program_is_on_it_is_not_held(self):
         unread = lambda line: any('無法判讀' in p for p in g._command_paths(line))

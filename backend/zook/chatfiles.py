@@ -220,7 +220,7 @@ class ChatFiles:
                 raw = path.read_bytes(); stored = json.loads(raw.decode('utf-8'))
                 found = stored.get('messages') if isinstance(stored, dict) else None
                 if not isinstance(found, list) or any(not isinstance(m, dict) for m in found): found, bad = None, True
-                else: self.__dict__.setdefault('_chat_written', {})[key] = hashlib.sha1(raw).digest()  # as it is on disk: not written again unless it changes
+                else: self.__dict__.setdefault('_chat_written', {})[key] = hashlib.sha1(raw).digest(); message_ids(found)  # as it is on disk: not written again unless it changes
             except FileNotFoundError: pass
             except (OSError, ValueError, UnicodeError, RecursionError): bad = True
             if bad:
@@ -308,6 +308,7 @@ class Store(AuditTrail, ChatFiles, StoreBase):  # AuditTrail: auditlog.py
                 damaged = self.chats_load(overlay=True); adopted = self.chats_adopt()
                 recovered['chatsKept'] = True; recovered['adopted'] = adopted
             else: self._split_due = True; self._split_first = False
+            foreign_quiet(self.data)  # what the copy says was going on ends here, with the conversations as their files have them (foreign.py)
         elif not existed: pass  # a fresh start: nothing to read
         elif layout == CHAT_LAYOUT:
             damaged = self.chats_load()

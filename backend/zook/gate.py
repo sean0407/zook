@@ -241,8 +241,10 @@ def gemini_gate_worker(app, job_id, bot, workspace, inventory, env):
 
 
 def cli_gate_after(store, kind, gate, used_tools):
-    """After a reply of one of CLI_GATE_KINDS: a built-in tool that ran without the hook's mark was not checked. Said in the activity record."""
-    if gate_ran(gate) or not used_tools: return
+    """After a reply of one of CLI_GATE_KINDS: a built-in tool that ran without the hook's mark was not checked. Said in the activity record.
+    Returns whether the hook checked a tool, the only sign of one from a CLI whose output does not show them (Gemini)."""
+    ran = gate_ran(gate)
+    if ran or not used_tools: return ran
     name = {'codex': 'Codex', 'grok': 'Grok', 'antigravity': 'Antigravity'}.get(kind, kind)
     with store.lock:
         log_activity(store, 'tool', '%s 用了內建工具，但這一次 Zook 的安全檢查沒有執行（可能被管理政策或 CLI 的設定關掉），刪除、對外送出這類動作沒有先問。' % name, by='Zook')
@@ -312,7 +314,7 @@ def restore_keep_access(old, new):
     known = {c.get('id') for c in local_connectors}
     brought = [copy.deepcopy(c) for c in new.get('connectors') or [] if isinstance(c, dict) and c.get('id') not in known]  # off: not in sharedMcp
     for c in brought:  # and with no sign-in or key of this Mac's: it is signed in again once the user turns it on here
-        for key in ('oauth', 'otherAccounts', 'secretId'): c.pop(key, None)
+        for key in ('oauth', 'otherAccounts', 'secretId', 'private'): c.pop(key, None)
         if isinstance(c.get('moreSecrets'), dict): c['moreSecrets'] = {k: '' for k in c['moreSecrets']}
     new['connectors'] = copy.deepcopy(local_connectors) + brought
     if isinstance(old.get('claudeGate'), dict): new['claudeGate'] = copy.deepcopy(old['claudeGate'])

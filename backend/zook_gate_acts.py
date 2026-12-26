@@ -296,9 +296,11 @@ def _command_paths(command):
         if name in INTERPRETERS or name.startswith('python'):  # its program is on the line, or comes in on its input
             files = [a for a in words[1:] if not a.startswith('-')]
             if _inline_code(name, words[1:]) is not None or not files and (n in piped or read or '<<' in ''.join(argv)) or '-' in words[1:]: return unread
+        least = _strip(given)  # main's reading: what it finds is always found
+        if least and ('$' in least[0] or os.path.basename(least[0]) in SHELLS | {'eval'}): return unread
         lead = given[:len(given) - len(words)]
         started = given[1:] if any(b in LAUNCHERS or b in LAUNCH_SUBS for b in (os.path.basename(_program(w)) for w in lead)) else []  # lockf FILE /x/tool: the tool too
-        for w in words[1:] + started + read + written + [x.split('=', 1)[-1] for x in lead]:
+        for w in words[1:] + least[1:] + started + read + written + [x.split('=', 1)[-1] for x in lead]:
             if w.lower().startswith('file://'): w = _file_url(w)
             if '://' in w: continue
             if name not in ('echo', 'printf') and re.search(r'\$(?!HOME\b|\{HOME\})[\w{]', w): return unread  # where a variable points is not known here
