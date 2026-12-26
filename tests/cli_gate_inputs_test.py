@@ -211,7 +211,7 @@ class Inputs(unittest.TestCase):
         self.assertEqual([k for k, _ in ask(str(home / '.ssh'), 'cat config')], ['secret'])
         self.assertEqual(ask(str(self.work), 'cat config'), []); self.assertEqual(ask('', 'cat config'), [])
         self.assertIn('~/Desktop/', ask(str(home / 'Desktop'), 'rm old.txt')[0][1])
-        self.assertIn(str(self.work / 'sub'), ask('sub', 'rm old.txt')[0][1].replace('~', str(home)))
+        self.assertIn(self.work.name + '/sub/old.txt', ask('sub', 'rm old.txt')[0][1])  # a card may name the temporary folder in words
 
     # ---- the check itself
     def program(self, body, event, seconds):
