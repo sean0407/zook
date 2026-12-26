@@ -649,9 +649,11 @@ class Forms(unittest.TestCase):
         for line in ('cd sub && psql -f same.sql app', '(cd sub); psql -f same.sql app', 'cd "$D" && psql -f same.sql app', '[ -f x ] && cd sub; psql -f same.sql app'): named(line, 'same.sql')
         self.free('cd sub && psql -f one.sql app'); named('(cd sub); psql -f one.sql app', 'one.sql')
         put('n.sql', 'DROP TABLE old_users;\n')
-        for line in ("echo 'DROP TABLE users;' > n.sql; psql -f n.sql app", "echo 'DROP TABLE users;' > ./n.sql; psql -f n.sql app"): named(line, 'n.sql')
+        for line in ("echo 'DROP TABLE users;' > n.sql; psql -f n.sql app", "echo 'DROP TABLE users;' > new.sql; psql -f new.sql app"):  # written by the line itself: only what it may do
+            self.says('delete', (line, '內容在這一行才寫入，可能會刪除資料')); self.assertNotIn('users', self.titles('delete', line))
+        line = "echo 'SELECT 1;' > new.sql; psql -c 'DROP TABLE staging;' -f new.sql app"; self.says('delete', (line, '刪除資料表 staging')); self.assertNotIn('new.sql', self.titles('delete', line)); self.free("echo 'SELECT 1;' > new.sql; psql -f new.sql app")
         self.says('delete', ("psql -c 'DROP TABLE a' -f n.sql app", '刪除資料表 a；執行檔案 n.sql')); self.assertNotIn('old_users', self.titles('delete', "psql -c 'DROP TABLE a' -f n.sql app"))
-        for text in ('-- DROP TABLE users;\n/* DELETE FROM users; */\nINSERT INTO t VALUES (1);\n', 'GRANT SELECT, TRUNCATE ON TABLE orders TO app_user;\nREVOKE TRUNCATE ON orders FROM x;\n'): put('note.sql', text); self.free('psql -f note.sql app', 'mysql app < note.sql')
+        for text in ('-- DROP TABLE users;\n/* DELETE FROM users; */\nINSERT INTO t VALUES (1);\n', 'GRANT SELECT, TRUNCATE ON TABLE orders TO app_user;\nREVOKE TRUNCATE ON orders FROM x;\n', '\\connect app\nGRANT TRUNCATE ON orders TO x;\n'): put('note.sql', text); self.free('psql -f note.sql app', 'mysql app < note.sql')
         put('note.sql', '-- DROP TABLE users;\nDO $$ BEGIN /* DROP TABLE users; */ PERFORM 1; END $$;\nCREATE FUNCTION f() RETURNS int AS $f$ SELECT 1 -- DROP TABLE users\n $f$ LANGUAGE sql;\n/*! DROP TABLE users */\n'); self.free('psql -f note.sql app')
         for text in ("INSERT INTO t VALUES ('-- not a comment'); DROP TABLE users;\n", "INSERT INTO t VALUES ('DROP TABLE users');\n", "DO $$ BEGIN DROP TABLE users; END $$;\n", "SELECT 'it\\'s'; -- '\nDROP TABLE users;\n",
                      "SELECT 'open;\nDROP TABLE users;\n", '/* a /* b */ DROP TABLE users; */\n', '/* open\nDROP TABLE users;\n', "SELECT 1 # 2; it's\n; DROP TABLE users;\n", "SELECT 1 # '\n; DROP TABLE users; -- '\n", 'GRANT ALL ON a TO b; TRUNCATE users;\n'):

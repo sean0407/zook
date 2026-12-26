@@ -3,7 +3,7 @@
 is deleted in a cloud service or a database, sign-in tokens and settings shown, a CLI's own connectors and add-ons changed, system
 settings written another way, packages installed another way; and the scripts read, looked at again once the user has allowed them.
 Each only adds to what is asked."""
-import hashlib
+import functools, hashlib
 
 # ---- what is deleted in a service or a database: the subcommands that do
 SERVICE_LOSES = {name: re.compile(r'(?i)(?:%s)(?: |$)' % words) for name, words in {
@@ -52,7 +52,7 @@ def _service_loses(name, args, text=''):
         named = lambda m: '、'.join(mid(' '.join(re.sub(r'["`]', '', w).split()), 60) for w in re.findall(SQL_NAME, m.group(4)))
         said = lambda t: [SQL_SAID[(m.group(1) or m.group(2) or m.group(3)).lower()] % (' ' + named(m) if named(m) else '（看不出名稱）') for m in SQL_LOSES.finditer(t)]
         text, _, files = text.partition(SQL_IN_FILES); found = said(' '.join(args) + ' ' + text)
-        inside = '執行檔案 %s，裡面寫有刪除資料的語句' % mid(_few(files.split('\n'), 2), 90) if files else ''
+        inside = mid(_few(files.split('\n'), 2), 130)
         if found or inside: return '%s（%s）' % ('；'.join(filter(None, [mid(_few(found, 2), 130), inside])), name)
         if SQL_TOO_LONG in text: return '（%s 要執行的檔案太大，讀不完，可能會刪除資料）' % name
         return '（%s 要執行的檔案讀不到，可能會刪除資料）' % name if SQL_UNREAD in text else ''
@@ -101,7 +101,7 @@ def _sql_files(name, args, whole):
     if name == 'psql': files += _letter_values(args, 'f', 'cdhpULvPRTFo') + [a.split('=', 1)[1] if '=' in a else ''.join(args[i + 1:i + 2]) for i, a in enumerate(args) if a.split('=', 1)[0] == '--file']
     text, named = '', []
     for one in _filled(files):
-        inside = whole if _writes(one) else ''
+        inside, written = '', _writes(one)
         for place in _sql_places(one):
             try: data = _script_bytes(_abs(place))
             except (FileNotFoundError, NotADirectoryError): continue  # no such file: nothing runs
@@ -110,14 +110,16 @@ def _sql_files(name, args, whole):
                 continue
             if data is None: text += '\n' + SQL_TOO_LONG; continue
             _script_read(_abs(place), data); inside += '\n;' + _sql_runs(name, data.decode('utf-8', 'replace'))
-        if SQL_LOSES.search(SQL_RIGHTS.sub(' ', inside)): named.append(_word(one) or '（看不出檔名）')
+        loses = lambda t: SQL_LOSES.search(SQL_RIGHTS.sub(' ', t))
+        if written: found = loses(inside) or loses(functools.reduce(lambda t, a: t.replace(a, ' '), filter(None, args), whole))  # the line without what this program is given itself
+        if found if written else loses(inside): named.append(('執行檔案 %s，內容在這一行才寫入，可能會刪除資料' if written else '執行檔案 %s，裡面寫有刪除資料的語句') % (_word(one) or '（看不出檔名）'))
     return text + (SQL_IN_FILES + '\n'.join(named) if named else '')
 
 
 SQL_TOO_LONG = '\ue3fe'  # a file too big to read: what it deletes is not known
 SQL_UNREAD = '\ue3fd'  # one Zook may not read, or that is no plain file
 SQL_IN_FILES = '\ue3fc'  # after it: the files that hold what deletes
-SQL_RIGHTS = re.compile(r'(?i)(?:^|;)\s*(?:grant|revoke)\b[^;]*')  # GRANT TRUNCATE ON …: only who may
+SQL_RIGHTS = re.compile(r'(?im)(?:^|;)\s*(?:grant|revoke)\b[^;]*')  # GRANT TRUNCATE ON …: only who may
 # A comment, a text or a quoted name of a file of SQL; the opening mark alone when it is never closed. /*! … */: MySQL runs what is in it.
 SQL_PIECES = [re.compile(r"""%s(?:(?:(?!\*/)[\s\S])*\*/)?|'(?:(?:[^']|'')*')?|"(?:(?:[^"]|"")*")?|`(?:[^`]*`)?""" % own) for own in (r'--[^\n]*|(\$\w*\$)[\s\S]*?\1|\$\w*\$|/\*', r'--(?=\s|$)[^\n]*|#[^\n]*|/\*(?!M?!)')]  # psql, then MySQL: # is a comment, and -- only before a space
 
