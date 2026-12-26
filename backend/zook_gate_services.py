@@ -124,7 +124,7 @@ SQL_UNREAD = '\ue3fd'  # one Zook may not read, or that is no plain file
 SQL_IN_FILES = '\ue3fc'  # after it: the files that hold what deletes
 SQL_RIGHTS = re.compile(r'(?im)(?:^|;)[^\S\n]*(?:grant|revoke)\b[\w\s,()]{0,200}?\bon\b')  # GRANT TRUNCATE ON …: only who may
 # A comment, a text or a quoted name of a file of SQL; the opening mark alone when it is never closed. /*! … */: MySQL runs what is in it.
-SQL_PIECES = [re.compile(r"""%s(?:(?:(?!\*/)[\s\S])*\*/)?|'(?:(?:[^']|'')*')?|"(?:(?:[^"]|"")*")?|`(?:[^`]*`)?""" % own) for own in (r'--[^\n\r]*|(\$\w*\$)[\s\S]*?\1|\$\w*\$|/\*', r'--(?=\s|$)[^\n\r]*|#[^\n\r]*|/\*(?!M?!)')]  # psql, then MySQL: # is a comment, and -- only before a space
+SQL_PIECES = [re.compile(r"""%s(?:(?:(?!\*/)[\s\S])*\*/)?|'(?:(?:[^']|'')*')?|"(?:(?:[^"]|"")*")?|`(?:[^`]*`)?""" % own) for own in (r'--[^\n\r]*|(\$\w*\$)[\s\S]*?\1|\$\w*\$|/\*', r'--(?=\s|$)[^\n]*|#[^\n]*|/\*(?!M?!)')]  # psql, then MySQL: # is a comment, and -- only before a space; psql alone ends one at \r
 
 
 # ---- sign-in tokens and passwords shown

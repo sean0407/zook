@@ -664,7 +664,7 @@ class Forms(unittest.TestCase):
         for text in ("INSERT INTO t VALUES ('-- not a comment'); DROP TABLE users;\n", "INSERT INTO t VALUES ('DROP TABLE users');\n", "DO $$ BEGIN DROP TABLE users; END $$;\n", "SELECT 'it\\'s'; -- '\nDROP TABLE users;\n",
                      "SELECT 'open;\nDROP TABLE users;\n", '/* a /* b */ DROP TABLE users; */\n', '/* open\nDROP TABLE users;\n', "SELECT 1 # 2; it's\n; DROP TABLE users;\n", "SELECT 1 # '\n; DROP TABLE users; -- '\n", 'GRANT ALL ON a TO b; TRUNCATE users;\n', 'GRANT a TO b\\g\nDROP TABLE users;\n', '-- old\rDROP TABLE users;\r'):
             put('odd.sql', text); named('psql -f odd.sql app', 'odd.sql')
-        for text in ('/*!40000 DROP TABLE users */;\n', 'SELECT 5--1; DROP TABLE users;\n', "SELECT 1 # '\n; DROP TABLE users; -- '\n"): put('my.sql', text); named('mysql app < my.sql', 'my.sql')
+        for text in ('/*!40000 DROP TABLE users */;\n', '# x\r/*\nDROP TABLE users;\n-- */\n', '-- x\r/*\nDROP TABLE users;\n-- */\n', 'SELECT 5--1; DROP TABLE users;\n', "SELECT 1 # '\n; DROP TABLE users; -- '\n"): put('my.sql', text); named('mysql app < my.sql', 'my.sql')
         for text in ("copy a from stdin;\n" * 25000, ''.join('$a%d$ ' % i for i in range(3000)) + ''.join('$a%d$ ' % i for i in range(2999, -1, -1)), '/* ' * 170000, "'" * 499999, 'grant ' * 80000, 'grant\n' * 80000, '\n' * 480000, '-- x\n' * 90000, ' ' * 480000, ';\n' * 200000, 'truncate ' * 50000):
             put('large.sql', text + '\n;DROP TABLE users;\n'); began = time.time(); self.asked('delete', 'psql -f large.sql app'); self.assertLess(time.time() - began, 3, text[:20])
 
