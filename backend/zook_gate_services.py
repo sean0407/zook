@@ -9,7 +9,7 @@ import hashlib
 SERVICE_LOSES = {name: re.compile(r'(?i)(?:%s)(?: |$)' % words) for name, words in {
     'aws': r's3 (?:rm|rb)|s3 sync .*--delete|\S+ (?:batch-)?(?:delete|terminate|purge|remove)-\S+', 'gcloud': r'(?:\S+ ){1,5}delete|storage rm', 'gsutil': 'rm|rb', 'az': r'(?:\S+ ){1,5}(?:delete|delete-batch|purge)',
     'kubectl': 'delete', 'helm': 'uninstall|delete', 'terraform': 'destroy|apply .*-destroy', 'tofu': 'destroy|apply .*-destroy', 'pulumi': 'destroy',
-    'supabase': r'db reset|(?:projects|functions|branches) delete|storage rm', 'docker': r'(?:system|volume|container) prune|volume (?:rm|remove)|compose .*down .*(?:-v|--volumes)', 'docker-compose': r'down .*(?:-v|--volumes)',
+    'supabase': r'db reset|(?:projects|functions|branches) delete|storage rm', 'docker': r'(?:system|volume|container|image|builder|buildx|network) prune|volume (?:rm|remove)|compose .*down .*(?:-v|--volumes)', 'docker-compose': r'down .*(?:-v|--volumes)',
     'redis-cli': r'(?:\S+ )*?(?:flushall|flushdb)', 'vercel': r'remove|rm|(?:env|project|domains) (?:rm|remove)|blob del', 'heroku': r'\S+:destroy|pg:reset', 'fly': r'(?:apps |volumes )?destroy', 'flyctl': r'(?:apps |volumes )?destroy',
     'firebase': r'(?:firestore:|database:)(?:delete|remove)', 'wrangler': r'(?:\S+ ){0,3}delete', 'rclone': r'delete|deletefile|purge|rmdirs?', 'mc': 'rm|rb', 's3cmd': 'del|rm|rb', 'netlify': r'sites:delete'}.items()}
 SERVICE_LOSES['podman'] = SERVICE_LOSES['docker']

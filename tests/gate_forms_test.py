@@ -429,9 +429,9 @@ class Forms(unittest.TestCase):
         self.free('gh auth status', 'gcloud config list', 'aws configure get region', 'kubectl get pods')
 
     def test_data_of_a_service(self):
-        self.asked('delete', 'aws s3 rm s3://b/x --recursive', 'gcloud compute instances delete x', 'kubectl delete pod x', "psql app -c 'DROP TABLE t'", "mysql -e 'drop database d'", 'redis-cli FLUSHALL', 'docker system prune -f', 'terraform destroy', 'supabase db reset',
+        self.asked('delete', 'aws s3 rm s3://b/x --recursive', 'gcloud compute instances delete x', 'kubectl delete pod x', "psql app -c 'DROP TABLE t'", "mysql -e 'drop database d'", 'redis-cli FLUSHALL', 'docker system prune -f', 'docker image prune -a', 'docker builder prune', 'terraform destroy', 'supabase db reset',
                    "psql app <<'SQL'\nDELETE FROM t;\nSQL")
-        self.free('aws s3 ls', 'kubectl get pods', "psql app -c 'select 1'", 'docker ps', 'terraform plan', 'redis-cli GET x', 'kubectl delete pod x --dry-run=client')
+        self.free('aws s3 ls', 'kubectl get pods', "psql app -c 'select 1'", 'docker ps', 'docker image ls', 'docker run prune', 'terraform plan', 'redis-cli GET x', 'kubectl delete pod x --dry-run=client')
 
     def test_settings_of_the_mac(self):
         self.asked('system', """osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true'""", "/usr/libexec/PlistBuddy -c 'Set :a 1' ~/Library/Preferences/com.a.plist", 'echo ls | at now + 1 hour')
