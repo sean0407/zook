@@ -650,6 +650,8 @@ class Forms(unittest.TestCase):
         self.free('cd sub && psql -f one.sql app'); named('(cd sub); psql -f one.sql app', 'one.sql')
         put('n.sql', 'DROP TABLE old_users;\n')
         put('cleanup.sql', 'DROP TABLE users;\n')
+        self.free("psql -c 'SELECT 1;' app < cleanup.sql", "psql --command='SELECT 1;' app < cleanup.sql", "cat cleanup.sql | psql -c 'SELECT 1;' app", "mysql -e 'SELECT 1' app < cleanup.sql")  # its input is not read
+        for line in ('psql -f - app < cleanup.sql', 'psql -d app -h localhost < cleanup.sql', 'mysql -uroot app < cleanup.sql', 'mysql -h localhost -D app < cleanup.sql', "psql -c 'SELECT 1' -f cleanup.sql app", "psql -c 'SELECT 1' -f - app < cleanup.sql"): named(line, 'cleanup.sql')
         for line, file in (("echo 'SELECT 1;' > ./n.sql; psql -f n.sql app", 'n.sql'), ('cp cleanup.sql backup.sql && psql -f cleanup.sql app', 'cleanup.sql')): named(line, file)
         for line in ("echo 'DROP TABLE users;' > n.sql; psql -f n.sql app", "echo 'DROP TABLE users;' > new.sql; psql -f new.sql app"):  # written by the line itself: only what it may do
             self.says('delete', (line, '，可能會刪除資料')); self.assertNotIn('users', self.titles('delete', line))

@@ -98,7 +98,10 @@ def _sql_files(name, args, whole):
     files = list(_redirects(f['parts'][n])[1]) if f is not None else []
     before = _start(_redirects(f['parts'][n - 1])[0]) if f is not None and n and _piped_on(f, n - 1) else []
     if before[:1] == ['cat']: files += [w for w in before[1:] if not w.startswith('-')]
-    if name == 'psql': files += _letter_values(args, 'f', 'cdhpULvPRTFo') + [a.split('=', 1)[1] if '=' in a else ''.join(args[i + 1:i + 2]) for i, a in enumerate(args) if a.split('=', 1)[0] == '--file']
+    said = _letter_values(args, 'c', 'fdhpULvPRTFo') if name == 'psql' else _letter_values(args, 'e', 'hPuDS'); ran = []
+    if name == 'psql': ran = _letter_values(args, 'f', 'cdhpULvPRTFo') + [a.split('=', 1)[1] if '=' in a else ''.join(args[i + 1:i + 2]) for i, a in enumerate(args) if a.split('=', 1)[0] == '--file']
+    if (said or ran or any(a.split('=', 1)[0] in ('--command', '--execute') for a in args)) and not set(ran) & {'-', '/dev/stdin'}: files = []  # then its input is not read
+    files += ran
     text, named = '', []
     for one in _filled(files):
         inside, written = '', _writes(one)
@@ -231,7 +234,7 @@ def _system_acts(name, args, plain, whole):
 def _service_acts(name, args, plain, whole):
     """All of the above for one simple command (never for a here-document's text no shell runs)."""
     out = _installs(name, args, plain) + _system_acts(name, args, plain, whole) + _cli_settings(name, args) + _shows_keys(name, args)
-    lost = _service_loses(name, args, _sql_given(whole) + _sql_files(name, args, whole) if name in SQL_PROGRAMS else '')
+    lost = _service_loses(name, args, _sql_given(whole).replace(SQL_IN_FILES, ' ') + _sql_files(name, args, whole) if name in SQL_PROGRAMS else '')
     return out + ([('delete', lost)] if lost else [])
 
 
