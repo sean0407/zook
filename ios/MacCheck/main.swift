@@ -97,5 +97,13 @@ expect(MacChoice.lastAt("shared", in: homes[office.id]) == "2026-12-10T09:00", "
 expect(MacChoice.lastAt("g", in: groupHomes[home.id]) == "2", "groups too")
 expect(MacChoice.lastAt("x", in: nil) == nil, "nothing read: nothing seen")
 
+// Closed by the Mac: only a prompt answer to the greeting speaks about the pairing.
+func refused(_ seconds: Double, code: Int = 4001, hadSession: Bool = false, greeted: Bool = true) -> Bool {
+    ZookLink.refused(code: code, hadSession: hadSession, greeted: greeted, after: .seconds(seconds))
+}
+expect(refused(1), "closed right after the greeting: the Mac does not know this phone")
+expect(!refused(1, greeted: false) && !refused(1, hadSession: true) && !refused(1, code: 1006), "not greeted yet, already talking, or a lost connection: no refusal")
+expect(!refused(greetingSeconds) && !refused(greetingSeconds + 60), "a greeting that reached the Mac too late is not a refusal")
+
 if failures > 0 { print("mac choice: \(failures) failed"); exit(1) }
 print("mac choice: ok")

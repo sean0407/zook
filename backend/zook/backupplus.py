@@ -170,7 +170,8 @@ def backup_due(store):
     """Lock held. Whether an automatic copy is due now, as the settings say."""
     cfg = backup_settings(store)
     if not cfg['auto'] or store.__dict__.get('_backup_big_day') == datetime.date.today(): return False  # too big to make: looked at again tomorrow
-    newest = max((backup_stamp(x['name']) for x in backup_list(store) if x['kind'] == 'auto'), default='')
+    ahead = (datetime.datetime.now() + datetime.timedelta(days=1)).strftime('%Y%m%d-%H%M%S')  # made while the clock was wrong: it says nothing about now
+    newest = max((s for s in (backup_stamp(x['name']) for x in backup_list(store) if x['kind'] == 'auto') if s <= ahead), default='')
     if not newest: return True
     try: then = datetime.datetime.strptime(newest, '%Y%m%d-%H%M%S')
     except ValueError: return True
@@ -201,13 +202,15 @@ def _file_head(path):
 
 
 def backup_file_list(store):
-    """(name in the backup, full path) of every file a backup with files holds, their total size, and the names left out because
-    they look like keys or passwords. Symbolic links and hidden files and folders are left out too."""
-    out, total, skipped = [], 0, []
+    """(name in the backup, full path) of every file a backup with files holds, their total size, the names left out because
+    they look like keys or passwords, and the names that could not be looked at. Symbolic links and hidden files and folders are left out too."""
+    out, total, skipped, unread = [], 0, [], []
+    def missed(exc, name):
+        if not isinstance(exc, FileNotFoundError): unread.append(name)  # deleted meanwhile: nothing was left out
     for top in BACKUP_FILE_TOPS:
         base = store.dir / top
         if base.is_symlink() or not base.is_dir(): continue
-        for here, dirs, files in os.walk(str(base)):
+        for here, dirs, files in os.walk(str(base), onerror=lambda exc: missed(exc, os.path.basename(str(exc.filename)) + '/')):
             skipped += [d + '/' for d in dirs if not d.startswith('.') and BACKUP_SECRET.match(d)]
             dirs[:] = [d for d in dirs if d not in BACKUP_SKIP_DIRS and d != BACKUP_SUBFOLDER and not BACKUP_SECRET.match(d) and not os.path.islink(os.path.join(here, d))]
             for f in files:
@@ -216,10 +219,10 @@ def backup_file_list(store):
                     if not f.startswith('.'): skipped.append(f)
                     continue
                 try: st = os.lstat(full)
-                except OSError: continue
+                except OSError as exc: missed(exc, f); continue
                 if not _stat.S_ISREG(st.st_mode): continue
                 out.append(('files/' + os.path.relpath(full, str(store.dir)).replace(os.sep, '/'), full)); total += st.st_size
-    return out, total, skipped
+    return out, total, skipped, unread
 
 
 def backup_files_size(store):
@@ -243,14 +246,14 @@ def backup_files_size(store):
 
 def backup_files_job(store, kind, name, raw, label):
     """Not under the lock. Writes the data and the files into one zip; when the files are over the limit, writes the data alone."""
-    note, unread = '', []
+    note = ''
     try:
-        files, total, skipped = backup_file_list(store); limit = backup_files_limit()
+        files, total, skipped, unread = backup_file_list(store); limit = backup_files_limit()
         with store.lock: folder = backup_dir(store)
         if total > limit:
             name = name.replace('.zip', '.json.gz')
             backup_save(folder, name, lambda out: backup_gzip(out, raw))
-            skipped = []; note = '檔案共 %s，超過 %s 的上限，這次只備份資料（Bot、對話、記憶、知識、排程與設定）。' % (backup_size_text(total), backup_size_text(limit))
+            skipped = unread = []; note = '檔案共 %s，超過 %s 的上限，這次只備份資料（Bot、對話、記憶、知識、排程與設定）。' % (backup_size_text(total), backup_size_text(limit))
         else:
             def fill(out):
                 written = 0
@@ -275,7 +278,7 @@ def backup_files_job(store, kind, name, raw, label):
             left = ''
             for names, why in ((skipped, '名稱像金鑰或密碼'), (unread, '讀不到')):
                 if not names: continue
-                left += '有 %d 個檔案%s，沒有放進去：%s。' % (len(names), why, '、'.join(names[:10]) + ('等，完整名單在活動紀錄' if len(names) > 10 else ''))
+                left += '有 %d 個檔案%s，沒有放進去：%s。' % (len(names), why, '、'.join(names[:10]) + ('，還有 %d 個，名單在活動紀錄' % (len(names) - 10) if len(names) > 10 else ''))
                 backup_names_log(store, '沒有放進備份的檔案（%s）：' % why, names)
             store.__dict__['backup_note'] = '備份已完成。' + left if left else ''  # shown when it is done, and kept in the activity record
             log_activity(store, 'backup', ('建立備份' if kind == 'manual' else '自動備份') + ('（含檔案）' if name.endswith('.zip') else '') + ('「%s」' % label if label else ''), by='' if kind == 'manual' else 'Zook')
