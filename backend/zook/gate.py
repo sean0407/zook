@@ -241,8 +241,10 @@ def gemini_gate_worker(app, job_id, bot, workspace, inventory, env):
 
 
 def cli_gate_after(store, kind, gate, used_tools):
-    """After a reply of one of CLI_GATE_KINDS: a built-in tool that ran without the hook's mark was not checked. Said in the activity record."""
-    if gate_ran(gate) or not used_tools: return
+    """After a reply of one of CLI_GATE_KINDS: a built-in tool that ran without the hook's mark was not checked. Said in the activity record.
+    Returns whether the hook checked a tool, the only sign of one from a CLI whose output does not show them (Gemini)."""
+    ran = gate_ran(gate)
+    if ran or not used_tools: return ran
     name = {'codex': 'Codex', 'grok': 'Grok', 'antigravity': 'Antigravity'}.get(kind, kind)
     with store.lock:
         log_activity(store, 'tool', '%s 用了內建工具，但這一次 Zook 的安全檢查沒有執行（可能被管理政策或 CLI 的設定關掉），刪除、對外送出這類動作沒有先問。' % name, by='Zook')

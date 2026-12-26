@@ -215,7 +215,8 @@ class Handler(BaseHTTPRequestHandler):
                 if flow and flow.state == 'running': return self.error(409, '登入流程已在進行中。')
                 default = (login_methods(provider) or [('', '')])[0][0]
                 if account and account['type'] != 'login': raise ValueError('API 金鑰帳號不需要登入。')
-                logins[login_key] = LoginFlow(provider, login_args(provider, body.get('method') or default), account)
+                signed_in = lambda app=self.server: (live_sign_out(app, provider, (account or {}).get('id', '')), quota_forget(app.store, login_key))
+                logins[login_key] = LoginFlow(provider, login_args(provider, body.get('method') or default), account, done=signed_in)
                 return self.respond(202, logins[login_key].view())
             if action == 'login/cancel':
                 if flow: flow.cancel()
@@ -227,9 +228,9 @@ class Handler(BaseHTTPRequestHandler):
             if action == 'logout':
                 if flow and flow.state == 'running': flow.cancel()
                 p = subprocess.run(logout_args(provider), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=provider_env(provider, account), timeout=20)
-                logins.pop(login_key, None)
+                logins.pop(login_key, None); live_sign_out(self.server, provider, (account or {}).get('id', ''))
                 with self.server.store.lock:
-                    (self.server.store.data.get('accountInfo') or {}).pop(login_key, None); (self.server.store.data.get('providerIssues') or {}).pop(login_key, None); self.server.store.save()
+                    (self.server.store.data.get('accountInfo') or {}).pop(login_key, None); (self.server.store.data.get('providerIssues') or {}).pop(login_key, None); (self.server.store.data.get('quota') or {}).pop(login_key, None); self.server.store.save()
                 return self.respond(200, {'ok': p.returncode == 0})
         except ValueError as exc: return self.error(400, str(exc))
         except (RuntimeError, OSError) as exc: return self.error(409, str(exc) if isinstance(exc, RuntimeError) else '無法執行 CLI。')
@@ -724,6 +725,7 @@ class Handler(BaseHTTPRequestHandler):
                     messages = bot['messages']
                     last = next((i for i in range(len(messages) - 1, -1, -1) if messages[i]['role'] == 'user'), None)
                     if last is None: return self.error(400, '這個對話還沒有可以重來的訊息。')
+                    if body['mode'] == 'again': last = first_ask(messages, last)  # what was added while it answered goes with it (carry.py)
                     content = body.get('content') if body['mode'] == 'edit' else messages[last]['content']
                     if not isinstance(content, str) or not content.strip(): return self.error(400, '訊息內容無效。')
                     use = None
@@ -733,14 +735,15 @@ class Handler(BaseHTTPRequestHandler):
                         if not isinstance(model, str) or len(model) > 100: return self.error(400, '找不到這個模型。')
                         use = (body['provider'], model)
                     author, kept = messages[last].get('author'), [a for a in messages[last].get('attachments') or [] if upload_meta(store, a['id'])]
-                    reply = messages[last + 1] if len(messages) > last + 1 else {}
+                    reply = next((m for m in messages[last + 1:] if m['role'] == 'assistant'), {})
                     effort, plan = body.get('effort') or reply.get('effort') or 'standard', bool(messages[last].get('plan'))
                     removed = messages[last:]; del messages[last:]
                     # Answering again does not make it the user's own request: what a schedule or a trigger asked stays what it was.
                     began = next((j.get('origin') for j in reversed(store.data['jobs']) if j.get('messageId') == reply.get('id')), None) or ('trigger' if author == '排程' else 'bot' if author else 'user')  # its run is gone: a schedule or a trigger cannot be told apart, so never 總是同意's (#411)
                     try: job = self.server.send_to_bot(bot, content, inventory, author=author, use=use, attachments=kept, effort=effort, plan=plan, replaces=removed, origin=began)
-                    except (ValueError, RuntimeError):
+                    except (ValueError, RuntimeError, OSError):
                         messages.extend(removed); raise
+                    redo_added(store, job, messages, removed)
                     return self.respond(202, {'jobId': job['id']})
                 if path == '/api/schedules' and self.command == 'POST':
                     body = self.body()

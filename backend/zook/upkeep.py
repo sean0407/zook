@@ -477,7 +477,8 @@ def upkeep_route(handler, store, parts, path):
 JOBS_FULL_PER_BOT = 10   # the newest finished replies of each Bot keep what it did and its approvals
 JOBS_WITH_ANSWER = 3     # only the very newest also keep a second copy of the answer; the conversation always has it
 JOBS_SLIM_DAYS = 30      # after that only what usage figures and the files list need; older than this is added to the totals
-JOB_SLIM_KEEP = ('id', 'botId', 'groupId', 'chatId', 'messageId', 'status', 'createdAt', 'finishedAt', 'usage', 'fallback', 'effort', 'plan', 'long', 'origin', 'queueId')
+JOB_SLIM_KEEP = ('id', 'botId', 'groupId', 'chatId', 'messageId', 'status', 'createdAt', 'finishedAt', 'usage', 'fallback', 'effort', 'plan', 'long', 'origin', 'queueId',
+                 'errorKind', 'failureKind', 'failureCard', 'quotaResetAt')  # why it failed (errors.py): its sentence alone may name several models
 
 
 def _job_time(job):
@@ -503,7 +504,7 @@ def trim_jobs(store):
         if seen[job['botId']] <= JOBS_FULL_PER_BOT and job['botId'] in alive: continue  # a deleted Bot's replies keep only their usage figures
         wrote = [str((c.get('arguments') or {}).get('path') or '')[:300] for c in job.get('toolCalls') or [] if c.get('name') == 'native_write'] + (job.get('wrote') or [])
         small = {k: job[k] for k in JOB_SLIM_KEEP if k in job}
-        if job.get('error'): small['error'] = str(job['error'])[:300]
+        if job.get('error'): small['error'] = str(job['error'])[:600]
         if wrote: small['wrote'] = [p for p in dict.fromkeys(wrote) if p][:50]
         if job.get('namedFolders'): small['namedFolders'] = job['namedFolders'][:10]
         job.clear(); job.update(small, slim=True, toolCalls=[], approvals=[]); changed = True
@@ -529,7 +530,7 @@ def trim_jobs(store):
 def state_view(store, whole=False):
     """Lock held. What the window and the phone load: everything except the trimmed jobs and the usage totals, which only the usage page needs."""
     view = dict(store.data, rev=store.rev)
-    view['jobs'] = [dict({k: v for k, v in j.items() if k not in ('thinking', 'cliSession', 'cliPid', 'runner')}, **({'failure': failure_info(j)} if j.get('status') == 'failed' else {}))
+    view['jobs'] = [dict({k: v for k, v in j.items() if k not in ('thinking', 'cliSession', 'cliPid', 'runner')}, **({'failure': failure_info(j)} if j.get('status') == 'failed' else {}), **({'mayRepeat': True} if may_repeat(j) else {}))
                     for j in store.data['jobs'] if not j.get('slim') and not j.get('internal')]
     if not whole: view['bots'] = [page_bot(b) for b in store.data['bots']]  # the newest part of each open conversation; older parts are asked for
     if not whole: view['groups'] = [page_group(g) for g in store.data['groups']]

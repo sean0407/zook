@@ -152,7 +152,7 @@ def command_args(s, prompt_file, prompt, model, full=False, binary=None):
     if not binary: raise RuntimeError('找不到這個 CLI，請先安裝。')
     template = s.get('args') or ''
     use_stdin = '{prompt}' not in template and '{prompt_file}' not in template
-    argv = [binary] + [a.replace('{prompt_file}', prompt_file).replace('{prompt}', prompt) for a in shlex.split(template)]
+    argv = [binary] + [a.replace('{prompt_file}', prompt_file).replace('{prompt}', prompt.replace('\x00', '')) for a in shlex.split(template)]
     if model and s.get('model_args'):
         argv += [a.replace('{model}', model) for a in shlex.split(s['model_args'])]
     if full and s.get('full_args'): argv += shlex.split(s['full_args'])
