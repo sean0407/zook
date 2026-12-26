@@ -14,7 +14,9 @@ SERVICE_LOSES = {name: re.compile(r'(?i)(?:%s)(?: |$)' % words) for name, words 
     'firebase': r'(?:firestore:|database:)(?:delete|remove)', 'wrangler': r'(?:\S+ ){0,3}delete', 'rclone': r'delete|deletefile|purge|rmdirs?', 'mc': 'rm|rb', 's3cmd': 'del|rm|rb', 'netlify': r'sites:delete'}.items()}
 SERVICE_LOSES['podman'] = SERVICE_LOSES['docker']
 SQL_PROGRAMS = {'psql', 'mysql', 'mariadb'}
-SQL_LOSES = re.compile(r'(?i)\b(?:drop\s+(?:materialized\s+)?(table|database|schema|view|index)|(truncate)(?:\s+table)?|(delete)\s+from)\s+(?:if\s+exists\s+)?((?:[\w."`]+(?:\s*,\s*[\w."`]+)*)?)')
+SQL_WORD = r'(?:"(?:[^"\n]|"")+"|`(?:[^`\n]|``)+`|\w+)'  # a quoted name may hold spaces and commas
+SQL_NAME = r'%s(?:\s*\.\s*%s)*' % (SQL_WORD, SQL_WORD)
+SQL_LOSES = re.compile(r'(?i)\b(?:drop\s+(?:materialized\s+)?(table|database|schema|view|index)|(truncate)(?:\s+table)?|(delete)\s+from)\s+(?:concurrently\s+)?(?:if\s+exists\s+)?(?:only\s+)?((?:%s(?:\s*,\s*%s)*(?!\s*,)(?=[\s;)\'"]|$))?)' % (SQL_NAME, SQL_NAME))
 SQL_SAID = {'table': '刪除資料表%s', 'database': '刪除資料庫%s', 'schema': '刪除整組資料表%s', 'view': '刪除檢視表%s', 'index': '刪除索引%s', 'truncate': '清空資料表%s', 'delete': '刪除資料表%s 裡的資料'}
 ONLY_SHOWS = ('--help', '--dry-run', '--dryrun')
 
@@ -46,8 +48,8 @@ def _service_loses(name, args, text=''):
     if name not in SERVICE_LOSES and name not in SQL_PROGRAMS and name != 'dropdb' or any(a.split('=', 1)[0] in ONLY_SHOWS for a in args): return ''
     if name == 'dropdb': return '刪除資料庫 %s' % ('、'.join(filter(None, map(_word, _positional(args, {'-h', '-p', '-U'})))))
     if name in SQL_PROGRAMS:
-        named = lambda m: '、'.join(x for x in (mid(re.sub(r'["`\s]', '', w), 60) for w in m.group(4).split(',')) if x)
-        found = [SQL_SAID[(m.group(1) or m.group(2) or m.group(3)).lower()] % (' ' + named(m) if named(m) else '') for m in SQL_LOSES.finditer(' '.join(args) + ' ' + text)]
+        named = lambda m: '、'.join(mid(' '.join(re.sub(r'["`]', '', w).split()), 60) for w in re.findall(SQL_NAME, m.group(4)))
+        found = [SQL_SAID[(m.group(1) or m.group(2) or m.group(3)).lower()] % (' ' + named(m) if named(m) else '（看不出名稱）') for m in SQL_LOSES.finditer(' '.join(args) + ' ' + text)]
         return '%s（%s）' % (mid(_few(found, 2), 150), name) if found else ''
     found = SERVICE_LOSES[name].match(_service_words(args))
     if not found: return ''
