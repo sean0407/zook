@@ -710,16 +710,18 @@ def _emptied(path, data, tool):
     try: size = os.path.getsize(_expand(path))
     except OSError: return False
     if size == 0: return False
+    if path in [_abs(p) for p in data.get('emptied') or []]: return True  # a patch, read by cli_gate.py
     if tool == 'write':
         content = data.get('content', data.get('contents', data.get('file_text')))
         return isinstance(content, str) and not content.strip()
     if tool in ('edit', 'strreplace', 'str_replace'):
         old, new = data.get('old_string', data.get('old_str')), data.get('new_string', data.get('new_str'))
         if not isinstance(old, str) or not isinstance(new, str) or new.strip(): return False
+        every, past = data.get('replace_all') is True, size > 16 * MAX_INPUT  # past: longer than any old_string, so not looked through whole
         try:
-            with open(_expand(path), encoding='utf-8', errors='replace') as f: text = f.read(2 * 1024 * 1024)
-        except OSError: return False
-        return old.strip() == text.strip() or (data.get('replace_all') is True and not text.replace(old, '').strip())
+            with open(_expand(path), encoding='utf-8', errors='replace') as f: start = f.read(2 * 1024 * 1024); text = start if past else start + f.read()
+        except OSError: return True  # there, but cannot be read: asked
+        return past and every or any(old.strip() == t.strip() or every and not t.replace(old, '').strip() for t in dict.fromkeys((start, text)))  # its start alone too
     return False
 
 
@@ -765,12 +767,13 @@ def _cut(title):
 
 def ask(actions, whole=False):
     """True only when the user allowed every one of these on Zook's approval card. Only what is done and where is sent. whole: the
-    card is short enough only because a here-document's text was taken as one action (#415): never answered by 「總是同意」."""
+    card is short enough only because a here-document's text was taken as one action (#415), or is asked every time: never answered by
+    「總是同意」. An action may carry a web address, which Zook puts on its line."""
     url, token = os.environ.get('ZOOK_WORKER_URL', ''), os.environ.get('ZOOK_WORKER_TOKEN', '')
     if not url.startswith('http://127.0.0.1:') or not token: return False
     try: wait = max(30, int(os.environ.get('ZOOK_TOOL_WAIT') or 660))
     except ValueError: wait = 660
-    items = [{'kind': k, 'title': t} for k, t in actions]
+    items = [dict(zip(('kind', 'title', 'address'), a)) for a in actions]
     body = json.dumps({'method': 'gate', 'params': dict({'actions': items}, **({'toolUseId': _TOOL_USE[0]} if _TOOL_USE[0] else {}), **({'merged': True} if whole else {}))}).encode()
     # The token is never sent: the request is signed with it, and only an answer proved with it for this very request counts
     # (another program on that port can neither learn it nor approve in Zook's place).

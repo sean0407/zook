@@ -66,9 +66,11 @@ struct ChatView: View {
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .simultaneousGesture(TapGesture().onEnded { typing = false })   // tapping the conversation puts the keyboard away
-                .onChange(of: messages.last?.id) { _, _ in proxy.scrollTo("bottom") }
-                .onChange(of: messages.last?.content.count) { _, _ in proxy.scrollTo("bottom") }
-                .onChange(of: approvals.count) { _, _ in proxy.scrollTo("bottom") }
+                .onChange(of: messages.last?.id) { _, _ in if approvals.isEmpty { proxy.scrollTo("bottom") } }
+                .onChange(of: messages.last?.content.count) { _, _ in if approvals.isEmpty { proxy.scrollTo("bottom") } }
+                .onChange(of: approvals.map(\.id)) { before, now in   // the new card from its first line: what it does is read before its buttons
+                    if let card = now.first(where: { !before.contains($0) }) ?? now.first { proxy.scrollTo("approval-" + card, anchor: .top) } else { proxy.scrollTo("bottom") }
+                }
             }
             if let problem = problem { Text(problem).font(.footnote).foregroundStyle(.red).padding(.horizontal).padding(.top, 4) }
             composer

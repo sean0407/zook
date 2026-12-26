@@ -2,7 +2,7 @@
 # Loaded by backend/server.py into one shared namespace. Only fixed words, a file's own name, a site's name and the kind of program
 # are kept: the safety boundaries zook_gate.py sees (刪除檔案、對外送出 …) by their name alone, no paths or arguments; the program text of
 # a here-document (python3 - <<'PY' … PY) only tells what kind of file it makes; a program name Zook does not know is not shown.
-import os, re, shlex
+import os, re, shlex, threading
 
 UNREADABLE = '執行一段 Zook 看不出內容的指令'
 LANGUAGES = {'python': 'Python', 'node': 'JavaScript', 'nodejs': 'JavaScript', 'deno': 'JavaScript', 'bun': 'JavaScript', 'ruby': 'Ruby', 'perl': 'Perl',
@@ -94,6 +94,16 @@ def _gate():
     return gate_module()
 
 
+_READING = threading.RLock()
+
+
+def _one_at_a_time(work):
+    """The check keeps where it is in a command in its own module (zook_gate.py): replies that report commands at once wait their turn."""
+    def turn(*args):
+        with _READING: return work(*args)
+    return turn
+
+
 def _describe(command, depth=0):
     """The plain steps of one command line, in order (duplicates kept for the caller to drop), and whether it could be read."""
     gate = _gate()
@@ -164,6 +174,7 @@ def shell_inner(command):
     return command
 
 
+@_one_at_a_time
 def plain_command_summary(command):
     """One plain line for a command the activity list keeps: its safety lines as on an approval card (without the 看不懂 ones), then
     what it did. Never the command, never code, never a word from a here-document."""
@@ -185,6 +196,7 @@ def plain_command_summary(command):
     return _clean(hide_command_secrets(text))[:600] if text else '執行指令'
 
 
+@_one_at_a_time
 def plain_old_summary(summary):
     """An activity line saved by an earlier version, in today's words: 「執行指令：python3、from、print」 kept only the program names it
     knows (the rest may be words of code), and a 「執行無法判讀的指令」 line is said plainly."""

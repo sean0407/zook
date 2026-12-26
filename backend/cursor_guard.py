@@ -94,7 +94,9 @@ def main():
     home = str(roots[0]) if roots and isinstance(roots[0], str) else os.getcwd()
     allowed, why = decide(rule, event.get('tool_name'), data, home)
     if allowed:
-        try: allowed, why = zook_gate.decide(event.get('tool_name'), data, home)
+        # A command runs in the folder it names (from the workspace when that is not a full path): its files are read, and shown, from there.
+        where = next((data[k] for k in ('cwd', 'working_directory', 'workdir') if isinstance(data.get(k), str) and data[k]), '') if 'command' in data else ''
+        try: allowed, why = zook_gate.decide(event.get('tool_name'), data, os.path.join(home, os.path.expanduser(where)) if where else home)
         except Exception: allowed, why = False, 'Zook 的安全檢查出錯，所以擋下了。'
     print(json.dumps({'permission': 'allow'} if allowed else {'permission': 'deny', 'user_message': why, 'agent_message': why + ' 請不要改用其他方法繞過，直接告訴使用者。'}, ensure_ascii=False))
 
