@@ -51,8 +51,8 @@ def _service_loses(name, args, text=''):
     if name in SQL_PROGRAMS:
         named = lambda m: '、'.join(mid(' '.join(re.sub(r'["`]', '', w).split()), 60) for w in re.findall(SQL_NAME, m.group(4)))
         said = lambda t: [SQL_SAID[(m.group(1) or m.group(2) or m.group(3)).lower()] % (' ' + named(m) if named(m) else '（看不出名稱）') for m in SQL_LOSES.finditer(t)]
-        sure, _, maybe = text.partition(SQL_MAYBE); found = said(' '.join(args) + ' ' + sure); perhaps = said(maybe)
-        if perhaps and not found: return '可能會%s（%s 要執行的檔案裡有寫到，看不出會不會執行）' % (mid(_few(perhaps, 2), 110), name)
+        sure, _, maybe = text.partition(SQL_MAYBE); found = said(' '.join(args) + ' ' + sure)
+        if not found and SQL_LOSES.search(maybe): return '可能會刪除資料（%s 要執行的檔案裡有刪除的語句，看不出會不會執行、會刪掉什麼）' % name  # no name that is not sure
         if not found and SQL_TOO_LONG in text: return '（%s 要執行的檔案太大，讀不完，可能會刪除資料）' % name
         if not found and SQL_UNREAD in text: return '（%s 要執行的檔案讀不到，可能會刪除資料）' % name
         return '%s（%s）' % (mid(_few(found, 2), 150), name) if found else ''
@@ -74,23 +74,24 @@ def _sql_given(whole):
 
 def _sql_runs(name, text):
     """(what a file of SQL runs, what it only may run): without its comments; words inside a text ('…', which EXECUTE may run) only may.
-    A file whose quotes cannot be told apart for sure (a backslash, $$ … $$, a quote left open): all of it only may."""
-    if re.search(r"""\\['"]|\$\w*\$""", text): return '', text
+    So may what is between $$ and $$. A file whose quotes cannot be told apart for sure (a backslash, a quote left open): all of it."""
+    if re.search(r"""\\['"]""", text): return '', text
     texts, out, at = [], [], 0; my = name != 'psql'
     for m in SQL_PIECES[my].finditer(text):
         piece = m.group()
-        if piece in ("'", '"', '`') or piece == '/*' or piece[:2] == '/*' and '/*' in piece[2:]: return '', text
+        if piece in ("'", '"', '`', '/*') or piece[0] == '$' and not m.group(1) or piece[:2] == '/*' and '/*' in piece[2:]: return '', text
         if piece[0] == '`' or piece[0] == '"' and not my: continue  # a name
         out += [text[at:m.start()], ' ']; at = m.end()
         if piece[0] in '\'"': texts.append(piece[1:-1])
-    return ''.join(out) + text[at:], '\n'.join(texts)
+        if piece[0] == '$': texts += _sql_runs(name, piece[len(m.group(1)):-len(m.group(1))])
+    return ''.join(out) + text[at:], ' ;\n'.join(texts)
 
 
 def _sql_places(word):
     """(where the file is, whether that is known): in the folder the command runs in when the line's cds tell it."""
     here, p = _here(), _expand(word)
     if os.path.isabs(p) or set(p) & set('$`{') or GLUED in p or here is None:
-        found = list(dict.fromkeys(map(_abs, _resolved(word) or [word]))); return found, len([x for x in found if os.path.exists(x)]) < 2 or os.path.isabs(p)
+        every = _resolved(word); found = list(dict.fromkeys(map(_abs, every or [word]))); return found, bool(every) and len([x for x in found if os.path.exists(x)]) < 2 or os.path.isabs(p) and not set(p) & set('$`{*?[')
     p = os.path.join(here, p); return [p] + (glob.glob(p) if set(p) & set('*?[') else []), True
 
 
@@ -123,7 +124,7 @@ SQL_TOO_LONG = '\ue3fe'  # a file too big to read: what it deletes is not known
 SQL_UNREAD = '\ue3fd'  # one Zook may not read, or that is no plain file
 SQL_MAYBE = '\ue3fc'  # what comes after it only may run
 # A comment, a text or a quoted name of a file of SQL; the opening mark alone when it is never closed. /*! … */: MySQL runs what is in it.
-SQL_PIECES = [re.compile(r"""%s|/\*(?!M?!)(?:(?:(?!\*/)[\s\S])*\*/)?|'(?:(?:[^']|'')*')?|"(?:(?:[^"]|"")*")?|`(?:[^`]*`)?""" % own) for own in (r'--[^\n]*', r'--(?=\s|$)[^\n]*|#[^\n]*')]  # psql, then MySQL: # is a comment, and -- only before a space
+SQL_PIECES = [re.compile(r"""%s|/\*(?!M?!)(?:(?:(?!\*/)[\s\S])*\*/)?|'(?:(?:[^']|'')*')?|"(?:(?:[^"]|"")*")?|`(?:[^`]*`)?""" % own) for own in (r'--[^\n]*|(\$\w*\$)[\s\S]*?\1|\$\w*\$', r'--(?=\s|$)[^\n]*|#[^\n]*')]  # psql, then MySQL: # is a comment, and -- only before a space
 
 
 # ---- sign-in tokens and passwords shown
