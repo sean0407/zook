@@ -27,14 +27,50 @@ def utf8(text):
 
 
 # ---- The main file: JSON that is not Zook's data is treated like a file that cannot be read (core.py, recover_data).
+def _records(value, *keys): return isinstance(value, list) and all(isinstance(x, dict) and all(isinstance(x.get(k), str) for k in keys) for x in value)
+
+
+def message_ids(messages):
+    """A message without an id gets one: loading looks messages up by it."""
+    for m in messages:
+        if not isinstance(m.get('id'), str): m['id'] = ID()
+    return messages
+
+
+def _talks(owner):
+    """Whether a Bot's or group's conversations are lists of messages. None in place of a list is what older data may hold: none yet."""
+    chats = owner.get('chats') or []
+    if not _records(chats, 'id'): return False
+    for x in [owner] + chats:
+        if x.get('messages', 0) is None: del x['messages']
+        if not _records(x.get('messages', [])): return False
+        message_ids(x.get('messages', []))
+    return True
+
+
+def _task_run_opens(run):
+    """What a start reads of a 任務引擎 run that was going (task_recover, tasks.py)."""
+    if not isinstance(run, dict) or run.get('status') != 'running': return True  # not looked at
+    return isinstance(run.get('id'), str) and _records(run.get('gates') or []) and _records(run.get('tasks'), 'title', 'status', 'assignee') \
+        and all(type(t.get('n')) is int and _records(t.get('attempts') or []) and all(isinstance(x, (str, type(None))) for x in [t.get('note'), t.get('question')] + [a.get(k) for a in t.get('attempts') or [] for k in ('state', 'outcome', 'summary', 'reason')]) for t in run['tasks'])
+
+
 def data_shape(data):
-    """What loading (core.py) reads without asking first: the lists, that they hold records, and the fields it takes from them."""
-    records = lambda value, *keys: isinstance(value, list) and all(isinstance(x, dict) and all(isinstance(x.get(k), str) for k in keys) for x in value)
-    talks = lambda x: records(x.get('messages') or []) and records(x.get('chats') or [], 'id')
-    job_ok = lambda j: (j['status'] != 'running' or isinstance(j.get('messageId'), str)) and records(j.get('approvals', []), 'status') and records(j.get('questions') or [], 'status')
-    if not isinstance(data, dict) or not isinstance(data.get('settings', {}), dict) or not records(data.get('bots'), 'id') or not records(data.get('groups', []), 'id') or not records(data.get('jobs', []), 'id', 'botId', 'status') \
-            or not all(records(data.get(k, [])) for k in ('memories', 'schedules', 'skills', 'connectors', 'accounts')) or not records(data.get('knowledge') or []) \
-            or not all(talks(x) for x in data['bots'] + data.get('groups', [])) or not all(job_ok(j) for j in data.get('jobs', [])): raise ValueError('備份檔的內容不完整。')
+    """What loading (core.py) reads without asking first: the lists, that they hold records, and the fields it takes from them.
+    A discussion's 繼續 or task board that cannot be read is dropped; the discussion itself stays."""
+    text = lambda x, *keys: all(isinstance(x.get(k), (str, type(None))) for k in keys)
+    names = lambda value: isinstance(value, list) and all(isinstance(x, str) for x in value)
+    job_ok = lambda j: (j['status'] != 'running' or isinstance(j.get('messageId'), str)) and _records(j.get('approvals', []), 'status') and _records(j.get('questions') or [], 'status') and _records(j.get('redoOf') or [])
+    if not isinstance(data, dict) or not isinstance(data.get('settings', {}), dict) or not _records(data.get('bots'), 'id') or not _records(data.get('groups', []), 'id') or not _records(data.setdefault('jobs', []), 'id', 'botId', 'status') \
+            or not all(_records(data.get(k, [])) for k in ('memories', 'schedules', 'skills', 'connectors', 'accounts')) or not _records(data.get('knowledge') or []) \
+            or not all(_talks(x) for x in data['bots'] + data.get('groups', [])) or not all(job_ok(j) for j in data['jobs']) \
+            or not all(text(b, 'section') and names(b.get('enabledMcp') or []) for b in data['bots']) or not all(text(g, 'mode') for g in data.get('groups', [])): raise ValueError('備份檔的內容不完整。')
+    if isinstance(data.get('deletedBots'), list): data['deletedBots'] = [b for b in data['deletedBots'] if not isinstance(b, dict) or _talks(b)]
+    for job in data['jobs']: message_ids(job.get('redoOf') or [])
+    for group in data.get('groups', []):
+        group.setdefault('messages', []); paused = group.get('paused')
+        if not isinstance(paused, dict) or not isinstance(paused.get('steps') or [], list): group.pop('paused', None)
+        if not _task_run_opens(group.get('taskRun')): group.pop('taskRun')
 
 
 # ---- Backups: everything a copy names that reaches the disk, a command line or a start of work. backup_check (upkeep.py) calls this
@@ -81,21 +117,42 @@ def foreign_check(data):
     for bot in data['bots'] + (data.get('deletedBots') or []): foreign_bot(bot)
     for group in data.get('groups') or []: foreign_messages(group.get('messages') if isinstance(group.get('messages'), list) else [])
     not_an_option(data['settings']); data['settings'].pop('recovered', None)  # what happened on the Mac that made the copy, not here
-    for job in data.get('jobs') or []:  # one still running belongs to the Zook that ran it: without these marks, loading ends it like any reply that was cut off (core.py)
+    for job in data.get('jobs') or []:
         for key in FOREIGN_JOB_MARKS: job.pop(key, None)
         if not isinstance(job.get('ran', []), list) or any(str(x).startswith('-') for x in job.get('ran', [])): job.pop('ran')
-    foreign_quiet(data)
+        foreign_messages(job.get('redoOf') or [])
+
+
+def foreign_talks(data):
+    """Every list of messages in a copy: the conversations, and what a reply being done again took away."""
+    return [messages for _, _, messages, _ in chat_conversations(data)] + [job['redoOf'] for job in data.get('jobs') or [] if job.get('redoOf')]
 
 
 def foreign_quiet(data):
-    """Work the copy says was cut off counts as already looked at: resume.py never starts it by itself, 「接著做」 is still there.
-    Also after loading, which marks what was running as cut off; a reply whose job the copy does not have (it began later) ends here."""
-    for _, _, messages, _ in chat_conversations(data): group_settle_running(types.SimpleNamespace(data=data), dict(messages=messages))
+    """What was going on in a copy ends here, in memory, before any of it is written to this Mac's main file: a restart at any later
+    moment finds nothing running, and cut-off work that counts as already looked at (resume.py never starts it; 「接著做」 is still there)."""
+    here = types.SimpleNamespace(data=data, stopped_at=str(data.get('savedAt') or ''), chat_touch=lambda owner: None,
+                                 find=lambda kind, ident: next((x for x in data.get(kind) or [] if x.get('id') == ident), None))
     for job in data.get('jobs') or []:
+        if job['status'] == 'running' and not finished_before_stop(here, job):
+            job.update(status='failed', error='服務重新啟動，工作已中斷。'); interrupted_at(job, here.stopped_at); foreign_redo(data, job)
+        job.pop('redoOf', None)
         if job.get('interrupted'): job['resumeSeen'] = True; job.pop('resumedBy', None)
+    for _, _, messages, _ in chat_conversations(data): group_settle_running(here, dict(messages=messages))
     for group in data.get('groups') or []:
-        run = group.get('taskRun')
+        task_recover(group, here); run = group.get('taskRun')
         if isinstance(run, dict) and run.get('interrupted'): run['resumeSeen'] = True
+
+
+def foreign_redo(data, job):
+    """The answer from before a 重新回答 comes back only when the question and the reply that took its place are the last two messages of
+    that job's own conversation. Anything else: every message stays, and the reply is marked failed like any other."""
+    before, ids = job.get('redoOf') or [], [m['id'] for m in job.get('redoOf') or []]
+    messages = [] if job.get('groupId') else next((m for key, _, m, _ in chat_conversations(data) if key == (job['botId'], job.get('chatId'))), [])
+    if not before or [(m.get('id'), m.get('role')) for m in messages[-2:]] != [(job.get('askedId'), 'user'), (job['messageId'], 'assistant')]: return
+    if messages[-1].get('status') not in ('running', 'failed') or len(set(ids)) != len(ids) or set(ids) & {m.get('id') for m in messages[:-2]}: return
+    if (before[0].get('role'), before[0].get('content')) != ('user', messages[-2].get('content')): return  # an edited question: what the user wrote last stays
+    messages[-2:] = before
 
 
 def foreign_skills(store, data, kind):
