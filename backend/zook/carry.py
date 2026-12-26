@@ -112,5 +112,7 @@ def keep_words(job, parsed, readable):
 
 def fail_reply(store, job, error):
     """Lock held. The last try failed: the reply is marked failed, with what it had written."""
-    job.update(status='failed', error=error, finishedAt=NOW())
-    store.finish_message(job, partial_kept(job['id']).strip() if direct_reply(job) else '', 'failed'); store.save()
+    said = partial_kept(job['id']).strip() if direct_reply(job) else ''
+    job.update(status='failed', error=error, finishedAt=NOW()); store.finish_message(job, said, 'failed')
+    if said: add_note(find_message(store.find('bots', job['botId']), job['messageId']), OPEN_NOTE)
+    store.save()

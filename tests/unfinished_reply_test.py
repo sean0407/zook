@@ -223,7 +223,7 @@ class ReplyTest(unittest.TestCase):
         for stream in (True, False):
             self.req('PATCH', '/api/settings', {'streamReplies': stream}); bot = self.bot('codex')
             self.plan('codex', dict(out=[codex_says(LONG)], err='boom', code=1))
-            message, job = self.ask(bot, '寫報告'); self.assertEqual((message['status'], message['content']), ('failed', LONG), stream); self.assertTrue(job['failure'])
+            message, job = self.ask(bot, '寫報告'); self.assertEqual((message['status'], message['content'], message['note']), ('failed', LONG, '這則回覆可能沒有完成'), stream); self.assertTrue(job['failure'])
 
     def test_the_reply_says_what_was_left_out_or_cut_short(self):
         bot = self.bot('grok'); self.plan('grok', dict(out=[grok_says('長' * 70000), GROK_END]), dict(out=[grok_says('一半'), dict(GROK_END, stopReason='max_tokens')]))

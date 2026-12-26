@@ -12,14 +12,15 @@
     return at.toDateString() === new Date().toDateString() ? time : `${dayWeek(at)}${time}`;  // #77④: 12/1（週二）18:00
   }
   // The card for a failed reply, or '' when the reply has no kind yet (an older Zook, or a reply that did not fail). Buttons only on
-  // the last reply of a Bot's conversation while nothing runs: that is the reply 重試 and 換模型 act on.
+  // the last reply of a Bot's conversation while nothing runs: that is the reply 重試 and 換模型 act on. What it had written stays above the card.
+  const mayRepeat = job => !!job && (!!job.mayHaveActed || (job.status !== 'completed' && !!job.usedTools));  // what it did cannot be told: answering again may do it twice
   function failureCard(m, withButtons) {
-    if (m.status !== 'failed' || m.content) return '';
+    if (m.status !== 'failed') return '';
     const job = failureJob(m), f = job?.failure;
     if (!f) return '';
     const when = f.resetAt ? failureWhen(f.resetAt) : '';
     const buttons = withButtons ? (f.actions || []).filter(a => FAILURE_BUTTONS[a.action]).map((a, i) => `<button type="button" class="${i ? 'link' : 'primary small-btn'}" ${FAILURE_BUTTONS[a.action](a, job)}>${esc(a.label)}</button>`).join('') : '';
-    return `<div class="bubble failure-card"><div class="failure-head"><span class="pill bad">${esc(f.label)}</span><span class="muted">${f.retry ? '可以直接重試' : '直接重試會一樣失敗'}</span></div>`
+    return `<div class="bubble failure-card"><div class="failure-head"><span class="pill bad">${esc(f.label)}</span><span class="muted">${!f.retry ? '直接重試會一樣失敗' : mayRepeat(job) ? '可以重試，但做過的動作可能再做一次' : '可以直接重試'}</span></div>`
       + `<p class="failure-why">${esc(job.error || '回覆失敗。')}</p><p class="failure-next"><strong>下一步：</strong>${esc(f.next)}${when ? `（額度約 ${esc(when)} 恢復）` : ''}</p>`
       + (buttons ? `<div class="failure-actions">${buttons}</div>` : '') + '</div>';
   }

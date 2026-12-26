@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """#238: every failed reply carries a kind, whether trying again helps, and a plain next step with buttons that do something
 that already exists (retry, another model, the usage page, a new chat, the Bot's settings, or macOS's own privacy page)."""
-import http.client, importlib.util, json, os, subprocess, sys, tempfile, time, unittest
+import http.client, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -138,6 +138,30 @@ class WindowTest(unittest.TestCase):
         for part in ('function failureCard(', 'data-action="open-privacy"', "case 'open-privacy'", 'privacy-settings', 'failure-card'):
             self.assertTrue(part in page, part)
         self.assertIn('.failure-card', (ROOT / 'frontend/style.css').read_text(encoding='utf-8'))
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node to run the page code')
+    def test_what_may_be_done_already_is_said_before_answering_again(self):
+        card, pages = ((ROOT / 'frontend/js' / n).read_text(encoding='utf-8') for n in ('37c-failure.js', '30-pages.js'))
+        cut = lambda page, start: re.search(r'(?m)^  (?:async )?function %s\(.*?^  }$' % start, page, re.S).group(0)
+        code = """const esc = String, state = {jobDetails: {}}, FAILURE_BUTTONS = {}, failure = {label: '失敗', retry: true, next: '再試一次', actions: []};
+let asked, box = {value: '', dispatchEvent() {}}, bot = {id: 'b', chatId: 'c', messages: [{id: 'r', role: 'assistant', status: 'failed', content: '寫到一半'}]};
+const ask = o => { asked = o.lines[0]; return false; }, activeBot = () => bot, $ = () => box;
+%s
+(async () => {
+  const out = [];
+  for (const job of [{}, {usedTools: true}, {mayHaveActed: true}, {toolCalls: [{status: 'completed', category: 'code'}]}, {status: 'completed', usedTools: true}]) {
+    state.jobDetails.j = {messageId: 'r', status: 'failed', failure, ...job}; asked = '';
+    out.push([await redoAllowed(bot), asked, failureCard(bot.messages[0], false)]);
+  }
+  giveBack({redoText: '別的對話', botId: 'b', chatId: 'x'}); out.push(box.value); giveBack({redoText: '改寫', botId: 'b', chatId: 'c'}); out.push(box.value); giveBack({redoText: '不蓋掉', botId: 'b', chatId: 'c'}); out.push(box.value);
+  console.log(JSON.stringify(out));
+})();""" % '\n'.join([cut(card, 'failureJob'), cut(card, 'failureCard'), next(x for x in card.splitlines() if 'const mayRepeat' in x), cut(pages, 'redoAllowed'), cut(pages, 'giveBack')])
+        code = 'class Event {}\n' + code
+        done = subprocess.run(['node', '-e', code], capture_output=True, text=True, timeout=30); self.assertEqual(done.returncode, 0, done.stderr)
+        plain, used, may, did, finished, other, given, kept = json.loads(done.stdout)
+        self.assertEqual(plain[:2], [True, '']); self.assertIn('可以直接重試', plain[2])  # the card shows although words were kept
+        for one in (used, may): self.assertFalse(one[0]); self.assertIn('可能已經做過', one[1]); self.assertIn('可能再做一次', one[2])
+        self.assertIn('回覆已經做過', did[1]); self.assertTrue(finished[0]); self.assertEqual([other, given, kept], ['', '改寫', '改寫'])
 
 
 if __name__ == '__main__': unittest.main()
