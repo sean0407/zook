@@ -275,7 +275,7 @@ class Cards(unittest.TestCase):
 class InstallKind(unittest.TestCase):  # #424: the toast says 已安裝 or 已更新到, so the install says which it was
     def test_the_install_says_whether_it_installs_or_updates(self):
         handler = (ROOT / 'backend/zook/handler.py').read_text(encoding='utf-8'); accounts = (ROOT / 'backend/zook/accounts.py').read_text(encoding='utf-8')
-        self.assertRegex(handler, r"LoginFlow\(provider, install_args\(provider\), [^\n]*kind='update' if find_cli\(provider\) else 'install'\)")
+        self.assertIn("args, what = install_args(provider), 'update' if find_cli(provider) else 'install'", handler); self.assertRegex(handler, r"LoginFlow\(provider, args, [^\n]*kind=what\)")
         self.assertIn("log=self.lines[-8:], kind=self.kind)", accounts)
 
 

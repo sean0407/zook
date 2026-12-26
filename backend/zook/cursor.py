@@ -83,7 +83,7 @@ def cursor_error(text):
     low = str(text or '').lower()
     if 'not logged in' in low or 'not authenticated' in low or 'authentication required' in low or 'please log in' in low or 'run `agent login`' in low:
         return 'Cursor 還沒登入，請到「各模型使用量」按登入。'
-    if 'usage limit' in low or 'rate limit' in low or 'quota' in low or 'out of requests' in low:
+    if classify_error(low) == 'quota' or 'out of requests' in low:
         return 'Cursor 這個帳號的額度用完了，請換一個模型或改用其他 CLI。'
     return ''
 
