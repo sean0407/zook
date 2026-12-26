@@ -82,6 +82,7 @@ def _narrowed():
 def _key_variables(name, args):
     """The variables with a key's name that echo, printf or printenv prints, set outside this line."""
     if name == 'printenv': return [a for a in args if KEY_NAME.search(a)]
+    if not any(KEY_NAME.search(v) for x in [' '.join(args)] + _LINES for v in set(re.findall(r'\$\{?(\w+)', x))): return []  # no such variable on the line (quick)
     f, n = _at()
     after = _start(_redirects(f['parts'][n + 1])[0]) if f is not None and _piped_on(f, n) and n + 1 < len(f['parts']) else []
     if after and (os.path.basename(after[0]) == 'wc' or '--password-stdin' in after): return []  # its length; a sign-in that reads it

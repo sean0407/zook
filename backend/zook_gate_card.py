@@ -448,7 +448,7 @@ def _posted(words, files, where, whole):
     given = [v or '' for k, v in words if k in SENT]
     fed = _fed() if any(v in ('-', '.') for k, v in words if k in ('-T', '--upload-file')) or any(re.search(r'(?:^|=|^[^=@]*)[@<]-(?:;|$)', v) for v in given) else ''
     also = '、'.join(dict.fromkeys(x for x in (fed, _carried(given, whole)) if x))
-    return _fit('send', '%s%s到 %s%s' % ('檔案 %s ' % _names(_placed(files)) if files else '', also + ' ' if also else '', where, _proxied(words)), before)
+    return _fit('send', '%s%s到 %s%s' % ('檔案 %s ' % _names(_placed(files)) if files else '', ('和' if files else '') + also + ' ' if also else '', where, _proxied(words)), before)
 
 
 # ---- git push, gh

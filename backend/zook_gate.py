@@ -175,7 +175,7 @@ def _where_before(path):
 
 
 def _names(paths):
-    if not _PLAIN[0]: return '、'.join(dict.fromkeys(_where(p) for p in paths if p))
+    if not _PLAIN[0] or _REMOTE[0]: return '、'.join(dict.fromkeys(_where(p) for p in paths if p))
     return '、'.join(_where(p) for p in dict.fromkeys(p for p in paths if p))  # one line per file named, even when two read alike
 
 
@@ -401,7 +401,7 @@ def _line_boundaries(command, depth):
         if _glob_runs(command): found.append(_hit('unclear', '（檔名的寫法會執行其他指令）'))
         there, lines = _far_text(command, parts)  # ssh host <<EOF: these lines run on that computer
         for n, argv in enumerate(parts):
-            _REMOTE[0] = there if n in lines else ''; frame['at'] = n; _TEXT[0] = text or _is_text(argv, own)  # written to a file: the rules main has not are left out
+            _REMOTE[0] = there if n in lines else far; frame['at'] = n; _TEXT[0] = text or _is_text(argv, own)  # written to a file: the rules main has not are left out
             hits = _both(_redirects(argv)[0], lambda stripped: _one(parts, n, piped, stripped, command, depth))
             hits += _more_lines(parts, n, piped, command, depth, found + hits) if not _TEXT[0] else []
             found += _far(hits, there) if n in lines else hits

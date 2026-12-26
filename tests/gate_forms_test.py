@@ -366,6 +366,9 @@ class Forms(unittest.TestCase):
         both = [t for k, t in self.card("ssh host.example <<'EOF'\nls\nEOF\nrm a.txt") if k == 'delete']  # after the text: this Mac
         self.assertEqual(len(both), 1); self.assertNotIn('host.example', both[0]); self.assertIn('/a.txt', both[0])
 
+        for text in ('pip3 "$X" install "${V}" x', "gh pr create '$V' x", 'cat "$V"', 'ln -s a.txt "${V:-x}"', "- kubectl $'delete' \"${V}\" x"):  # both readings of a variable there agree: asked, not refused
+            self.asked('send', 'V=x; read V < b.txt; ssh host.example bash -s <<EOF\n%s\nEOF\nls' % text, says='host.example')
+
     def test_a_push_says_what_is_lost(self):
         self.says('send', ('git push --force origin main', '強制覆蓋遠端 main'), ('git push -fu origin HEAD:main', '強制覆蓋遠端 main'), ('git push origin +main', '強制覆蓋'), ('git push origin :old', '刪除遠端'),
                   ('git push origin --delete old', '刪除遠端'), ('gh repo delete me/app --yes', 'me/app'), ('gh api -X DELETE repos/me/app', '刪除'))
@@ -418,7 +421,7 @@ class Forms(unittest.TestCase):
         self.free('uv sync', 'uv run pytest', 'uv pip list', 'python3 -m pip list', 'python3 -m pip --version', 'python3 -m venv .venv')
 
     def test_keys_in_the_environment(self):
-        self.asked('secret', 'env', 'printenv', 'export -p', 'printenv ANTHROPIC_API_KEY', 'echo $API_KEY', 'env | sort', 'env | grep -i token')
+        self.asked('secret', 'env', 'printenv', 'export -p', 'printenv ANTHROPIC_API_KEY', 'echo $API_KEY', 'X=$API_KEY; echo $X', 'env | sort', 'env | grep -i token')
         self.free('env | grep PATH', 'env | cut -d= -f1', 'printenv PATH', 'env FOO=1 ls', 'export FOO=1', 'echo $HOME', 'echo "$MAX_TOKENS"', 'echo ${#API_KEY}', 'echo ${API_KEY:+set}')
 
     def test_tools_that_show_a_sign_in(self):
