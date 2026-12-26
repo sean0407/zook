@@ -6,8 +6,10 @@ import fnmatch
 FIRM = '/system/volumes/data/'  # macOS shows the same files under /System/Volumes/Data/Users/… as under /Users/…
 # Run by itself when a terminal opens, the Mac starts or git runs: writing one is 改系統設定, never 總是同意 (#436)
 STARTUP_NAMES = {'.zshrc', '.zshenv', '.zprofile', '.zlogin', '.zlogout', '.bashrc', '.bash_profile', '.bash_login', '.bash_logout', '.profile',
-                 '.kshrc', '.cshrc', '.tcshrc', '.login', '.gitconfig', '.envrc', '.bash_aliases', '.vimrc', '.tmux.conf'}  # #494: direnv, vim, tmux
-STARTUP_PARTS = re.compile(r'(?i)/(?:\.config/(?:fish|git)|Library/Launch(?:Agents|Daemons)|\.git/hooks|\.husky)(?:/|$)|/\.git/config$')
+                 '.kshrc', '.cshrc', '.tcshrc', '.login', '.gitconfig', '.envrc', '.bash_aliases', '.vimrc', '.tmux.conf',  # #494: direnv, vim, tmux
+                 'usercustomize.py', 'sitecustomize.py'}  # every python3 runs them when it starts, and the .pth files below
+STARTUP_PARTS = re.compile(r'(?i)/(?:\.config/(?:fish|git)|Library/Launch(?:Agents|Daemons)|\.git/hooks|\.husky)(?:/|$)|/\.git/config$|'
+                           r'/(?:Library/Python/[^/]+/lib/python|\.local/lib/python[^/]*)/site-packages(?:/|$)|/site-packages/[^/]+\.pth$')
 _MAIN = [False]  # reading as main did, without the forms below
 BARE_LISTS = ('ls', 'tree')  # with no folder named: lists the one it runs in (#441)
 

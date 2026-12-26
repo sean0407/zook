@@ -2,7 +2,7 @@
 """The 「先問」 gate for Codex, Grok, Antigravity (#390) and Gemini (#392): their own PreToolUse hook, set up by Zook for a reply with the whole Mac.
 
 The checking is zook_gate.py, exactly as for Claude and Cursor; this file only reads each CLI's event and answers in its words.
-Usage: cli_gate.py codex|grok|antigravity|gemini, with the event on stdin. Checked on the real CLIs (2026-11-30):
+Usage: cli_gate.py codex|grok|antigravity|gemini|claude (claude: only its WebFetch), with the event on stdin. Checked on the real CLIs (2026-11-30):
   codex 0.172   hooks given with -c hooks.PreToolUse=… run only with --dangerously-bypass-hook-trust; the event is Claude's
                 (tool_name, tool_input, cwd, tool_use_id). It refuses an "allow" answer, so an allowed call gets no answer at all.
   grok 1.0.92   hooks in the workspace's .grok/hooks/ (the folder is trusted with --trust); the event carries Claude's names too
@@ -14,7 +14,7 @@ Usage: cli_gate.py codex|grok|antigravity|gemini, with the event on stdin. Check
                 A hook that fails or times out lets the tool run, so the hook's command answers deny itself (gate.py, gemini_gate_file).
 Anything unexpected is a refusal: exit 2, which every one of them treats as "do not run it".
 """
-import json, os, re, shlex, sys
+import json, os, re, shlex, signal, sys, urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import zook_gate  # noqa: E402  (next to this file)
 
@@ -26,7 +26,73 @@ NAMES = {'run_terminal_command': 'bash', 'run_shell_command': 'bash', 'run_comma
          'delete_file': 'delete', 'delete_directory': 'delete'}
 GEMINI_NEEDS = {'write_file': 'file_path', 'replace': 'file_path', 'read_file': 'file_path', 'read_many_files': 'include', 'list_directory': 'dir_path'}  # a call without it: refused
 GLOB = re.compile(r'[*?\[{]')
-PATCH_FILE = re.compile(r'^\*\*\* (Add|Update|Delete) File: (.+?)\s*$|^\*\*\* Move to: (.+?)\s*$', re.M)
+PATCH_FILE = re.compile(r'\*\*\* (?:(Add|Update|Delete) File|(Move) to): (.+)')  # against each line without the spaces around it, as Codex reads it
+WEB_TOOLS = {'webfetch', 'web_fetch', 'read_url_content', 'read_url', 'execute_url'}  # each CLI's own tool that opens a web address
+WEB_ADDRESS = re.compile(r'(?i)https?://[^\s<>"\'「」（）]+')
+INFO_ONLY = {'--version', '-V', '--help', '-h'}  # bash --version: says something and ends
+READ_LIMIT = 60  # seconds for reading one call, the wait for the user's answer not counted; every CLI's own limit is far longer
+
+
+def carries_data(url):
+    """The built-in browser's rule (browser_carries_data): a query, a fragment or a long path may carry data to the site."""
+    try: parts = urllib.parse.urlsplit(url if re.match(r'(?i)https?://', url) else 'https://' + url)
+    except ValueError: return True  # cannot be read: asked
+    return bool(parts.query or parts.fragment or len(parts.path) > 100)
+
+
+def _web_actions(data):
+    """The card's lines for a web tool's call: each address in it that carries data, and the site it goes to. An address is a field of its
+    own (url, Url), with or without https://, or is written among other words (Gemini's prompt)."""
+    found = []
+    def look(key, value):
+        if isinstance(value, dict): [look(k, v) for k, v in value.items()]
+        elif isinstance(value, list): [look(key, v) for v in value]
+        elif isinstance(value, str): found.extend([value.strip()] if 'url' in key.lower() and value.strip() else WEB_ADDRESS.findall(value))
+    look('', data)
+    lines = []
+    for url in dict.fromkeys(u for u in found if carries_data(u)):
+        try: host = urllib.parse.urlsplit(url if '://' in url else 'https://' + url).hostname or ''
+        except ValueError: host = ''
+        shown = url if len(url) <= 90 else '%s…（還有 %d 字）' % (url[:80], len(url) - 80)
+        lines.append(zook_gate._hit('send', '開啟網址 %s，網址裡的內容會送到 %s' % (shown, host[:50] or '這個網站')))
+    return lines
+
+
+def _patch_takes(text):
+    """(marks, takes) of a patch: each marker line as (Add, Update, Delete or Move, path), and each file it leaves without a word of its
+    own as (path, the lines it takes out), None for a file written whole with nothing in it."""
+    marks, files = [], []
+    for line in text.split('\n'):
+        found = PATCH_FILE.match(line.strip())
+        if found:
+            marks.append((found.group(1) or found.group(2), found.group(3)))
+            if found.group(1): files.append((marks[-1][0], found.group(3), [], []))
+        elif files and not line.startswith(('@@', '***')): files[-1][2 if line.startswith('-') else 3].append(line[1:])
+    return marks, [(path, None if what == 'Add' else out) for what, path, out, left in files if what != 'Delete' and not ''.join(left).strip() and (what == 'Add' or out)]
+
+
+def _whole(path, lines):
+    """Whether these lines are everything the file holds (blank lines aside)."""
+    try:
+        with open(path, encoding='utf-8', errors='replace') as f: text = f.read(2 * 1024 * 1024)
+    except OSError: return False
+    plain = lambda xs: sorted(x.strip() for x in xs if x.strip())
+    return bool(text.strip()) and plain(text.split('\n')) == plain(y for x in lines for y in x.split('\n'))
+
+
+def _opens(command):
+    """The program this command leaves open for text typed later (bash, python3 -i x.py), which Codex may not show to any check; or ''."""
+    parts, _ = zook_gate._split(zook_gate._without_inner(command)); piped = zook_gate._PIPED[0]
+    for n, argv in enumerate(parts):
+        words, read, _ = zook_gate._redirects(argv); words = zook_gate._strip(words)
+        prog, args = os.path.basename(words[0]) if words else '', words[1:]
+        shell, python = prog in zook_gate.SHELLS, bool(re.fullmatch(r'python[23]?(\.\d+)?', prog))
+        if not (shell or python or prog in zook_gate.INTERPRETERS) or n in piped or read or any(a.startswith('<<') for a in argv): continue
+        if any(a in INFO_ONLY or a == '-v' and not shell and not python for a in args): continue
+        if not shell and prog not in ('perl', 'ruby') and any(a in ('-i', '--interactive') for a in args): return prog
+        if any(re.fullmatch(r'-[a-zA-Z]*c[a-zA-Z]*', a) if shell else a in zook_gate.INLINE_FLAGS for a in args): continue  # given what to run
+        if all(a.startswith('-') for a in args): return prog
+    return ''
 
 
 def _agy_args(args):
@@ -36,12 +102,20 @@ def _agy_args(args):
         low = key.lower()
         if low in ('commandline', 'command', 'input'): data['command'] = value
         elif low in ('content', 'codecontent', 'contents'): data['content'] = value
+        elif 'url' in low: data[key] = value  # a web page's address
+        elif low == 'emptyfile' and value in (True, 'true'): data.setdefault('content', '')
+        elif low == 'targetcontent': data['old_string'] = value
+        elif low == 'replacementcontent': data['new_string'] = value
+        elif low == 'allowmultiple': data['replace_all'] = value in (True, 'true')
+        elif low == 'replacementchunks' and isinstance(value, list): data['_chunks'] = [c for c in value if isinstance(c, dict)]
         elif low == 'cwd' and isinstance(value, str): data['_cwd'] = value
         elif re.search(r'(path|file|directory|dir)s?$', low) or re.fullmatch(r'(source|destination|src|dst|dest|from|to|target)', low):
             paths += [v for v in (value if isinstance(value, list) else [value]) if isinstance(v, str) and v]
             if isinstance(value, str) and re.match(r'(source|src|from|old)', low): data['_src'] = value  # a move's two ends, by name
             elif isinstance(value, str) and re.match(r'(dest|dst|to|new)', low): data['_dst'] = value
     if paths: data['paths'] = paths
+    chunks = data.pop('_chunks', [])
+    if chunks and not any(str(c.get('ReplacementContent') or '').strip() for c in chunks): data['takes'] = [(p, [str(c.get('TargetContent') or '') for c in chunks]) for p in paths]
     return data
 
 
@@ -128,14 +202,19 @@ def read_event(kind, event):
     low = tool.lower()
     if low in ('apply_patch', 'applypatch'):  # Codex: the patch text names the files it adds, changes, moves and deletes
         text = next((data[k] for k in ('command', 'patch', 'input') if isinstance(data.get(k), str)), '')
-        found, moves, last = PATCH_FILE.findall(text), [], ''
+        (found, takes), moves, last = _patch_takes(text), [], ''
         if not found: raise ValueError('patch')  # a patch Zook cannot read: refused
-        for m in found:
-            if m[2] and last: moves.append((last, m[2]))  # Update File: a, then Move to: b
-            last = m[1] if m[0] == 'Update' else ''
-        data = {'paths': [m[1] or m[2] for m in found], 'deleted': [m[1] for m in found if m[0] == 'Delete'], 'moves': moves}
+        for what, path in found:
+            if what == 'Move' and last: moves.append((last, path))  # Update File: a, then Move to: b
+            last = path if what == 'Update' else ''
+        data = {'paths': [p for _, p in found], 'deleted': [p for what, p in found if what == 'Delete'], 'moves': moves, 'takes': takes}
+    if low == 'write_stdin':  # Codex: text typed into a program that is already open; none only waits for more output
+        chars = data.get('chars')
+        if chars is not None and not isinstance(chars, str): raise ValueError('chars')
+        tool, data = 'typed', {'command': chars or ''}
     tool = NAMES.get(low, tool)
     if tool == 'bash' and not (isinstance(data.get('command'), str) and data['command'].strip()): raise ValueError('command')  # a command it cannot read: refused
+    if tool == 'bash' and kind == 'codex': data['opens'] = _opens(data['command'])
     cwd, where = str(event.get('cwd') or ''), str(data.pop('_cwd', '') or '')
     cwd = os.path.join(cwd, where) if where else cwd  # a relative folder is from where the CLI is
     return tool, data, cwd, str(ident or '')[:100]
@@ -148,10 +227,18 @@ def _shell(words, paths, cwd):
 def decide(tool, data, cwd):
     """zook_gate.decide. Deleting and moving are read as the rm or mv they are, so the shell's rules apply to them (moving to the Trash
     is deleting); a tool whose name says it deletes or moves, with ends that cannot be told apart, is asked as deleting. A patch is
-    checked for each file it deletes and moves, then for the rest as a write. Every check must allow."""
+    checked for each file it deletes, moves and empties, then for the rest as a write. Every check must allow."""
     src, dst = data.pop('_src', None), data.pop('_dst', None)
     deleted, moves = data.pop('deleted', None) or [], data.pop('moves', None) or []
-    low = tool.lower()
+    takes, opens, low = data.pop('takes', None) or [], data.pop('opens', ''), tool.lower()
+    if low in WEB_TOOLS:
+        actions = _web_actions(data)
+        if len(actions) > zook_gate.MAX_ACTIONS: return False, '這一步要開太多個帶資料的網址，一張核准卡放不下。請分成幾次。'
+        return _asked(actions)
+    if low == 'typed':  # to a shell or to another program: read as a command, then as code
+        text = data['command'].strip('\x03\x04 \r\n\t')
+        if not text or not zook_gate.boundaries('bash', {'command': text}, cwd): text = 'python3 -c ' + shlex.quote(text)
+        return zook_gate.decide('bash', {'command': text}, cwd)
     if low != 'delete' and re.search(r'delet|remov|trash|unlink', low):
         return _shell('rm', data['paths'], cwd) if data.get('paths') else (False, '看不出這次要刪除哪些檔案，所以擋下了。')
     if re.search(r'move|renam', low) and not data.get('paths'): return False, '看不出這次搬移的來源和目的地，所以擋下了。'
@@ -161,11 +248,39 @@ def decide(tool, data, cwd):
     for words, paths in checks:
         allowed, why = _shell(words, paths, cwd)
         if not allowed: return allowed, why
-    if checks:
-        rest = [p for p in data['paths'] if p not in deleted]
+    emptied = list(dict.fromkeys(p for p, lines in takes if lines is None or _whole(os.path.join(cwd, os.path.expanduser(p)), lines)))
+    for path in emptied:
+        allowed, why = zook_gate.decide('write', {'path': path, 'content': ''}, cwd)
+        if not allowed: return allowed, why
+    if checks or emptied:
+        rest = [p for p in data['paths'] if p not in deleted + emptied]
         if not rest: return True, ''
         data = {'paths': rest}
-    return zook_gate.decide(tool, data, cwd)
+    allowed, why = zook_gate.decide(tool, data, cwd)
+    if not allowed or not opens: return allowed, why
+    return _asked([zook_gate._hit('unclear', '開啟「%s」等待輸入，Zook 可能看不到之後輸入的內容' % opens)])
+
+
+def _asked(actions):
+    """(allowed, why) from the user's answer on one card; nothing to ask is allowed."""
+    if not actions or zook_gate.ask(actions): return True, ''
+    return False, '使用者沒有允許：%s。' % '；'.join(t for _, t in actions)
+
+
+def _too_long(*_):
+    sys.stderr.write('這個動作太長，Zook 的安全檢查讀不完，所以擋下了。請拆成幾個較小的步驟。\n'); sys.stderr.flush()
+    os._exit(2)
+
+
+def _limit_reading():
+    """Reading one call ends within READ_LIMIT seconds, or it is refused: a CLI may run the tool when its hook runs out of time."""
+    asks = zook_gate.ask
+    def ask(*given):
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        try: return asks(*given)
+        finally: signal.setitimer(signal.ITIMER_REAL, READ_LIMIT)
+    zook_gate.ask = ask
+    signal.signal(signal.SIGALRM, _too_long); signal.setitimer(signal.ITIMER_REAL, READ_LIMIT)
 
 
 def answer(kind, allowed, why):
@@ -177,13 +292,14 @@ def answer(kind, allowed, why):
 def main():
     kind = sys.argv[1] if len(sys.argv) > 1 else ''
     try:
-        if kind not in ('codex', 'grok', 'antigravity', 'gemini'): raise ValueError('kind')
+        if kind not in ('codex', 'grok', 'antigravity', 'gemini', 'claude'): raise ValueError('kind')
         raw = sys.stdin.buffer.read(zook_gate.MAX_INPUT + 1)
         if len(raw) > zook_gate.MAX_INPUT: raise ValueError('too large')
         event = json.loads(raw.decode('utf-8'))
         if not isinstance(event, dict): raise ValueError('not an object')
         if kind != 'gemini' and str(event.get('hook_event_name') or event.get('hookEventName') or '') in ('SessionStart', 'session_start'): return 0
-        zook_gate._mark('tool')  # the sign that this hook really runs in this CLI (gate.py checks it after the reply)
+        if kind != 'claude': zook_gate._mark('tool')  # the sign that this hook really runs in this CLI (gate.py checks it after the reply)
+        _limit_reading()
         tool, data, cwd, ident = read_event(kind, event)
         zook_gate._TOOL_USE[0] = ident
         allowed, why = decide(tool, data, cwd)

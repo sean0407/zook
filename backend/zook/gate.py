@@ -61,15 +61,21 @@ def claude_hooks_allowed(folder=None, env=None):
     return True
 
 
-def claude_gate_settings(wait):
+def gate_command(name, *more):
+    """How a check is started. -s: without the user's own Python folder, whose files would run before the check itself."""
+    return ' '.join([shlex.quote(gate_python()), '-s', shlex.quote(str(pathlib.Path(__file__).with_name(name)))] + list(more))  # __file__ is backend/server.py in this namespace
+
+
+def claude_gate_settings(wait, web=False):
     """Claude's --settings: a PreToolUse hook on its own tools. onFailure "block" (Claude Code 2.1.330 and later) makes a hook that
     crashes, times out or is cut off a refusal; a crash of the check also exits 2. The hook waits longer than the check itself
-    (which gives up after `wait` seconds and refuses), and the check answers allow or deny for every call."""
-    script = str(pathlib.Path(__file__).with_name('zook_gate.py'))  # __file__ is backend/server.py in this namespace
-    command = '%s %s || exit 2' % (shlex.quote(gate_python()), shlex.quote(script))
+    (which gives up after `wait` seconds and refuses), and the check answers allow or deny for every call.
+    web: WebFetch may be used, and an address that carries data is asked (cli_gate.py)."""
+    command = gate_command('zook_gate.py') + ' || exit 2'
     hook = {'type': 'command', 'command': command, 'timeout': int(wait) + 60, 'onFailure': 'block'}
     start = {'type': 'command', 'command': command, 'timeout': 30}  # only leaves the sign that the hooks run (claude_gate_seen)
-    return json.dumps({'hooks': {'PreToolUse': [{'matcher': CLAUDE_GATED_TOOLS, 'hooks': [hook]}], 'SessionStart': [{'hooks': [start]}]}}, ensure_ascii=False)
+    pages = [{'matcher': 'WebFetch', 'hooks': [dict(hook, command=gate_command('cli_gate.py', 'claude') + ' || exit 2')]}] if web else []
+    return json.dumps({'hooks': {'PreToolUse': [{'matcher': CLAUDE_GATED_TOOLS, 'hooks': [hook]}] + pages, 'SessionStart': [{'hooks': [start]}]}}, ensure_ascii=False)
 
 
 # The whole Mac only after the hook was seen running in this Claude setup (its settings folder): the hook leaves a mark (ZOOK_GATE_MARK)
@@ -176,14 +182,14 @@ CLI_GATE_KINDS = ('codex', 'grok', 'antigravity')
 
 def cli_gate_hook(kind, wait):
     """The hook handler for one of CLI_GATE_KINDS: it waits a minute longer than the check itself, and anything but an answer refuses."""
-    script = str(pathlib.Path(__file__).with_name('cli_gate.py'))  # __file__ is backend/server.py in this namespace
-    return {'type': 'command', 'command': '%s %s %s || exit 2' % (shlex.quote(gate_python()), shlex.quote(script), kind), 'timeout': int(wait) + 60}
+    return {'type': 'command', 'command': gate_command('cli_gate.py', kind) + ' || exit 2', 'timeout': int(wait) + 60}
 
 
 def codex_gate_args(wait):
-    """Codex runs hooks given on its command line only when told not to wait for the user to review them (they are Zook's own)."""
+    """Codex runs hooks given on its command line only when told not to wait for the user to review them (they are Zook's own).
+    onFailure "block": it otherwise runs the tool when its hook fails or runs out of time (in Codex 0.179.0)."""
     hook = cli_gate_hook('codex', wait)
-    return ['--dangerously-bypass-hook-trust', '-c', 'hooks.PreToolUse=[{hooks=[{type="command",command=%s,timeout=%d}]}]' % (json.dumps(hook['command']), hook['timeout'])]
+    return ['--dangerously-bypass-hook-trust', '-c', 'hooks.PreToolUse=[{hooks=[{type="command",command=%s,timeout=%d,onFailure="block"}]}]' % (json.dumps(hook['command']), hook['timeout'])]
 
 
 def grok_gate_file(grok_dir, wait):
@@ -198,9 +204,8 @@ def gemini_gate_file(workspace, wait, env):
     command says no itself whenever the check does not end well, and Gemini's own limit is past Zook's for the whole reply and past the
     longest wait for the user's answer (a hook that hangs ends with the reply). hooksConfig.enabled here outranks the user's settings;
     a user's hooksConfig.disabled naming this hook would still drop it, so then Gemini does not run at all."""
-    script = str(pathlib.Path(__file__).with_name('cli_gate.py'))  # __file__ is backend/server.py in this namespace
     refuse = json.dumps({'decision': 'deny', 'reason': 'Zook 的安全檢查沒有完成，所以擋下了這個動作。請直接告訴使用者。'})  # ASCII only
-    command = '%s %s gemini || { printf %%s %s; exit 2; }' % (shlex.quote(gate_python()), shlex.quote(script), shlex.quote(refuse))
+    command = '%s || { printf %%s %s; exit 2; }' % (gate_command('cli_gate.py', 'gemini'), shlex.quote(refuse))
     system = pathlib.Path(env.get('GEMINI_CLI_SYSTEM_SETTINGS_PATH') or '/Library/Application Support/GeminiCli/settings.json')
     # Read only, never changed: the user's settings may name the hook in hooksConfig.disabled; the system ones outrank the workspace's
     # hooksConfig too. Either way, or when a file cannot be read, Gemini is not run.
