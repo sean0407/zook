@@ -6,7 +6,7 @@ import os, re, shlex
 
 UNREADABLE = '執行一段 Zook 看不出內容的指令'
 LANGUAGES = {'python': 'Python', 'node': 'JavaScript', 'nodejs': 'JavaScript', 'deno': 'JavaScript', 'bun': 'JavaScript', 'ruby': 'Ruby', 'perl': 'Perl',
-             'php': 'PHP', 'swift': 'Swift', 'osascript': 'AppleScript', 'lua': 'Lua', 'Rscript': 'R'}
+             'php': 'PHP', 'swift': 'Swift', 'osascript': 'AppleScript', 'lua': 'Lua', 'rscript': 'R'}
 READERS = {'cat', 'head', 'tail', 'less', 'more', 'wc', 'file', 'stat', 'xxd', 'hexdump', 'od', 'strings', 'mdls', 'plutil', 'pdftotext', 'pdfinfo'}
 PHRASES = {  # program -> what it does; {f} is the first file it names
     'ls': '查看資料夾內容', 'tree': '查看資料夾內容', 'du': '查看檔案大小', 'df': '查看磁碟空間',

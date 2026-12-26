@@ -16,7 +16,8 @@ def _script_file(name, word, args, whole, depth):
     if name in SHELLS | INTERPRETERS | {'source', '.'} or re.fullmatch(r'python[23]?(\.\d+)?', name):
         after = args[args.index('--') + 1:] if '--' in args else []  # after --, every word is a name, even one starting with -
         args = args[:args.index('--')] if '--' in args else args
-        if not shell and (any(a in INLINE_FLAGS and (a != '-r' or name == 'php') for a in args) or '-m' in args): return []  # node -r loads a file
+        if name.startswith('python') and (own := _python_file(name, args, _line_folders(whole) or _folders())): return _script_file(name, word, [own], '', depth)  # -m NAME, FOLDER
+        if not shell and (_inline_code(name, args) is not None and '-r' not in args or name.startswith('python') and _letter_values(args, 'm', 'WXcQ')): return []  # node -r loads a file
         if name in SHELLS and any(re.fullmatch(r'-[a-zA-Z]*c[a-zA-Z]*', a) for a in args): return []
         if name in SHELLS and any(re.fullmatch(r'-[a-zA-Z]*n[a-zA-Z]*', a) for a in args): return []  # bash -n: read, never run
         if shell:  # the script is the first word that is a file; what follows it are its arguments
@@ -52,6 +53,6 @@ def _script_file(name, word, args, whole, depth):
             first = text.split('\n', 1)[0]
             if shell or first.startswith('#!') and re.search(r'\b(?:ba|z|k|da|fi)?sh\b', first) and not re.search(r'python|node|perl|ruby|php|osascript|deno|bun', first):
                 found += command_boundaries(text, depth + 1)
-            elif CODE_HINTS.search(text): found.append(_hit('unclear', '（腳本 %s 的程式碼可能刪檔、對外送出或讀取金鑰）' % _word(path)))
+            else: found += ([_hit('unclear', '（腳本 %s 的程式碼可能刪檔、對外送出或讀取金鑰）' % _word(path))] if CODE_HINTS.search(text) else []) + _code_places(text)
         if shell or '/' in word and name not in INTERPRETERS: return found  # a shell runs the first file; the rest are its arguments
     return found

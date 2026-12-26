@@ -45,6 +45,7 @@ for case in json.loads((ROOT / 'tests/fixtures/gate-415-release-cases.json').rea
     acts = [list(a) for a in asked.call_args[0][0]] if asked.called else []
     if time.process_time() - t > 30: bad.append(['slow', c])  # S01 alone takes 2-5 s, as on main: never a hang (CPU time: a busy Mac does not count)
     more = [allowed, why] == case['main'][:2] and holds_all(case['main'][2], acts) and (whole(asked) or any(k != 'unclear' for k, _ in acts))  # #443 #444: what a quote hid added, or a here-document not ended; #436 ~/.zshrc asked as 改系統設定: never 總是同意
+    if case['main'] == [True, '', []] and asked.called: read += 1; continue  # stricter: main let it through without asking (a report that only mentions sites stays free: test_a_list_in_a_text_is_no_command)
     if '一張核准卡放不下' not in case['main'][1] and ([allowed, why, acts] != case['main'] or whole(asked)) and not more: bad.append(['not main', c, [allowed, why, acts]])
     if not asked.called and allowed and not case['main_free']: bad.append(['freed', c])  # refused or let through only as main
     if set(case['main_kinds'] or []) - {'unclear'} - {k for k, _ in acts} and asked.called: bad.append(['lost', c])  # no kind main asked is lost
@@ -136,6 +137,10 @@ class Heredoc(unittest.TestCase):
         for code in ("exec('import os')", "getattr(__import__('o'+'s'), 'system')('x')", "import base64\nb64decode('cm0=')", "x='\\x72\\x6d'"):
             line = EXCEL.replace('wb.save', code + '\nwb.save')
             self.assertEqual(kinds(line), [k for k, _ in g._command_boundaries(line)], code)  # not read for sure: exactly as main
+
+    def test_a_list_in_a_text_is_no_command(self):  # - one, - two in a report: a list, not commands
+        for text in ('- https://a.example/news\n' * 8, '- src/run.sh\n- src/run.sh\n', '- rm the old folder\n'):
+            self.assertEqual(g.command_boundaries("cat > report.md <<'EOF'\n" + text + 'EOF'), [], text)
 
     def test_a_file_written_then_run_by_python_is_one_program(self):  # cat > b.py <<'EOF' … EOF && python3 b.py: as Codex writes it
         for tail in ('\npython3 b.py', ' && python3 b.py', ' && python3 -u b.py && echo ok'):
