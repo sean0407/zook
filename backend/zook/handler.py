@@ -215,7 +215,7 @@ class Handler(BaseHTTPRequestHandler):
                 if flow and flow.state == 'running': return self.error(409, '登入流程已在進行中。')
                 default = (login_methods(provider) or [('', '')])[0][0]
                 if account and account['type'] != 'login': raise ValueError('API 金鑰帳號不需要登入。')
-                logins[login_key] = LoginFlow(provider, login_args(provider, body.get('method') or default), account)
+                logins[login_key] = LoginFlow(provider, login_args(provider, body.get('method') or default), account, done=lambda: quota_forget(self.server.store, login_key))
                 return self.respond(202, logins[login_key].view())
             if action == 'login/cancel':
                 if flow: flow.cancel()
@@ -229,7 +229,7 @@ class Handler(BaseHTTPRequestHandler):
                 p = subprocess.run(logout_args(provider), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=provider_env(provider, account), timeout=20)
                 logins.pop(login_key, None)
                 with self.server.store.lock:
-                    (self.server.store.data.get('accountInfo') or {}).pop(login_key, None); (self.server.store.data.get('providerIssues') or {}).pop(login_key, None); self.server.store.save()
+                    (self.server.store.data.get('accountInfo') or {}).pop(login_key, None); (self.server.store.data.get('providerIssues') or {}).pop(login_key, None); (self.server.store.data.get('quota') or {}).pop(login_key, None); self.server.store.save()
                 return self.respond(200, {'ok': p.returncode == 0})
         except ValueError as exc: return self.error(400, str(exc))
         except (RuntimeError, OSError) as exc: return self.error(409, str(exc) if isinstance(exc, RuntimeError) else '無法執行 CLI。')
@@ -739,7 +739,7 @@ class Handler(BaseHTTPRequestHandler):
                     # Answering again does not make it the user's own request: what a schedule or a trigger asked stays what it was.
                     began = next((j.get('origin') for j in reversed(store.data['jobs']) if j.get('messageId') == reply.get('id')), None) or ('trigger' if author == '排程' else 'bot' if author else 'user')  # its run is gone: a schedule or a trigger cannot be told apart, so never 總是同意's (#411)
                     try: job = self.server.send_to_bot(bot, content, inventory, author=author, use=use, attachments=kept, effort=effort, plan=plan, replaces=removed, origin=began)
-                    except (ValueError, RuntimeError):
+                    except (ValueError, RuntimeError, OSError):
                         messages.extend(removed); raise
                     return self.respond(202, {'jobId': job['id']})
                 if path == '/api/schedules' and self.command == 'POST':

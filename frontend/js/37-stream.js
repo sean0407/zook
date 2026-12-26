@@ -49,7 +49,9 @@
   function queuedView(b) {
     const started = new Set([...(state.data.jobs || []), ...Object.values(state.jobDetails || {})].map(j => j.queueId).filter(Boolean));  // already being answered
     const waiting = (b.queue || []).filter(e => e.chatId === b.chatId && !started.has(e.id));
-    return waiting.map(e => `<div class="message user queued" data-qid="${esc(e.id)}"><div class="bubble">${esc(e.content)}</div><div class="queued-note"><span>${b.preparing ? '正在準備…，準備好就送出' : '排在後面・Bot 回覆完就會送出'}</span><button class="link" data-queue-cancel="${esc(e.id)}">取消</button></div></div>`).join('');
+    // signed out or used up: the line waits for that reply to be answered again (failures.py)
+    const last = (b.messages || [])[b.messages.length - 1], held = last?.status === 'failed' && ['auth', 'quota'].includes(failureJob(last)?.failure?.kind);
+    return waiting.map(e => `<div class="message user queued" data-qid="${esc(e.id)}"><div class="bubble">${esc(e.content)}</div><div class="queued-note"><span>${b.preparing ? '正在準備…，準備好就送出' : held ? '排在後面・上一則重試成功後就會送出' : '排在後面・Bot 回覆完就會送出'}</span><button class="link" data-queue-cancel="${esc(e.id)}">取消</button></div></div>`).join('');
   }
   document.addEventListener('click', async e => {
     const el = e.target.closest?.('[data-queue-cancel]');
