@@ -8,7 +8,7 @@ SYNC_EVERY = 30
 SYNC_UNSAVED = '同步設定沒能存檔，已暫停同步；會再試著存。'
 SYNC_NOT_KEPT = '這台 Mac 的資料存不進磁碟（可能滿了），先不同步；會再試。'
 SYNC_ORIGINS = ('schedule', 'trigger', 'bot', 'script')  # where a memory came from when the user did not send that turn
-SYNC_STAYS = ('versions', 'who', 'options', 'missingFiles')  # what a message has only on the Mac it was answered on
+SYNC_STAYS = ('who', 'options', 'missingFiles')  # what a message has only on the Mac it was answered on
 SYNC_FILE = re.compile(r'zook-sync-([0-9a-f]{16})\.json')
 MAX_SYNC_FILE = 100 * 1024 * 1024
 SYNC_BOT_TEXT = {'name': 100, 'color': 30, 'shape': 30, 'instructions': 10000, 'persona': 20000, 'provider': 20, 'model': 100, 'section': 100, 'jobTitle': 12}
@@ -231,9 +231,10 @@ def sync_drop_bot(store, bot):
     store.data['bots'].remove(bot)
 
 
-def sync_put(store, key, value, gone=(), apart=False):
+def sync_put(store, key, value, gone=(), apart=False, copied=False):
     """Lock held. Write one accepted value into this Mac's data. Returns False when it cannot be applied yet.
-    apart: it was made without knowing this Mac's version (joining, or both changed at the same time)."""
+    apart: it was made without knowing this Mac's version (joining, or both changed at the same time).
+    copied: this Mac's version of the conversation was just kept as a copy of its own."""
     parts = key.split(':'); busy = _busy_bots(store)
     if parts[0] == 'bots':
         bot = store.find('bots', parts[1])
@@ -278,6 +279,8 @@ def sync_put(store, key, value, gone=(), apart=False):
         for m in value['messages']:
             old = mine.get(m['id']) or {}
             if words([old]) == words([m]): m.update({k: old[k] for k in SYNC_STAYS if k in old})
+            if old.get('versions'): m['versions'] = old['versions']
+        if not copied: sync_answers_kept(store, bot, had, value['messages'])
         if bot.get('chatId') == chat['id']: bot['messages'] = value['messages']; chat.pop('messages', None)
         else: chat['messages'] = value['messages']
         if not any(c['id'] == bot.get('chatId') for c in chats):  # a Bot that just arrived opens on its newest conversation
@@ -309,6 +312,17 @@ def sync_put(store, key, value, gone=(), apart=False):
         settings['sections'] = list(dict.fromkeys(value['sections'] + [s for s in settings.get('sections') or [] if apart or s in used]))
         return True
     return False
+
+
+def sync_answers_kept(store, bot, had, now):
+    """Lock held. The last question was answered again on another Mac: what was here for it becomes the earlier versions of the new answer
+    (redonote.py), as when it is answered again here with another model. Only on this Mac: versions are never sent."""
+    at = next((i for i, (a, b) in enumerate(zip(had, now)) if a.get('id') != b.get('id')), None)
+    if at is None or any(m.get('id') in {x.get('id') for x in now} for m in had[at:]) or now[at]['role'] != 'user': return
+    reply = next((m for m in now[at:] if m['role'] == 'assistant'), None)
+    if reply is None: return
+    redo_versions(store, bot, had[at:], now[at]['content'], reply, '', '')
+    reply.pop('who', None)  # which model answered there is not known here
 
 
 def sync_remove(store, key):
@@ -577,7 +591,7 @@ def sync_pass(app):
                     kept = next((b for b in store.data.get('deletedBots') or [] if 'bots:%s' % b.get('id') == key), None) if (key in tombs or key not in (state.get('replaced') or [])) and not store.find('bots', key.split(':')[1]) else None
                     if key == 'settings:shared' and mine and _digest(mine[:2]) not in history: apart = True  # not known to have seen this Mac's sections: kept, whichever other Mac's list comes next in this round
                     if apart and mine and key == 'settings:shared': history = list(dict.fromkeys(_grown(key, mine) + history))[-20:]  # the sections of both are kept: it grows from both
-                    if sync_put(store, key, value, tombs, apart):
+                    if sync_put(store, key, value, tombs, apart, copied=undo.get(key, (None,))[-1] is not None):
                         if kept: sync_bring_back(store, kept, tombs, local, tombs.get(key, 0))
                         stamps[key] = [digest, entry['t'], False, history]; tombs.pop(key, None); took += 1
             # 管理員 is never given by a name from another Mac: only by the user here, or with this Mac's own Bot coming back (sync_put).

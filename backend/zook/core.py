@@ -162,7 +162,7 @@ class StoreBase:
         self.dir = pathlib.Path(directory).resolve()
         self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.path = self.dir / 'swarmr.json'
-        self.lock = threading.RLock()
+        self.lock = SaveLock(self)  # chatfiles.py
         recovered, layout, existed = None, None, self.path.exists()
         if existed:
             try:
@@ -250,8 +250,10 @@ class StoreBase:
         """Conversations that changed go to their own files first, then the main file. everything=True looks at all of them."""
         Store.rev += 1
         recent_bump(self)  # recent.py (#368): a new message puts its Bot or group on top
-        self.save_chats(everything)
-        self.save_main(); self.chats_drop_gone()  # a deleted conversation's file goes last: a save that fails deletes nothing
+        try: self.save_chats(everything); self.save_main()
+        except Exception as exc: self.lock.failed = exc; raise
+        self.chats_drop_gone()  # a deleted conversation's file goes last: a save that fails deletes nothing
+        self.lock.saved()
 
     def find(self, collection, item_id):
         return next((x for x in self.data[collection] if x['id'] == item_id), None)

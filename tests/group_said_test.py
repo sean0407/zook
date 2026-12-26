@@ -63,6 +63,60 @@ class Base(unittest.TestCase):
         job = dict(id='busy', botId=bot, messageId='', status='running', toolCalls=[], approvals=[]); self.store.data['jobs'].append(job); return job
 
 
+class DiskFull(Base):
+    """The disk takes nothing for a while: what was going on ends and says so, and nothing keeps a Bot busy afterwards."""
+    def failing(self, when):
+        real = self.store.save
+        def save(*a, **k):
+            if when(): raise OSError(28, 'No space left on device')
+            return real(*a, **k)
+        return mock.patch.object(self.store, 'save', save)
+
+    def running(self): return [j for j in self.store.data['jobs'] if j['status'] == 'running']
+
+    def ends(self, when, text='@甲 做這件事'):
+        with mock.patch.object(threading, 'excepthook', lambda args: None), self.failing(when):
+            self.ask(text); self.over()
+        with self.store.lock:
+            self.assertEqual(self.running(), []); self.assertEqual([x for x in self.g['messages'] if x.get('status') == 'running'], [])
+            failed = [j for j in self.store.data['jobs'] if j['status'] == 'failed']
+        self.assertTrue(failed); self.assertIn('存不進', failed[0]['error'])
+        self.ask('@甲 再做一次'); self.over(); self.assertEqual(self.g['messages'][-1]['content'], '好')  # free again
+
+    def test_a_turn_that_cannot_be_saved_ends_as_failed(self): self.ends(lambda: bool(self.running()))
+
+    def test_the_turns_made_just_before_it_end_too(self):
+        self.g.update(mode='compare', hostId='')
+        self.ends(lambda: len(self.running()) > 1, '比較一下')
+
+    def test_a_reply_the_disk_stops_halfway_is_not_left_running(self):
+        for final in (True, False):
+            with self.store.lock:
+                job = self.busy('a'); job['id'] = 'half%s' % final; msg = self.msg('', 'a', status='running'); job.update(messageId=msg['id'], groupId='g1')
+            with mock.patch.object(self.app, '_run_job', side_effect=OSError(28, 'full')), self.failing(lambda: True): m.App.run_job(self.app, job['id'], '', 'codex', '')
+            self.assertEqual((job['status'], msg['status']), ('failed', 'failed'))
+
+    def test_a_task_turn_already_made_still_runs(self):
+        for name, state in (('_task_worker', dict(status='running', attempts=[])), ('_task_verify', dict(status='verifying', attempts=[], verify=dict(state='running', bot='b')))):
+            with self.store.lock:
+                task = dict(id='t%s' % name, n=1, title='稿', assignee='a', spec='寫', doneWhen='好', changes='none', **state)
+                self.g['taskRun'] = dict(id='run', status='running', origin='user', hostId='h', tasks=[task], goalId='', attempts=1); self.g.update(status='running', runId='r')
+            made = []; real = self.app._task_turn
+            def turn(*a): made.append(real(*a)); return made[-1]
+            with mock.patch.object(self.app, '_task_turn', turn), self.failing(lambda: bool(made)):
+                try: getattr(self.app, name)('g1', 'r', task['id'])
+                except OSError: pass
+            self.assertTrue(made and made[0]); self.assertNotEqual(made[0]['job']['status'], 'running', name)
+
+    def test_stop_works_while_nothing_can_be_saved(self):
+        with self.store.lock:
+            job = self.busy('a'); msg = self.msg('', 'a', status='running'); job.update(messageId=msg['id'], groupId='g1'); other = dict(self.busy('b'), id='other'); self.store.data['jobs'][-1] = other
+            self.g.update(status='running', runId='r', activeJobId='busy', activeJobIds=['busy']); self.app.processes['busy'] = proc = object()
+            with mock.patch.object(m, 'terminate_tree') as ended, self.failing(lambda: True): out = m.stop_all(self.app, self.store)
+        self.assertEqual((job['status'], other['status'], self.g['status'], out['ok']), ('cancelled', 'cancelled', 'idle', True)); ended.assert_called_once_with(proc)
+        self.app.processes.clear()
+
+
 class Reading(Base):
     def test_the_users_message_is_given_whole(self):
         self.msg('請看這份資料' + '字' * 5000 + END)
@@ -307,6 +361,11 @@ class TasksAndWords(Base):
         for text in ('不改動原稿的情況下負責查核', '不做設計只負責查核', '不負責設計只負責查核', '不要讓我改稿，只負責查核', '不要讓我改稿只負責查核', '我是不做設計的查核員', '在沒有原稿時負責查核', '負責不改原稿的查核'):
             self.assertTrue(named(text), text)
         for text in ('不需要負責查核', '目前不用你負責查核', '你不是專門負責查核', '主要不做查核', '別叫我負責查核', '沒有責任負責驗收'): self.assertFalse(named(text), text)
+
+    def test_a_refusal_said_in_everyday_words_is_not_a_checker(self):
+        named = lambda text: m.named_checker(dict(name='小明', persona=text))
+        for text in ('我沒有在負責審核', '我目前沒在負責查核', '我沒辦法負責查核', '我不是一個負責查核的人', '我不太負責查核', '我不適合負責驗收', '我沒有被指派負責查核', '我沒時間負責查核', '我不打算負責審查'): self.assertFalse(named(text), text)
+        for text in ('我是一個負責查核的人', '我在負責審核', '沒有在做設計只負責查核', '不是一個設計師只負責查核', '沒時間限制地負責查核', '沒辦法改稿時負責查核'): self.assertTrue(named(text), text)
 
     def test_a_checker_that_cannot_be_held_to_reading_is_refused(self):
         with self.store.lock: self.store.data['bots'][1]['provider'] = 'custom'

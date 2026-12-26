@@ -44,7 +44,8 @@ def stop_all(app, store):
     """Lock held. Stops every running group discussion and reply (backup_stop_busy), after taking out what waits in line so nothing
     starts behind a stopped reply. A reply still running outside what that finds (in a group that already ended) is stopped too."""
     app.stop_alls = stop_count(app) + 1  # messages still being taken in see that they came before it
-    app._resume_all(None, True)  # what the last close cut short and is not carried on yet: not now, and not after a restart (resume.py)
+    try: app._resume_all(None, True)  # what the last close cut short and is not carried on yet: not now, and not after a restart (resume.py)
+    except OSError: pass  # stopping works on a full disk too
     queued = 0
     for bot in store.data['bots']:
         line = bot.get('queue') or []
@@ -56,7 +57,7 @@ def stop_all(app, store):
         app.cancel_job(job)
     hidden = {j['id'] for j in store.data['jobs'] if j.get('internal')}; items = [x for x in items if x['id'] not in hidden]  # Zook's own helpers are never shown as replies
     groups = sum(1 for x in items if x['type'] == 'group')
-    store.save()
+    app._save_later()
     return dict(ok=True, stopped=dict(replies=len(items) - groups, groups=groups, queued=queued), items=items, text=stopall_text(len(items) - groups, groups, queued))
 
 

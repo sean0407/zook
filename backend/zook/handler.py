@@ -271,6 +271,7 @@ class Handler(BaseHTTPRequestHandler):
     def dispatch(self):
         self.stops = stop_count(self.server)  # first of all, before anything can wait (stopall.py)
         self.body_read = None; path = urlsplit(self.path).path
+        self.server.store.lock.mine.on = self.command != 'GET' and not path.startswith('/api/worker/')  # a change that cannot be saved is taken back (chatfiles.py)
         parts = [unquote(p) for p in path.strip('/').split('/')]
         if len(parts) == 3 and parts[:2] == ['api', 'worker']:
             port = self.server.server_address[1]
@@ -783,9 +784,9 @@ class Handler(BaseHTTPRequestHandler):
                     if len(parts) == 3 and self.command == 'DELETE':
                         if group['status'] == 'running': return self.error(409, '群組討論進行中，請先停止。')
                         store.data['groups'].remove(group); kept_forget(store, group_id=group['id'])
-                        drop_group_files(store, self.server, group)  # with Zook's copies in the members' workspaces (#213)
                         store.data['schedules'] = [x for x in store.data['schedules'] if x.get('groupId') != group['id']]
-                        store.save(); return self.respond(200, {'ok': True})
+                        store.save(); drop_group_files(store, self.server, group)  # with Zook's copies in the members' workspaces (#213); only once it is saved
+                        return self.respond(200, {'ok': True})
                     if len(parts) == 4 and parts[3] == 'messages' and self.command == 'POST':
                         body = self.body()
                         if self.device and isinstance(body.get('attachments'), list) and len(body['attachments']) > MOBILE_PHOTOS: return self.error(400, '手機每則訊息最多 %d 張照片。' % MOBILE_PHOTOS)
@@ -793,8 +794,7 @@ class Handler(BaseHTTPRequestHandler):
                         if sent: return self.respond(202, dict(sent, duplicate=True))
                         try: sent = self.server.user_group_message(group, body)  # 插話 while it runs
                         except RuntimeError as exc: return self.error(409, str(exc))
-                        send_remember(self.server, once, sent)
-                        store.save(); return self.respond(202, sent)
+                        store.save(); send_remember(self.server, once, sent); return self.respond(202, sent)  # remembered only once saved: one that was not can be sent again
                     if len(parts) == 4 and parts[3] == 'continue' and self.command == 'POST':
                         body = self.body()
                         if body.get('discard') is True: group.pop('paused', None); store.save(); return self.respond(200, group)
@@ -812,12 +812,13 @@ class Handler(BaseHTTPRequestHandler):
                     if len(parts) == 5 and parts[3] == 'files' and self.command == 'DELETE' and not self.device:
                         found = group_file_path(store, group, parts[4])
                         if not found: return self.error(404, '找不到這個檔案。')
+                        (group.get('fileInfo') or {}).pop(parts[4], None); store.save()
                         with _group_files_lock: found.unlink()  # not while a check is letting files through (#245)
-                        (group.get('fileInfo') or {}).pop(parts[4], None); store.save(); sweep_previews_later(store, force=True)  # its preview pictures go with it
+                        sweep_previews_later(store, force=True)  # its preview pictures go with it
                         return self.respond(200, {'ok': True})
                     if len(parts) >= 5 and parts[3] in ('tasks', 'gates'): return task_route(self, store, group, parts)  # 任務引擎 (taskcheck.py)
                     if len(parts) == 4 and parts[3] == 'stop' and self.command == 'POST':
-                        group_stop_now(self.server, store, group); store.save(); return self.respond(200, group)
+                        group_stop_now(self.server, store, group); self.server._save_later(); return self.respond(200, group)
                     return self.error(404, '找不到資源。')
                 if len(parts) == 3 and parts[:2] == ['api', 'memories'] and self.command == 'DELETE':
                     item = store.find('memories', parts[2])

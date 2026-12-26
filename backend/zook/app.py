@@ -250,7 +250,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             bot = self.store.find('bots', job['botId']) or {}
             for chat in bot.get('chats') or []:
                 if chat['id'] == job['chatId']: chat.pop('native', None)
-            self.store.save()
+            self._save_later()
 
     def start_job(self, job, prompt, provider, model, bot=None, inventory=None):
         threading.Thread(target=self.run_job, args=(job['id'], prompt, provider, model, bot, inventory), daemon=True).start()
@@ -356,6 +356,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 except Exception: inventory = None  # each try reads it again
             xlsx_before_reply(self.store, job_id)
             self._run_job(job_id, prompt, provider, model, bot, inventory)
+        except OSError: self._group_stage_failed(job_id, NOT_SAVED_REPLY)  # never left running with nobody writing it
         finally:
             try: xlsx_after_reply(self.store, job_id)  # read the Excel files it saved; a problem is said under the reply (xlsxcheck.py)
             except Exception: pass  # a check never stands in the way of the reply
@@ -371,7 +372,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                     body = '長任務完成：' + (first_sentence(job.get('content') or '') or '已完成。') if job['status'] == 'completed' else '長任務已停止。' if job['status'] == 'cancelled' else '長任務失敗：' + (job.get('error') or '')
                     self.notify(self.target_name('bot', job['botId']), body, 'bot', job['botId'], job.get('messageId'), always=True)
                 phone_job_ended(self, job)  # finished or failed, in plain words (phonenotice.py)
-                if trim_jobs(self.store): self.store.save()
+                if trim_jobs(self.store): self._save_later()
                 bot_id = job['botId'] if job and not queue_waits(self.store, job) else None  # signed out or used up: the line waits (failures.py)
             if bot_id:
                 try: self.queue_drain(bot_id)  # the Bot is free: whatever was waiting for it goes next
@@ -805,7 +806,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             with store.lock: partial_end(job_id, (store.find('jobs', job_id) or {}).get('status') == 'running')  # under the lock, like 停止 (cancel_job); only now: the words stay on screen until the reply is marked finished, or another model starts
             with store.lock:
                 self.processes.pop(job_id, None); progress_end(job_id)
-                self.expire_job(job_id); store.save()
+                self.expire_job(job_id); self._save_later()
             if session: session.close()
             with store.lock: busy = any(j['botId'] == bot['id'] and j['id'] != job_id and j['status'] == 'running' for j in store.data['jobs'])
             kept_turn = locals().get('kept')
@@ -964,8 +965,8 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
     def cancel_job(self, job, force=False):
         # Caller holds the store lock. force (強制停止, progress.py): a stopped reply whose CLI has not ended yet is killed now.
         if job['status'] == 'running':
-            job.update(status='cancelled', finishedAt=NOW()); self.store.finish_message(job, partial_kept(job['id']).strip(), 'cancelled'); self.store.save()  # #264: what was already on screen stays
-            worker = self.expire_job(job['id']); self.store.save()
+            job.update(status='cancelled', finishedAt=NOW()); self.store.finish_message(job, partial_kept(job['id']).strip(), 'cancelled'); self._save_later()  # a stop works on a full disk too; #264: what was already on screen stays
+            worker = self.expire_job(job['id']); self._save_later()
             if worker: worker['session'].closed = True; threading.Thread(target=worker['session'].close, daemon=True).start()
             proc = self.processes.get(job['id'])
             if proc: progress_stop(job['id'], proc); terminate_tree(proc)

@@ -351,4 +351,79 @@ class FailedCreate(unittest.TestCase):
         self.assertEqual(self.req('GET', '/api/state')[0], 200); self.assertEqual(self.req('POST', '/api/bots', dict(name='之後', provider='codex'))[0], 201)
 
 
+
+class Refused(Base):
+    """A request answered with 「failed」 because nothing could be saved has changed nothing, also not after the next save."""
+    def setUp(self):
+        super().setUp(); self.app = server.App(('127.0.0.1', 0), self.store, self.temp.name, 'local-token'); self.app.resumed = True
+        threading.Thread(target=self.app.serve_forever, daemon=True).start(); self.addCleanup(self.app.server_close); self.addCleanup(self.app.shutdown)
+        with self.store.lock:
+            b = self.bot; server.ensure_chats(b); b['messages'].append(dict(id='m1', role='user', content='舊的', status='completed')); self.chat = b['chatId']
+            b['chats'].append(dict(id='c2', title='第二個', createdAt=server.NOW(), updatedAt=server.NOW(), messages=[dict(id='m2', role='user', content='另一段', status='completed')]))
+            self.group = dict(id='g1', name='小組', botIds=[x['id'] for x in self.store.data['bots'][:2]], hostId='', mode='free', checkMode='none', messages=[dict(id='gm', role='user', content='群組')], status='idle', runId=None, activeJobId=None)
+            self.store.data['groups'] = [self.group]; self.store.data['memories'] = [dict(id='mem', content='記得', botId='')]
+            self.store.data['schedules'] = [dict(id='s1', botId=b['id'], content='週報', time='09:00', repeat='daily', on=True)]; self.store.save(everything=True)
+        self.folder = server.group_files_dir(self.store, 'g1'); self.folder.mkdir(parents=True, exist_ok=True); (self.folder / 'a.txt').write_text('檔案')
+
+    def req(self, method, path, body=None):
+        conn = http.client.HTTPConnection('127.0.0.1', self.app.server_address[1], timeout=15)
+        conn.request(method, path, json.dumps(body).encode() if body is not None else None, {'Authorization': 'Bearer local-token'})
+        resp = conn.getresponse(); raw = resp.read(); conn.close(); return resp.status, json.loads(raw)
+
+    def now(self): return json.dumps({k: v for k, v in self.store.data.items() if k != 'savedAt'}, sort_keys=True, ensure_ascii=False)
+    def full(self): return mock.patch.object(self.store, 'save_main', side_effect=FULL)
+
+    def test_nothing_of_it_is_done_later(self):
+        bot = '/api/bots/' + self.bot['id']; order = [dict(id=b['id'], pinned=True) for b in reversed(self.store.data['bots'])]
+        for method, path, body in (('PATCH', bot + '/chats/' + self.chat, {'title': '新名稱'}), ('DELETE', bot + '/chats/' + self.chat, None), ('DELETE', bot + '/chats/c2', None), ('POST', bot + '/chats/c2/open', {}), ('POST', bot + '/chats', {}),
+                                   ('PATCH', bot, {'name': '改了名'}), ('DELETE', bot, None), ('POST', '/api/bots/arrange', {'sections': ['x'], 'bots': order}), ('PATCH', '/api/groups/g1', {'name': '改組名'}), ('DELETE', '/api/groups/g1', None),
+                                   ('DELETE', '/api/groups/g1/files/a.txt', None), ('DELETE', '/api/memories/mem', None), ('DELETE', '/api/schedules/s1', None), ('PATCH', '/api/settings', {'rules': '新規則'})):
+            before = self.now()
+            with self.full(): status = self.req(method, path, body)[0]
+            self.assertEqual(status, 500, path); self.assertEqual(self.now(), before, method + ' ' + path)
+        with self.store.lock: self.store.save()
+        again = self.again(); mine = next(b for b in again.data['bots'] if b['id'] == self.bot['id'])
+        self.assertEqual([m['id'] for m in mine['messages']], ['m1']); self.assertEqual([m['id'] for m in next(c for c in mine['chats'] if c['id'] == 'c2')['messages']], ['m2']); self.assertEqual(len(mine['chats']), 2)
+        self.assertEqual(again.data['groups'][0]['messages'][0]['id'], 'gm'); self.assertTrue((self.folder / 'a.txt').is_file())
+        self.assertEqual(self.req('DELETE', bot + '/chats/c2')[0], 200); self.assertFalse((self.dir / 'chats' / self.bot['id'] / 'c2.json').exists())  # and it works once there is room
+
+    def test_a_conversation_file_that_cannot_be_written_counts_too(self):
+        before = self.now()
+        with mock.patch.object(self.store, 'save_chats', side_effect=FULL): self.assertEqual(self.req('DELETE', '/api/bots/%s/chats/c2' % self.bot['id'])[0], 500)
+        self.assertEqual(self.now(), before)
+
+    def test_what_was_saved_before_the_failure_stays(self):
+        self.store.lock.mine.on = True; self.addCleanup(setattr, self.store.lock.mine, 'on', False)
+        with self.assertRaises(OSError), self.store.lock:
+            self.store.data['settings']['rules'] = '存好的'; self.store.save(); self.store.data['settings']['rules'] = '沒存到'
+            with self.full(): self.store.save()
+        self.assertEqual(self.store.data['settings']['rules'], '存好的')
+
+    def test_a_reply_going_on_meanwhile_is_not_taken_back(self):
+        with self.store.lock:
+            reply = dict(id='r', role='assistant', content='', status='running'); other = self.store.data['bots'][1]; server.ensure_chats(other); other['messages'].append(reply)
+            job = dict(id='j', botId=other['id'], chatId=other['chatId'], messageId='r', status='running', content='', toolCalls=[], approvals=[dict(id='card', status='pending')]); self.store.data['jobs'].append(job)
+            chat = other['chats'][0]; other['queue'] = [dict(id='q', chatId=other['chatId'], content='等')]
+        with self.full():
+            with self.store.lock: job['toolCalls'].append(dict(id='t')); reply['content'] = '寫到一半'; chat['native'] = dict(session='S')  # not saved, but not the request's either
+            self.assertEqual(self.req('DELETE', '/api/bots/%s/chats/c2' % self.bot['id'])[0], 500)
+        with self.store.lock:
+            self.assertIs(self.store.find('jobs', 'j'), job); self.assertIs(server.find_message(other, 'r'), reply); self.assertIs(other['chats'][0], chat)
+            self.assertEqual((len(job['toolCalls']), reply['content'], chat['native'], len(other['queue'])), (1, '寫到一半', dict(session='S'), 1)); job.update(status='completed'); reply['status'] = 'completed'
+
+    def test_a_card_answered_in_vain_still_waits(self):
+        with self.store.lock:
+            card = dict(id='card', status='pending', name='x', arguments={}); self.store.data['jobs'].append(dict(id='j', botId=self.bot['id'], messageId='', status='running', content='', toolCalls=[], approvals=[card]))
+        with self.full(): self.assertEqual(self.req('POST', '/api/approvals/card', {'decision': 'approve'})[0], 500)
+        self.assertEqual(card['status'], 'pending')
+
+    def test_a_group_message_that_was_not_saved_can_be_sent_again(self):
+        body = {'content': '一起想', 'clientId': 'client-0001'}
+        with mock.patch.object(self.app, 'run_job'), self.full():
+            self.assertEqual(self.req('POST', '/api/groups/g1/messages', body)[0], 500)
+        with self.store.lock: self.assertEqual((self.group['status'], len(self.group['messages'])), ('idle', 1))
+        with mock.patch.object(self.app, 'run_group'): status, out = self.req('POST', '/api/groups/g1/messages', body)
+        self.assertEqual((status, out.get('duplicate')), (202, None)); self.assertEqual(self.group['messages'][-1]['content'], '一起想')
+
+
 if __name__ == '__main__': unittest.main()

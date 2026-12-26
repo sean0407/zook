@@ -370,7 +370,8 @@ class ConversationTest(Case):
         self.b.add('x', 'B 說的'); self.rounds()
         got = self.a.bot('x')['messages']; self.assertEqual(len(got), 3); self.assertEqual({k: got[1].get(k) for k in extra}, extra)
         self.b.save(lambda d: self.b.bot('x')['messages'][1].update(content='改寫過')); self.rounds()
-        self.assertNotIn('versions', self.a.bot('x')['messages'][1])  # another answer: the old one's versions are not its own
+        now = self.a.bot('x')['messages'][1]; self.assertEqual((now['content'], now['versions']), ('改寫過', extra['versions']))  # the same reply carried on elsewhere: the answers before it stay to be read
+        for k in ('who', 'options', 'missingFiles'): self.assertNotIn(k, now)  # these were about the words it had
 
     def test_the_copy_kept_of_this_macs_version_is_whole(self):
         self.together('x'); self.a.save(lambda d: self.a.bot('x')['messages'][1].update(versions=[dict(id='v', content='第一版')]))

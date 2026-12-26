@@ -89,6 +89,53 @@ def _write_whole(path, text):
         if os.path.exists(name): os.unlink(name)
 
 
+class SaveLock:
+    """The store's lock (re-entrant). While a request holds it (mine.on: set by handler.py, per thread), what the data was is noted first.
+    When the request ends because the save failed, all it changed is put back before the lock is let go: 「failed」 means nothing was
+    changed, now or at a later save. Nobody else writes meanwhile, so what a reply or another request did is never taken back. The very
+    same dicts and lists are kept, as a running reply holds on to them. Code that handles the failed save itself is not touched."""
+    def __init__(self, store): self.store, self.real, self.mine, self.depth, self.noted, self.failed = store, threading.RLock(), threading.local(), 0, None, None
+    def acquire(self, *a, **k): return self.real.acquire(*a, **k)
+    def release(self): self.real.release()
+
+    def __enter__(self):
+        self.real.acquire(); self.depth += 1
+        if self.depth == 1: self.noted = self.note() if getattr(self.mine, 'on', False) else None
+        return True
+
+    def __exit__(self, kind, exc, trace):
+        try:
+            if self.depth == 1 and self.noted and exc is not None and exc is self.failed: self.put_back()
+        finally:
+            self.depth -= 1
+            if not self.depth: self.noted = self.failed = None
+            self.real.release()
+
+    def saved(self):
+        """Lock held. On disk now: a later failure in the same request goes back to here, not further."""
+        if self.noted: self.noted = self.note()
+
+    def note(self):
+        """[(dict or list, a shallow copy of it)] of everything a request changes. Of messages only which ones there are, and of the jobs
+        only those with a card or a question: the rest is what the CLIs said, and there is a lot of it."""
+        data, out = self.store.data, []; todo = [data]
+        while todo:
+            x = todo.pop(); was = x.copy(); out.append((x, was))
+            for key, value in was.items() if type(x) is dict else enumerate(was):
+                if key == 'messages' and type(value) is list: out.append((value, value.copy()))
+                elif key == 'jobs' and x is data: out.append((value, value.copy())); todo += [j for j in value if j.get('approvals') or j.get('questions')]
+                elif type(value) in (dict, list): todo.append(value)
+        return out, self.store.__dict__.get('_recent_counts')
+
+    def put_back(self):
+        noted, counts = self.noted
+        if self.store.data is not noted[0][0]: return  # other data altogether by now
+        for x, was in noted:
+            if type(x) is list: x[:] = was
+            elif len(x) != len(was) or any(k not in x or x[k] is not v for k, v in was.items()): x.clear(); x.update(was)
+        self.store._recent_counts = counts
+
+
 class ChatFiles:
     """Mixed into Store."""
     keep_aside = False  # True while a backup is being put back: the conversations that were there stay in chats.old until it has worked
