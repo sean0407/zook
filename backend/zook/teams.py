@@ -350,7 +350,11 @@ class Teams:
             store.data['bots'][:] = [b for b in store.data['bots'] if not any(b is x for x in bots)]
             if fresh: sections.remove(team)
             raise
-        if body.get('kickoff') is True: self.post_group_message(group, TEAM_KICKOFF); store.save()
+        failed = False
+        if body.get('kickoff') is True:
+            try: self.post_group_message(group, TEAM_KICKOFF); store.save()
+            except Exception:  # the team is saved and stays; its discussion, which waits for the lock held here, never begins
+                failed = True; group['messages'].clear(); group.update(status='idle', runId=None, activeJobId=None)
         log_activity(store, 'bot', '建立團隊「%s」：%s' % (team, '、'.join(b['name'] for b in bots)))
         for b in bots: self.want_intro(b['id'])  # each new member's greeting, one at a time in the background
-        return dict(group=group, bots=[dict(id=b['id'], name=b['name']) for b in bots])
+        return dict(group=group, bots=[dict(id=b['id'], name=b['name']) for b in bots], kickoffFailed=failed)

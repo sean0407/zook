@@ -12,7 +12,25 @@ BACKUP_SECRET = re.compile(r'(?i)^(\..*|.*\.(pem|key|p8|p12|pkcs12|pfx|crt|cer|d
 BACKUP_POINTER = 'backup-folder.json'  # the chosen place, also beside the data: read before the data file is (startup recovery)
 BACKUP_ENTRIES_MAX = 200000
 LABEL_MAX = 40
-BACKUP_TOO_BIG = '這份備份的資料太大，之後無法用它還原。請刪掉不用的對話或知識，再備份一次。'
+
+
+class BackupTooBig(ValueError): pass
+
+
+def backup_pack(data):
+    """The data part of a backup. More than backup_raw reads back is refused before anything is written, so it never takes the place of a copy that works."""
+    raw = utf8(json.dumps(sync_left_out(data), ensure_ascii=False))
+    if len(raw) > 8 * MAX_BACKUP_FILE: raise BackupTooBig('資料太大（超過 %s），之後無法用備份還原，所以沒有備份。原本的備份都還在。請刪掉不用的對話或知識，再備份一次。' % backup_size_text(8 * MAX_BACKUP_FILE))
+    return raw
+
+
+def backup_names_log(store, lead, names):
+    """Lock held. Every name in the activity record, over as many lines as they need (one line holds 300 characters)."""
+    line, lines, most = '', [], 1000
+    for name in names[:most] + (['另有 %d 個沒有列出' % (len(names) - most)] if len(names) > most else []):
+        if line and len(lead) + len(line) + len(name) > 290: lines.append(line); line = ''
+        line += ('、' if line else '') + name
+    for text in lines + ([line] if line else []): log_activity(store, 'backup', lead + text, by='Zook')
 
 
 def backup_files_limit():
@@ -151,7 +169,7 @@ def backup_save(folder, name, fill):
 def backup_due(store):
     """Lock held. Whether an automatic copy is due now, as the settings say."""
     cfg = backup_settings(store)
-    if not cfg['auto']: return False
+    if not cfg['auto'] or store.__dict__.get('_backup_big_day') == datetime.date.today(): return False  # too big to make: looked at again tomorrow
     newest = max((backup_stamp(x['name']) for x in backup_list(store) if x['kind'] == 'auto'), default='')
     if not newest: return True
     try: then = datetime.datetime.strptime(newest, '%Y%m%d-%H%M%S')
@@ -164,7 +182,7 @@ def backup_make(store, kind, label=''):
     """Lock held. One backup as the settings say. With files it is written in the background; the result says so."""
     if not backup_settings(store)['withFiles']: return dict(name=backup_write(store, kind, store.data, label=label), pending=False)
     if store.__dict__.get('backup_running'): raise Busy('正在建立一份含檔案的備份，完成後再試。')
-    raw = utf8(json.dumps(sync_left_out(store.data), ensure_ascii=False)); name = backup_new_name(store, kind, 'zip')
+    raw = backup_pack(store.data); name = backup_new_name(store, kind, 'zip')
     store.__dict__['backup_running'] = dict(name=name, at=NOW())
     threading.Thread(target=backup_files_job, args=(store, kind, name, raw, label), daemon=True).start()
     return dict(name=name, pending=True)
@@ -225,7 +243,7 @@ def backup_files_size(store):
 
 def backup_files_job(store, kind, name, raw, label):
     """Not under the lock. Writes the data and the files into one zip; when the files are over the limit, writes the data alone."""
-    note = ''
+    note, unread = '', []
     try:
         files, total, skipped = backup_file_list(store); limit = backup_files_limit()
         with store.lock: folder = backup_dir(store)
@@ -240,7 +258,8 @@ def backup_files_job(store, kind, name, raw, label):
                     z.writestr('data.json', raw)
                     for arc, full in files:
                         try: fd = os.open(full, os.O_RDONLY | os.O_NOFOLLOW)
-                        except OSError: continue
+                        except FileNotFoundError: continue  # deleted meanwhile
+                        except OSError: unread.append(os.path.basename(full)); continue
                         info = _zipfile.ZipInfo(arc, time.localtime(max(os.fstat(fd).st_mtime, 315532800 + 86400))[:6])  # a zip cannot hold a date before 1980
                         info.compress_type = _zipfile.ZIP_DEFLATED
                         with os.fdopen(fd, 'rb') as src, z.open(info, 'w', force_zip64=True) as dst:
@@ -253,10 +272,13 @@ def backup_files_job(store, kind, name, raw, label):
             backup_save(folder, name, fill)
         with store.lock:
             backup_trim(store, kind); backup_label_save(store, name, label)
-            if len(raw) > 8 * MAX_BACKUP_FILE: note = BACKUP_TOO_BIG
-            left = '有 %d 個檔案名稱像金鑰或密碼，沒有放進去：%s' % (len(skipped), '、'.join(skipped[:10]) + ('等' if len(skipped) > 10 else '')) if skipped else ''
+            left = ''
+            for names, why in ((skipped, '名稱像金鑰或密碼'), (unread, '讀不到')):
+                if not names: continue
+                left += '有 %d 個檔案%s，沒有放進去：%s。' % (len(names), why, '、'.join(names[:10]) + ('等，完整名單在活動紀錄' if len(names) > 10 else ''))
+                backup_names_log(store, '沒有放進備份的檔案（%s）：' % why, names)
             store.__dict__['backup_note'] = '備份已完成。' + left if left else ''  # shown when it is done, and kept in the activity record
-            log_activity(store, 'backup', ('建立備份' if kind == 'manual' else '自動備份') + ('（含檔案）' if name.endswith('.zip') else '') + ('「%s」' % label if label else '') + ('。' + left if left else ''), by='' if kind == 'manual' else 'Zook')
+            log_activity(store, 'backup', ('建立備份' if kind == 'manual' else '自動備份') + ('（含檔案）' if name.endswith('.zip') else '') + ('「%s」' % label if label else ''), by='' if kind == 'manual' else 'Zook')
     except Exception as exc:
         note = '含檔案的備份沒有完成（%s），資料沒有變動。' % str(exc)[:120]
     finally:
@@ -291,6 +313,7 @@ def backup_tick(app):
     store = app.store
     with store.lock:
         try: backup_daily(store)
+        except BackupTooBig as exc: store.__dict__['_backup_big_day'] = datetime.date.today(); backup_tell_once(store, str(exc))
         except OSError as exc: backup_tell_once(store, '自動備份沒有完成：%s現在的資料不受影響，之後會再試。' % ('磁碟空間不足。' if exc.errno in (errno.ENOSPC, errno.EDQUOT) else '備份資料夾寫不進去。'))
 
 

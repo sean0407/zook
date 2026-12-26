@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """What the user made is not lost quietly: a write that fails leaves the old file, an answer of 「failed」 means nothing was made,
 and a limit that drops something says so."""
-import datetime, errno, http.client, importlib.util, json, os, subprocess, sys, tempfile, time, unittest, zipfile
+import datetime, errno, http.client, importlib.util, json, os, subprocess, sys, tempfile, threading, time, unittest, zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -70,9 +70,19 @@ class Files(Base):
         again = self.again(); note = again.data['settings']['recovered']
         self.assertEqual([(c['name'].split(' · ')[0], c['missing']) for c in note['chats']], [(self.bot['name'], 2)]); self.assertEqual([m['id'] for m in again.data['bots'][0]['messages']], ['m1'])
 
+    def test_a_conversation_that_could_not_be_written_is_written_at_the_next_save(self):
+        self.bot['messages'].append(dict(id='m1', role='user', content='x', status='completed')); self.store.save(); real = server._write_whole
+        def full(path, text):
+            if 'chats' in Path(path).parts: raise FULL
+            real(path, text)
+        self.bot['messages'].append(dict(id='m2', role='user', content='y', status='completed'))
+        with mock.patch.object(server, '_write_whole', full): self.store.save()
+        self.store.save(); self.assertEqual([m['id'] for m in self.again().data['bots'][0]['messages']], ['m1', 'm2'])
+
     def test_a_main_file_of_the_wrong_shape_goes_back_to_a_copy(self):
         self.store.data['settings']['rules'] = '備份裡的'; server.backup_write(self.store, 'manual', self.store.data); self.store.save(); good = json.loads(self.store.path.read_text(encoding='utf-8'))
-        for key, bad in (('settings', None), ('jobs', None), ('groups', None), ('jobs', {}), ('accounts', 'x'), ('jobs', ['x']), ('bots', [3])):
+        for key, bad in (('settings', None), ('jobs', None), ('groups', None), ('jobs', {}), ('accounts', 'x'), ('jobs', ['x']), ('bots', [3]), ('knowledge', [None]), ('knowledge', 'x'), ('memories', [None]), ('jobs', [{}]), ('bots', [{}]),
+                         ('jobs', [dict(id='j', botId='b', status='running')]), ('jobs', [dict(id='j', botId='b', status='failed', approvals=[{}])]), ('jobs', [dict(id='j', botId='b', status='failed', questions=[None])]), ('groups', [dict(id='g', messages=[None])]), ('bots', [dict(id='b', chats=[{}])])):
             self.store.path.write_text(json.dumps(dict(good, **{key: bad})), encoding='utf-8')
             got = self.again().data; self.assertEqual(got['settings']['rules'], '備份裡的', (key, bad)); self.assertTrue(got['settings']['recovered']['backup'])
 
@@ -88,7 +98,84 @@ class FailedAdd(Base):
         self.assertEqual((after['bots'], after['groups']), (want['bots'], want['groups'])); self.assertNotIn('新團隊', self.store.data['settings'].get('sections') or [])
 
 
+    def test_a_team_whose_first_message_cannot_be_saved_is_there_and_nothing_runs(self):
+        app = server.App.__new__(server.App); app.store = self.store; app.want_intro = lambda ident: None; real, saves = server.Store.save, []
+        role = lambda n: dict(name=n, jobTitle='職稱', persona='個性')
+        body = dict(goal='目標', team='新團隊', roles=[role('甲一'), role('乙二'), role('丙三'), role('丁四')], kickoff=True)
+        def save(store, *a, **k):
+            saves.append(1)
+            if len(saves) == 2: raise FULL
+            return real(store, *a, **k)
+        with mock.patch.object(server, 'clean_team_role', lambda raw, seen: dict(raw)), mock.patch.object(server, 'team_role_model', lambda *a: {}), mock.patch.object(server, 'team_instructions', lambda *a: 'x'), \
+                mock.patch.object(server.App, 'run_group', lambda *a, **k: None), mock.patch.object(server.Store, 'save', save):
+            with self.store.lock: made = app.create_team(body)
+        group = self.store.data['groups'][-1]; self.assertEqual((made['kickoffFailed'], group['status'], group['runId'], group['messages']), (True, 'idle', None, []))
+        self.assertEqual(self.again().data['groups'][-1]['name'], '新團隊')
+        self.assertIn('kickoffFailed', (SERVER.parents[1] / 'frontend/js/31-team.js').read_text(encoding='utf-8'))
+
+    def test_a_skill_brought_in_twice_at_once_keeps_the_one_that_was_saved(self):
+        source = self.dir.parent / 'from'; source.mkdir(); (source / 'SKILL.md').write_text('---\nname: Same\ndescription: d\n---\nx')
+        inventory = dict(skills=[dict(id='s', name='Same', source='claude')], _private=dict(skills=dict(s=dict(root=str(source))))); real, both = server.skill_copy, threading.Barrier(2, timeout=10)
+        def copy_both(*a, **k):
+            try: both.wait()  # both have chosen their folder
+            except threading.BrokenBarrierError: pass
+            return real(*a, **k)
+        add, tries, results = server.Store.add, [], []
+        def add_once(store, kind, item):
+            tries.append(item['folder'])
+            if fail_second and len(tries) == 2: raise FULL
+            return add(store, kind, item)
+        def bring():
+            try: results.append(server.skills_import(self.store, inventory, ['s']))
+            except OSError: results.append(None)
+        for fail_second in (True, False):
+            tries.clear(); results.clear(); both.reset(); self.store.data['skills'] = []
+            with mock.patch.object(server, 'skill_copy', copy_both), mock.patch.object(server.Store, 'add', add_once):
+                two = [threading.Thread(target=bring) for _ in range(2)]; [t.start() for t in two]; [t.join() for t in two]
+            self.assertEqual(len(self.store.data['skills']), 1); folder = self.store.data['skills'][0]['folder']
+            self.assertTrue((self.dir / 'skills' / folder / 'SKILL.md').is_file())
+            self.assertEqual([p.name for p in (self.dir / 'skills').iterdir()], [folder]); server.folder_gone(self.store, 'skills', folder)
+
+    def test_a_skill_that_cannot_be_copied_leaves_no_folder(self):
+        source = self.dir.parent / 'empty'; source.mkdir()
+        got = server.skills_import(self.store, dict(skills=[dict(id='s', name='None', source='claude')], _private=dict(skills=dict(s=dict(root=str(source))))), ['s'])
+        self.assertEqual(len(got['failed']), 1); self.assertEqual(list((self.dir / 'skills').iterdir()), [])
+
+
 class Copies(Base):
+    def test_a_restore_whose_last_save_fails_goes_all_the_way_back(self):
+        say = lambda text: self.bot['messages'].__setitem__(slice(None), [dict(id=text, role='user', content=text, status='completed')])
+        say('old'); self.store.save(); name = server.backup_write(self.store, 'manual', self.store.data); say('now'); self.store.save(); data = self.store.data; before = self.store.path.read_bytes()
+        real, calls = server.ChatFiles.save_main, []
+        def last_fails(store):
+            calls.append(store)
+            if store is self.store: raise FULL  # the copy is loaded and saved by a Store of its own; what follows is saved by this one
+            return real(store)
+        with mock.patch.object(server.ChatFiles, 'save_main', last_fails), self.assertRaisesRegex(ValueError, '沒有還原'): server.backup_restore(self.app, name)
+        self.assertGreater(len(calls), 1); self.assertIs(self.store.data, data); self.assertIs(server._active['data'], data); self.assertEqual(self.store.path.read_bytes(), before)
+        self.assertEqual([m['id'] for m in self.again().data['bots'][0]['messages']], ['now']); self.assertFalse((self.dir / 'chats.old').exists())
+
+    def test_a_copy_that_could_not_be_put_back_is_not_made(self):
+        self.store.data['settings']['rules'] = 'a'; name = server.backup_write(self.store, 'manual', self.store.data); kept = [server.backup_write(self.store, 'auto', self.store.data) for _ in range(14)]
+        with mock.patch.object(server, 'MAX_BACKUP_FILE', 4000):
+            self.store.data['settings']['rules'] = 'x' * 40000; data = self.store.data
+            for kind in ('auto', 'manual'):
+                with self.assertRaises(ValueError): server.backup_write(self.store, kind, self.store.data)
+            with self.assertRaisesRegex(ValueError, '沒有還原'): server.backup_restore(self.app, name)
+            self.assertIs(self.store.data, data); self.store.data['settings']['backup'] = dict(withFiles=True)
+            with self.assertRaises(ValueError): server.backup_make(self.store, 'manual')
+            self.assertFalse(self.store.__dict__.get('backup_running'))
+            with mock.patch.object(server, 'backup_due', return_value=True):
+                for _ in range(3): server.backup_tick(self.app)
+        self.assertEqual({x['name'] for x in server.backup_list(self.store)}, {name, *kept}); self.assertEqual(len(self.notes), 1); self.assertIn('太大', self.notes[0])
+
+    def test_everything_left_out_is_in_the_activity_record(self):
+        work = self.dir / 'workspaces' / 'b1'; work.mkdir(parents=True); names = ['名稱很長的憑證檔案-%02d.pem' % n for n in range(40)]
+        for n in names: (work / n).write_text('x')
+        (work / 'closed.txt').write_text('x'); (work / 'closed.txt').chmod(0)
+        server.backup_files_job(self.store, 'manual', 'zook-manual-20260101-000000.zip', json.dumps(server.sync_left_out(self.store.data)).encode(), ''); (work / 'closed.txt').chmod(0o600)
+        self.assertEqual([n for n in names if n not in self.log()], []); self.assertIn('讀不到', self.store.backup_note); self.assertIn('closed.txt', self.store.backup_note)
+
     def test_a_restore_that_cannot_write_says_so_and_leaves_the_main_file(self):
         name = server.backup_write(self.store, 'manual', self.store.data); before = self.store.path.read_bytes()
         real = server._write_whole
@@ -113,8 +200,6 @@ class Copies(Base):
         with mock.patch.object(server, 'MAX_BACKUP_FILE', 4000):
             self.store.data['settings']['rules'] = os.urandom(6000).hex(); name = server.backup_write(self.store, 'manual', self.store.data)
             self.assertGreater(server.backup_path(self.store, name).stat().st_size, 4000); self.assertFalse(server.backup_too_big(server.backup_path(self.store, name))); self.assertEqual(self.notes, [])
-            self.store.data['settings']['rules'] = os.urandom(20000).hex(); server.backup_write(self.store, 'manual', self.store.data)
-        self.assertEqual(len(self.notes), 1); self.assertIn('還原', self.notes[0])
 
     def test_an_automatic_copy_that_fails_is_told_once_a_day(self):
         with mock.patch.object(server, 'backup_daily', side_effect=FULL):
@@ -181,16 +266,18 @@ class FailedCreate(unittest.TestCase):
         self.assertEqual(self.req('POST', '/api/skills', dict(name='First', description='d', body='b'))[0], 201)
         self.assertEqual(self.req('POST', '/api/knowledge/file', raw=b'hello')[0], 201)
         asks = [('/api/bots', dict(name='新 Bot', provider='codex'), 'bots'), ('/api/groups', dict(name='新群組', botIds=bots[:2]), 'groups'), ('/api/knowledge', dict(title='t', content='c'), 'knowledge'),
-                ('/api/schedules', dict(botId=bots[0], content='做事', time='09:00', repeat='daily'), 'schedules'), ('/api/skills', dict(name='Second', description='d', body='b'), 'skills'), ('/api/skills/template', dict(id='weekly-report'), 'skills')]
+                ('/api/schedules', dict(botId=bots[0], content='做事', time='09:00', repeat='daily'), 'schedules'), ('/api/skills', dict(name='Second', description='d', body='b'), 'skills'), ('/api/skills/template', dict(id='weekly-report'), 'skills'),
+                ('/api/accounts/claude/profiles', dict(name='另一個', type='key', key='test-key-1234567890'), 'accounts'), ('/api/accounts/claude/profiles', dict(name='登入', type='login'), 'accounts')]
         disk = lambda: json.loads((self.root / 'data/swarmr.json').read_text(encoding='utf-8'))
+        for folder in ('secrets', 'data/accounts'): (self.root / folder).mkdir(exist_ok=True)
         (self.root / 'data').chmod(0o500)
-        for path, body, _ in asks: self.assertEqual(self.req('POST', path, body)[0], 500, path)
+        for path, body, kind in asks: self.assertEqual(self.req('POST', path, body)[0], 409 if kind == 'accounts' else 500, path)
         self.assertEqual(self.req('POST', '/api/knowledge/file', raw=b'hello')[0], 500)
-        (self.root / 'data').chmod(0o700); before = disk()
+        (self.root / 'data').chmod(0o700); before = disk(); self.assertEqual([p.name for p in (self.root / 'secrets').iterdir()], []); self.assertEqual([p.name for p in (self.root / 'data/accounts').iterdir()], [])
         self.assertEqual(sorted(p.name for p in (self.root / 'data/skills').iterdir()), ['First']); self.assertEqual(len(list((self.root / 'data/knowledge').iterdir())), 1)
         for path, body, _ in asks: self.assertEqual(self.req('POST', path, body)[0], 201, path)
         after = disk()
-        for key, more in (('bots', 1), ('groups', 1), ('knowledge', 1), ('schedules', 1), ('skills', 2)): self.assertEqual(len(after.get(key) or []) - len(before.get(key) or []), more, key)
+        for key, more in (('bots', 1), ('groups', 1), ('knowledge', 1), ('schedules', 1), ('skills', 2), ('accounts', 2)): self.assertEqual(len(after.get(key) or []) - len(before.get(key) or []), more, key)
 
     def test_half_an_emoji_in_a_request(self):
         status, made = self.req('POST', '/api/knowledge', raw=b'{"title":"t","content":"x\\ud83d"}'); self.assertEqual((status, made['content']), (201, 'x\ufffd'))

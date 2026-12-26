@@ -900,14 +900,16 @@ def skills_import(store, inventory, ids):
     for ident in ids:
         entry = next((x for x in inventory['skills'] if x['id'] == ident), None); private = inventory['_private']['skills'].get(ident)
         if not entry or not private or entry.get('source') == 'zook': continue
-        with store.lock: have = {same_name(x['name']) for x in store.data['skills']}; taken = skill_folders_taken(store)
-        if same_name(entry['name']) in have: skipped.append(entry['name']); continue
-        folder = skill_folder(entry['name'], taken)
+        there = lambda: any(same_name(x['name']) == same_name(entry['name']) for x in store.data['skills'])
+        with store.lock:
+            if there(): skipped.append(entry['name']); continue
+            folder = skill_folder(entry['name'], skill_folders_taken(store)); (home / folder).mkdir(mode=0o700)  # made while the lock is held: no one else picks it
         try: skill_copy(private['root'], home / folder)
-        except ValueError as exc: failed.append(dict(name=entry['name'], error=str(exc))); continue
-        except OSError: failed.append(dict(name=entry['name'], error='讀不到這個 Skill 的檔案。')); continue
+        except ValueError as exc: folder_gone(store, 'skills', folder); failed.append(dict(name=entry['name'], error=str(exc))); continue
+        except OSError: folder_gone(store, 'skills', folder); failed.append(dict(name=entry['name'], error='讀不到這個 Skill 的檔案。')); continue
         record = dict(id=ID(), name=entry['name'], folder=folder, origin=entry.get('plugin') or entry['source'], originPath=private['root'], stamp=skill_stamp(private['root']))
         with store.lock:
+            if there(): folder_gone(store, 'skills', folder); skipped.append(entry['name']); continue  # brought in meanwhile
             off = store.data['settings']['disabledSkills']
             if ident in off: off.append(ZOOK_SKILL + record['id'])  # a Skill you had switched off stays off
             try: store.add('skills', record)

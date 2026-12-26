@@ -1,5 +1,6 @@
 # What comes from outside Zook (a backup file, a request, a CLI's output) and is checked before Zook uses it.
 # Loaded by backend/server.py into one shared namespace.
+import types
 
 # ---- Half characters: an emoji cut in two (a lone surrogate) cannot be written as UTF-8, so one in the data would stop every save.
 _HALF = re.compile('[\ud800-\udfff]')
@@ -27,9 +28,13 @@ def utf8(text):
 
 # ---- The main file: JSON that is not Zook's data is treated like a file that cannot be read (core.py, recover_data).
 def data_shape(data):
-    lists = lambda *keys: all(isinstance(data.get(k, []), list) for k in keys)
-    if not isinstance(data, dict) or not isinstance(data.get('bots'), list) or not isinstance(data.get('settings', {}), dict) or not lists('groups', 'jobs', 'memories', 'schedules', 'skills', 'connectors', 'accounts') \
-            or any(not isinstance(x, dict) for k in ('bots', 'groups', 'jobs') for x in data.get(k, [])): raise ValueError('not Zook data')
+    """What loading (core.py) reads without asking first: the lists, that they hold records, and the fields it takes from them."""
+    records = lambda value, *keys: isinstance(value, list) and all(isinstance(x, dict) and all(isinstance(x.get(k), str) for k in keys) for x in value)
+    talks = lambda x: records(x.get('messages') or []) and records(x.get('chats') or [], 'id')
+    job_ok = lambda j: (j['status'] != 'running' or isinstance(j.get('messageId'), str)) and records(j.get('approvals', []), 'status') and records(j.get('questions') or [], 'status')
+    if not isinstance(data, dict) or not isinstance(data.get('settings', {}), dict) or not records(data.get('bots'), 'id') or not records(data.get('groups', []), 'id') or not records(data.get('jobs', []), 'id', 'botId', 'status') \
+            or not all(records(data.get(k, [])) for k in ('memories', 'schedules', 'skills', 'connectors', 'accounts')) or not records(data.get('knowledge') or []) \
+            or not all(talks(x) for x in data['bots'] + data.get('groups', [])) or not all(job_ok(j) for j in data.get('jobs', [])): raise ValueError('備份檔的內容不完整。')
 
 
 # ---- Backups: everything a copy names that reaches the disk, a command line or a start of work. backup_check (upkeep.py) calls this
@@ -53,8 +58,9 @@ def not_an_option(owner):
 
 
 def foreign_messages(messages):
-    """Attachment ids and names become folder and file names: only the shape an upload gets (upload_name)."""
+    """Attachment ids and names become folder and file names: only the shape an upload gets (upload_name). No reply is still being written."""
     for m in messages:
+        if isinstance(m, dict) and m.get('status') == 'running': m['status'] = 'failed'
         if not isinstance(m, dict) or 'attachments' not in m: continue
         files = m['attachments'] if isinstance(m['attachments'], list) else []
         m['attachments'] = [dict(a, name=upload_name(a.get('name'))) for a in files if isinstance(a, dict) and ACCOUNT_ID.fullmatch(str(a.get('id') or ''))]
@@ -74,18 +80,17 @@ def foreign_check(data):
     if any(not ACCOUNT_ID.fullmatch(a['id']) for a in data.get('accounts') or []) or any(not own_folder(s.get('folder')) for s in data.get('skills') or []): raise ValueError('備份檔的內容不完整。')
     for bot in data['bots'] + (data.get('deletedBots') or []): foreign_bot(bot)
     for group in data.get('groups') or []: foreign_messages(group.get('messages') if isinstance(group.get('messages'), list) else [])
-    not_an_option(data['settings'])
-    for job in data.get('jobs') or []:
+    not_an_option(data['settings']); data['settings'].pop('recovered', None)  # what happened on the Mac that made the copy, not here
+    for job in data.get('jobs') or []:  # one still running belongs to the Zook that ran it: without these marks, loading ends it like any reply that was cut off (core.py)
         for key in FOREIGN_JOB_MARKS: job.pop(key, None)
         if not isinstance(job.get('ran', []), list) or any(str(x).startswith('-') for x in job.get('ran', [])): job.pop('ran')
-        if job.get('status') == 'running':  # it belongs to the Zook that ran it: never started again here
-            job.pop('interrupted', None); job.update(status='failed', error='備份當時這則回覆還沒完成。')
     foreign_quiet(data)
 
 
 def foreign_quiet(data):
     """Work the copy says was cut off counts as already looked at: resume.py never starts it by itself, 「接著做」 is still there.
-    Also after loading, which marks what was running as cut off."""
+    Also after loading, which marks what was running as cut off; a reply whose job the copy does not have (it began later) ends here."""
+    for _, _, messages, _ in chat_conversations(data): group_settle_running(types.SimpleNamespace(data=data), dict(messages=messages))
     for job in data.get('jobs') or []:
         if job.get('interrupted'): job['resumeSeen'] = True; job.pop('resumedBy', None)
     for group in data.get('groups') or []:

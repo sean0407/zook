@@ -30,14 +30,13 @@ def backup_write(store, kind, data, label=''):
     """Save one copy of the data and drop the oldest ones of its kind. Passwords and keys are in the Keychain and are never part of a copy."""
     try: folder = backup_dir(store)
     except OSError: folder = backup_home(store)
-    name = backup_new_name(store, kind, 'json.gz'); raw = utf8(json.dumps(sync_left_out(data), ensure_ascii=False))
+    raw = backup_pack(data); name = backup_new_name(store, kind, 'json.gz')
     try: backup_save(folder, name, lambda out: backup_gzip(out, raw))
     except OSError:
         if folder == backup_home(store): raise
         folder = backup_home(store); backup_save(folder, name, lambda out: backup_gzip(out, raw))  # the chosen folder cannot be written now
     backup_trim(store, kind)
     if label: backup_label_save(store, name, label)
-    if len(raw) > 8 * MAX_BACKUP_FILE: backup_tell(store, BACKUP_TOO_BIG)
     return name
 
 
@@ -50,6 +49,7 @@ def backup_daily(store):
 def backup_check(data):
     """A file is only accepted when it has the shape of Zook's data."""
     if not isinstance(data, dict) or not isinstance(data.get('bots'), list) or not isinstance(data.get('settings'), dict): raise ValueError('這不是 Zook 的備份檔。')
+    data_shape(data)  # foreign.py: what loading needs
     for key in ('bots', 'groups', 'knowledge', 'memories', 'schedules', 'jobs', 'skills', 'connectors', 'accounts'):
         if not isinstance(data.get(key, []), list) or any(not isinstance(x, dict) or not isinstance(x.get('id'), str) for x in data.get(key, [])): raise ValueError('備份檔的內容不完整。')
     if any(not isinstance(b.get('name'), str) for b in data['bots']): raise ValueError('備份檔的內容不完整。')
@@ -101,6 +101,7 @@ def backup_restore(app, name, stop=False):
     foreign_skills(store, data, BACKUP_NAME.fullmatch(name).group(1))
     try: safety = backup_write(store, 'safety', store.data)
     except OSError: raise ValueError('磁碟寫不進去（可能空間不足），沒有還原，資料沒有變動。')
+    except BackupTooBig: raise ValueError('現在的資料太大，沒辦法先另存一份可以還原的備份，所以沒有還原，資料沒有變動。請先刪掉不用的對話或知識。')
     held = held_marks(store)
     stopped = backup_stop_busy(app, store) if busy else []  # 停止後還原: only once the copy of what is there now is safely written
     halted = sync_halt(store)  # saved first: if Zook stops halfway, the older data is never sent to the other Macs
@@ -114,6 +115,7 @@ def backup_restore(app, name, stop=False):
         now_at = store.find('schedules', item['id'])
         if now_at and (now_at.get('trigger'), now_at.get('watchFolder'), now_at.get('mailFrom'), now_at.get('mailSubject')) == (item.get('trigger'), item.get('watchFolder'), item.get('mailFrom'), item.get('mailSubject')): item.update(progress[item['id']])
     undo, root, aside, swapped = store.dir / '.before-restore', store.chat_root(), store.dir / (CHAT_FOLDER + '.old'), False
+    before, counts, had_chats = store.data, store.__dict__.get('_recent_counts'), root.is_dir()
     try:
         shutil.copy2(str(store.path), str(undo))  # going back needs no more room on the disk
         data.pop('sync', None); data.update(keep)  # a backup from before #421 still names a folder and an id: never taken (#421)
@@ -127,12 +129,18 @@ def backup_restore(app, name, stop=False):
         Store.keep_aside = True  # the conversations that are there now stay in chats.old until the copy is known to be in place
         try: fresh = Store(store.dir, recover=False)  # runs the same upgrades an old data file gets at startup
         finally: Store.keep_aside = False
+        restore_keep_access(here, fresh.data); foreign_quiet(fresh.data)  # and after the upgrades the loaded file got
+        store.data = fresh.data; _active['data'] = store.data
+        store.chat_forget()  # the files on disk are the copy's now
+        auto_migrate(store, tell=False)  # a copy from before #359 may have Bots on 自動選擇: fixed now, told below with the rest
+        lost = skills_without_files(store); store.save(everything=True)  # the last thing that can fail: until here everything can still go back
     except Exception as exc:
         # Back to exactly what was there: the main file, and the conversation files if they had already been swapped.
         if swapped: os.replace(str(undo), str(store.path))
-        _active['data'] = store.data
-        if swapped and aside.is_dir():
-            shutil.rmtree(str(root), ignore_errors=True); os.replace(str(aside), str(root))
+        store.data = _active['data'] = before; store._recent_counts = counts
+        if swapped and (aside.is_dir() or not had_chats):
+            shutil.rmtree(str(root), ignore_errors=True)
+            if aside.is_dir(): os.replace(str(aside), str(root))
         store.chat_forget()
         try: store.save(everything=True)
         except OSError: pass
@@ -140,11 +148,6 @@ def backup_restore(app, name, stop=False):
     finally:
         if undo.exists(): undo.unlink()
     shutil.rmtree(str(aside), ignore_errors=True)
-    restore_keep_access(here, fresh.data); foreign_quiet(fresh.data)  # and after the upgrades the loaded file got
-    store.data = fresh.data; _active['data'] = store.data
-    store.chat_forget()  # the files on disk are the copy's now
-    auto_migrate(store, tell=False)  # a copy from before #359 may have Bots on 自動選擇: fixed now, told below with the rest
-    lost = skills_without_files(store); store.save(everything=True)
     held_names = held_told(store, held, '還原備份後，這些 Bot 不是這台 Mac 現在允許的樣子')
     files = backup_is_files(path)
     if files:  # the files that are missing now are put back in the background; the user is told when it is done
@@ -182,7 +185,8 @@ def recover_data(store):
         restore_keep_access(NOTHING_HERE(), store.data); store.data['remoteDevices'] = []
         log_activity(store, 'backup', '資料檔無法讀取，改用備份 %s（損壞的檔案留存為 %s）' % (backup['name'], kept or '無法留存'), by='Zook')
         held_told(store, {}, '資料檔無法讀取、改用備份，這台 Mac 不確定之前允許什麼')
-        return dict(at=NOW(), backup=backup['name'], backupAt=backup['at'], kept=kept)
+        store.data.setdefault('skills', []); lost = skills_without_files(store)
+        return dict(at=NOW(), backup=backup['name'], backupAt=backup['at'], kept=kept, skillsLost=lost)
     log_activity(store, 'backup', '資料檔無法讀取，也沒有可用的備份，從全新狀態開始（損壞的檔案留存為 %s）' % (kept or '無法留存'), by='Zook')
     store.data = seeds()
     return dict(at=NOW(), backup='', backupAt='', kept=kept)

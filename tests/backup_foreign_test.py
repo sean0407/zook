@@ -106,6 +106,26 @@ class Foreign(unittest.TestCase):
         self.store.path.write_text('{"bots": [')
         self.store = server.Store(self.store.dir); self.assertEqual([j['id'] for j in self.store.data['jobs']], ['j1']); self.assertEqual(self.resumed(), [])
 
+    def test_a_reply_that_was_running_is_not_left_running(self):
+        def running(**more):
+            value = data(jobs=[job(status='running')], **more); value['bots'][0]['messages'][1]['status'] = 'running'; return value
+        self.restore(running()); self.assertEqual(self.store.data['bots'][0]['messages'][1]['status'], 'failed')
+        self.assertEqual(server.backup_check(running())['bots'][0]['messages'][1]['status'], 'failed')
+        # A copy from before the reply began, while the conversation file is newer.
+        server.backup_write(self.store, 'manual', data()); self.store.data['bots'][0]['messages'][1]['status'] = 'running'; self.store.save(everything=True); self.store.path.write_text('{"bots": [')
+        self.assertEqual(server.Store(self.store.dir).data['bots'][0]['messages'][1]['status'], 'failed')
+
+    def test_a_reply_being_done_again_keeps_the_answer_it_had(self):
+        value = data(jobs=[job(status='running', askedId='m1', redoOf=[dict(id='m1', role='user', content='請整理'), dict(id='m0', role='assistant', content='原本的回覆', status='completed')])]); value['bots'][0]['messages'][1]['status'] = 'running'
+        self.restore(value); self.assertEqual([m['content'] for m in self.store.data['bots'][0]['messages']], ['請整理', '原本的回覆'])
+
+    # ---- what the window shows
+    def test_a_notice_in_a_copy_is_not_taken(self):
+        bad = data(); bad['settings']['recovered'] = dict(chatsOnly=True, chats=[dict(name='x', missing='<b>x</b>')])
+        self.assertNotIn('recovered', server.backup_check(copy.deepcopy(bad))['settings']); self.restore(bad, 'file'); self.assertFalse(self.store.data['settings'].get('recovered'))
+        page = (SERVER.parents[1] / 'frontend/js/39-upkeep.js').read_text(encoding='utf-8')
+        for raw in ('${c.missing}', '${r.adopted}'): self.assertNotIn(raw, page)
+
     # ---- what reaches a CLI's command line
     def test_a_conversation_goes_on_from_what_zook_kept(self):
         self.restore(data()); chat = self.store.data['bots'][0]['chats'][0]
@@ -149,6 +169,13 @@ class Foreign(unittest.TestCase):
         folder = self.store.dir / 'skills' / 'here'; folder.mkdir(parents=True); (folder / 'SKILL.md').write_text('---\nname: 在\n---\n')
         more = self.restore(data(skills=[dict(id='s1', name='在', folder='here', origin='custom'), dict(id='s2', name='不在', folder='gone', origin='custom')]))[2]
         self.assertEqual([s['name'] for s in self.store.data['skills']], ['在']); self.assertEqual(more['skillsLost'], ['不在'])
+
+    def test_the_recovery_from_a_copy_names_them_too(self):
+        folder = self.store.dir / 'skills' / 'here'; folder.mkdir(parents=True); (folder / 'SKILL.md').write_text('---\nname: 在\n---\n')
+        server.backup_write(self.store, 'manual', data(skills=[dict(id='s1', name='在', folder='here', origin='custom')] + [dict(id='g%d' % n, name='不在%d' % n, folder='gone%d' % n, origin='custom') for n in range(8)]))
+        self.store.path.write_text('{"bots": ['); got = server.Store(self.store.dir).data
+        self.assertEqual([s['name'] for s in got['skills']], ['在']); self.assertEqual(got['settings']['recovered']['skillsLost'], ['不在%d' % n for n in range(8)])
+        page = (SERVER.parents[1] / 'frontend/js/39-upkeep.js').read_text(encoding='utf-8'); self.assertIn('r.skillsLost', page); self.assertNotIn('backupNames(done.skillsLost)', page)
 
 
 if __name__ == '__main__': unittest.main()

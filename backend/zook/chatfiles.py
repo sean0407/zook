@@ -175,7 +175,9 @@ class ChatFiles:
         if first and self.path.exists():  # the very first time: the data as it was stays on disk under another name, and as a backup
             kept = self.dir / 'swarmr-before-split.json'
             if not kept.exists(): shutil.copy2(str(self.path), str(kept))
-            if any(messages for _, _, messages, _ in chat_conversations(self.data)): backup_write(self, 'safety', self.data)
+            if any(messages for _, _, messages, _ in chat_conversations(self.data)):
+                try: backup_write(self, 'safety', self.data)
+                except BackupTooBig: pass  # the copy above is there; Zook opens all the same
         for stale in (fresh, aside):
             if stale.is_symlink(): stale.unlink()
             else: shutil.rmtree(str(stale), ignore_errors=True)

@@ -138,8 +138,12 @@ class Handler(BaseHTTPRequestHandler):
                     if any(a['provider'] == provider and a['name'] == name.strip() for a in store.data['accounts']): raise ValueError('已經有同名的帳號。')
                 new = dict(id=ID(), provider=provider, name=name.strip(), type=kind, createdAt=NOW())
                 if kind == 'key': secret_set(new['id'], key.strip() if isinstance(key, str) else '')
-                if provider in ACCOUNT_HOME: account_dir(new['id'])
-                with store.lock: store.add('accounts', new)
+                try:
+                    if provider in ACCOUNT_HOME: account_dir(new['id'])
+                    with store.lock: store.add('accounts', new)
+                except Exception:  # not saved: its key and folder go too
+                    if kind == 'key': secret_drop(new['id'])
+                    folder_gone(store, 'accounts', new['id']); raise
                 return self.respond(201, new)
             if action == 'profiles/delete':
                 if not account: raise ValueError('帳號無效。')
