@@ -138,8 +138,12 @@ class Handler(BaseHTTPRequestHandler):
                     if any(a['provider'] == provider and a['name'] == name.strip() for a in store.data['accounts']): raise ValueError('已經有同名的帳號。')
                 new = dict(id=ID(), provider=provider, name=name.strip(), type=kind, createdAt=NOW())
                 if kind == 'key': secret_set(new['id'], key.strip() if isinstance(key, str) else '')
-                if provider in ACCOUNT_HOME: account_dir(new['id'])
-                with store.lock: store.data['accounts'].append(new); store.save()
+                try:
+                    if provider in ACCOUNT_HOME: account_dir(new['id'])
+                    with store.lock: store.add('accounts', new)
+                except Exception:  # not saved: its key and folder go too
+                    if kind == 'key': secret_drop(new['id'])
+                    folder_gone(store, 'accounts', new['id']); raise
                 return self.respond(201, new)
             if action == 'profiles/delete':
                 if not account: raise ValueError('帳號無效。')
@@ -154,7 +158,7 @@ class Handler(BaseHTTPRequestHandler):
                     for b in users: b['account'] = ''  # back to the CLI's own sign-in, said below; one 自動配 matched is still held to a subscription (#132)
                     (store.data.get('accountInfo') or {}).pop(login_key, None); (store.data.get('quota') or {}).pop(login_key, None); store.save()
                 secret_delete(account['id'])
-                problem = agy_account_remove(self.server, account['id']) if provider == 'antigravity' else shutil.rmtree(str(_active['dir'] / 'accounts' / account['id']), ignore_errors=True)
+                problem = agy_account_remove(self.server, account['id']) if provider == 'antigravity' and own_folder(account['id']) else folder_gone(store, 'accounts', account['id'])
                 if problem:  # its agy keychain could not be cleared: the account stays, so removing it can be tried again
                     with store.lock:
                         store.data['accounts'].append(account)
@@ -232,7 +236,7 @@ class Handler(BaseHTTPRequestHandler):
         except subprocess.TimeoutExpired: return self.error(504, 'CLI 沒有回應。')
         return self.error(404, '找不到資源。')
     def respond(self, code, data, content_type='application/json; charset=utf-8'):
-        raw = json.dumps(data, ensure_ascii=False).encode() if isinstance(data, (dict, list)) else data
+        raw = utf8(json.dumps(data, ensure_ascii=False)) if isinstance(data, (dict, list)) else data
         note_request(self, code, data); create_done(self, code, data)
         self.send_response(code); self.send_header('Content-Type', content_type); self.send_header('Content-Length', str(len(raw)))
         self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors %s" % ("'self'" if content_type == 'application/pdf' else "'none'")); self.send_header('Cache-Control', 'private, max-age=86400' if content_type == 'image/png' else 'no-store'); self.send_header('X-Content-Type-Options', 'nosniff'); self.end_headers(); self.wfile.write(raw)
@@ -254,7 +258,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             n = int(self.headers.get('Content-Length', '0'))
             if n <= 0 or n > limit: raise ValueError()
-            obj = json.loads(self.rfile.read(n))
+            obj = whole_text(json.loads(self.rfile.read(n)))
             if not isinstance(obj, dict): raise ValueError()
             self.last_body = self.body_read = obj; self.body_for = self.path
             return obj
@@ -491,11 +495,11 @@ class Handler(BaseHTTPRequestHandler):
                         store.data['skills'] = [x for x in store.data['skills'] if x['id'] != record['id']]
                         st = store.data['settings']; st['disabledSkills'] = [x for x in st['disabledSkills'] if x != ZOOK_SKILL + record['id']]
                         store.save()
-                    shutil.rmtree(str(store.dir / 'skills' / record['folder']), ignore_errors=True)
+                    folder_gone(store, 'skills', record['folder'])
                     return self.respond(200, {'ok': True})
                 if len(parts) == 4 and parts[3] == 'update' and self.command == 'POST':
                     self.body()
-                    if not record.get('originPath') or not os.path.isfile(os.path.join(record['originPath'], 'SKILL.md')): return self.error(409, '找不到原本的來源，無法更新。')
+                    if not own_folder(record['folder']) or not record.get('originPath') or not os.path.isfile(os.path.join(record['originPath'], 'SKILL.md')): return self.error(409, '找不到原本的來源，無法更新。')
                     stamp = skill_stamp(record['originPath'])  # taken first: a change made while copying still shows the button
                     if not stamp: return self.error(409, '讀不到原本來源的檔案。')
                     try: made = skill_copy(record['originPath'], store.dir / 'skills' / record['folder'], still=(store.lock, lambda: any(x['id'] == record['id'] and x['folder'] == record['folder'] for x in store.data['skills'])))
@@ -519,10 +523,10 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as exc: return self.error(400, str(exc))
                 record['origin'] = ident
                 with store.lock:
-                    store.data['connectors'].append(record)
                     st = store.data['settings']; shared = st.get('sharedMcp') or []; was_on = ident in shared
                     st['sharedMcp'] = [x for x in shared if x != ident]
-                    store.save()
+                    try: store.add('connectors', record)
+                    except Exception: st['sharedMcp'] = shared; raise
                 on, test = connector_first_test(store, 'zook:' + record['id'], was_on)
                 return self.respond(201, dict(id='zook:' + record['id'], name=record['name'], on=on, test=test))
             if path == '/api/connector-catalog' and self.command == 'GET' and not self.device: return self.respond(200, catalog_view(store))
@@ -745,7 +749,7 @@ class Handler(BaseHTTPRequestHandler):
                     item = schedule_fields(store, body, dict(id=ID(), botId='', content='', time='', repeat='daily', on=True, catchUp=True, createdAt=NOW()))
                     if not self.device: trigger_fields(store, self.last_body, item)
                     number_same_schedule(store, item)  # 「…（2）」 (scheduling.py, #299)
-                    store.data['schedules'].append(item); store.save(); return self.respond(201, item)
+                    store.add('schedules', item); return self.respond(201, item)
                 if len(parts) == 3 and parts[:2] == ['api', 'schedules'] and self.command in ('PATCH', 'DELETE'):
                     item = store.find('schedules', parts[2])
                     if not item: return self.error(404, '找不到這個排程。')
@@ -766,7 +770,7 @@ class Handler(BaseHTTPRequestHandler):
                     body = self.body(); group = dict(id=ID(), name='', botIds=[], messages=[], status='idle', runId=None, activeJobId=None, createdAt=NOW())
                     if (again := create_seen(self, 'groups', body)): return self.respond(200, dict(again, duplicate=True))
                     set_group_fields(store, group, body, creating=True)
-                    store.data['groups'].append(group); store.save(); return self.respond(201, group)
+                    store.add('groups', group); return self.respond(201, group)
                 if len(parts) >= 3 and parts[:2] == ['api', 'groups']:
                     group = store.find('groups', parts[2])
                     if not group: return self.error(404, '找不到群組。')
@@ -829,7 +833,7 @@ class Handler(BaseHTTPRequestHandler):
                     if (again := create_seen(self, 'bots', body)): return self.respond(200, dict(again, duplicate=True))
                     if not isinstance(name, str) or not name.strip() or len(name)>100: raise ValueError('名稱無效。')
                     bot = dict(id=ID(), name=name, color='#8275f4', shape='circle', instructions='', persona='', provider='', model='', pinned=False, section='團隊', messages=[], enabledSkills=[], enabledMcp=[], allowCommands=True)
-                    update(bot, body, 'bot'); validate_selection(bot, inventory); set_gate_full(bot); prep = body.get('prepare') is True and prep_mark(store, bot); prep or auto_on_create(store, bot, grant=True); ensure_chats(bot); store.data['bots'].append(bot); store.save()
+                    update(bot, body, 'bot'); validate_selection(bot, inventory); set_gate_full(bot); prep = body.get('prepare') is True and prep_mark(store, bot); prep or auto_on_create(store, bot, grant=True); ensure_chats(bot); store.add('bots', bot)
                     self.server.want_prepare(bot['id'], True) if prep else self.server.want_intro(bot['id']); return self.respond(201, bot)  # a name and a look only: the rest is made in the background (prepare.py)
                 if path == '/api/bots/arrange' and self.command == 'POST':
                     body = self.body(); arrange_bots(store, body); store.save()

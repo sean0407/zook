@@ -87,7 +87,7 @@ def sync_last_keep(store, state):
     if state.get('folder') and stamps: store.data['syncLast'] = dict(folder=_digest(state['folder']), items={k: _grown(k, v) for k, v in stamps.items()})
 
 
-def _digest(value): return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:24]
+def _digest(value): return hashlib.sha256(utf8(json.dumps(value, sort_keys=True, ensure_ascii=False))).hexdigest()[:24]
 
 
 def _grown(key, old):
@@ -350,9 +350,11 @@ def sync_read_others(folder, own, mine=False):
         path = os.path.join(folder, name)
         try:
             if os.path.islink(path) or os.path.getsize(path) > MAX_SYNC_FILE: continue
-            with open(path, encoding='utf-8') as f: data = json.load(f)
+            with open(path, encoding='utf-8') as f: text = f.read()
+            data = json.loads(text)
         except (OSError, ValueError, RecursionError, MemoryError): continue
         if not isinstance(data, dict) or data.get('format') != 1 or not isinstance(data.get('items'), dict) or not isinstance(data.get('tombs', {}), dict): continue
+        if _HALF_JSON.search(text): data['items'] = whole_text(data['items'])  # half an emoji from an older Zook would stop every round here
         device = data.get('device') if isinstance(data.get('device'), dict) else {}
         name, at = str(device.get('name') or 'Mac')[:40], str(data.get('at') or '')[:40]
         out.append((dict(id=match.group(1), name=name if _sync_encodes(name) else 'Mac', at=at if _sync_encodes(at) else '', schedules=seen_clean(data.get('schedules'))), data['items'], data.get('tombs') or {}))

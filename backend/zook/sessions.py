@@ -27,7 +27,12 @@ def cli_session(kind, text):
         elif kind == 'grok' and event.get('type') == 'end': found = event.get('sessionId') or found
         elif kind == 'cursor' and event.get('session_id'): found = event['session_id']
         elif kind == 'antigravity' and event.get('event') == 'result' and isinstance(event.get('result'), dict): found = event['result'].get('conversation_id') or found
-    return str(found) if re.fullmatch(r'[A-Za-z0-9_.:-]{1,200}', str(found)) else ''
+    return session_id(found)
+
+
+def session_id(value):
+    """A CLI conversation's id as it may go on a command line: never something the CLI would read as an option."""
+    return str(value) if re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}', str(value)) else ''
 
 
 _CODEX_KEYS = ('input', 'cachedInput', 'output')

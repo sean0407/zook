@@ -61,7 +61,9 @@ class CopyCleanup(unittest.TestCase):
     def test_a_bot_gone_for_good_loses_its_copies_but_not_its_workspace(self):
         (self.root / 'data/workspaces/b3/成果.xlsx').write_bytes(b'x')
         self.store.data['bots'] = []; self.store.data['deletedBots'] = []
-        for n, bot in enumerate(['b3'] + ['k%02d' % i for i in range(server.TRASH_KEEP)]): server.trash_bot(self.store, dict(id=bot, name=bot))
+        for bot in ['b3'] + ['k%02d' % i for i in range(server.TRASH_KEEP)]:
+            server.trash_bot(self.store, dict(id=bot, name=bot))
+            if bot == 'b3': self.store.data['deletedBots'][0]['deletedAt'] = '2020-01-01T00:00:00+00:00'
         self.assertNotIn('b3', [b['id'] for b in self.store.data['deletedBots']])
         self.assertEqual(list(self.copy('b3').iterdir()), []); self.assertTrue((self.root / 'data/workspaces/b3/成果.xlsx').exists())
 

@@ -343,11 +343,20 @@ class Teams:
         try: set_group_fields(store, group, dict(botIds=[b['id'] for b in bots], name=team, hostId=bots[0]['id']), creating=True)
         except Exception:
             del store.data['bots'][at:]; raise
-        store.data['groups'].append(group)
-        sections = store.data['settings'].setdefault('sections', [])
-        if team not in sections: sections.append(team)
-        if body.get('kickoff') is True: self.post_group_message(group, TEAM_KICKOFF)
-        store.save()
+        sections = store.data['settings'].setdefault('sections', []); fresh = team not in sections
+        if fresh: sections.append(team)
+        try: store.add('groups', group)
+        except Exception:  # nothing of the team stays when it cannot be saved
+            store.data['bots'][:] = [b for b in store.data['bots'] if not any(b is x for x in bots)]
+            if fresh: sections.remove(team)
+            raise
+        failed = False
+        if body.get('kickoff') is True:
+            try: self.post_group_message(group, TEAM_KICKOFF, saved=True)
+            except Exception:  # the team is saved and stays; its discussion never began
+                failed = True; group['messages'].clear(); group.update(status='idle', runId=None, activeJobId=None)
+                try: store.save()  # the message may have reached its file, though the main file did not
+                except OSError: pass
         log_activity(store, 'bot', '建立團隊「%s」：%s' % (team, '、'.join(b['name'] for b in bots)))
         for b in bots: self.want_intro(b['id'])  # each new member's greeting, one at a time in the background
-        return dict(group=group, bots=[dict(id=b['id'], name=b['name']) for b in bots])
+        return dict(group=group, bots=[dict(id=b['id'], name=b['name']) for b in bots], kickoffFailed=failed)
