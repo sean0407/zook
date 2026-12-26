@@ -7,33 +7,59 @@ _BLOB_PART = 480                 # a Keychain entry holds one short line, so lon
 
 
 def blob_set(blob_id, value):
-    """Keep a small dictionary in the Keychain."""
+    """Keep a small dictionary in the Keychain. Its pieces are in one of two groups: a new value goes into the group not in use, first
+    piece last, and only then is the old group deleted, so a write that fails leaves what was there."""
     text = base64.urlsafe_b64encode(json.dumps(value, separators=(',', ':')).encode()).decode()
     pieces = [text[i:i + _BLOB_PART] for i in range(0, len(text), _BLOB_PART)]
     if not ACCOUNT_ID.fullmatch(blob_id or '') or len(pieces) > 40: raise RuntimeError('授權資料太大，無法保存。')
-    blob_delete(blob_id)
-    for index, piece in enumerate(pieces): secret_set(_blob_part_id(blob_id, index), 'part:' + piece)
+    now = _blob_group(blob_id); group = 1 - now[1] if now else 0; made = []
+    pieces[0] = '%d.%d:%s' % (now[0] + 1 if now else 1, len(pieces), pieces[0])
+    try:
+        for index in reversed(range(len(pieces))): made.append(index); secret_set(_blob_part_id(blob_id, index, group), 'part:' + pieces[index])
+    except Exception:
+        for index in made: secret_delete(_blob_part_id(blob_id, index, group))
+        raise
+    if now: _blob_drop(blob_id, now[1])
 
 
-def _blob_part_id(blob_id, index):
-    return hashlib.sha256(('%s/%d' % (blob_id, index)).encode()).hexdigest()[:32]
+def _blob_part_id(blob_id, index, group=0):
+    return hashlib.sha256((('%s/b/%d' if group else '%s/%d') % (blob_id, index)).encode()).hexdigest()[:32]
+
+
+def _blob_group(blob_id):
+    """(turn, group, how many pieces) of the value in use, or None. The first piece starts with its turn and the number of pieces; one
+    written by an older version has neither (turn 0, count None). Two groups are there only when Zook ended in between: the later one counts."""
+    found = []
+    for group in (0, 1):
+        first = secret_get(_blob_part_id(blob_id, 0, group))
+        if not first.startswith('part:'): continue
+        head = re.match(r'part:(\d+)\.(\d+):', first)
+        found.append((int(head.group(1)), group, int(head.group(2))) if head else (0, group, None))
+    return max(found, key=lambda x: x[0]) if found else None
 
 
 def blob_get(blob_id):
     if not ACCOUNT_ID.fullmatch(blob_id or ''): return None
-    pieces = []
-    for index in range(40):
-        piece = secret_get(_blob_part_id(blob_id, index))
-        if not piece.startswith('part:'): break
-        pieces.append(piece[5:])
-    try: return json.loads(base64.urlsafe_b64decode(''.join(pieces))) if pieces else None
-    except ValueError: return None
+    for _ in range(2):  # once more when it was renewed while it was read
+        now, pieces = _blob_group(blob_id), []
+        if not now: return None
+        for index in range(now[2] or 40):
+            piece = secret_get(_blob_part_id(blob_id, index, now[1]))
+            if not piece.startswith('part:'): break
+            pieces.append(piece.rsplit(':', 1)[1])
+        try: return json.loads(base64.urlsafe_b64decode(''.join(pieces)))
+        except ValueError: pass
+    return None
 
 
 def blob_delete(blob_id):
     if not ACCOUNT_ID.fullmatch(blob_id or ''): return
+    for group in (0, 1): _blob_drop(blob_id, group)
+
+
+def _blob_drop(blob_id, group):
     for index in range(40):
-        part = _blob_part_id(blob_id, index)
+        part = _blob_part_id(blob_id, index, group)
         if not secret_get(part): break
         secret_delete(part)
 
@@ -130,7 +156,7 @@ def oauth_discover(mcp_url):
 def oauth_begin(app, record, add=False):
     """Start a sign-in. Returns the page to open in the browser."""
     if record.get('transport') != 'http': raise ValueError('只有遠端連接器可以登入。')
-    meta = oauth_discover(record['url'])
+    values = connector_values(record); meta = oauth_discover(keys_in(record['url'], values))  # a key in the address is in the Keychain (connkeys.py)
     if not meta['register']: raise RuntimeError('這個連接器需要事先申請的應用程式編號，Zook 目前不支援。')
     redirect = 'http://127.0.0.1:%d/oauth/callback' % app.server_address[1]
     status, _, client = _oauth_request(meta['register'], local=meta['local'], body=dict(client_name='Zook', redirect_uris=[redirect], grant_types=['authorization_code', 'refresh_token'],
@@ -140,7 +166,7 @@ def oauth_begin(app, record, add=False):
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
     flows = app.__dict__.setdefault('oauth_flows', {})
     for old in [k for k, v in flows.items() if time.time() - v['at'] > OAUTH_FLOW_MINUTES * 60]: flows.pop(old, None)
-    flows[state] = dict(connector=record['id'], url=record['url'], add=bool(add), replace=(record.get('oauth') or {}).get('secretId'), verifier=verifier, meta=meta, client=client['client_id'], secret=client.get('client_secret') or '', redirect=redirect, at=time.time())
+    flows[state] = dict(connector=record['id'], url=record['url'], add=bool(add), replace=(record.get('oauth') or {}).get('secretId'), verifier=verifier, meta=meta, resource=record['url'] if meta['resource'] == keys_in(record['url'], values) else meta['resource'], client=client['client_id'], secret=client.get('client_secret') or '', redirect=redirect, at=time.time())
     query = dict(response_type='code', client_id=client['client_id'], redirect_uri=redirect, state=state, code_challenge=challenge, code_challenge_method='S256', resource=meta['resource'])
     if meta['scope']: query['scope'] = meta['scope']
     return meta['authorize'] + ('&' if '?' in meta['authorize'] else '?') + urllib.parse.urlencode(query)
@@ -178,7 +204,7 @@ def oauth_finish(app, state, code):
         fits = bool(record) and record.get('url') == flow['url']
         if fits:
             now = record.get('oauth'); others = record.setdefault('otherAccounts', [])
-            new = dict(secretId=blob_id, clientId=flow['client'], tokenEndpoint=flow['meta']['token'], resource=flow['meta']['resource'], url=flow['url'], local=flow['meta'].get('local', False), signedInAt=NOW())
+            new = dict(secretId=blob_id, clientId=flow['client'], tokenEndpoint=flow['meta']['token'], resource=flow['resource'], url=flow['url'], local=flow['meta'].get('local', False), signedInAt=NOW())
             target = None if flow.get('add') else next((x for x in [now] + others if x and x.get('secretId') == flow.get('replace')), None)
             if target:  # signing in again: the same account, wherever it now sits in the list
                 old = target['secretId']; name = target.get('name') or '帳號 1'; target.clear(); target.update(new, name=name)
@@ -194,7 +220,7 @@ def oauth_access(store, record):
     """A usable access token for this connector, refreshed when it is about to run out. '' when the user must sign in again."""
     info = record.get('oauth') or {}
     if info.get('url') != record.get('url'): return ''  # the token was issued for another address
-    return oauth_token(info, info.get('resource') or record.get('url'), lambda: _oauth_lost(store, record['id'], info.get('secretId')))
+    return oauth_token(info, keys_in(info.get('resource') or record.get('url'), connector_values(record)), lambda: _oauth_lost(store, record['id'], info.get('secretId')))
 
 
 def oauth_token(info, resource, lost):

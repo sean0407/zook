@@ -312,7 +312,7 @@ def restore_keep_access(old, new):
     known = {c.get('id') for c in local_connectors}
     brought = [copy.deepcopy(c) for c in new.get('connectors') or [] if isinstance(c, dict) and c.get('id') not in known]  # off: not in sharedMcp
     for c in brought:  # and with no sign-in or key of this Mac's: it is signed in again once the user turns it on here
-        for key in ('oauth', 'otherAccounts', 'secretId'): c.pop(key, None)
+        for key in ('oauth', 'otherAccounts', 'secretId', 'private'): c.pop(key, None)
         if isinstance(c.get('moreSecrets'), dict): c['moreSecrets'] = {k: '' for k in c['moreSecrets']}
     new['connectors'] = copy.deepcopy(local_connectors) + brought
     if isinstance(old.get('claudeGate'), dict): new['claudeGate'] = copy.deepcopy(old['claudeGate'])

@@ -114,7 +114,7 @@ class Handler(BaseHTTPRequestHandler):
             store = self.server.store
             with store.lock:
                 ids = set(P.CATALOG) | {c['id'] for c in P.custom_list(store.data)}
-                item = P.validate_custom(self.body(), ids)
+                item = P.validate_custom(self.body(), ids); custom_no_key(item, P.spec(store.data, item['id']))  # connkeys.py
                 store.data['customProviders'] = [c for c in P.custom_list(store.data) if c['id'] != item['id']] + [item]
                 store.save()
             return self.respond(201, item)
@@ -140,10 +140,14 @@ class Handler(BaseHTTPRequestHandler):
                 if kind == 'key': secret_set(new['id'], key.strip() if isinstance(key, str) else '')
                 try:
                     if provider in ACCOUNT_HOME: account_dir(new['id'])
-                    with store.lock: store.add('accounts', new)
-                except Exception:  # not saved: its key and folder go too
+                    with store.lock:
+                        if any(a['provider'] == provider and a['name'] == new['name'] for a in store.data['accounts']): raise ValueError('已經有同名的帳號。')  # added meanwhile
+                        store.add('accounts', new)
+                except Exception as exc:  # not saved: its key and folder go too
                     if kind == 'key': secret_drop(new['id'])
-                    folder_gone(store, 'accounts', new['id']); raise
+                    folder_gone(store, 'accounts', new['id'])
+                    if isinstance(exc, OSError): raise RuntimeError('沒有新增：無法儲存帳號，請確認磁碟還有空間。')
+                    raise
                 return self.respond(201, new)
             if action == 'profiles/delete':
                 if not account: raise ValueError('帳號無效。')
@@ -188,10 +192,9 @@ class Handler(BaseHTTPRequestHandler):
                     store.save()
                 return self.respond(200, {'ok': True})
             if action == 'install':
-                inst = self.server.installs.get(provider)
-                if inst and inst.state == 'running': return self.error(409, '安裝流程已在進行中。')
-                self.server.installs[provider] = LoginFlow(provider, install_args(provider), failure='安裝沒有完成，請確認網路連線後再試。', kind='update' if find_cli(provider) else 'install')  # #424: for the toast
-                return self.respond(202, self.server.installs[provider].view())
+                args, what = install_args(provider), 'update' if find_cli(provider) else 'install'  # #424: for the toast
+                inst = flow_start(self.server.installs, provider, lambda: LoginFlow(provider, args, failure='安裝沒有完成，請確認網路連線後再試。', kind=what))
+                return self.respond(202, inst.view()) if inst else self.error(409, '安裝流程已在進行中。')
             if action == 'check':  # one tiny request, to learn whether this sign-in can really be used
                 path = find_cli(provider); s = P.spec(self.server.store.data, provider) or {}
                 if not path or not s.get('signed_in_file'): raise ValueError('這個模型不需要檢查。')
@@ -215,8 +218,9 @@ class Handler(BaseHTTPRequestHandler):
                 if flow and flow.state == 'running': return self.error(409, '登入流程已在進行中。')
                 default = (login_methods(provider) or [('', '')])[0][0]
                 if account and account['type'] != 'login': raise ValueError('API 金鑰帳號不需要登入。')
-                logins[login_key] = LoginFlow(provider, login_args(provider, body.get('method') or default), account)
-                return self.respond(202, logins[login_key].view())
+                args = login_args(provider, body.get('method') or default)
+                flow = flow_start(logins, login_key, lambda: LoginFlow(provider, args, account))
+                return self.respond(202, flow.view()) if flow else self.error(409, '登入流程已在進行中。')
             if action == 'login/cancel':
                 if flow: flow.cancel()
                 return self.respond(200, flow.view() if flow else {'state': 'idle'})
@@ -453,11 +457,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not re.fullmatch(r'[A-Za-z0-9]{16}', password): return self.error(400, '應用程式密碼是 16 個英文字母。請貼上 Google 產生的那一組，不是你的 Google 登入密碼。')
                 try:
                     gmail_check(address.strip(), password)
-                    secret_id = saved.get('secretId') or ID(); secret_set(secret_id, password)
+                    gmail_keep(store, address.strip(), password)  # connkeys.py
                 except RuntimeError as exc: return self.error(409, str(exc))
-                with store.lock:
-                    st = store.data['settings']; st['gmail'] = dict(address=address.strip(), secretId=secret_id)
-                    st['sharedMcp'] = list(dict.fromkeys((st.get('sharedMcp') or []) + [GMAIL_ID])); store.save()
                 return self.respond(200, {'ok': True, 'address': address.strip()})
             if len(parts) == 4 and parts[:2] == ['api', 'jobs'] and parts[3] == 'stream' and self.command == 'GET' and not self.device: return stream_route(self, parts[2])
             if parts[:2] == ['api', 'sync']: return sync_route(self, store, parts, path)
@@ -517,16 +518,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not entry or not isinstance(config, dict): return self.error(404, '找不到這個連接器，或它已經複製過了。')
                 with store.lock:
                     if any(same_name(c['name']) == same_name(entry['name']) for c in store.data['connectors']): return self.error(400, 'Zook 已經有同名的連接器。')
-                try:
-                    record, secrets_found = connector_from_config(entry['name'][:80], config)
-                    connector_keep_secrets(record, secrets_found)
+                try: record, was_on = connector_copy_save(store, entry['name'][:80], config, ident)  # connkeys.py
                 except ValueError as exc: return self.error(400, str(exc))
-                record['origin'] = ident
-                with store.lock:
-                    st = store.data['settings']; shared = st.get('sharedMcp') or []; was_on = ident in shared
-                    st['sharedMcp'] = [x for x in shared if x != ident]
-                    try: store.add('connectors', record)
-                    except Exception: st['sharedMcp'] = shared; raise
+                except RuntimeError as exc: return self.error(409, str(exc))
                 on, test = connector_first_test(store, 'zook:' + record['id'], was_on)
                 return self.respond(201, dict(id='zook:' + record['id'], name=record['name'], on=on, test=test))
             if path == '/api/connector-catalog' and self.command == 'GET' and not self.device: return self.respond(200, catalog_view(store))
@@ -563,17 +557,10 @@ class Handler(BaseHTTPRequestHandler):
             if parts[:2] == ['api', 'connectors'] and len(parts) in (2, 3):
                 body = self.body() if self.command in ('POST', 'PATCH') else {}
                 try:
-                    with store.lock: existing = next((c for c in store.data['connectors'] if len(parts) == 3 and c['id'] == parts[2]), None)
+                    with store.lock: existing = copy.deepcopy(next((c for c in store.data['connectors'] if len(parts) == 3 and c['id'] == parts[2]), None))
                     if len(parts) == 3 and not existing: return self.error(404, '找不到這個連接器。')
                     if (len(parts) == 2 and self.command == 'POST') or (existing and self.command == 'PATCH'):
-                        record, secret = connector_fields(body, existing)
-                        with store.lock:
-                            if any(same_name(c['name']) == same_name(record['name']) and c['id'] != record['id'] for c in store.data['connectors']): raise ValueError('已經有同名的連接器（大小寫不同也算同名）。')
-                        more = body.get('moreSecrets') if isinstance(body.get('moreSecrets'), dict) else {}
-                        written = connector_keys_write(record, secret, {k: v.strip() for k, v in more.items() if k in record['moreSecrets'] and isinstance(v, str) and v.strip()})  # new Keychain items; nothing changed if one fails
-                        old_keys, drop = connector_publish(store, record, written)  # saved with its keys as one change (myskills.py)
-                        for blob in drop: blob_delete(blob)  # the address or the way to sign in changed
-                        for old in old_keys: secret_drop(old)  # the keys these replaced
+                        record = connector_save(store, body, existing)  # with its keys (connkeys.py)
                         if existing: return self.respond(200, dict(id='zook:' + record['id'], name=record['name']))
                         on, test = connector_first_test(store, 'zook:' + record['id'], waiting=True)  # on for every Bot only once it worked (#303)
                         return self.respond(201, dict(id='zook:' + record['id'], name=record['name'], on=on, test=test))
@@ -583,10 +570,11 @@ class Handler(BaseHTTPRequestHandler):
                             st = store.data['settings']; st['sharedMcp'] = [x for x in st.get('sharedMcp') or [] if x != 'zook:' + existing['id']]
                             store.save()
                         for secret_id in connector_secret_ids(existing): secret_delete(secret_id)
-                        for blob in connector_blob_ids(existing): blob_delete(blob)
+                        for blob in connector_blob_ids(existing) + [existing.get('private')]: blob_delete(blob)
                         return self.respond(200, {'ok': True})
                 except ValueError as exc: return self.error(400, str(exc))
                 except RuntimeError as exc: return self.error(409, str(exc))
+                except OSError: return self.error(500, '沒有儲存：無法儲存設定，請確認磁碟還有空間。')
                 return self.error(404, '找不到資源。')
             if len(parts) == 4 and parts[:2] == ['api', 'mcp'] and parts[3] == 'test' and self.command == 'POST':
                 self.body()

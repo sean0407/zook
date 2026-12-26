@@ -302,7 +302,7 @@
         problem('');
         for (const line of (d.get('env') || '').split('\n').map(x => x.trim()).filter(Boolean)) {
           const at = line.indexOf('=');
-          if (at < 1) { problem('環境變數每行要寫成「名稱=值」，例如 API_KEY=abc。', 'env'); return; }
+          if (at < 1) { problem('環境變數每行要寫成「名稱=值」，例如 MODE=fast。', 'env'); return; }
           env[line.slice(0, at).trim()] = line.slice(at + 1).trim();
         }
         const secret = (transport === 'http' ? d.get('secretHttp') : d.get('secretStdio')).trim();

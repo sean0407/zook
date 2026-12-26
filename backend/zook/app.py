@@ -1,6 +1,6 @@
 # The running service: schedules, replies, group discussions. Loaded by backend/server.py into one shared namespace.
 class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Triggers, Syncing, Waiting, Compacting, Teams, Intros, Preparing, ThreadingHTTPServer):
-    daemon_threads = True
+    daemon_threads = True; request_queue_size = 128  # a burst of requests waits in line
     def __init__(self, address, store, assets, token):
         super().__init__(address, Handler)
         self.store, self.assets, self.token = store, pathlib.Path(assets).resolve(), token
@@ -60,7 +60,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             try: proc.wait(timeout=3)
             except subprocess.TimeoutExpired: proc.kill()
         with self.store.lock:
-            if not want or (self.remote_proc is not None and self.remote_proc.poll() is None): return
+            if not want or self.__dict__.get('closing') or (self.remote_proc is not None and self.remote_proc.poll() is None): return
             self.bridge_token = secrets.token_urlsafe(32); self.remote_relay = relay
             try:
                 # The token goes down a pipe. In the environment any program of this user could read it (ps shows it), and with it

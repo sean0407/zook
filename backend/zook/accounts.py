@@ -130,6 +130,7 @@ class Updater:
     def _download(self, asset, latest):
         work = pathlib.Path(tempfile.mkdtemp(prefix='zook-update-')); mount = work / 'mount'; attached = False
         try:
+            if not re.fullmatch(r'sha256:[0-9a-fA-F]{64}', asset['digest']): raise RuntimeError('這個版本沒有提供檢查碼，無法確認檔案正確，已取消。')
             image = work / 'Zook.dmg'; digest = hashlib.sha256(); size = 0
             request = urllib.request.Request(asset['url'], headers={'User-Agent': 'Zook-updater'})
             with urllib.request.urlopen(request, timeout=60) as response, open(image, 'wb') as out:
@@ -139,7 +140,7 @@ class Updater:
                     size += len(chunk)
                     if size > UPDATE_MAX_BYTES: raise RuntimeError('下載的檔案過大，已取消。')
                     digest.update(chunk); out.write(chunk)
-            if asset['digest'].startswith('sha256:') and asset['digest'][7:].lower() != digest.hexdigest(): raise RuntimeError('下載的檔案和發佈的檢查碼不符，已取消。')
+            if asset['digest'][7:].lower() != digest.hexdigest(): raise RuntimeError('下載的檔案和發佈的檢查碼不符，已取消。')
             mount.mkdir()
             run = lambda *argv: subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180).returncode
             if run('/usr/bin/hdiutil', 'attach', '-nobrowse', '-readonly', '-noautoopen', '-mountpoint', str(mount), str(image)) != 0: raise RuntimeError('無法開啟下載的安裝檔。')
@@ -237,6 +238,7 @@ def secret_set(account_id, value):
     """Store an API key in the macOS Keychain. The key travels on stdin, never on a command line."""
     _secret_forget(account_id)
     try: _secret_write(account_id, value)
+    except (OSError, subprocess.TimeoutExpired): secret_delete(account_id); raise RuntimeError('無法把金鑰存進鑰匙圈，請確認磁碟還有空間、鑰匙圈沒有鎖住，再試一次。')
     finally: _secret_forget(account_id)  # again once written: a read made while it was being written may hold the old value
 
 
@@ -832,6 +834,7 @@ def connector_fields(body, existing=None):
 
 def connector_view(record):
     """What the interface may know about a Zook connector: everything except the secret itself."""
+    record = connector_hidden(record)[0]  # nor one typed into its settings (connkeys.py)
     return dict(command=record.get('command', ''), url=record.get('url', ''), env=record.get('env') or {},
                 secretName=record.get('secretName', ''), hasSecret=bool(record.get('secretId')),
                 moreSecrets=[dict(name=k, saved=bool(v)) for k, v in sorted((record.get('moreSecrets') or {}).items())])

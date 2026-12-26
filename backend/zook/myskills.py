@@ -149,23 +149,29 @@ def secret_drop(ident):
 def connector_publish(store, record, written):
     """Save an edited or new connector with its new keys, as one change. Keys this edit did not change follow what is saved now
     (another edit may have replaced them meanwhile). If saving fails, nothing changes and the new keys are deleted.
-    Returns (the keys nothing uses any more, sign-ins to delete); both are deleted by the caller once this is saved."""
+    Returns (the keys nothing uses any more, sign-ins and keys in the settings to delete); both are deleted by the caller once this is saved."""
+    def undo():
+        for ident in written.values(): secret_delete(ident)
+        blob_delete(record.get('private'))
     with store.lock:
+        try: _connector_name_free(store, record)  # one of the same name may have been added meanwhile
+        except ValueError: undo(); raise
         current = copy.deepcopy(next((c for c in store.data['connectors'] if c['id'] == record['id']), None)) or {}
         if '' not in written and record.get('secretId') and current.get('secretId'): record['secretId'] = current['secretId']
         for key in record['moreSecrets']:
             if key not in written and (current.get('moreSecrets') or {}).get(key): record['moreSecrets'][key] = current['moreSecrets'][key]
         stale, drop = current.get('oauth'), connector_blob_ids(current)  # read now, so a sign-in that just finished is not lost
-        if stale and record['transport'] == 'http' and record['url'] == current.get('url') and '' not in written:  # still the same sign-ins
-            record['oauth'] = stale; drop = []
-            if current.get('otherAccounts'): record['otherAccounts'] = current['otherAccounts']
+        if stale and record['transport'] == 'http' and '' not in written:
+            same = connector_hidden(current)[0]  # as the edit form showed it, with marks where a key is
+            if record['url'] == same.get('url'):  # still the same sign-ins
+                record['oauth'] = same['oauth']; drop = []
+                if same.get('otherAccounts'): record['otherAccounts'] = same['otherAccounts']
+        if current.get('private') and current['private'] != record.get('private'): drop = drop + [current['private']]
         before = list(store.data['connectors'])
         store.data['connectors'] = [c for c in before if c['id'] != record['id']] + [record]; connector_touch(record['id'])  # settings and keys published together
         try: store.save()
         except Exception:
-            store.data['connectors'] = before
-            for ident in written.values(): secret_delete(ident)
-            raise
+            store.data['connectors'] = before; undo(); raise
     keep = set(connector_secret_ids(record))
     return [x for x in connector_secret_ids(current) if x not in keep], drop
 
