@@ -44,6 +44,7 @@ def _editable_skill(store, record_id):
     with store.lock: record = copy.deepcopy(next((x for x in store.data['skills'] if x['id'] == record_id), None))
     if not record: raise LookupError('找不到這個 Skill。')
     if record.get('originPath'): raise ValueError('這個 Skill 是從其他工具匯入的，會跟著原來源更新，不能在這裡編輯。')
+    if not own_folder(record.get('folder')): raise ValueError('這個 Skill 的資料夾名稱不對，請移除後重新建立。')
     return record
 
 

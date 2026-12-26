@@ -71,8 +71,7 @@ def backup_check(data):
     for group in (data['bots'] + trash, data.get('groups') or [], *[chats(b) for b in data['bots'] + trash]):
         ids = [x['id'] for x in group]
         if len(ids) != len(set(ids)): raise ValueError('備份檔的內容不完整。')
-    for chat in [c for b in data['bots'] + trash for c in chats(b)]:  # what a copy says a CLI conversation was told is not taken: its next message gets the whole preamble (#462)
-        if isinstance(chat.get('native'), dict): chat['native']['preamble'] = ''
+    foreign_check(data)  # folder names, attachments, model names, work that was going on (foreign.py)
     for g in data.get('groups') or []:
         if 'taskRun' in g and not task_run_ok(g['taskRun']): g.pop('taskRun')  # 任務引擎's books, only in the shape Zook writes
     if isinstance(data['settings'].get('backup'), dict): data['settings']['backup'].pop('folder', None)  # a place on some Mac's disk is never taken from a copy
@@ -99,11 +98,7 @@ def backup_restore(app, name, stop=False):
     except (OSError, EOFError, UnicodeError, RecursionError, KeyError, _zipfile.BadZipFile): raise ValueError('這份備份無法讀取，資料沒有變動。')
     busy = backup_busy(store)
     if busy and not stop: raise Busy(backup_busy_text(busy))
-    for bot in data['bots']: bot.pop('queue', None)  # messages that were waiting when the copy was made have been sent since
-    for job in data.get('jobs') or []:  # a reply running when the copy was made belongs to the Zook that ran it: never started again here
-        if isinstance(job, dict) and job.get('status') == 'running':
-            for key in ('runner', 'runnerSalt', 'cliPid', 'interrupted', 'reattach'): job.pop(key, None)
-            job.update(status='failed', error='備份當時這則回覆還沒完成。')
+    foreign_skills(store, data, BACKUP_NAME.fullmatch(name).group(1))
     safety = backup_write(store, 'safety', store.data); held = held_marks(store)
     stopped = backup_stop_busy(app, store) if busy else []  # 停止後還原: only once the copy of what is there now is safely written
     halted = sync_halt(store)  # saved first: if Zook stops halfway, the older data is never sent to the other Macs
@@ -139,11 +134,11 @@ def backup_restore(app, name, stop=False):
         except OSError: pass
         raise ValueError('這份備份無法讀取，資料沒有變動' + ('，但%s的回覆已經停止。' % '、'.join(x['name'] for x in stopped) if stopped else '。'))
     shutil.rmtree(str(aside), ignore_errors=True)
-    restore_keep_access(here, fresh.data)  # and after the upgrades the loaded file got
+    restore_keep_access(here, fresh.data); foreign_quiet(fresh.data)  # and after the upgrades the loaded file got
     store.data = fresh.data; _active['data'] = store.data
     store.chat_forget()  # the files on disk are the copy's now
     auto_migrate(store, tell=False)  # a copy from before #359 may have Bots on 自動選擇: fixed now, told below with the rest
-    store.save(everything=True)
+    lost = skills_without_files(store); store.save(everything=True)
     held_names = held_told(store, held, '還原備份後，這些 Bot 不是這台 Mac 現在允許的樣子')
     files = backup_is_files(path)
     if files:  # the files that are missing now are put back in the background; the user is told when it is done
@@ -151,7 +146,7 @@ def backup_restore(app, name, stop=False):
         threading.Thread(target=backup_files_restore, args=(store, path), daemon=True).start()
     else: knowledge_requeue(store)  # 處理中 in the copy: read again, or said to be missing (knowledge.py)
     # Older data must not be sent to the other Macs as if it were new, nor its gaps as deletions: syncing stops until it is switched on again.
-    return safety, halted, dict(restored=backup_counts(store.data), held=held_names, filesPending=files, stopped=stopped)
+    return safety, halted, dict(restored=backup_counts(store.data), held=held_names, filesPending=files, stopped=stopped, skillsLost=lost)
 
 
 def sync_halt(store):
@@ -176,7 +171,6 @@ def recover_data(store):
         try:
             store.data = backup_check(backup_read(backup_path(store, backup['name'])))
         except (OSError, ValueError, UnicodeError, RecursionError, EOFError, KeyError, TypeError, _zipfile.BadZipFile): continue
-        for bot in store.data['bots']: bot.pop('queue', None)
         # Nothing on this Mac says what it allows now, and the copy may be from before something was taken back: every Bot is held in,
         # no connector or custom CLI is on, and phones pair again.
         restore_keep_access(NOTHING_HERE(), store.data); store.data['remoteDevices'] = []
@@ -643,7 +637,7 @@ def recover_deleted_bots(store):
         for bot in (old.get('bots') if isinstance(old, dict) and isinstance(old.get('bots'), list) else []):
             if isinstance(bot, dict) and bot.get('id') in wanted and isinstance(bot.get('name'), str) and bot['name'].strip():
                 wanted.discard(bot['id'])
-                found = dict(copy.deepcopy(bot), deletedAt='', recovered=path.name); found.pop('queue', None); hold_in(found)  # an old copy is not what this Mac allows now
+                found = dict(copy.deepcopy(bot), deletedAt='', recovered=path.name); foreign_bot(found); hold_in(found)  # an old copy is not what this Mac allows now
                 store.data.setdefault('deletedBots', []).append(found)
     trash = store.data.get('deletedBots', []); gone = trash[:-TRASH_KEEP]; del trash[:-TRASH_KEEP]
     forget_trashed_copies(store, gone)

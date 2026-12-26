@@ -154,7 +154,7 @@ class Handler(BaseHTTPRequestHandler):
                     for b in users: b['account'] = ''  # back to the CLI's own sign-in, said below; one 自動配 matched is still held to a subscription (#132)
                     (store.data.get('accountInfo') or {}).pop(login_key, None); (store.data.get('quota') or {}).pop(login_key, None); store.save()
                 secret_delete(account['id'])
-                problem = agy_account_remove(self.server, account['id']) if provider == 'antigravity' else shutil.rmtree(str(_active['dir'] / 'accounts' / account['id']), ignore_errors=True)
+                problem = agy_account_remove(self.server, account['id']) if provider == 'antigravity' and own_folder(account['id']) else folder_gone(store, 'accounts', account['id'])
                 if problem:  # its agy keychain could not be cleared: the account stays, so removing it can be tried again
                     with store.lock:
                         store.data['accounts'].append(account)
@@ -491,11 +491,11 @@ class Handler(BaseHTTPRequestHandler):
                         store.data['skills'] = [x for x in store.data['skills'] if x['id'] != record['id']]
                         st = store.data['settings']; st['disabledSkills'] = [x for x in st['disabledSkills'] if x != ZOOK_SKILL + record['id']]
                         store.save()
-                    shutil.rmtree(str(store.dir / 'skills' / record['folder']), ignore_errors=True)
+                    folder_gone(store, 'skills', record['folder'])
                     return self.respond(200, {'ok': True})
                 if len(parts) == 4 and parts[3] == 'update' and self.command == 'POST':
                     self.body()
-                    if not record.get('originPath') or not os.path.isfile(os.path.join(record['originPath'], 'SKILL.md')): return self.error(409, '找不到原本的來源，無法更新。')
+                    if not own_folder(record['folder']) or not record.get('originPath') or not os.path.isfile(os.path.join(record['originPath'], 'SKILL.md')): return self.error(409, '找不到原本的來源，無法更新。')
                     stamp = skill_stamp(record['originPath'])  # taken first: a change made while copying still shows the button
                     if not stamp: return self.error(409, '讀不到原本來源的檔案。')
                     try: made = skill_copy(record['originPath'], store.dir / 'skills' / record['folder'], still=(store.lock, lambda: any(x['id'] == record['id'] and x['folder'] == record['folder'] for x in store.data['skills'])))

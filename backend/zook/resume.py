@@ -70,7 +70,7 @@ def resume_age_ok(when, now=None):
     except ValueError: return False
     if then.tzinfo is None: then = then.replace(tzinfo=datetime.timezone.utc)
     now = now or datetime.datetime.now(datetime.timezone.utc)
-    return now - then <= datetime.timedelta(hours=RESUME_HOURS)  # a clock set back counts as recent
+    return -datetime.timedelta(minutes=10) <= now - then <= datetime.timedelta(hours=RESUME_HOURS)  # a clock set back a little counts as recent
 
 
 def done_actions(job, limit=15):

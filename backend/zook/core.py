@@ -239,7 +239,7 @@ class StoreBase:
             if job['status'] == 'running':
                 job.update(status='failed', error='服務重新啟動，工作已中斷。'); interrupted_at(job, self.stopped_at)  # resume.py carries it on
                 self.finish_message(job, '', 'failed')
-        if recovered: self.data['settings']['recovered'] = recovered; sync_halt(self)
+        if recovered: self.data['settings']['recovered'] = recovered; foreign_quiet(self.data); sync_halt(self)
         self.note_damaged(); recent_start(self)  # recent.py (#368)
         if self.__dict__.pop('_split_due', False): self.chats_split(self.__dict__.pop('_split_first', False))  # older data: every conversation becomes a file, then the main file changes form
         else: self.save(everything=True)
@@ -292,8 +292,9 @@ def upload_original(name):
 
 def upload_meta(store, upload_id):
     if not isinstance(upload_id, str) or not re.fullmatch(r'[0-9a-f]{32}', upload_id): return None
-    try: return json.loads((store.dir / 'uploads' / upload_id / 'meta.json').read_text(encoding='utf-8'))
+    try: meta = json.loads((store.dir / 'uploads' / upload_id / 'meta.json').read_text(encoding='utf-8'))
     except (OSError, ValueError): return None
+    return dict(meta, id=upload_id, name=upload_name(meta.get('name'))) if isinstance(meta, dict) else None  # the file may have come from a backup
 
 
 import unicodedata
@@ -310,8 +311,8 @@ def attachments_for(store, ids):
 
 def place_attachments(store, bot_id, attachments):
     """Copy attached files into a Bot's workspace (attachments/). Returns their paths there."""
-    folder = store.dir / 'workspaces' / bot_id / 'attachments'
-    paths = []
+    folder, paths = store.dir / 'workspaces' / bot_id / 'attachments', []
+    attachments = [dict(a, name=upload_name(a['name'])) for a in attachments]  # another Mac or a backup may have named it
     with bot_folder(store, bot_id, 'attachments') as fd:
         for a in attachments:
             name = '%s-%s' % (a['id'][:8], a['name'])
@@ -385,6 +386,7 @@ def clear_folder(fd, depth=0):
 
 def write_into_folder(fd, name, source, keep=False):
     """Write a new regular file into an open folder. With keep, a regular file already there stays as it is."""
+    if '/' in name or name in ('', '.', '..'): raise OSError('not a file name')
     try: info = os.stat(name, dir_fd=fd, follow_symlinks=False)
     except FileNotFoundError: info = None
     if info is not None:
@@ -765,7 +767,7 @@ def bot_model(store, bot):
     settings = store.data['settings']
     provider = (bot.get('provider') if bot.get('provider') != 'auto' else '') or settings.get('provider', 'codex')  # a Bot left on 自動選擇 by an older Mac: never a pick (#359)
     model = bot.get('model') or (settings.get('model', '') if provider == settings.get('provider', 'codex') else '')
-    return provider, model
+    return provider, '' if str(model).startswith('-') else model  # never an option of its CLI
 
 
 def bot_model_text(store, bot):
