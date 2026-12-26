@@ -777,7 +777,7 @@ class Handler(BaseHTTPRequestHandler):
                     if len(parts) == 3 and self.command == 'PATCH':
                         body = self.body()
                         if edit_conflict(group, body, GROUP_FORM_KEYS): return self.error(409, EDIT_ELSEWHERE)
-                        candidate = copy.deepcopy(group); set_group_fields(store, candidate, body); store.lock.only(group, candidate, ('name',))
+                        candidate = copy.deepcopy(group); set_group_fields(store, candidate, body); store.lock.only(*(dict(g, hostId=group_host(store, g) or '') for g in (group, candidate)), ('name',))
                         added = candidate['messages'][len(group['messages']):]  # the discussion may still be running, so its messages stay as they are
                         group.update({k: candidate[k] for k in GROUP_FORM_KEYS if k in candidate}); group['messages'].extend(added)
                         store.save(); return self.respond(200, page_group(group))

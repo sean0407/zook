@@ -91,6 +91,7 @@ def _write_whole(path, text):
 
 BACK_KINDS = ('bots', 'groups', 'jobs', 'schedules', 'memories', 'knowledge', 'deletedBots')
 BACK_BOT = ('name', 'color', 'shape', 'section', 'pinned', 'jobTitle')  # changes of these alone are taken back
+BACK_BLANK = dict(effort='standard', features={}, account='', model='', persona='', instructions='', mode='free', turnLimit=4, checkMode='name', checkerId='')  # what a field that is missing or empty means
 
 
 def taken_back(method, parts):
@@ -129,11 +130,13 @@ class SaveLock:
 
     def only(self, now, after, keys):
         """Lock held. A form also holds what a Bot may do: unless these keys are all it changes, nothing of it is taken back."""
-        if any(now.get(k) != after.get(k) for k in set(now) | set(after) if k not in keys): self.noted = None
+        value = lambda x, k: x.get(k) or BACK_BLANK[k] if k in BACK_BLANK else x.get(k)
+        if any(value(now, k) != value(after, k) for k in set(now) | set(after) if k not in keys): self.noted = None
 
     def note(self, method, kind, name):
         """The lists of BACK_KINDS and the sections as they are, and [(dict or list, a shallow copy of it)] of what is in the Bot or group it is
-        about. Of messages only which ones there are, and the board of a task run, which is written again in place."""
+        about. Of messages only which ones there are, and the board of a task run, which is written again in place. With them the history
+        of the schedules that started the group, and the cards of theirs that are still up after their reply (latecard.py): no others."""
         data = self.store.data
         places = [(data, k, data.get(k)) for k in BACK_KINDS] + [(data['settings'], 'sections', data['settings'].get('sections'))]
         out = [(value, value.copy()) for _, _, value in places if value is not None]
@@ -142,6 +145,12 @@ class SaveLock:
         if kind == 'bots' and method == 'DELETE': todo += [g for g in data['groups'] if name in g['botIds']]  # it leaves them
         boards = [m for g in todo if g.get('taskRun') for m in g['messages'] if m.get('taskBoard') == g['taskRun'].get('id')]
         out += [(m, m.copy()) for m in boards]
+        owner = dict(bots='botId', groups='groupId').get(kind)
+        for job in data['jobs'] if owner else []:
+            if job.get(owner) != name or not job.get('approvals'): continue
+            cards = [a for a in open_approvals(job) if a.get('kept')]; calls = {a.get('toolCallId') for a in cards}
+            out += [(x, x.copy()) for x in cards + [c for c in job.get('toolCalls') or [] if cards and c.get('id') in calls]]
+        if kind == 'groups': todo += [s for s in data['schedules'] if s.get('groupId') == name or any(r.get('targetId') == name for r in s.get('runs') or [])]
         while todo:
             x = todo.pop(); was = x.copy(); out.append((x, was))
             for key, value in was.items() if type(x) is dict else enumerate(was):

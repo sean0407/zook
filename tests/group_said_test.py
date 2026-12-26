@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """What a group discussion hands on: what each member is given to read, waiting for a busy host, how a discussion ended (also in a
 schedule's history), and the words about it. No CLI is started: each reply is played by a function."""
-import datetime, importlib.util, os, sys, tempfile, threading, time, unittest
+import datetime, http.client, importlib.util, os, sys, tempfile, threading, time, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -294,6 +294,37 @@ class HowItEnded(Base):
         self.assertEqual(run['status'], 'failed'); self.assertIn('主持人', run['reason'])
         with self.store.lock: job['status'] = 'completed'; self.app.continue_group(self.g)
         self.assertEqual(self.settled(item)['status'], 'done'); self.assertEqual(item['lastStatus'], 'sent')
+
+    def press(self, path):
+        conn = http.client.HTTPConnection('127.0.0.1', self.app.server_address[1], timeout=15); self.addCleanup(conn.close)
+        conn.request('POST', '/api/groups/g1/' + path, '{}', {'Authorization': 'Bearer local-token'}); return conn.getresponse().status
+
+    def goes_on_only_once_saved(self, item, path):
+        """The disk is full when the user presses it: the schedule's history still belongs to the discussion as it was; pressed again, it follows and ends."""
+        threading.Thread(target=self.app.serve_forever, daemon=True).start(); self.addCleanup(self.app.shutdown)
+        with self.store.lock: runs = item['runs']; run = runs[-1]; was = (dict(item, runs=list(runs)), dict(run))
+        with mock.patch.object(self.store, 'save_main', side_effect=OSError(28, 'full')): self.assertEqual(self.press(path), 500)
+        with self.store.lock:
+            self.assertEqual((item, run), was); self.assertIs(item['runs'], runs); self.assertIs(runs[-1], run); self.assertEqual(self.g['status'], 'idle')
+        self.assertEqual(self.press(path), 202); run = self.settled(item)
+        self.assertEqual((run['status'], item['lastStatus'], len(item['runs'])), ('done', 'sent', 1)); self.assertNotEqual(run['runId'], was[1]['runId'])
+
+    def test_a_pause_whose_continue_was_not_saved_can_be_continued(self):
+        self.g['mode'] = 'split'; item = self.schedule(); job = self.busy('h')
+        with mock.patch.object(m, 'GROUP_BUSY_WAIT', 0): self.run_it(item); self.settled(item)
+        with self.store.lock: job['status'] = 'completed'
+        self.goes_on_only_once_saved(item, 'continue')
+
+    def test_a_task_whose_retry_was_not_saved_can_be_retried(self):
+        self.g['mode'] = 'auto'; self.msg('每日整理'); item = self.schedule(lastStatus='failed', lastError='沒做完')
+        task = dict(id='t1', n=1, title='報價', assignee='a', spec='寫', doneWhen='好', changes='none', status='stuck', attempts=[])
+        run = self.g['taskRun'] = dict(id='k', status='done', groupRunId='r1', hostId='h', origin='schedule', tasks=[task], goal='x', attempts=1)
+        item['runs'] = [dict(id='r', kind='group', targetId='g1', status='failed', reason='沒做完', summary='', finishedAt=m.NOW(), runId='r1', messageId=self.g['messages'][0]['id'])]
+        self.msg('整理好了', 'h')
+        def engine(group_id, run_id, resume=False):
+            with self.store.lock:
+                if self.g['runId'] == run_id: task['status'] = run['status'] = 'done'
+        with mock.patch.object(self.app, 'run_task_engine', engine): self.goes_on_only_once_saved(item, 'tasks/t1/retry')
 
     def test_waits_for_a_task_run_zook_has_not_looked_at_yet(self):
         self.app.resumed = False; self.msg('每日整理'); item = self.schedule(); self.g['taskRun'] = dict(id='k', status='stopped', interrupted=m.NOW(), tasks=[])

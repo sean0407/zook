@@ -459,6 +459,28 @@ class Refused(Base):
         server.save_again(self.store); again = self.again().data
         self.assertEqual(([d['id'] for d in again['remoteDevices']], again['sync']['folder']), (['tablet'], ''))  # written as soon as there is room
 
+    def test_a_name_changed_in_the_whole_form_is_taken_back(self):
+        """The window sends every field of its form; one that older data does not have, sent as what it means when missing, is not a change.
+        Any other difference is, and then nothing is taken back."""
+        host = next(b for b in self.store.data['bots'] if b['id'] in self.group['botIds'] and b.get('isAdmin'))['id']
+        with self.store.lock:
+            for key in ('effort', 'features', 'account', 'persona'): self.bot.pop(key, None)
+            for key in ('hostId', 'mode', 'checkMode', 'turnLimit', 'checkerId', 'instructions'): self.group.pop(key, None)
+            self.store.save()
+        b, g = self.bot, self.group
+        def bot_form(): return dict(name='新名', shape=b.get('shape'), color=b.get('color'), instructions=b.get('instructions') or '', persona='', provider=b.get('provider'), model=b.get('model') or '', effort='', features={}, account='', base=json.loads(json.dumps(b)))
+        def group_form(): return dict(name='新名', botIds=list(g['botIds']), hostId=host, mode='free', turnLimit=4, checkMode='name', checkerId='', instructions='', base=json.loads(json.dumps(g)))
+        for path, item, form, changes in (('/api/bots/' + b['id'], b, bot_form, (dict(features={'browser': False}), dict(instructions='不要對外寄信'), dict(persona='謹慎'), dict(alwaysAllow=False), dict(allowCommands=False), dict(enabledMcp=[]))),
+                                          ('/api/groups/g1', g, group_form, (dict(hostId=''), dict(checkMode='none'), dict(instructions='不要對外寄信'), dict(turnLimit=5)))):
+            whole = json.loads(json.dumps(item))
+            with self.full(): self.assertEqual(self.req('PATCH', path, form())[0], 500)
+            self.assertEqual(item, whole)
+            for change in changes:
+                with self.subTest(change), self.store.lock: item.clear(); item.update(json.loads(json.dumps(whole)), **({k: True if type(v) is bool else ['x'] for k, v in change.items() if type(v) is bool or v == []}))
+                with self.full(): self.assertEqual(self.req('PATCH', path, dict(form(), **change))[0], 500)
+                self.assertEqual({k: item.get(k) for k in change}, change)
+            with self.store.lock: item.clear(); item.update(whole)
+
     def test_a_task_board_goes_back_with_its_tasks(self):
         with self.store.lock:
             task = dict(id='t1', n=1, title='稿', assignee=self.group['botIds'][0], spec='寫', doneWhen='好', changes='none', status='ready', confirmed=False, attempts=[])
