@@ -82,8 +82,8 @@ def _write_whole(path, text):
     fd, name = tempfile.mkstemp(prefix='.w-', dir=str(path.parent))
     try:
         os.fchmod(fd, 0o600)
-        with os.fdopen(fd, 'w', encoding='utf-8') as f:
-            f.write(text); f.flush(); os.fsync(f.fileno())
+        with os.fdopen(fd, 'wb') as f:
+            f.write(utf8(text)); f.flush(); os.fsync(f.fileno())
         os.replace(name, path)
     finally:
         if os.path.exists(name): os.unlink(name)
@@ -101,7 +101,7 @@ class ChatFiles:
 
     def chat_forget(self):
         """What this Store believes is on disk is no longer true (the folder was replaced): start again from nothing."""
-        for cache in ('_chat_written', '_chat_lights', '_chat_sizes', '_chat_hot', '_chat_touched', '_chat_known', '_chat_failed'): self.__dict__.pop(cache, None)
+        for cache in ('_chat_written', '_chat_lights', '_chat_sizes', '_chat_hot', '_chat_touched', '_chat_known', '_chat_seen', '_chat_failed'): self.__dict__.pop(cache, None)
 
     def _chat_write(self, key, rel, messages, root=None):
         """Write one conversation if it differs from what is on disk. Returns True when it wrote."""
@@ -139,7 +139,14 @@ class ChatFiles:
             if not full and not (sweep and lights.get(key) != _chat_light(messages)): continue
             try: wrote += self._chat_write(key, rel, messages)
             except OSError as exc: failed.append((key, rel, str(exc)))  # one file that cannot be written must not stop the others, nor the main file
-        known = self.__dict__.setdefault('_chat_known', {})
+        self.__dict__.setdefault('_chat_known', {}).update(seen); self._chat_seen = seen
+        if sweep: self._chat_swept = now
+        self.chat_failures(failed)
+        return wrote
+
+    def chats_drop_gone(self):
+        """Lock held, after the main file was saved: the files of conversations deleted during this run."""
+        known = self.__dict__.get('_chat_known') or {}; seen = self.__dict__.get('_chat_seen') or known
         for rel, key in list(known.items()):
             if rel in seen: continue
             try: os.unlink(str(self.chat_root() / rel))  # deleted during this run
@@ -147,22 +154,19 @@ class ChatFiles:
             if '/' in rel:
                 try: os.rmdir(str((self.chat_root() / rel).parent))
                 except OSError: pass
-            for cache in (written, lights, sizes): cache.pop(key, None)
+            for cache in ('_chat_written', '_chat_lights', '_chat_sizes'): self.__dict__.get(cache, {}).pop(key, None)
             del known[rel]
-        known.update(seen)
-        if sweep: self._chat_swept = now
-        self.chat_failures(failed)
-        return wrote
 
     def chat_failures(self, failed):
-        """Say once, in the activity record, which conversation could not be written; it is tried again at every save."""
+        """Say once, in the activity record, which conversation could not be written, and notify; it is tried again at every save."""
         before = self.__dict__.get('_chat_failed') or set(); now = {rel for _, rel, _ in failed}
         for key, rel, why in failed:
             self.__dict__.setdefault('_chat_touched', set()).add(key[0])
             if rel not in before:
                 try: log_activity(self, 'backup', '對話檔 %s 寫不進去（%s），之後每次存檔都會再試' % (rel, why[:120]), by='Zook')
                 except Exception: pass
-        self._chat_failed = now
+        self._chat_failed = now; app = getattr(self, 'notice_app', None)
+        if now and not before and app is not None: app.notify('對話還沒存好', '有對話寫不進磁碟，可能是空間不足。每次存檔都會再試；在那之前關掉 Zook，最新的訊息會不見。', 'page', 'settings', '', always=True)
 
     def chats_split(self, first):
         """The data in memory holds every conversation (older data, or a backup put back). Write them all out as files and only
@@ -226,6 +230,7 @@ class ChatFiles:
                     have = {m.get('id') for m in found}; extra = [m for m in inline if isinstance(m, dict) and m.get('id') not in have]
                     inline[:] = found + extra
             elif bad or (expected and not inline): damaged.append((key, record))
+            if found is not None and not overlay and type(expected) is int and len(inline) < expected: self.__dict__.setdefault('_chat_short', []).append((key, record, expected - len(inline)))  # the last ones never reached the disk
         return damaged
 
     def save_main(self):
@@ -233,8 +238,8 @@ class ChatFiles:
         try:
             os.fchmod(fd, 0o600)
             self.data['savedAt'] = NOW()  # about when Zook last stopped, read at the next start (resume.py); a backup keeps its own
-            with os.fdopen(fd, 'w', encoding='utf-8') as f:
-                json.dump(chat_strip(self.data), f, ensure_ascii=False)
+            with os.fdopen(fd, 'wb') as f:
+                f.write(utf8(json.dumps(chat_strip(self.data), ensure_ascii=False)))
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(name, self.path)
@@ -242,13 +247,15 @@ class ChatFiles:
             if os.path.exists(name): os.unlink(name)
 
 
+def chat_name(store, key, record):
+    owner = next((x for x in (store.data.get('bots') or []) + (store.data.get('deletedBots') or []) + (store.data.get('groups') or []) if isinstance(x, dict) and x.get('id') == key[0]), {})
+    return ' · '.join(x for x in (str(owner.get('name') or 'Bot'), str((record or {}).get('title') or '') if key[1] else '') if x)
+
+
 def chats_from_backups(store, damaged):
     """Conversations whose file could not be read are looked up in the newest backup that has them. Returns what to tell the user."""
     notes, wanted = [], {key: record for key, record in damaged}
-    def name_of(key):
-        owner = next((x for x in (store.data.get('bots') or []) + (store.data.get('deletedBots') or []) + (store.data.get('groups') or []) if isinstance(x, dict) and x.get('id') == key[0]), {})
-        record = wanted.get(key) or {}
-        return ' · '.join(x for x in (str(owner.get('name') or 'Bot'), str(record.get('title') or '') if key[1] else '') if x)
+    name_of = lambda key: chat_name(store, key, wanted.get(key))
     current = {key: messages for key, rel, messages, _ in chat_conversations(store.data)}
     for backup in backup_list(store) if wanted else []:
         path = backup_path(store, backup['name'])
@@ -264,22 +271,32 @@ def chats_from_backups(store, damaged):
     return notes
 
 
-def backup_read(path):
-    """A backup as data. New ones are compressed; older ones are plain."""
+def backup_raw(path):
+    """The data part of a backup, as it was written. New ones are compressed; older ones are plain."""
+    most = 8 * MAX_BACKUP_FILE
     with open(str(path), 'rb') as f: head = f.read(2)
     if head == b'PK':  # a backup with files: its data part (backupplus.py)
-        with _zipfile.ZipFile(str(path)) as z, z.open('data.json') as f: raw = f.read(8 * MAX_BACKUP_FILE + 1)
-        if len(raw) > 8 * MAX_BACKUP_FILE: raise ValueError('備份檔太大。')
-        return json.loads(raw.decode('utf-8'))
-    if head == b'\x1f\x8b':
-        with gzip.open(str(path), 'rb') as f: raw = f.read(8 * MAX_BACKUP_FILE + 1)
-        if len(raw) > 8 * MAX_BACKUP_FILE: raise ValueError('備份檔太大。')
-        return json.loads(raw.decode('utf-8'))
-    with open(str(path), encoding='utf-8') as f: return json.load(f)
+        with _zipfile.ZipFile(str(path)) as z, z.open('data.json') as f: raw = f.read(most + 1)
+    else:
+        with (gzip.open if head == b'\x1f\x8b' else open)(str(path), 'rb') as f: raw = f.read(most + 1)
+    if len(raw) > most: raise ValueError('備份檔太大。')
+    return raw
+
+
+def backup_read(path):
+    """A backup as data. One made while half a character was in the data (foreign.py) is read too."""
+    return whole_json(backup_raw(path).decode('utf-8', 'surrogatepass'))
 
 
 class Store(AuditTrail, ChatFiles, StoreBase):  # AuditTrail: auditlog.py
     """The data in memory and on disk. StoreBase (core.py) loads and upgrades it; this part keeps the conversations in their files."""
+    def add(self, kind, item):
+        """Lock held. Put a new item in the data and save. When that fails it is taken out again, so 「failed」 means nothing was made."""
+        self.data[kind].append(item)
+        try: self.save()
+        except Exception:
+            self.data[kind][:] = [x for x in self.data[kind] if x is not item]; raise
+
     def load_conversations(self, existed, layout, recovered):
         """Called while loading, before the upgrades. Decides where the conversations come from."""
         root = self.chat_root(); damaged = []
@@ -330,8 +347,11 @@ class Store(AuditTrail, ChatFiles, StoreBase):  # AuditTrail: auditlog.py
 
     def note_damaged(self):
         """After loading: conversations whose file could not be read are looked up in the backups, and the user is told which."""
-        damaged = self.__dict__.pop('_chat_damaged', None)
-        if not damaged: return
-        notes = chats_from_backups(self, damaged)
+        damaged, short = self.__dict__.pop('_chat_damaged', None), self.__dict__.pop('_chat_short', [])
+        if not damaged and not short: return
+        notes = chats_from_backups(self, damaged or [])
+        for key, record, missing in short:
+            notes.append(dict(name=chat_name(self, key, record), backup='', backupAt='', missing=missing))
+            log_activity(self, 'backup', '對話「%s」最後 %d 則訊息沒有存進磁碟，已經不在' % (notes[-1]['name'], missing), by='Zook')
         note = self.data['settings'].get('recovered') or dict(at=NOW(), backup='', backupAt='', kept='', chatsOnly=True)
         note['chats'] = notes; self.data['settings']['recovered'] = note

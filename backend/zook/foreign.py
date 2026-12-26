@@ -3,6 +3,7 @@
 
 # ---- Half characters: an emoji cut in two (a lone surrogate) cannot be written as UTF-8, so one in the data would stop every save.
 _HALF = re.compile('[\ud800-\udfff]')
+_HALF_JSON = re.compile(r'[\ud800-\udfff]|\\u[dD]')  # as it is, or written as an escape
 
 
 def whole_text(value):
@@ -11,6 +12,24 @@ def whole_text(value):
     if isinstance(value, list): return [whole_text(x) for x in value]
     if isinstance(value, dict): return {whole_text(k): whole_text(v) for k, v in value.items()}
     return value
+
+
+def whole_json(text):
+    """json.loads, with half characters made whole."""
+    value = json.loads(text)
+    return whole_text(value) if _HALF_JSON.search(text) else value
+
+
+def utf8(text):
+    try: return text.encode('utf-8')
+    except UnicodeEncodeError: return whole_text(text).encode('utf-8')
+
+
+# ---- The main file: JSON that is not Zook's data is treated like a file that cannot be read (core.py, recover_data).
+def data_shape(data):
+    lists = lambda *keys: all(isinstance(data.get(k, []), list) for k in keys)
+    if not isinstance(data, dict) or not isinstance(data.get('bots'), list) or not isinstance(data.get('settings', {}), dict) or not lists('groups', 'jobs', 'memories', 'schedules', 'skills', 'connectors', 'accounts') \
+            or any(not isinstance(x, dict) for k in ('bots', 'groups', 'jobs') for x in data.get(k, [])): raise ValueError('not Zook data')
 
 
 # ---- Backups: everything a copy names that reaches the disk, a command line or a start of work. backup_check (upkeep.py) calls this

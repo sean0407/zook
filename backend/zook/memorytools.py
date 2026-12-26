@@ -6,6 +6,7 @@
 import re
 
 FORGET_LIST = 5
+MEMORY_MAX = 500
 
 # 「記住…」 refuses what plainly looks like a password or a key (#419): a Bot once said it would not keep a card PIN and saved it
 # to shared memory anyway. Few, precise rules, so ordinary memories (an extension, an order number, a date) still save.
@@ -94,7 +95,7 @@ def remember_tool(store, bot_id, runtime, origin):
         if looks_secret(content): return {'saved': False, 'reason': '這看起來是密碼或金鑰，沒有記下。'}  # #419; a replaced one stays
         with store.lock:
             mems = store.data['memories']; before = list(mems)
-            gone = None
+            gone = dropped = None
             if old:
                 hits = [m for m in mems if (not m.get('botId') or m.get('botId') == bot_id) and old in (m.get('id'), (m.get('id') or '')[:8])]
                 if len(hits) != 1: raise RuntimeError('找不到 id 為 %s 的記憶，請用記憶清單裡 [ ] 中的 id。' % old[:40])
@@ -106,9 +107,14 @@ def remember_tool(store, bot_id, runtime, origin):
             if not any(m['content'] == content and m.get('botId', '') == owner for m in mems):
                 item = dict(id=ID(), botId=owner, content=content, createdBy=bot_id, createdAt=NOW())
                 if origin != 'user': item['origin'] = origin  # written while nobody was watching: shown as such, and told apart in the prompt
-                mems.append(item); del mems[:-500]
+                mems.append(item)
+                if len(mems) > MEMORY_MAX and not gone:  # full: only this Bot's own oldest makes room, never what others use or the user shared
+                    dropped = next((m for m in mems if m.get('botId') == bot_id and m is not item), None)
+                    if dropped is None: mems[:] = before; return {'saved': False, 'reason': '記憶已滿 %d 則，沒有記下。請告訴使用者先刪掉不用的記憶。' % MEMORY_MAX}
+                    mems.remove(dropped)
             elif not gone: return {'saved': False, 'reason': '已經記過了'}
             memories_save(store, before)
+            if dropped: log_activity(store, 'data', '記憶已滿 %d 則，移除這個 Bot 自己最舊的一則：%s' % (MEMORY_MAX, dropped['content'][:100]), by=(store.find('bots', bot_id) or {}).get('name', ''))
         return dict({'saved': True, 'scope': scope}, **({'replaced': gone['content']} if gone else {}))
     return (runtime._schema('zook_remember', 'Save a long-term memory for future conversations (user preferences, facts, decisions). Never store secrets. '
                             'When the user corrects or changes something a memory says, give that memory\'s id in replaces instead of saving a second one.',

@@ -167,7 +167,7 @@ class StoreBase:
         if existed:
             try:
                 with self.path.open(encoding='utf-8') as f: self.data = json.load(f)
-                if not isinstance(self.data, dict) or not isinstance(self.data.get('bots'), list): raise ValueError('not Zook data')
+                data_shape(self.data)  # foreign.py
                 layout = self.data.pop('layout', None)
             except (ValueError, UnicodeError, RecursionError):
                 # A file cut short by a power loss or a full disk must not keep Zook from opening.
@@ -251,7 +251,7 @@ class StoreBase:
         Store.rev += 1
         recent_bump(self)  # recent.py (#368): a new message puts its Bot or group on top
         self.save_chats(everything)
-        self.save_main()
+        self.save_main(); self.chats_drop_gone()  # a deleted conversation's file goes last: a save that fails deletes nothing
 
     def find(self, collection, item_id):
         return next((x for x in self.data[collection] if x['id'] == item_id), None)

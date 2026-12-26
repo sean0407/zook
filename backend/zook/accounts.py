@@ -882,6 +882,11 @@ def skill_folder(name, taken):
     return folder
 
 
+def skill_folders_taken(store):
+    """Names on the list and names on disk: a restore can leave a folder that no Skill names any more."""
+    return {str(x.get('folder')).lower() for x in store.data['skills']} | {p.name.lower() for p in skills_home(store).iterdir()}
+
+
 def skill_title(root, fallback):
     try: text = (root / 'SKILL.md').read_text(errors='replace')[:128 * 1024]
     except OSError: return fallback, ''
@@ -895,7 +900,7 @@ def skills_import(store, inventory, ids):
     for ident in ids:
         entry = next((x for x in inventory['skills'] if x['id'] == ident), None); private = inventory['_private']['skills'].get(ident)
         if not entry or not private or entry.get('source') == 'zook': continue
-        with store.lock: have = {same_name(x['name']) for x in store.data['skills']}; taken = {x['folder'].lower() for x in store.data['skills']}
+        with store.lock: have = {same_name(x['name']) for x in store.data['skills']}; taken = skill_folders_taken(store)
         if same_name(entry['name']) in have: skipped.append(entry['name']); continue
         folder = skill_folder(entry['name'], taken)
         try: skill_copy(private['root'], home / folder)
@@ -903,10 +908,10 @@ def skills_import(store, inventory, ids):
         except OSError: failed.append(dict(name=entry['name'], error='讀不到這個 Skill 的檔案。')); continue
         record = dict(id=ID(), name=entry['name'], folder=folder, origin=entry.get('plugin') or entry['source'], originPath=private['root'], stamp=skill_stamp(private['root']))
         with store.lock:
-            store.data['skills'].append(record)
             off = store.data['settings']['disabledSkills']
             if ident in off: off.append(ZOOK_SKILL + record['id'])  # a Skill you had switched off stays off
-            store.save()
+            try: store.add('skills', record)
+            except Exception: folder_gone(store, 'skills', folder); raise
         done.append(entry['name'])
     return dict(imported=done, skipped=skipped, failed=failed)
 

@@ -32,7 +32,7 @@ def _skill_body(path):
 
 def _skill_write(path, name, about, body):
     """Only a name and a description in the header: a Skill saved here never carries other header fields (allowed tools and the like)."""
-    path.write_text('---\nname: %s\ndescription: %s\n---\n\n%s\n' % (name, about, body), encoding='utf-8')
+    _write_whole(path, '---\nname: %s\ndescription: %s\n---\n\n%s\n' % (name, about, body))
 
 
 def _skill_clash(store, name, own=None):
@@ -48,17 +48,20 @@ def _editable_skill(store, record_id):
     return record
 
 
+def skill_make(store, wanted, name, about, text, origin):
+    """Lock held. A new Skill with its folder and its record, or neither."""
+    folder = skill_folder(wanted, skill_folders_taken(store)); target = skills_home(store) / folder; target.mkdir(mode=0o700)
+    record = dict(id=ID(), name=name, folder=folder, origin=origin)
+    try: _skill_write(target / 'SKILL.md', name, about, text); store.add('skills', record)
+    except Exception: folder_gone(store, 'skills', folder); raise
+    return record
+
+
 def custom_skill_add(store, body):
     name, about, text = _skill_text(body)
-    home = skills_home(store)
     with store.lock:
         _skill_clash(store, name)
-        folder = skill_folder(name if re.search(r'[A-Za-z0-9]', name) else 'my-skill', {x['folder'].lower() for x in store.data['skills']})
-        target = home / folder; target.mkdir(mode=0o700)
-        _skill_write(target / 'SKILL.md', name, about, text)
-        record = dict(id=ID(), name=name, folder=folder, origin='custom')
-        store.data['skills'].append(record); store.save()
-    return record
+        return skill_make(store, name if re.search(r'[A-Za-z0-9]', name) else 'my-skill', name, about, text, 'custom')
 
 
 def custom_skill_read(store, record_id):

@@ -100,13 +100,6 @@ def template_add(store, template_id):
     """Write the template into Zook's own Skill folder. It is then an ordinary Skill: shared by every Bot, switchable, removable."""
     template = next((t for t in SKILL_TEMPLATES if t['id'] == template_id), None)
     if not template: raise ValueError('找不到這個範本。')
-    home = skills_home(store)
     with store.lock:
         if same_name(template['name']) in {same_name(x['name']) for x in store.data['skills']}: raise ValueError('已經加入過這個 Skill。')
-        folder = skill_folder(template['id'], {x['folder'].lower() for x in store.data['skills']})
-        target = home / folder
-        target.mkdir(mode=0o700)
-        (target / 'SKILL.md').write_text('---\nname: %s\ndescription: %s\n---\n\n# %s\n\n%s\n' % (template['name'], template['description'], template['name'], template['body']), encoding='utf-8')
-        record = dict(id=ID(), name=template['name'], folder=folder, origin='template')
-        store.data['skills'].append(record); store.save()
-    return record
+        return skill_make(store, template['id'], template['name'], template['description'], '# %s\n\n%s' % (template['name'], template['body']), 'template')  # myskills.py

@@ -30,14 +30,14 @@ def backup_write(store, kind, data, label=''):
     """Save one copy of the data and drop the oldest ones of its kind. Passwords and keys are in the Keychain and are never part of a copy."""
     try: folder = backup_dir(store)
     except OSError: folder = backup_home(store)
-    name = 'zook-%s-%s.json.gz' % (kind, datetime.datetime.now().strftime('%Y%m%d-%H%M%S'))
-    raw = json.dumps(sync_left_out(data), ensure_ascii=False).encode('utf-8', 'surrogatepass')
+    name = backup_new_name(store, kind, 'json.gz'); raw = utf8(json.dumps(sync_left_out(data), ensure_ascii=False))
     try: backup_save(folder, name, lambda out: backup_gzip(out, raw))
     except OSError:
         if folder == backup_home(store): raise
         folder = backup_home(store); backup_save(folder, name, lambda out: backup_gzip(out, raw))  # the chosen folder cannot be written now
     backup_trim(store, kind)
     if label: backup_label_save(store, name, label)
+    if len(raw) > 8 * MAX_BACKUP_FILE: backup_tell(store, BACKUP_TOO_BIG)
     return name
 
 
@@ -99,7 +99,9 @@ def backup_restore(app, name, stop=False):
     busy = backup_busy(store)
     if busy and not stop: raise Busy(backup_busy_text(busy))
     foreign_skills(store, data, BACKUP_NAME.fullmatch(name).group(1))
-    safety = backup_write(store, 'safety', store.data); held = held_marks(store)
+    try: safety = backup_write(store, 'safety', store.data)
+    except OSError: raise ValueError('磁碟寫不進去（可能空間不足），沒有還原，資料沒有變動。')
+    held = held_marks(store)
     stopped = backup_stop_busy(app, store) if busy else []  # 停止後還原: only once the copy of what is there now is safely written
     halted = sync_halt(store)  # saved first: if Zook stops halfway, the older data is never sent to the other Macs
     # This Mac's own pairing, sign-ins and sync stay as they are: they belong to the machine, not to the copy.
@@ -111,8 +113,9 @@ def backup_restore(app, name, stop=False):
     for item in data.get('schedules') or []:
         now_at = store.find('schedules', item['id'])
         if now_at and (now_at.get('trigger'), now_at.get('watchFolder'), now_at.get('mailFrom'), now_at.get('mailSubject')) == (item.get('trigger'), item.get('watchFolder'), item.get('mailFrom'), item.get('mailSubject')): item.update(progress[item['id']])
-    previous = store.path.read_bytes(); root, aside = store.chat_root(), store.dir / (CHAT_FOLDER + '.old')
+    undo, root, aside, swapped = store.dir / '.before-restore', store.chat_root(), store.dir / (CHAT_FOLDER + '.old'), False
     try:
+        shutil.copy2(str(store.path), str(undo))  # going back needs no more room on the disk
         data.pop('sync', None); data.update(keep)  # a backup from before #421 still names a folder and an id: never taken (#421)
         data.setdefault('settings', {}).update(keep_settings)  # with this Mac's phones goes how long they stay valid
         if 'backup' not in keep_settings: data['settings'].pop('backup', None)
@@ -120,19 +123,22 @@ def backup_restore(app, name, stop=False):
         usage_detect_keep_local(store.data, data)  # nor 自動偵測使用量
         restore_keep_access(store.data, data)  # what this Mac allows each Bot is what it allows now (gate.py)
         here = copy.deepcopy(store.data)
-        with store.path.open('w', encoding='utf-8') as f: json.dump(data, f, ensure_ascii=False)
+        _write_whole(store.path, json.dumps(data, ensure_ascii=False)); swapped = True
         Store.keep_aside = True  # the conversations that are there now stay in chats.old until the copy is known to be in place
         try: fresh = Store(store.dir, recover=False)  # runs the same upgrades an old data file gets at startup
         finally: Store.keep_aside = False
-    except Exception:
+    except Exception as exc:
         # Back to exactly what was there: the main file, and the conversation files if they had already been swapped.
-        store.path.write_bytes(previous); _active['data'] = store.data
-        if aside.is_dir():
+        if swapped: os.replace(str(undo), str(store.path))
+        _active['data'] = store.data
+        if swapped and aside.is_dir():
             shutil.rmtree(str(root), ignore_errors=True); os.replace(str(aside), str(root))
         store.chat_forget()
         try: store.save(everything=True)
         except OSError: pass
-        raise ValueError('這份備份無法讀取，資料沒有變動' + ('，但%s的回覆已經停止。' % '、'.join(x['name'] for x in stopped) if stopped else '。'))
+        raise ValueError(('磁碟寫不進去（可能空間不足），沒有還原，資料沒有變動' if isinstance(exc, OSError) else '這份備份無法讀取，資料沒有變動') + ('，但%s的回覆已經停止。' % '、'.join(x['name'] for x in stopped) if stopped else '。'))
+    finally:
+        if undo.exists(): undo.unlink()
     shutil.rmtree(str(aside), ignore_errors=True)
     restore_keep_access(here, fresh.data); foreign_quiet(fresh.data)  # and after the upgrades the loaded file got
     store.data = fresh.data; _active['data'] = store.data
@@ -579,7 +585,7 @@ def create_done(handler, code, result):
 
 
 # ---- Deleted Bots: a Bot that is deleted is kept aside with its conversations, so it can be brought back with one click.
-TRASH_KEEP = 30
+TRASH_KEEP, TRASH_DAYS = 30, 30
 
 
 def trash_bot(store, bot):
@@ -588,8 +594,17 @@ def trash_bot(store, bot):
     kept['place'] = next((i for i, b in enumerate(store.data['bots']) if b is bot), None)  # #451④: 復原 puts it back where it was
     trash = store.data.setdefault('deletedBots', [])
     trash[:] = [b for b in trash if isinstance(b, dict) and b.get('id') != bot['id']] + [kept]
-    gone = trash[:-TRASH_KEEP]; del trash[:-TRASH_KEEP]
-    forget_trashed_copies(store, gone)  # gone for good: Zook's copies of group files in its workspace go too (#213)
+    trash_trim(store)
+
+
+def trash_trim(store):
+    """Lock held. Beyond the newest TRASH_KEEP, a Bot goes for good once it has been deleted for TRASH_DAYS: the window says it can be brought back."""
+    trash = store.data.get('deletedBots') or []; since = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=TRASH_DAYS)
+    def old(bot):
+        try: return datetime.datetime.fromisoformat(str(bot.get('deletedAt'))) <= since
+        except (ValueError, TypeError): return True  # found in an old copy: not known when
+    gone = [b for b in trash[:-TRASH_KEEP] if old(b)]; trash[:] = [b for b in trash if not any(b is x for x in gone)]
+    forget_trashed_copies(store, gone)  # Zook's copies of group files in its workspace go too (#213)
 
 
 def restore_bot(store, bot_id):
@@ -639,6 +654,5 @@ def recover_deleted_bots(store):
                 wanted.discard(bot['id'])
                 found = dict(copy.deepcopy(bot), deletedAt='', recovered=path.name); foreign_bot(found); hold_in(found)  # an old copy is not what this Mac allows now
                 store.data.setdefault('deletedBots', []).append(found)
-    trash = store.data.get('deletedBots', []); gone = trash[:-TRASH_KEEP]; del trash[:-TRASH_KEEP]
-    forget_trashed_copies(store, gone)
+    trash_trim(store)
     return True
