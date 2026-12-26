@@ -66,11 +66,11 @@ class Base(unittest.TestCase):
 class DiskFull(Base):
     """The disk takes nothing for a while: what was going on ends and says so, and nothing keeps a Bot busy afterwards."""
     def failing(self, when):
-        real = self.store.save
-        def save(*a, **k):
+        real = self.store.save_main
+        def save():
             if when(): raise OSError(28, 'No space left on device')
-            return real(*a, **k)
-        return mock.patch.object(self.store, 'save', save)
+            return real()
+        return mock.patch.object(self.store, 'save_main', save)
 
     def running(self): return [j for j in self.store.data['jobs'] if j['status'] == 'running']
 
@@ -96,6 +96,14 @@ class DiskFull(Base):
             with mock.patch.object(self.app, '_run_job', side_effect=OSError(28, 'full')), self.failing(lambda: True): m.App.run_job(self.app, job['id'], '', 'codex', '')
             self.assertEqual((job['status'], msg['status']), ('failed', 'failed'))
 
+    def test_only_a_save_that_failed_is_told_as_one(self):
+        def save(*a): self.store.save()
+        def other(*a): raise OSError(24, 'Too many open files')
+        for cut, words in ((save, '存不進這台 Mac'), (other, '無法啟動 CLI')):
+            with self.store.lock: job = dict(self.busy('a'), id='cut' + words); self.store.data['jobs'][-1] = job; msg = self.msg('', 'a', status='running'); job.update(messageId=msg['id'], groupId='g1')
+            with mock.patch.object(self.app, '_run_job', side_effect=cut), self.failing(lambda: True): m.App.run_job(self.app, job['id'], '', 'codex', '')
+            self.assertEqual(job['status'], 'failed'); self.assertIn(words, job['error'])
+
     def test_a_task_turn_already_made_still_runs(self):
         for name, state in (('_task_worker', dict(status='running', attempts=[])), ('_task_verify', dict(status='verifying', attempts=[], verify=dict(state='running', bot='b')))):
             with self.store.lock:
@@ -112,8 +120,8 @@ class DiskFull(Base):
         with self.store.lock:
             job = self.busy('a'); msg = self.msg('', 'a', status='running'); job.update(messageId=msg['id'], groupId='g1'); other = dict(self.busy('b'), id='other'); self.store.data['jobs'][-1] = other
             self.g.update(status='running', runId='r', activeJobId='busy', activeJobIds=['busy']); self.app.processes['busy'] = proc = object()
-            with mock.patch.object(m, 'terminate_tree') as ended, self.failing(lambda: True): out = m.stop_all(self.app, self.store)
-        self.assertEqual((job['status'], other['status'], self.g['status'], out['ok']), ('cancelled', 'cancelled', 'idle', True)); ended.assert_called_once_with(proc)
+            with mock.patch.object(m, 'terminate_tree') as ended, mock.patch.object(self.store, 'save_main', side_effect=OSError(28, 'full')): out = m.stop_all(self.app, self.store)
+        self.assertEqual((job['status'], other['status'], self.g['status'], out['ok']), ('cancelled', 'cancelled', 'idle', False)); ended.assert_called_once_with(proc)
         self.app.processes.clear()
 
 

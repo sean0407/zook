@@ -271,7 +271,6 @@ class Handler(BaseHTTPRequestHandler):
     def dispatch(self):
         self.stops = stop_count(self.server)  # first of all, before anything can wait (stopall.py)
         self.body_read = None; path = urlsplit(self.path).path
-        self.server.store.lock.mine.on = self.command != 'GET' and not path.startswith('/api/worker/')  # a change that cannot be saved is taken back (chatfiles.py)
         parts = [unquote(p) for p in path.strip('/').split('/')]
         if len(parts) == 3 and parts[:2] == ['api', 'worker']:
             port = self.server.server_address[1]
@@ -348,7 +347,7 @@ class Handler(BaseHTTPRequestHandler):
                     with store.lock:
                         bot = store.find('bots', parts[3])
                         if not bot: return self.error(404, '找不到機器人。')
-                        mobile_chat_switch(store, bot, self.body())
+                        store.lock.watch(taken_back(self.command, parts)); mobile_chat_switch(store, bot, self.body())
                 except ValueError as exc: return self.error(400, str(exc))
                 except RuntimeError as exc: return self.error(409, str(exc))
                 return self.respond(200, {'ok': True})
@@ -657,6 +656,7 @@ class Handler(BaseHTTPRequestHandler):
             if (path in ('/api/chat/redo', '/api/chat/resume') and self.command == 'POST') or (parts[:2] == ['api', 'bots'] and self.command in ('POST', 'PATCH')) or (len(parts) == 4 and parts[:2] == ['api', 'schedules']):
                 inventory = inventory_for(store, tokens=path not in ('/api/chat/redo', '/api/chat/resume'))  # a message only checks its Bot's choices; the reply signs in to connectors itself
             with store.lock:
+                store.lock.watch(taken_back(self.command, parts))  # undone when it cannot be saved (chatfiles.py)
                 if self.command == 'POST' and stop_missed(self.server, parts, self.stops, self.body): return self.error(409, STOPPED_FIRST)
                 if self.command == 'GET' and path == '/api/state':
                     for b in store.data['bots']: ensure_chats(b)  # Bots added by an import, too
@@ -705,7 +705,7 @@ class Handler(BaseHTTPRequestHandler):
                     job = store.find('jobs', parts[2])
                     if not job: return self.error(404, '找不到工作。')
                     self.server.cancel_job(job, progress_asks_force(self))
-                    return self.respond(200, job_view(job))
+                    return stop_answer(self, store, job_view(job))
                 if path == '/api/chat/resume' and self.command == 'POST': return resume_request(self, store, inventory)  # 接著做 (resume.py)
                 if path == '/api/chat/redo' and self.command == 'POST':
                     # Answer the last question again, send an edited version of it, or answer it with another model.
@@ -777,7 +777,7 @@ class Handler(BaseHTTPRequestHandler):
                     if len(parts) == 3 and self.command == 'PATCH':
                         body = self.body()
                         if edit_conflict(group, body, GROUP_FORM_KEYS): return self.error(409, EDIT_ELSEWHERE)
-                        candidate = copy.deepcopy(group); set_group_fields(store, candidate, body)
+                        candidate = copy.deepcopy(group); set_group_fields(store, candidate, body); store.lock.only(group, candidate, ('name',))
                         added = candidate['messages'][len(group['messages']):]  # the discussion may still be running, so its messages stay as they are
                         group.update({k: candidate[k] for k in GROUP_FORM_KEYS if k in candidate}); group['messages'].extend(added)
                         store.save(); return self.respond(200, page_group(group))
@@ -818,7 +818,7 @@ class Handler(BaseHTTPRequestHandler):
                         return self.respond(200, {'ok': True})
                     if len(parts) >= 5 and parts[3] in ('tasks', 'gates'): return task_route(self, store, group, parts)  # 任務引擎 (taskcheck.py)
                     if len(parts) == 4 and parts[3] == 'stop' and self.command == 'POST':
-                        group_stop_now(self.server, store, group); self.server._save_later(); return self.respond(200, group)
+                        group_stop_now(self.server, store, group); self.server._save_later(); return stop_answer(self, store, group)
                     return self.error(404, '找不到資源。')
                 if len(parts) == 3 and parts[:2] == ['api', 'memories'] and self.command == 'DELETE':
                     item = store.find('memories', parts[2])
@@ -873,7 +873,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not bot: return self.error(404, '找不到機器人。')
                     body = self.body()
                     if edit_conflict(bot, body): return self.error(409, EDIT_CONFLICT)  # #162: changed elsewhere since the form opened
-                    candidate = copy.deepcopy(bot); update(candidate, body, 'bot'); validate_selection(candidate, inventory); local_choice(bot, candidate, body, local=not self.via_bridge and self.device is None); notice = auto_on_edit(store, bot, candidate, body); bot.clear(); bot.update(candidate); store.save()
+                    candidate = copy.deepcopy(bot); update(candidate, body, 'bot'); validate_selection(candidate, inventory); local_choice(bot, candidate, body, local=not self.via_bridge and self.device is None); notice = auto_on_edit(store, bot, candidate, body); store.lock.only(bot, candidate, BACK_BOT); bot.clear(); bot.update(candidate); store.save()
                     if (bot.get('intro') or {}).get('source') != intro_source(bot): bot.pop('intro', None); store.save(); self.server.want_intro(bot['id'])  # what it is changed: a new greeting
                     return self.respond(200, dict(bot, **({'autoNotice': notice} if notice else {})))
                 if len(parts) == 3 and parts[:2] == ['api', 'bots'] and self.command == 'DELETE':

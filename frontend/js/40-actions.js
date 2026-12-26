@@ -193,8 +193,7 @@
         case 'group-file-pick': $('#group-file-input').click(); break;
         case 'group-file-delete': { const g = activeGroup(); if (!(await ask({title: `刪除「${id}」？`, lines: ['這個檔案會從群組檔案刪除，無法復原。'], run: () => api('groups/' + encodeURIComponent(g.id) + '/files/' + encodeURIComponent(id), {method: 'DELETE'})}))) break; await loadGroupFiles(g); toast('已刪除檔案'); break; }
         case 'stop-group':
-          await post('groups/' + encodeURIComponent(id) + '/stop');
-          toast('已停止討論');
+          stopSaid(await post('groups/' + encodeURIComponent(id) + '/stop'), '已停止討論');
           await refresh(); pollGroup(id);  // a member whose CLI is still ending shows 正在停止 (37b-progress.js)
           break;
         case 'mention': {
@@ -573,8 +572,7 @@
           break;
         case 'cancel-job':
           stopAsked(id);
-          await post('jobs/' + encodeURIComponent(id) + '/cancel');
-          toast('正在停止回覆');
+          stopSaid(await post('jobs/' + encodeURIComponent(id) + '/cancel'), '正在停止回覆');
           break;
         case 'force-stop':
           el.disabled = true;

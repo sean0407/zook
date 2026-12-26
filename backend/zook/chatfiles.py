@@ -89,19 +89,31 @@ def _write_whole(path, text):
         if os.path.exists(name): os.unlink(name)
 
 
+BACK_KINDS = ('bots', 'groups', 'jobs', 'schedules', 'memories', 'knowledge', 'deletedBots')
+BACK_BOT = ('name', 'color', 'shape', 'section', 'pinned', 'jobTitle')  # changes of these alone are taken back
+
+
+def taken_back(method, parts):
+    """(method, kind, id) of a request that is undone when it cannot be saved: plain data only, by name. None for everything else (phones,
+    pairing, remote, sync, settings, connectors, approvals, schedules, stopping, backups, taking a message out of the line): that stays as the
+    user has just asked, so that a limit never comes loose again."""
+    if method == 'GET' or parts[:1] != ['api']: return None
+    p = parts[2:] if parts[1:2] == ['mobile'] else parts[1:]
+    if p[:1] == ['bots']: ok = p[2:3] == ['chats'] or p[1:] == ['arrange'] or (len(p) == 2 and method in ('PATCH', 'DELETE'))
+    elif p[:1] == ['groups']: ok = p[2:3] in (['messages'], ['continue'], ['tasks'], ['gates']) or (p[2:3] == ['files'] and method == 'DELETE') or (len(p) == 2 and method in ('PATCH', 'DELETE'))
+    else: ok = method == 'DELETE' and len(p) == 2 and p[0] in ('memories', 'knowledge')
+    return (method if len(p) == 2 else '', p[0], p[1]) if ok else None
+
+
 class SaveLock:
-    """The store's lock (re-entrant). While a request holds it (mine.on: set by handler.py, per thread), what the data was is noted first.
-    When the request ends because the save failed, all it changed is put back before the lock is let go: 「failed」 means nothing was
-    changed, now or at a later save. Nobody else writes meanwhile, so what a reply or another request did is never taken back. The very
-    same dicts and lists are kept, as a running reply holds on to them. Code that handles the failed save itself is not touched."""
-    def __init__(self, store): self.store, self.real, self.mine, self.depth, self.noted, self.failed = store, threading.RLock(), threading.local(), 0, None, None
+    """The store's lock (re-entrant). A request of the kinds above names itself (watch) once it holds the lock, and what it may change is noted.
+    When it ends because the save failed, that is put back before the lock is let go: 「failed」 means nothing was changed, now or at a later
+    save. Nobody else writes meanwhile, so what a reply or another request did is never taken back. The very same dicts and lists are kept,
+    as a running reply holds on to them. Every other hold of the lock costs nothing more."""
+    def __init__(self, store): self.store, self.real, self.depth, self.noted, self.failed = store, threading.RLock(), 0, None, None
     def acquire(self, *a, **k): return self.real.acquire(*a, **k)
     def release(self): self.real.release()
-
-    def __enter__(self):
-        self.real.acquire(); self.depth += 1
-        if self.depth == 1: self.noted = self.note() if getattr(self.mine, 'on', False) else None
-        return True
+    def __enter__(self): self.real.acquire(); self.depth += 1; return True
 
     def __exit__(self, kind, exc, trace):
         try:
@@ -111,33 +123,55 @@ class SaveLock:
             if not self.depth: self.noted = self.failed = None
             self.real.release()
 
-    def saved(self):
-        """Lock held. On disk now: a later failure in the same request goes back to here, not further."""
-        if self.noted: self.noted = self.note()
+    def watch(self, scope):
+        """Lock held, before anything is changed. scope: what taken_back said."""
+        self.noted = self.note(*scope) if scope else None
 
-    def note(self):
-        """[(dict or list, a shallow copy of it)] of everything a request changes. Of messages only which ones there are, and of the jobs
-        only those with a card or a question: the rest is what the CLIs said, and there is a lot of it."""
-        data, out = self.store.data, []; todo = [data]
+    def only(self, now, after, keys):
+        """Lock held. A form also holds what a Bot may do: unless these keys are all it changes, nothing of it is taken back."""
+        if any(now.get(k) != after.get(k) for k in set(now) | set(after) if k not in keys): self.noted = None
+
+    def note(self, method, kind, name):
+        """The lists of BACK_KINDS and the sections as they are, and [(dict or list, a shallow copy of it)] of what is in the Bot or group it is
+        about. Of messages only which ones there are, and the board of a task run, which is written again in place."""
+        data = self.store.data
+        places = [(data, k, data.get(k)) for k in BACK_KINDS] + [(data['settings'], 'sections', data['settings'].get('sections'))]
+        out = [(value, value.copy()) for _, _, value in places if value is not None]
+        if name == 'arrange': out += [(b, b.copy()) for b in data['bots']]
+        todo = [x for x in data.get(kind) or [] if x['id'] == name] if kind in ('bots', 'groups') else []
+        if kind == 'bots' and method == 'DELETE': todo += [g for g in data['groups'] if name in g['botIds']]  # it leaves them
+        boards = [m for g in todo if g.get('taskRun') for m in g['messages'] if m.get('taskBoard') == g['taskRun'].get('id')]
+        out += [(m, m.copy()) for m in boards]
         while todo:
             x = todo.pop(); was = x.copy(); out.append((x, was))
             for key, value in was.items() if type(x) is dict else enumerate(was):
                 if key == 'messages' and type(value) is list: out.append((value, value.copy()))
-                elif key == 'jobs' and x is data: out.append((value, value.copy())); todo += [j for j in value if j.get('approvals') or j.get('questions')]
                 elif type(value) in (dict, list): todo.append(value)
-        return out, self.store.__dict__.get('_recent_counts')
+        return data, places, out, self.store.__dict__.get('_recent_counts')
 
     def put_back(self):
-        noted, counts = self.noted
-        if self.store.data is not noted[0][0]: return  # other data altogether by now
-        for x, was in noted:
+        data, places, out, counts = self.noted
+        if self.store.data is not data: return  # other data altogether by now
+        for owner, key, value in places:
+            if value is None: owner.pop(key, None)
+            else: owner[key] = value
+        for x, was in out:
             if type(x) is list: x[:] = was
             elif len(x) != len(was) or any(k not in x or x[k] is not v for k, v in was.items()): x.clear(); x.update(was)
         self.store._recent_counts = counts
 
 
+def save_again(store):
+    """Every few seconds (scheduling.py): what the last save could not write is tried again, so a stop or a limit reaches the disk by itself."""
+    with store.lock:
+        if not store.unsaved: return
+        try: store.save(everything=True)
+        except OSError: pass
+
+
 class ChatFiles:
     """Mixed into Store."""
+    unsaved = False  # True while the last save has failed: what is in memory is not on disk yet
     keep_aside = False  # True while a backup is being put back: the conversations that were there stay in chats.old until it has worked
 
     def chat_root(self): return self.dir / CHAT_FOLDER

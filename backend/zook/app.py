@@ -356,7 +356,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 except Exception: inventory = None  # each try reads it again
             xlsx_before_reply(self.store, job_id)
             self._run_job(job_id, prompt, provider, model, bot, inventory)
-        except OSError: self._group_stage_failed(job_id, NOT_SAVED_REPLY)  # never left running with nobody writing it
+        except OSError as exc: self._group_stage_failed(job_id, cut_words(exc))  # never left running with nobody writing it
         finally:
             try: xlsx_after_reply(self.store, job_id)  # read the Excel files it saved; a problem is said under the reply (xlsxcheck.py)
             except Exception: pass  # a check never stands in the way of the reply

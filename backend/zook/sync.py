@@ -318,7 +318,8 @@ def sync_answers_kept(store, bot, had, now):
     """Lock held. The last question was answered again on another Mac: what was here for it becomes the earlier versions of the new answer
     (redonote.py), as when it is answered again here with another model. Only on this Mac: versions are never sent."""
     at = next((i for i, (a, b) in enumerate(zip(had, now)) if a.get('id') != b.get('id')), None)
-    if at is None or any(m.get('id') in {x.get('id') for x in now} for m in had[at:]) or now[at]['role'] != 'user': return
+    ids = {m.get('id') for m in now}
+    if at is None or any(m.get('id') in ids and not m.get('interjected') for m in had[at:]) or now[at]['role'] != 'user': return  # what was added midway goes with the new answer (carry.py)
     reply = next((m for m in now[at:] if m['role'] == 'assistant'), None)
     if reply is None: return
     redo_versions(store, bot, had[at:], now[at]['content'], reply, '', '')

@@ -13,6 +13,17 @@ def stopall_text(replies, groups, queued):
 STOPPED_FIRST = '你按了全部停止。'
 
 
+STOP_UNSAVED = '已停止，但還沒存檔。磁碟恢復前先不要關閉 Zook，不然停掉的工作可能會再執行；Zook 會自動再存。'
+
+
+def stop_answer(handler, store, view):
+    """Lock held. The answer to a stop: what was running has ended either way, and the user hears when that is not on disk yet. The phone's app
+    shows what an error says, so it gets it as one."""
+    if not store.unsaved: return handler.respond(200, view)
+    if handler.device: return handler.error(500, STOP_UNSAVED)
+    return handler.respond(200, dict(view, unsaved=STOP_UNSAVED))
+
+
 def stop_count(app):
     """How many times 全部停止 has been pressed. Read when a message arrives; a different number once it has the lock means it came before the stop."""
     return app.__dict__.get('stop_alls', 0)
@@ -58,9 +69,9 @@ def stop_all(app, store):
     hidden = {j['id'] for j in store.data['jobs'] if j.get('internal')}; items = [x for x in items if x['id'] not in hidden]  # Zook's own helpers are never shown as replies
     groups = sum(1 for x in items if x['type'] == 'group')
     app._save_later()
-    return dict(ok=True, stopped=dict(replies=len(items) - groups, groups=groups, queued=queued), items=items, text=stopall_text(len(items) - groups, groups, queued))
+    return dict(ok=not store.unsaved, stopped=dict(replies=len(items) - groups, groups=groups, queued=queued), items=items, text=stopall_text(len(items) - groups, groups, queued))
 
 
 def stopall_route(handler, store):
     """POST /api/stop-all. This Mac and a paired phone (it is in DEVICE_ALLOWED); the phone asks for a confirmation first. Stopping only ends work, it never starts or grants anything."""
-    return handler.respond(200, stop_all(handler.server, store))
+    return stop_answer(handler, store, stop_all(handler.server, store))

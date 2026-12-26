@@ -560,8 +560,8 @@ class GroupRuns:
         turns_here = []
         for bot_id, may_pass, role in batch:
             try: turn = self._group_turn(group_id, run_id, bot_id, may_pass, role, moderated, blind, step)
-            except OSError:
-                for t in turns_here: self._group_stage_failed(t['job']['id'], NOT_SAVED_REPLY)  # made, not started yet
+            except OSError as exc:
+                for t in turns_here: self._group_stage_failed(t['job']['id'], cut_words(exc))  # made, not started yet
                 raise
             if turn is False: return False
             if turn == 'busy':

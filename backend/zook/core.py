@@ -251,9 +251,9 @@ class StoreBase:
         Store.rev += 1
         recent_bump(self)  # recent.py (#368): a new message puts its Bot or group on top
         try: self.save_chats(everything); self.save_main()
-        except Exception as exc: self.lock.failed = exc; raise
+        except Exception as exc: self.lock.failed = exc; self.unsaved = exc.unsaved = True; raise
         self.chats_drop_gone()  # a deleted conversation's file goes last: a save that fails deletes nothing
-        self.lock.saved()
+        self.unsaved = False; self.lock.noted = None  # on disk: nothing of it is taken back any more
 
     def find(self, collection, item_id):
         return next((x for x in self.data[collection] if x['id'] == item_id), None)

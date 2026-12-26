@@ -362,7 +362,7 @@ class Refused(Base):
             b['chats'].append(dict(id='c2', title='第二個', createdAt=server.NOW(), updatedAt=server.NOW(), messages=[dict(id='m2', role='user', content='另一段', status='completed')]))
             self.group = dict(id='g1', name='小組', botIds=[x['id'] for x in self.store.data['bots'][:2]], hostId='', mode='free', checkMode='none', messages=[dict(id='gm', role='user', content='群組')], status='idle', runId=None, activeJobId=None)
             self.store.data['groups'] = [self.group]; self.store.data['memories'] = [dict(id='mem', content='記得', botId='')]
-            self.store.data['schedules'] = [dict(id='s1', botId=b['id'], content='週報', time='09:00', repeat='daily', on=True)]; self.store.save(everything=True)
+            self.store.data['knowledge'] = [dict(id='k1', title='地址', content='台北', botId='', tags=[])]; self.store.data['schedules'] = [dict(id='s1', botId=b['id'], content='週報', time='09:00', repeat='daily', on=True)]; self.store.save(everything=True)
         self.folder = server.group_files_dir(self.store, 'g1'); self.folder.mkdir(parents=True, exist_ok=True); (self.folder / 'a.txt').write_text('檔案')
 
     def req(self, method, path, body=None):
@@ -377,7 +377,7 @@ class Refused(Base):
         bot = '/api/bots/' + self.bot['id']; order = [dict(id=b['id'], pinned=True) for b in reversed(self.store.data['bots'])]
         for method, path, body in (('PATCH', bot + '/chats/' + self.chat, {'title': '新名稱'}), ('DELETE', bot + '/chats/' + self.chat, None), ('DELETE', bot + '/chats/c2', None), ('POST', bot + '/chats/c2/open', {}), ('POST', bot + '/chats', {}),
                                    ('PATCH', bot, {'name': '改了名'}), ('DELETE', bot, None), ('POST', '/api/bots/arrange', {'sections': ['x'], 'bots': order}), ('PATCH', '/api/groups/g1', {'name': '改組名'}), ('DELETE', '/api/groups/g1', None),
-                                   ('DELETE', '/api/groups/g1/files/a.txt', None), ('DELETE', '/api/memories/mem', None), ('DELETE', '/api/schedules/s1', None), ('PATCH', '/api/settings', {'rules': '新規則'})):
+                                   ('DELETE', '/api/groups/g1/files/a.txt', None), ('DELETE', '/api/memories/mem', None), ('DELETE', '/api/knowledge/k1', None)):
             before = self.now()
             with self.full(): status = self.req(method, path, body)[0]
             self.assertEqual(status, 500, path); self.assertEqual(self.now(), before, method + ' ' + path)
@@ -393,11 +393,34 @@ class Refused(Base):
         self.assertEqual(self.now(), before)
 
     def test_what_was_saved_before_the_failure_stays(self):
-        self.store.lock.mine.on = True; self.addCleanup(setattr, self.store.lock.mine, 'on', False)
         with self.assertRaises(OSError), self.store.lock:
-            self.store.data['settings']['rules'] = '存好的'; self.store.save(); self.store.data['settings']['rules'] = '沒存到'
+            self.store.lock.watch(('PATCH', 'bots', self.bot['id'])); self.bot['name'] = '存好的'; self.store.save()
             with self.full(): self.store.save()
-        self.assertEqual(self.store.data['settings']['rules'], '存好的')
+        self.assertEqual(self.bot['name'], '存好的')
+
+    def test_only_the_requests_named_pay_for_it(self):
+        """And they note once, and only the Bot or group they are about."""
+        seen = []; real = self.store.lock.note
+        def note(*scope): seen.append((scope, real(*scope))); return seen[-1][1]
+        with mock.patch.object(self.store.lock, 'note', note):
+            for method, path, body in (('POST', '/api/jobs/none/cancel', {}), ('PATCH', '/api/settings', {'rules': 'x'}), ('POST', '/api/stop-all', {}), ('GET', '/api/state', None), ('DELETE', '/api/remote/devices/none', None)): self.req(method, path, body)
+            self.assertEqual(seen, [])
+            self.assertEqual(self.req('PATCH', '/api/bots/%s/chats/c2' % self.bot['id'], {'title': '新'})[0], 200)
+        self.assertEqual([x[0] for x in seen], [('', 'bots', self.bot['id'])])
+        touched = [x for x, _ in seen[0][1][2]]
+        self.assertTrue(any(x is self.bot for x in touched)); self.assertFalse(any(x is b for x in touched for b in self.store.data['bots'] + self.store.data['groups'] if b is not self.bot))
+
+    def test_a_restore_that_stops_what_runs_never_leaves_it_running(self):
+        """Syncing is paused first; when that cannot be saved the restore ends there, and what was stopped stays stopped."""
+        cloud = Path(self.temp.name) / 'cloud'; cloud.mkdir(); self.assertEqual(self.req('POST', '/api/sync', {'folder': str(cloud), 'join': 'merge'})[0], 200)
+        with self.store.lock:
+            name = server.backup_write(self.store, 'manual', self.store.data)
+            self.group.update(status='running', runId='r', activeJobId='j', activeJobIds=['j']); self.group['messages'].append(dict(id='r1', role='assistant', content='', status='running'))
+            job = dict(id='j', groupId='g1', botId=self.bot['id'], messageId='r1', status='running', content='', toolCalls=[], approvals=[]); self.store.data['jobs'].append(job); self.store.save()
+        name = self.req('GET', '/api/backups')[1]['items'][0]['name']; self.app.processes['j'] = proc = object(); self.addCleanup(self.app.processes.clear)
+        with mock.patch.object(server, 'terminate_tree') as ended, self.full(): status = self.req('POST', '/api/backups/%s/restore' % name, {'stop': True})[0]
+        self.assertGreaterEqual(status, 400); ended.assert_called_once_with(proc)
+        self.assertEqual((self.group['status'], self.group['runId'], job['status']), ('idle', None, 'cancelled'))
 
     def test_a_reply_going_on_meanwhile_is_not_taken_back(self):
         with self.store.lock:
@@ -411,11 +434,75 @@ class Refused(Base):
             self.assertIs(self.store.find('jobs', 'j'), job); self.assertIs(server.find_message(other, 'r'), reply); self.assertIs(other['chats'][0], chat)
             self.assertEqual((len(job['toolCalls']), reply['content'], chat['native'], len(other['queue'])), (1, '寫到一半', dict(session='S'), 1)); job.update(status='completed'); reply['status'] = 'completed'
 
-    def test_a_card_answered_in_vain_still_waits(self):
+    def test_a_limit_just_set_stays_when_it_cannot_be_saved(self):
+        """What the user has just taken away or switched off is never given back, whatever the disk says."""
+        data = self.store.data; cloud = Path(self.temp.name) / 'cloud'; cloud.mkdir()
+        self.assertEqual(self.req('POST', '/api/sync', {'folder': str(cloud), 'join': 'merge'})[0], 200)
         with self.store.lock:
-            card = dict(id='card', status='pending', name='x', arguments={}); self.store.data['jobs'].append(dict(id='j', botId=self.bot['id'], messageId='', status='running', content='', toolCalls=[], approvals=[card]))
-        with self.full(): self.assertEqual(self.req('POST', '/api/approvals/card', {'decision': 'approve'})[0], 500)
-        self.assertEqual(card['status'], 'pending')
+            data['remoteDevices'] = [dict(id='phone', name='手機', tokenHash='x'), dict(id='tablet', name='平板', tokenHash='y')]
+            data['settings'].update(remote=dict(enabled=True, relayUrl='wss://relay.invalid')); self.bot.update(allowCommands=True, enabledSkills=['s']); self.store.save()
+            card = dict(id='card', status='pending', name='x', arguments={}); data['jobs'].append(dict(id='j', botId=self.bot['id'], messageId='', status='running', content='', toolCalls=[], approvals=[card]))
+        with self.full():
+            for what, method, path, body, look, want in (
+                    ('a phone', 'DELETE', '/api/remote/devices/phone', None, lambda: [d['id'] for d in data['remoteDevices']], ['tablet']),
+                    ('what a Bot may do', 'PATCH', '/api/bots/' + self.bot['id'], {'name': '同時改名', 'allowCommands': False}, lambda: self.bot['allowCommands'], False),
+                    ('rules of a group', 'PATCH', '/api/groups/g1', {'name': '同時改組名', 'instructions': '不要對外寄信'}, lambda: self.group.get('instructions'), '不要對外寄信'),
+                    ('remote', 'PATCH', '/api/settings', {'remote': {'enabled': False, 'relayUrl': ''}}, lambda: data['settings']['remote']['enabled'], False),
+                    ('sync', 'DELETE', '/api/sync', None, lambda: data['sync']['folder'], ''),
+                    ('a card', 'POST', '/api/approvals/card', {'decision': 'deny'}, lambda: card['status'], 'denied'),
+                    ('a schedule', 'DELETE', '/api/schedules/s1', None, lambda: data['schedules'], [])):  # work that starts by itself is not switched back on
+                with self.subTest(what): self.assertEqual((self.req(method, path, body)[0], look()), (500, want))
+            self.assertEqual(self.req('DELETE', '/api/bots/%s/chats/c2' % self.bot['id'])[0], 500)  # and what is taken back afterwards brings none of it back
+        self.assertEqual((len(data['remoteDevices']), self.bot['allowCommands'], data['settings']['remote']['enabled'], data['sync']['folder'], card['status'], data['schedules']), (1, False, False, '', 'denied', []))
+        self.assertEqual(len(self.bot['chats']), 2)
+        with self.store.lock: data['jobs'][-1]['status'] = 'completed'
+        server.save_again(self.store); again = self.again().data
+        self.assertEqual(([d['id'] for d in again['remoteDevices']], again['sync']['folder']), (['tablet'], ''))  # written as soon as there is room
+
+    def test_a_task_board_goes_back_with_its_tasks(self):
+        with self.store.lock:
+            task = dict(id='t1', n=1, title='稿', assignee=self.group['botIds'][0], spec='寫', doneWhen='好', changes='none', status='ready', confirmed=False, attempts=[])
+            run = self.group['taskRun'] = dict(id='run', status='running', origin='user', hostId='', tasks=[task], goalId='', attempts=0, awaitingConfirm=True); board = dict(id='board', role='system', taskBoard='run', content='', createdAt=server.NOW())
+            self.group['messages'].append(board); server.task_board_update(self.store, self.group); self.store.save(); was = board['content']
+        self.assertIn('照這個做', was)
+        with self.full(): self.assertEqual(self.req('POST', '/api/groups/g1/tasks/confirm', {'tasks': ['t1']})[0], 500)
+        self.assertEqual((run['awaitingConfirm'], task['confirmed'], board['content'], len(self.group['messages'])), (True, False, was, 2))
+        with self.store.lock: self.store.save()
+        disk = ''.join(f.read_text(encoding='utf-8') for f in (self.dir / 'chats').rglob('*.json')); self.assertIn(json.dumps(was, ensure_ascii=False), disk)
+
+    def test_a_stop_that_is_not_on_disk_says_so_and_is_written_later(self):
+        bot, other = self.store.data['bots'][:2]
+        def start(n):
+            with self.store.lock:
+                for b in (bot, other): server.ensure_chats(b)
+                for i, b in enumerate((bot, other)):
+                    b['messages'].append(dict(id='r%d%d' % (n, i), role='assistant', content='', status='running'))
+                    self.store.data['jobs'].append(dict(id='j%d%d' % (n, i), botId=b['id'], chatId=b['chatId'], messageId='r%d%d' % (n, i), status='running', content='', toolCalls=[], approvals=[]))
+                bot['queue'] = [dict(id='q', chatId=bot['chatId'], content='排隊的')]; self.group.update(status='running', runId='r'); self.store.save()
+        start(1)
+        with self.full():
+            for path in ('/api/jobs/j10/cancel', '/api/groups/g1/stop', '/api/stop-all'):
+                status, out = self.req('POST', path, {}); self.assertEqual(status, 200); self.assertIn('還沒存檔', out['unsaved'], path)
+            self.assertIs(out['ok'], False); self.assertEqual({j['status'] for j in self.store.data['jobs']}, {'cancelled'})
+            self.assertEqual(self.again().data['bots'][0]['queue'][0]['content'], '排隊的')  # why it is said: closed now, this would be sent
+            server.save_again(self.store)  # still full: tried in vain
+        server.save_again(self.store)
+        kept = self.again().data
+        self.assertEqual((kept['bots'][0].get('queue') or [], {j['status'] for j in kept['jobs']}, kept['groups'][0]['status']), ([], {'cancelled'}, 'idle'))
+        start(2)
+        for path in ('/api/jobs/j20/cancel', '/api/groups/g1/stop', '/api/stop-all'): self.assertNotIn('unsaved', self.req('POST', path, {})[1])
+
+    def test_a_phone_hears_about_it_as_an_error(self):
+        said = []; phone = mock.Mock(device=dict(id='p')); phone.error = lambda code, why: said.append((code, why))
+        self.store.unsaved = True; server.stop_answer(phone, self.store, {})
+        self.assertEqual(said[0][0], 500); self.assertIn('已停止，但還沒存檔', said[0][1])  # the app shows it as it is
+
+    def test_the_lock_is_free_again_when_noting_fails(self):
+        lock = self.store.lock
+        with mock.patch.object(lock, 'note', side_effect=MemoryError), self.assertRaises(MemoryError):
+            with lock: lock.watch(('', 'bots', 'x'))
+        took = []; t = threading.Thread(target=lambda: took.append(lock.acquire(timeout=2)) or (took[0] and lock.release())); t.start(); t.join()
+        self.assertEqual((took, lock.depth), ([True], 0))
 
     def test_a_group_message_that_was_not_saved_can_be_sent_again(self):
         body = {'content': '一起想', 'clientId': 'client-0001'}
