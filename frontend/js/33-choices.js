@@ -20,7 +20,7 @@
     return pendingQuestions(botId).map(q => `<section class="question-card" aria-label="Bot 的提問"><strong>${esc(who)} 想問你</strong><p>${esc(q.question)}</p>
       ${(q.options || []).length ? `<div class="choice-row">${q.options.map(o => `<button type="button" class="choice-btn" data-answer="${esc(q.id)}" data-text="${esc(o)}" ${state.answering[q.id] ? 'disabled' : ''}>${esc(o)}</button>`).join('')}</div>` : ''}
       <form class="answer-form" data-answer-form="${esc(q.id)}"><input type="text" maxlength="2000" placeholder="${(q.options || []).length ? '或自己回答' : '輸入你的回答'}" aria-label="自己回答" value="${esc(state.answerDraft[q.id] || '')}" data-answer-draft="${esc(q.id)}"><button class="secondary" ${state.answering[q.id] ? 'disabled' : ''}>送出</button></form>
-      <small class="approval-reason">也可以直接在下面的輸入框打字送出，會當成這題的回答。回答只會告訴 Bot 你的選擇；它之後要做的動作仍照你設定的主動性核准。</small></section>`).join('');
+      <small class="approval-reason">也可以直接在下面的輸入框打字送出，會當成這題的回答。回答只會告訴 Bot 你的選擇；它之後要做的動作，該先問你的仍會問你。</small></section>`).join('');
   }
 
   // #248: a question the Bot stopped waiting for stays in sight, greyed, with why; Zook never answers in the user's place.
@@ -32,13 +32,20 @@
       <small class="approval-reason">Zook 沒有替你選，Bot 也不會當成你拒絕。要回答的話，直接在下面輸入，Bot 會接著做。</small><div class="actions"><button class="secondary" data-action="dismiss-question" data-id="${esc(q.id)}">知道了</button></div></section>`).join('');
   }
 
+  // An answered question stays under its reply, to read back; it is not a message, and nothing of it goes to the Bot again.
+  function answeredQuestions(m) {
+    if (m.role === 'user') return '';
+    const done = Object.values(state.jobDetails).filter(j => j.messageId === m.id && !j.groupId).flatMap(j => (j.questions || []).filter(q => q.status === 'answered' && q.answer));
+    return done.map(q => `<section class="question-card answered" aria-label="已回答的提問"><p>${esc(q.question)}</p><strong>你回答：${esc(q.answer)}</strong></section>`).join('');
+  }
+
   async function answerQuestion(id, text) {
     text = String(text || '').trim();
     if (!text || state.answering[id]) return;
     state.answering[id] = true; render(true);
     try {
       await post('questions/' + encodeURIComponent(id), {answer: text});
-      for (const j of Object.values(state.jobDetails)) for (const q of j.questions || []) if (q.id === id) q.status = 'answered';
+      for (const j of Object.values(state.jobDetails)) for (const q of j.questions || []) if (q.id === id) Object.assign(q, {status: 'answered', answer: text});
       delete state.answerDraft[id];
     } catch (err) { toast(err.message); }
     finally { delete state.answering[id]; render(true); }

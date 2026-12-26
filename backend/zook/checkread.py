@@ -380,7 +380,7 @@ def group_elsewhere_note(store, group, bot_id, shared):
     group's files have a file of that name, the line says to read that copy. '' when there is none."""
     here, found = str(store.dir / 'workspaces' / bot_id), {}
     names = {n: n for n in shared or []}; names.update({upload_name(n): n for n in shared or []})
-    for m in group['messages'][-GROUP_KEEP:]:
+    for m in group['messages'][-GROUP_COMPACT_AT:]:
         if m.get('role') != 'assistant': continue
         for path in named_paths(m.get('content') or ''):
             base = path.rsplit('/', 1)[-1]

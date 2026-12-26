@@ -42,6 +42,7 @@ def chat_take(app, body, device, key, box):
         with store.lock:
             try: status, out = (409, {'error': STOPPED_FIRST}) if box['stops'] != stop_count(app) else chat_take_locked(app, body, device, inventory, key)  # 全部停止 (stopall.py)
             except ValueError as exc: status, out = 400, {'error': str(exc)}
+            except NotSaved as exc: status, out = 500, {'error': str(exc)}  # nothing of it is kept (failures.py)
             except Exception: traceback.print_exc()
             done = chat_take_answer(app, key, box, status, out)  # a refusal is written before the next message can be taken in
     except ValueError as exc: status, out = 400, {'error': str(exc)}

@@ -356,7 +356,7 @@
             state.quota = q; const form = $('#redo-model-form');
             if (!form?.isConnected) return;
             const chosen = form.elements.provider.value, fresh = redoModelOptions(b), keep = fresh.find(o => o.id === chosen && !o.out) || fresh.find(o => !o.current && !o.out) || fresh.find(o => o.id === chosen) || fresh[0];
-            form.querySelector('.dd')?.replaceWith(Object.assign(document.createElement('div'), {innerHTML: dropdown('provider', keep.id, fresh)}).firstElementChild);
+            form.querySelector('.dd')?.replaceWith(Object.assign(document.createElement('div'), {innerHTML: dropdown('provider', keep.id, fresh, '', '模型')}).firstElementChild);
             form.querySelector('[data-redo-model]').textContent = redoModelLine(keep.id);
           }).catch(() => {});
           break;
