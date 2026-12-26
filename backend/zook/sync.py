@@ -15,7 +15,7 @@ SYNC_BOT_TEXT = {'name': 100, 'color': 30, 'shape': 30, 'instructions': 10000, '
 SYNC_ID = re.compile(r'[A-Za-z0-9_-]{1,64}')
 SYNC_PROVIDERS = ('', 'auto', 'codex', 'claude', 'grok', 'antigravity', 'cursor', 'gemini')  # the same on every Mac; custom ones are not
 SYNC_MESSAGE_TEXT = {'createdAt': 40, 'status': 20, 'note': 300, 'auto': 100, 'autoWhy': 300, 'effort': 20, 'author': 100}
-SYNC_UNSENT = 2  # in a stamp, instead of True: made on this Mac and not in its file in the folder yet
+SYNC_UNSENT = 2  # in a stamp, instead of True: made on this Mac and not in its file in the folder yet. Once it is there: when it was first sent
 _sync_unwritten = set()
 _sync_lock = threading.Lock()
 
@@ -362,8 +362,16 @@ def sync_read_others(folder, own, mine=False):
 
 
 def sync_sent(folder, own):
-    """What this Mac last sent, as its own file in the folder has it: {key: (digest, time)}. A file that cannot be read has sent nothing."""
-    return {k: (e.get('h'), e.get('t')) for _, items, _ in sync_read_others(folder, own, True) for k, e in items.items() if isinstance(e, dict)}
+    """What this Mac last sent, as its own file in the folder has it: (when, {key: (digest, time)}). A file that cannot be read has sent nothing."""
+    try: when = os.path.getmtime(os.path.join(folder, 'zook-sync-%s.json' % own))
+    except OSError: return 0, {}
+    return when, {k: (e.get('h'), e.get('t')) for _, items, _ in sync_read_others(folder, own, True) for k, e in items.items() if isinstance(e, dict)}
+
+
+def sync_unseen(stamp, when):
+    """Whether a deletion made at `when` cannot have known this Mac's version: not sent by then. One made just after the version itself (sync_note)
+    is of that very version, seen, however late it was sent."""
+    return stamp[2] == SYNC_UNSENT or not isinstance(stamp[2], bool) and stamp[1] + 0.005 < when < stamp[2]
 
 
 def _stamp_ok(entry): return isinstance(entry, dict) and isinstance(entry.get('t'), (int, float)) and not isinstance(entry.get('t'), bool) and 0 < entry['t'] < time.time() + 86400
@@ -502,7 +510,7 @@ def sync_pass(app):
         try:
             if not os.path.isdir(folder): raise RuntimeError('找不到同步資料夾。')
             others = sync_read_others(folder, own); seen_take(store, others)  # the others' schedules, to show only (schedview.py)
-            sent = sync_sent(folder, own) if unsent else {}
+            sent_at, sent = sync_sent(folder, own) if unsent else (0, {})
         except RuntimeError as exc:
             with store.lock:
                 if sync_state(store) is not state or state.get('folder') != folder: return dict(on=False)
@@ -517,9 +525,8 @@ def sync_pass(app):
             if sync_state(store) is not state or state.get('folder') != folder or state['deviceId'] != own: return dict(on=False)  # switched off, moved, joined again or put back from a backup meanwhile
             marks = sync_marks(store); stamps, tombs = marks['stamps'], marks['tombs']
             before = _digest([stamps, tombs]); held = held_marks(store)
-            late = {k for k, s in stamps.items() if s[2] == SYNC_UNSENT and sent.get(k) != (s[0], s[1])}  # changed while the folder was away, or could not be written
             for k, s in stamps.items():
-                if s[2] == SYNC_UNSENT and k not in late: s[2] = True
+                if s[2] == SYNC_UNSENT and sent.get(k) == (s[0], s[1]): s[2] = sent_at  # Zook ended right after sending it
             joining = not stamps  # first round on this Mac: where both sides have the same item, the folder's version is taken
             used = {k.split(':')[1] for _, items, _ in others for k in items if isinstance(k, str) and k.startswith('chats:')} | {e['v']['botId'] for _, items, _ in others for e in items.values() if isinstance(e, dict) and isinstance(e.get('v'), dict) and isinstance(e['v'].get('botId'), str)}  # #465: Bots in use on some Mac
             # 1. What changed on this Mac since the last round.
@@ -537,7 +544,7 @@ def sync_pass(app):
                         if key != owner and owner in stamps and gone.get(owner) == when:  # deleted with its Bot, which is still here
                             if stamps[owner][1] >= when: stamps[key][1] = max(now, when + 0.002)  # changed here later, so it stays: with its conversations
                             continue
-                        if stamps[key][2] == SYNC_UNSENT: stamps[key][1] = max(now, when + 0.002); continue  # written here and not sent yet (the folder was away): nobody who deleted it had seen that, so it stays
+                        if sync_unseen(stamps[key], when): stamps[key][1] = max(now, when + 0.002); continue  # written here and not sent by then (the folder was away): nobody who deleted it had seen that, so it stays
                         if not sync_remove(store, key): continue
                         stamps.pop(key); took += 1
                         for k in [k for k in stamps if _owner(k) == key]: stamps.pop(k); tombs[k] = when  # what was written here since went to 最近刪除 with its Bot, at the same time
@@ -580,7 +587,6 @@ def sync_pass(app):
                 digest, old = _digest(value), stamps.get(key)
                 if not old or old[0] != digest: stamps[key] = [digest, max(now, old[1] + 0.001 if old else 0), SYNC_UNSENT, _grown(key, old) if old else []]  # what taking the others' changes made here
                 elif old[1] == 0 and (key != 'settings:fallbacks' or value['order']): old[1] = now  # #472③: an empty backup list never set here (a Mac just updated or joining) stays undated, so it never replaces another Mac's
-                elif key in late and old[2] == SYNC_UNSENT: old[1] = max(now, old[1])  # sent only now: a deletion made before anyone could see it, arriving later, does not take it away
             for key in list(tombs):
                 if now - tombs[key] > 180 * 86400 and not any(key in items for _, items, _ in others): tombs.pop(key)  # forgotten after half a year, once no Mac's file, however old, still has it
             payload = dict(format=1, device=dict(id=own, name=state['deviceName']), at=NOW(), schedules=seen_mine(store),
@@ -606,8 +612,12 @@ def sync_pass(app):
                     try:
                         os.fchmod(fd, 0o600)
                         with os.fdopen(fd, 'w', encoding='utf-8') as f: json.dump(payload, f, ensure_ascii=False)
-                        os.replace(temp, target); _sync_unwritten.discard(folder); store._seen_wrote = _digest(payload['schedules'])
-                        for k in final: stamps[k][2] = bool(stamps[k][2])  # a Bot that is answering waits, and so does what was written in it
+                        first = time.time(); os.replace(temp, target); _sync_unwritten.discard(folder); store._seen_wrote = _digest(payload['schedules'])
+                        for k in final:  # a Bot that is answering waits, and so does what was written in it
+                            if stamps[k][2] == SYNC_UNSENT: stamps[k][2] = first  # when it changed stays as it was: sending it late makes it no newer
+                        if unsent:
+                            try: sync_marks_save(store)
+                            except OSError: pass  # told from the file itself after a restart
                     finally:
                         if os.path.exists(temp): os.unlink(temp)
                 except OSError:
