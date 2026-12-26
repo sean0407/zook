@@ -24,6 +24,8 @@ def task_failed_attempt(task, why, job=None):
     task['feedback'] = str(why or '')[:600]
     if job and task_acted_outward(job):
         task['status'] = 'stuck'; task['note'] = task_outward_note(job) + '自動重試可能重複，停下來等你決定。'
+    elif job and job.get('usedTools') and task.get('changes') != 'none' and not any(str(c.get('name') or '').startswith(('native_', 'web_')) for c in job.get('toolCalls') or []):  # its CLI ended before it could say which
+        task['status'] = 'stuck'; task['note'] = TASK_COMMAND_NOTE + '自動重試可能重複，停下來等你決定。'
     elif task['failures'] < TASK_FAILS: task['status'] = 'ready'
     else: task['status'] = 'stuck'; task['note'] = '連續 %d 次沒有完成，停下來等你決定。' % TASK_FAILS
 
@@ -301,6 +303,7 @@ class TaskChecks:
         """Lock held. Start a run's loop again after it ended (the user asked to retry one of its tasks)."""
         run_id = ID(); run = group['taskRun']
         group.update(status='running', runId=run_id, activeJobId=None, activeJobIds=[], runKind='steps')  # 插話 goes to the host while it runs (#94)
+        schedule_run_moved(self.store, 'runId', run.get('groupRunId'), run_id)
         run.update(status='running', groupRunId=run_id, hostMissed=0); run.pop('stopWhy', None)  # the counts stay as they are; the retry route gave its own room
         task_checkpoint_reset(run)  # pressing 重試 after the run stopped is going on: a check it stopped at is not asked again
         threading.Thread(target=self._task_resumed, args=(group['id'], run_id), daemon=True).start()
@@ -311,6 +314,7 @@ class TaskChecks:
             with self.store.lock:
                 group = self.store.find('groups', group_id)
                 if group and group.get('runId') == run_id:
+                    group_run_over(self.store, run_id, group_outcome(self.store, group, run_id, True, True, True))
                     group.update(status='idle', runId=None, activeJobId=None, activeJobIds=[])
                     if not group.get('paused'):
                         for m in group['messages']: m.pop('waiting', None)

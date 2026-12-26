@@ -139,22 +139,22 @@ def parse_cli_output(provider, text, model=''):
     if provider == 'grok':
         # grok --output-format json: {text, usage{input_tokens, cache_read_input_tokens, ...}, total_cost_usd, modelUsage}
         end = next((o for o in reversed(objs) if o.get('type') == 'end'), None)
+        # grok --output-format streaming-json: text deltas, tool_call events, then one 'end' event with usage (none when it crashed: what it did still counts).
+        chunks, listed_web = [], False
+        for o in objs:
+            kind = o.get('type')
+            if kind == 'text': chunks.append(str(o.get('data') or ''))
+            elif kind == 'tool_call':
+                chunks = []  # Keep only what the Bot says after its last action.
+                tool = str(o.get('toolName') or o.get('kind') or '').lower(); raw = o.get('rawInput') if isinstance(o.get('rawInput'), dict) else {}
+                if tool in ('write', 'edit', 'search_replace', 'multi_edit') or o.get('kind') in ('write', 'edit'):
+                    out['web'].append(native_action('write', raw.get('file_path') or raw.get('path') or ''))
+                elif tool in ('run_terminal_command', 'bash', 'execute'): out['web'].append(native_action('command', raw.get('command') or ''))
+                elif 'search' in tool and 'web' in tool:
+                    listed_web = True; out['web'].append(dict(name='web_search', arguments={'query': str(raw.get('query') or '')[:200]}))
+                elif 'fetch' in tool or tool in ('open_url', 'browse_page'):
+                    listed_web = True; out['web'].append(dict(name='web_fetch', arguments={'url': str(raw.get('url') or '')[:300]}))
         if end is not None:
-            # grok --output-format streaming-json: text deltas, tool_call events, then one 'end' event with usage.
-            chunks, listed_web = [], False
-            for o in objs:
-                kind = o.get('type')
-                if kind == 'text': chunks.append(str(o.get('data') or ''))
-                elif kind == 'tool_call':
-                    chunks = []  # Keep only what the Bot says after its last action.
-                    tool = str(o.get('toolName') or o.get('kind') or '').lower(); raw = o.get('rawInput') if isinstance(o.get('rawInput'), dict) else {}
-                    if tool in ('write', 'edit', 'search_replace', 'multi_edit') or o.get('kind') in ('write', 'edit'):
-                        out['web'].append(native_action('write', raw.get('file_path') or raw.get('path') or ''))
-                    elif tool in ('run_terminal_command', 'bash', 'execute'): out['web'].append(native_action('command', raw.get('command') or ''))
-                    elif 'search' in tool and 'web' in tool:
-                        listed_web = True; out['web'].append(dict(name='web_search', arguments={'query': str(raw.get('query') or '')[:200]}))
-                    elif 'fetch' in tool or tool in ('open_url', 'browse_page'):
-                        listed_web = True; out['web'].append(dict(name='web_fetch', arguments={'url': str(raw.get('url') or '')[:300]}))
             d = dict(end, text=''.join(chunks))
             if listed_web: d = dict(d, modelUsage={k: dict(v, webSearchRequests=0) if isinstance(v, dict) else v for k, v in (d.get('modelUsage') or {}).items()})
             if end.get('stopReason') == 'cancelled' and not d['text'].strip(): d['error'] = '回覆被中斷。'

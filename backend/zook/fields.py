@@ -1,7 +1,7 @@
 # Checking what the window sends before it is saved: group settings, Bot settings, app settings, knowledge.
 # Loaded by backend/server.py into one shared namespace.
 def set_group_fields(store, group, body, creating=False):
-    old_host = group_host(store, group) if group.get('botIds') else None
+    old_host = group_host(store, group) if group.get('botIds') else None; old_check = (group.get('checkMode'), group.get('checkerId'))
     if 'botIds' in body or creating:
         ids = body.get('botIds')
         if not isinstance(ids, list) or any(not isinstance(x, str) for x in ids): raise ValueError('成員無效。')
@@ -11,17 +11,17 @@ def set_group_fields(store, group, body, creating=False):
         if group.get('status') == 'running' and ids != group['botIds']: raise ValueError('群組討論進行中，暫時無法修改成員。')
         group['botIds'] = ids
     if 'hostId' in body:
-        if body['hostId'] != '' and body['hostId'] not in group['botIds']: raise ValueError('主持人要是這個群組的成員。')
+        if not isinstance(body['hostId'], str) or body['hostId'] != '' and body['hostId'] not in group['botIds']: raise ValueError('主持人要是這個群組的成員。')
         group['hostId'] = body['hostId']
     if old_host and old_host not in group['botIds'] and not (body.get('hostId') in group['botIds']): drop_group_host(store, group)
     if 'mode' in body:
-        if body['mode'] not in GROUP_MODES: raise ValueError('討論方式無效。')
+        if not isinstance(body['mode'], str) or body['mode'] not in GROUP_MODES: raise ValueError('討論方式無效。')
         group['mode'] = body['mode']
     if group.get('mode') == 'auto' and ('mode' in body or 'hostId' in body):  # chosen now: a host gone on its own already turned it back to 自由 (#218)
         if not (group_host(store, group) if 'hostId' in group or not creating else None): raise ValueError('「自動」討論方式要由主持人拆工作、派給成員，請在「主持人」選一位成員，或改用其他討論方式。')
         if len([x for x in group['botIds'] if store.find('bots', x)]) < 2: raise ValueError('「自動」討論方式至少要 2 位成員，請再加一位成員。')
     if 'turnLimit' in body:
-        if body['turnLimit'] not in GROUP_LIMITS: raise ValueError('回合上限無效。')
+        if type(body['turnLimit']) is not int or body['turnLimit'] not in GROUP_LIMITS: raise ValueError('回合上限無效。')
         group['turnLimit'] = body['turnLimit']
     if 'name' in body:
         name = body['name']
@@ -36,7 +36,7 @@ def set_group_fields(store, group, body, creating=False):
     if group.get('status') == 'running' and (('checkMode' in body and body['checkMode'] != group.get('checkMode', 'name')) or (body.get('checkMode', group.get('checkMode')) == 'pick' and 'checkerId' in body and body['checkerId'] != group.get('checkerId'))):
         raise ValueError('群組討論進行中，暫時無法修改驗收方式。')  # the steps already planned keep their check
     if 'checkMode' in body:  # 驗收方式 (#296); 'name' keeps a group from before it as it was
-        if body['checkMode'] not in CHECK_MODES + ('name',): raise ValueError('驗收方式無效。')
+        if not isinstance(body['checkMode'], str) or body['checkMode'] not in CHECK_MODES + ('name',): raise ValueError('驗收方式無效。')
         group['checkMode'] = body['checkMode']
     elif creating: group['checkMode'] = 'auto'  # every new group, from the form or not (團隊、管理員工具、API); only groups made before it keep the name rule
     if 'checkerId' in body:
@@ -45,6 +45,8 @@ def set_group_fields(store, group, body, creating=False):
     if group.get('checkMode') == 'pick' and ('checkMode' in body or 'checkerId' in body or 'hostId' in body or 'botIds' in body):
         if group.get('checkerId') not in group['botIds']: raise ValueError('「指定查核員」要選一位這個群組的成員。')
         if group.get('checkerId') == group_host(store, group): raise ValueError('查核員不能同時是主持人，請選另一位成員，或改用其他驗收方式。')
+        checker = store.find('bots', group['checkerId']); kind = bot_vendor(store, checker)
+        if kind and kind not in PLAN_KINDS and old_check != (group['checkMode'], group['checkerId']): raise ValueError('「%s」的模型無法限制成只讀，不能當查核員。請選另一位成員，或改用其他驗收方式。' % checker['name'])
 
 
 def numbered_name(name, taken):

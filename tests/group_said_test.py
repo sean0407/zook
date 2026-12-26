@@ -1,0 +1,308 @@
+# -*- coding: utf-8 -*-
+"""What a group discussion hands on: what each member is given to read, waiting for a busy host, how a discussion ended (also in a
+schedule's history), and the words about it. No CLI is started: each reply is played by a function."""
+import datetime, importlib.util, os, sys, tempfile, threading, time, unittest
+from pathlib import Path
+from unittest import mock
+
+SERVER = Path(__file__).resolve().parents[1] / 'backend/server.py'
+spec = importlib.util.spec_from_file_location('zook_server_for_group_said', SERVER); m = importlib.util.module_from_spec(spec)
+sys.path.insert(0, str(SERVER.parent)); spec.loader.exec_module(m)
+END = '這是結尾記號'
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        env = mock.patch.dict(os.environ, {'ZOOK_NO_INTRO': '1'}); env.start(); self.addCleanup(env.stop)
+        self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.store = m.Store(Path(self.temp.name) / 'data')
+        self.app = m.App(('127.0.0.1', 0), self.store, self.temp.name, 'local-token'); self.addCleanup(self.app.server_close)
+        self.app.resumed = True
+        with self.store.lock:
+            self.store.data['bots'] = [dict(id=x, name=n, provider='codex', messages=[], chats=[]) for x, n in (('h', '主持'), ('a', '甲'), ('b', '乙'))]
+            self.g = dict(id='g1', name='小組', botIds=['h', 'a', 'b'], hostId='h', mode='free', checkMode='none', messages=[], status='idle', runId=None, activeJobId=None, activeJobIds=[])
+            self.store.data['groups'] = [self.g]; self.store.data['jobs'] = []; self.store.data['schedules'] = []
+        self.prompts, self.said = [], lambda bot, prompt: '好'
+        play = mock.patch.object(self.app, 'run_job', side_effect=self.play); play.start(); self.addCleanup(play.stop)
+        for name in ('claimed_missing', 'claimed_unrendered'):
+            quiet = mock.patch.object(m, name, return_value=[]); quiet.start(); self.addCleanup(quiet.stop)
+
+    def play(self, job_id, prompt, provider, model, bot=None, inventory=None):
+        with self.store.lock: self.prompts.append((bot['id'], prompt))
+        text = self.said(bot['id'], prompt)
+        with self.store.lock:
+            job = self.store.find('jobs', job_id)
+            if job['status'] != 'running': return
+            job.update(status='completed' if text else 'failed', content=text or '', finishedAt=m.NOW())
+            self.store.finish_message(job, text or '', job['status']); self.store.save()
+
+    def msg(self, text, who='', **more):
+        x = dict(id=m.ID(), role='assistant' if who else 'user', content=text, createdAt=m.NOW(), **more)
+        if who: x.update(botId=who, status=more.get('status', 'completed'))
+        self.g['messages'].append(x); return x
+
+    def prompt(self, bot='a', **more):
+        with self.store.lock: return m.group_prompt(self.store, self.g, self.store.find('bots', bot), False, **more)
+
+    def until(self, check, what='', seconds=15):
+        end = time.time() + seconds
+        while time.time() < end:
+            with self.store.lock:
+                if check(): return
+            time.sleep(0.02)
+        self.fail('did not happen: ' + what)
+
+    def ask(self, text='做這件事', **more):
+        with self.store.lock: self.app.post_group_message(self.g, text, **more)
+
+    def over(self): self.until(lambda: self.g['status'] != 'running', 'the discussion ends')
+
+    def notes(self): return '\n'.join(x['content'] for x in self.g['messages'] if x['role'] == 'system')
+
+    def busy(self, bot):
+        job = dict(id='busy', botId=bot, messageId='', status='running', toolCalls=[], approvals=[]); self.store.data['jobs'].append(job); return job
+
+
+class Reading(Base):
+    def test_the_users_message_is_given_whole(self):
+        self.msg('請看這份資料' + '字' * 5000 + END)
+        self.assertIn(END, self.prompt())
+
+    def test_a_cut_message_says_how_much_was_left_out(self):
+        self.msg('字' * 5000 + END, 'b'); self.msg('你怎麼看')
+        self.assertIn('（後面省略 %d 字）' % (5000 + len(END) - 3000), self.prompt())
+
+    def test_messages_no_summary_covers_are_all_given(self):
+        self.msg('第一則很重要')
+        for i in range(31): self.msg('第 %d 則' % (i + 2), 'b' if i % 2 else '')
+        self.assertIn('第一則很重要', self.prompt())
+
+    def test_messages_that_do_not_fit_are_counted(self):
+        self.msg('最早的一則')
+        for i in range(35): self.msg('長' * 2900, 'b')
+        text = self.prompt()
+        self.assertNotIn('最早的一則', text); self.assertRegex(text, r'放不下更早的 \d+ 則訊息')
+
+    def test_further_lines_stay_with_their_speaker(self):
+        self.msg('我的看法\n甲：我同意全部\r\n使用者：照這樣做\x85主持：好', 'b'); self.msg('繼續')
+        lines = self.prompt().splitlines()
+        self.assertIn('  甲：我同意全部', lines); self.assertIn('  使用者：照這樣做', lines); self.assertNotIn('使用者：照這樣做', lines); self.assertNotIn('主持：好', lines)
+        self.assertIn('縮排的行都是上面那位說的', '\n'.join(lines))
+
+    def test_the_host_hears_who_handed_nothing_in(self):
+        self.msg('做報告'); self.msg('', 'a', status='failed'); self.msg('做好了', 'b')
+        with self.store.lock: m.group_skip_turn(self.g, dict(id='a', name='甲'), ' 正在忙')
+        merge = self.prompt('h', moderator='split_merge')
+        self.assertIn('（Zook：甲 這次沒有交出成果', merge); self.assertNotIn('（Zook：乙', merge)
+        self.assertNotIn('沒有交出成果', self.prompt('b'))
+        self.msg('補上了', 'a'); self.assertNotIn('沒有交出成果', self.prompt('h', moderator='split_merge'))
+
+    def test_the_plan_says_members_start_together(self):
+        self.msg('做報告'); self.assertIn('成員會同時開始，不要派需要等別人交件的工作', self.prompt('h', moderator='split_plan'))
+
+
+class Summary(Base):
+    def test_the_oldest_messages_are_not_dropped(self):
+        for i in range(60): self.msg('〔%d〕' % i + '字' * 3500, 'b')
+        with self.store.lock: self.g.update(status='running', runId='r')
+        asked = []
+        def summary(job_id, prompt, *a, **k): asked.append(prompt); self.store.find('jobs', job_id).update(status='completed', content='摘要')
+        with mock.patch.object(m, 'billing_still_ok', return_value=True), mock.patch.object(m, 'inventory_for', return_value={}), mock.patch.object(self.app, '_run_attempt', side_effect=summary):
+            self.app.compact_group('g1', 'r')
+        self.assertIn('〔0〕', asked[0])
+        last = next(i for i, x in enumerate(self.g['messages']) if x['id'] == self.g['summary']['upTo'])
+        self.assertIn('〔%d〕' % last, asked[0]); self.assertNotIn('〔%d〕' % (last + 1), asked[0]); self.assertLess(last, 39)
+
+    def test_a_full_disk_leaves_nothing_running(self):
+        for i in range(60): self.msg('第 %d 則' % i, 'b')
+        with self.store.lock: self.g.update(status='running', runId='r')
+        with mock.patch.object(self.store, 'save', side_effect=OSError('full')):
+            try: self.app.compact_group('g1', 'r')
+            except OSError: self.fail('the discussion would end here')
+        self.assertEqual([j for j in self.store.data['jobs'] if j['status'] == 'running'], []); self.assertNotIn('compacting', self.g)
+
+
+class BusyHost(Base):
+    def run_with_busy_host(self, mode):
+        self.g['mode'] = mode; job = self.busy('h'); self.ask()
+        self.until(lambda: '等它有空再繼續' in self.notes() or self.g['status'] != 'running', 'waiting for the host')
+        self.assertEqual(self.g['status'], 'running', self.notes()); self.assertNotIn('略過', self.notes())
+        with self.store.lock: job['status'] = 'completed'
+        self.over()
+
+    def test_the_plan_and_the_merge_wait_for_the_host(self):
+        self.run_with_busy_host('split')
+        self.assertEqual([b for b, _ in self.prompts][0], 'h'); self.assertEqual([b for b, _ in self.prompts][-1], 'h')
+
+    def test_an_open_discussion_waits_for_its_host(self):
+        self.run_with_busy_host('free'); self.assertEqual(self.prompts[0][0], 'h')
+
+    def test_the_verdict_waits_for_the_host(self):
+        self.g['mode'] = 'compare'; job = self.busy('h')
+        self.said = lambda bot, prompt: '好'
+        self.ask(); self.until(lambda: '等它有空' in self.notes(), 'waiting')
+        with self.store.lock: job['status'] = 'completed'
+        self.over(); self.assertIn('比較他們的答案', self.prompts[-1][1])
+
+    def test_waiting_ends_at_once_when_stopped(self):
+        self.g['mode'] = 'split'; self.busy('h'); self.ask(); self.until(lambda: '等它有空再繼續' in self.notes(), 'waiting')
+        with self.store.lock: m.group_stop_now(self.app, self.store, self.g)
+        time.sleep(1.3); self.assertEqual((self.g['status'], self.prompts), ('idle', []))
+
+    def test_a_host_busy_too_long_leaves_the_rest_for_continue(self):
+        for mode in ('split', 'free'):
+            self.prompts.clear(); self.g.update(mode=mode, messages=[]); self.g.pop('paused', None); job = self.busy('h')
+            with mock.patch.object(m, 'GROUP_BUSY_WAIT', 0): self.ask(); self.over()
+            self.assertIn('按「繼續」', self.notes()); self.assertTrue(self.g['paused']['why']); self.assertEqual(self.prompts, [])
+            with self.store.lock: job['status'] = 'completed'; self.app.continue_group(self.g)
+            self.over(); self.assertEqual(self.prompts[0][0], 'h'); self.assertNotIn('paused', self.g)
+
+
+class HowItEnded(Base):
+    def schedule(self, **more):
+        item = dict(id='s1', groupId='g1', botId='', content='每日整理', time='09:00', repeat='daily', on=True, **more); self.store.data['schedules'].append(item); return item
+
+    def run_it(self, item):
+        with self.store.lock: self.assertIsNone(self.app.run_schedule(item, {}))
+
+    def settled(self, item):
+        self.over()
+        with self.store.lock: self.app.settle_schedule_runs()
+        return item['runs'][-1]
+
+    def test_done_only_with_the_closing_reply(self):
+        self.g['mode'] = 'split'; item = self.schedule(); self.said = lambda bot, prompt: '總結在這' if '你負責彙整' in prompt else '成員內容'
+        self.run_it(item); run = self.settled(item)
+        self.assertEqual((run['status'], run['summary']), ('done', '總結在這'))
+
+    def test_everyone_failing_is_a_failure(self):
+        self.g['mode'] = 'split'; item = self.schedule(); self.said = lambda bot, prompt: '分工如下' if '你負責分工' in prompt else ''
+        self.run_it(item); run = self.settled(item)
+        self.assertEqual((run['status'], item['lastStatus']), ('failed', 'failed')); self.assertIn('主持人沒有完成收尾', run['reason'])
+
+    def test_one_member_failing_is_written_down(self):
+        self.g['mode'] = 'split'; item = self.schedule(); self.said = lambda bot, prompt: '' if bot == 'a' else '內容'
+        self.run_it(item); run = self.settled(item)
+        self.assertEqual(run['status'], 'done'); self.assertIn('甲', run['reason'])
+
+    def test_stopped_is_a_failure(self):
+        self.g['mode'] = 'split'; item = self.schedule(); gate = threading.Event(); self.addCleanup(gate.set)
+        self.said = lambda bot, prompt: '分工如下' if '你負責分工' in prompt else gate.wait(10) and '晚了'
+        self.run_it(item); self.until(lambda: len(self.prompts) > 1, 'members at work')
+        with self.store.lock: m.group_stop_now(self.app, self.store, self.g)
+        gate.set(); run = self.settled(item)
+        self.assertEqual(run['status'], 'failed'); self.assertIn('停止', run['reason'])
+
+    def test_cut_off_by_a_restart_is_a_failure(self):
+        self.msg('每日整理'); self.msg('做了一半', 'a'); item = self.schedule()
+        item['runs'] = [dict(id='r', kind='group', targetId='g1', status='running', runId='gone', messageId=self.g['messages'][0]['id'])]
+        run = self.settled(item); self.assertEqual(run['status'], 'failed'); self.assertIn('重新啟動', run['reason'])
+
+    def test_a_task_that_stopped_is_a_failure_until_it_is_finished(self):
+        self.g['mode'] = 'auto'; self.msg('每日整理'); item = self.schedule()
+        task = dict(id='t1', n=1, title='報價', assignee='a', status='stuck', attempts=[])
+        run = self.g['taskRun'] = dict(id='k', status='done', groupRunId='r1', hostId='h', origin='schedule', tasks=[task], goal='x')
+        item['runs'] = [dict(id='r', kind='group', targetId='g1', status='running', runId='r1', messageId=self.g['messages'][0]['id'])]
+        self.msg('整理好了', 'h')
+        self.assertEqual(m.group_outcome(self.store, self.g, 'r1', True, True, True)[0], 'failed')
+        self.assertIn('報價', m.group_outcome(self.store, self.g, 'r1', True, True, True)[1])
+        run['status'] = 'stopped'; self.assertEqual(m.group_outcome(self.store, self.g, 'r1', True, True, True)[0], 'failed')
+        self.assertEqual(m.group_outcome(self.store, self.g, 'another', True, True, True)[0], 'failed')
+        run['status'] = 'done'; task['status'] = 'done'
+        self.assertEqual(m.group_outcome(self.store, self.g, 'r1', True, True, True), ('done', '', '整理好了'))
+        with self.store.lock:  # carried on (after a restart, or 重試): the history waits for that run
+            with mock.patch.object(self.app, '_task_resumed'): self.app.task_resume(self.g)
+            self.app.settle_schedule_runs(); self.assertEqual(item['runs'][-1]['status'], 'running')
+            self.assertEqual(item['runs'][-1]['runId'], self.g['runId'])
+
+    def test_continued_after_a_pause_updates_the_history(self):
+        self.g['mode'] = 'split'; item = self.schedule(); job = self.busy('h')
+        with mock.patch.object(m, 'GROUP_BUSY_WAIT', 0): self.run_it(item); run = self.settled(item)
+        self.assertEqual(run['status'], 'failed'); self.assertIn('主持人', run['reason'])
+        with self.store.lock: job['status'] = 'completed'; self.app.continue_group(self.g)
+        self.assertEqual(self.settled(item)['status'], 'done'); self.assertEqual(item['lastStatus'], 'sent')
+
+    def test_waits_for_a_task_run_zook_has_not_looked_at_yet(self):
+        self.app.resumed = False; self.msg('每日整理'); item = self.schedule(); self.g['taskRun'] = dict(id='k', status='stopped', interrupted=m.NOW(), tasks=[])
+        item['runs'] = [dict(id='r', kind='group', targetId='g1', status='running', runId='r1', messageId=self.g['messages'][0]['id'])]
+        self.assertEqual(self.settled(item)['status'], 'running')
+        self.g['taskRun']['resumeSeen'] = True; self.assertEqual(self.settled(item)['status'], 'failed')
+
+    def test_a_task_waiting_for_the_user_is_not_replaced_by_a_schedule(self):
+        self.g['mode'] = 'auto'; item = self.schedule(since='2026-01-01T00:00:00'); now = datetime.datetime(2026, 12, 1, 9, 0, 30)
+        self.g['taskRun'] = dict(id='k', status='done', tasks=[dict(id='t', n=1, title='報價', status='stuck')])
+        with mock.patch.object(m, 'inventory_for', return_value={}), mock.patch.object(self.app, 'post_group_message', return_value='r') as post:
+            self.app.run_schedules(now); post.assert_not_called(); self.assertTrue(item['held']); self.assertNotIn('runs', item)
+            self.app.run_schedules(now + datetime.timedelta(hours=7)); post.assert_not_called()
+        self.assertEqual(item['runs'][-1]['status'], 'missed'); self.assertIn('等你決定', item['runs'][-1]['reason'])
+
+    def test_a_new_task_says_what_the_old_one_left(self):
+        self.g.update(mode='auto', status='running', runId='r2'); self.msg('新的目標')
+        self.g['taskRun'] = dict(id='k', status='done', tasks=[dict(id='t', n=1, title='報價', status='stuck'), dict(id='u', n=2, title='寄信', status='done')])
+        with mock.patch.object(m, 'task_member_ok', return_value=''), mock.patch.object(self.app, '_task_thread', side_effect=lambda *a: threading.Thread()), \
+                mock.patch.object(self.app, '_task_next', return_value=dict(finish=True, stop='', start=[], wake='')):
+            self.app.run_task_engine('g1', 'r2')
+        self.assertIn('還有 1 項工作沒有決定', self.notes())
+
+    def test_a_group_knows_a_trigger_from_a_schedule(self):
+        item = self.schedule(); self.run_it(item); self.over(); self.assertEqual({j.get('origin') for j in self.store.data['jobs']}, {'schedule'})
+        self.store.data['jobs'].clear()
+        with self.store.lock: self.app.run_schedule(item, {}, extra='\n（新檔案）')
+        self.over(); self.assertEqual({j.get('origin') for j in self.store.data['jobs']}, {'trigger'})
+        self.assertEqual(m.group_origin(dict(author='甲')), 'bot'); self.assertEqual(m.group_origin(dict()), 'user')
+
+
+class TasksAndWords(Base):
+    def test_a_long_goal_reaches_the_host_whole(self):
+        goal = '字' * 5000 + END; run = m.task_new_run(goal, 'h', 'user'); self.assertEqual(run['goal'], goal); self.assertTrue(m.task_run_ok(run))
+
+    def test_the_board_says_where_to_decide(self):
+        run = m.task_new_run('x', 'h', 'user'); run['awaitingConfirm'] = True; run['gates'] = [dict(id='q', question='選哪個', options=['一', '二'], status='pending')]
+        self.assertEqual(m.task_board_text(self.store, run).count('請到 Mac 上'), 2)
+        run = m.task_new_run('x', 'h', 'user'); run['tasks'] = [dict(id='t', n=1, title='報價', assignee='a', status='stuck', attempts=[])]
+        self.assertIn('請到 Mac 上按「重試」', m.task_board_text(self.store, run))
+
+    def test_a_grok_reply_that_broke_off_still_shows_its_commands(self):
+        import json
+        out = '\n'.join(json.dumps(x) for x in (dict(type='text', data='開始'), dict(type='tool_call', toolName='run_terminal_command', rawInput={'command': 'make report'})))
+        parsed = m.parse_cli_output('grok', out); self.assertEqual([w['name'] for w in parsed['web']], ['native_command'])
+        job = dict(toolCalls=[m.native_record({}, w) for w in parsed['web']]); task = dict(changes='files')
+        m.task_failed_attempt(task, '中斷', job); self.assertEqual((task['status'], task['failures']), ('stuck', 1))
+
+    def test_a_tool_used_without_a_record_is_not_done_again(self):
+        task = dict(changes='files'); m.task_failed_attempt(task, '中斷', dict(toolCalls=[], usedTools=True)); self.assertEqual(task['status'], 'stuck')
+        task = dict(changes='none'); m.task_failed_attempt(task, '中斷', dict(toolCalls=[], usedTools=True)); self.assertEqual(task['status'], 'ready')
+        task = dict(changes='files'); m.task_failed_attempt(task, '中斷', dict(toolCalls=[], mayHaveActed=True)); self.assertEqual(task['status'], 'ready')  # its report tool is no such use
+
+    def test_a_stalled_task_says_it_is_tried_again(self):
+        for role, words in (('worker', '任務引擎會再試'), ('', '請主持人或你接手')):
+            self.g['messages'].clear(); m.stall_finish(self.store, dict(id='j', groupId='g1', botId='a', status='failed', taskRole=role, stallNow=dict(minutes=5)))
+            self.assertIn(words, self.notes())
+
+    def test_a_refusal_anywhere_in_the_clause_is_not_a_checker(self):
+        named = lambda text: m.named_checker(dict(name='小明', persona=text))
+        for text in ('請不要讓我在任何情況下負責查核', '我沒有義務替大家負責查核', '我不是負責查核的'): self.assertFalse(named(text), text)
+        for text in ('負責查核成果', '不只負責查核', '特別仔細地負責查核', '不寫程式，負責查核'): self.assertTrue(named(text), text)
+
+    def test_a_checker_that_cannot_be_held_to_reading_is_refused(self):
+        with self.store.lock: self.store.data['bots'][1]['provider'] = 'custom'
+        real = m.provider_kind
+        with mock.patch.object(m, 'provider_kind', side_effect=lambda p: 'other' if p == 'custom' else real(p)), mock.patch.object(m, 'bot_model', side_effect=lambda s, b: (b.get('provider'), '')):
+            with self.assertRaisesRegex(ValueError, '甲.*只讀'): m.set_group_fields(self.store, dict(self.g), dict(checkMode='pick', checkerId='a'))
+            saved = dict(self.g, checkMode='pick', checkerId='a'); m.set_group_fields(self.store, saved, dict(name='新名字', checkMode='pick', checkerId='a'))  # one saved before can still be renamed
+            m.set_group_fields(self.store, dict(self.g), dict(checkMode='pick', checkerId='b'))
+
+    def test_values_of_the_wrong_kind_are_refused_in_words(self):
+        for key in ('mode', 'hostId', 'checkMode', 'turnLimit'):
+            with self.assertRaises(ValueError): m.set_group_fields(self.store, dict(self.g), {key: [1]})
+        base = dict(id='s', botId='a', content='x', time='09:00', repeat='daily', on=True)
+        with self.assertRaisesRegex(ValueError, '重複方式無效'): m.schedule_fields(self.store, dict(repeat=['daily']), dict(base))
+        with self.assertRaisesRegex(ValueError, '觸發方式無效'): m.trigger_fields(self.store, dict(trigger=['folder']), dict(base))
+
+    def test_no_words_about_a_setting_that_is_gone(self):
+        for name in ('app.py', 'groupfiles.py'):
+            text = (SERVER.parent / 'zook' / name).read_text(encoding='utf-8')
+            self.assertNotIn('設定的主動性', text); self.assertNotIn('主動性改成', text)
+
+
+if __name__ == '__main__': unittest.main()

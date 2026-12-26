@@ -71,6 +71,8 @@ def backup_check(data):
     for group in (data['bots'] + trash, data.get('groups') or [], *[chats(b) for b in data['bots'] + trash]):
         ids = [x['id'] for x in group]
         if len(ids) != len(set(ids)): raise ValueError('備份檔的內容不完整。')
+    for item in data.get('schedules') or []:  # one whose time cannot be read comes back turned off; the rest of the copy is fine
+        if item.get('on') and not (schedule_time_ok(item) and isinstance(item.get('content'), str)): item.update(on=False, lastStatus='failed', lastError='備份裡這個排程的設定不完整，請重新設定後再啟用。')
     foreign_check(data)  # folder names, attachments, model names, work that was going on (foreign.py)
     for g in data.get('groups') or []:
         if 'taskRun' in g and not task_run_ok(g['taskRun']): g.pop('taskRun')  # 任務引擎's books, only in the shape Zook writes

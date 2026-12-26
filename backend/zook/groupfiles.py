@@ -270,9 +270,9 @@ def group_file_tool(store, group_id, runtime):
             found = group_file_path(store, group, args['name']) if group else None
         if not found: raise RuntimeError('找不到這個共用檔案。')
         if found.suffix.lower() in GROUP_TEXT_KINDS: return group_text_read(store, group_id, found.name)  # #240: Excel, Word, PowerPoint, PDF as their text version
-        if found.stat().st_size > runtime.MAX_TEXT: raise RuntimeError('這個檔案超過 128 KB。謹慎模式讀不到，請把這個 Bot 的主動性改成自動後再試。')
+        if found.stat().st_size > runtime.MAX_TEXT: raise RuntimeError('這個檔案超過 128 KB。這個 Bot 現在只能用自己的工作資料夾，讀不到；請到 Mac 打開這個 Bot 的對話，按上方的「恢復整台 Mac」後再試。')
         try: return {'name': args['name'], 'content': found.read_text(encoding='utf-8')}
-        except UnicodeDecodeError: raise RuntimeError('這個檔案不是文字檔。謹慎模式讀不到，請把這個 Bot 的主動性改成自動後再試。')
+        except UnicodeDecodeError: raise RuntimeError('這個檔案不是文字檔。這個 Bot 現在只能用自己的工作資料夾，讀不到；請到 Mac 打開這個 Bot 的對話，按上方的「恢復整台 Mac」後再試。')
     return (runtime._schema('zook_group_file_read', "Read a text file from this group's shared files by its exact name.", {'name': {'type': 'string', 'description': 'Exact file name'}}, ['name']), read, lambda args: 'always' if runtime.secret_name(args.get('name'), group_original(store, group_id, args.get('name'))) else False)  # keys and sign-ins, by the uploaded name too
 
 

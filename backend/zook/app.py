@@ -558,8 +558,8 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 if choices_for(store, job): prompt += ASK_NOTE
                 if 'zook_browser_open' in [t.get('name') for t in tools]: prompt += BROWSER_PROMPT
                 if kind == 'grok': prompt += '\nZook 工具在這裡的完整名稱是 zook__ 加上工具名，例如 zook__zook_create_schedule。'
-                if native: prompt += '\n工具說明：' + gate_access_note(access_note(scope, root, kind in ('codex', 'antigravity') or (kind == 'cursor' and scope == 'full'), kind == 'grok'), kind, cli_gate) + 'Skill、連接器、記憶與團隊相關動作使用 zook 工具，zook 工具會依使用者設定的主動性決定是否先請使用者核准；需要時直接呼叫，被拒絕再說明即可。' + (scope_save_note(scope, root, held_save_folder(store, job, bot['id'], scope, root, workspace), job, kind) if kind != 'claude' or claude_hooks_allowed(env=env) else '')  # where to save instead (#86 #88); Claude only with its tools
-                else: prompt += '\n工具說明：檔案讀寫與其他動作請使用 zook 工具。zook 工具會依使用者設定的主動性決定是否先請使用者核准，與本機 CLI 沙箱是否唯讀無關；需要時直接呼叫，被拒絕再說明即可。'
+                if native: prompt += '\n工具說明：' + gate_access_note(access_note(scope, root, kind in ('codex', 'antigravity') or (kind == 'cursor' and scope == 'full'), kind == 'grok'), kind, cli_gate) + 'Skill、連接器、記憶與團隊相關動作使用 zook 工具，需要時 Zook 會先請使用者核准；要用就直接呼叫，被拒絕再說明即可。' + (scope_save_note(scope, root, held_save_folder(store, job, bot['id'], scope, root, workspace), job, kind) if kind != 'claude' or claude_hooks_allowed(env=env) else '')  # where to save instead (#86 #88); Claude only with its tools
+                else: prompt += '\n工具說明：檔案讀寫與其他動作請使用 zook 工具。需要時 Zook 會先請使用者核准，與本機 CLI 沙箱是否唯讀無關；要用就直接呼叫，被拒絕再說明即可。'
                 if native: prompt += scratch_note(scratch)
             if not selected and scope != 'workspace': prompt += '\n工具說明：' + (gate_access_note(access_note(scope, root, True).replace('目前所在位置是使用者的個人資料夾（%s）' % root, '你目前在 Bot 的工作資料夾，使用者的個人資料夾是 %s' % root), kind, True) if cli_gate else access_note(scope, root, True))
             if choices_for(store, job): prompt += CHOICE_NOTE
@@ -904,7 +904,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 return dict(id=record['id'], target=schedule_target_name(store, record), when=schedule_when(record), created=True)
         def change(args):
             with store.lock:
-                item = find(args); candidate = apply(schedule_tool_body(store, bot, group_id, args, False), copy.deepcopy(item)); candidate.pop('held', None)
+                item = find(args); candidate = apply(schedule_tool_body(store, bot, group_id, args, False), copy.deepcopy(item))
                 if 'runs' in item: candidate['runs'] = item['runs']
                 item.clear(); item.update(candidate); store.save()
                 return dict(id=item['id'], target=schedule_target_name(store, item), when=schedule_when(item), enabled=bool(item.get('on')), updated=True)

@@ -754,7 +754,7 @@ class Handler(BaseHTTPRequestHandler):
                     item = store.find('schedules', parts[2])
                     if not item: return self.error(404, '找不到這個排程。')
                     if self.command == 'DELETE': store.data['schedules'].remove(item); store.save(); return self.respond(200, {'ok': True})
-                    candidate = schedule_fields(store, self.body(), copy.deepcopy(item)); candidate.pop('held', None)
+                    candidate = schedule_fields(store, self.body(), copy.deepcopy(item))
                     if not self.device: trigger_fields(store, self.last_body, candidate)
                     if 'runs' in item: candidate['runs'] = item['runs']  # keep the same history entries a running reply may still update
                     item.clear(); item.update(candidate); store.save(); return self.respond(200, item)
