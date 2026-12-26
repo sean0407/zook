@@ -104,6 +104,37 @@ class Inputs(unittest.TestCase):
         self.assertEqual(self.patch('*** Update File: notes.txt', '@@', '-第一行', ' ', ' 第二行'), [])
         self.assertEqual(self.patch('*** Update File: notes.txt', '@@', '-第一行', '+改過', '-第二行'), [])
 
+    def in_a_command(self, *lines, before='', name='apply_patch'):
+        """What is asked for this patch given to a shell command: as its argument, as an argv, as a here-document, as text in one quoted word."""
+        text = self.whole_patch(*lines)['command'].rstrip('\n'); found = []
+        for command in ("%s%s '%s'" % (before, name, text), "%s%s <<'EOF'\n%s\nEOF" % (before, name, text), "%s%s <<EOF\n%s\nEOF\n" % (before, name, text), "%scat <<'EOF' | %s\n%s\nEOF" % (before, name, text)) + \
+                (() if before else ([name, text], ['bash', '-lc', "%s <<'EOF'\n%s\nEOF" % (name, text)])):
+            kinds = self.check('codex', 'Bash' if isinstance(command, str) else 'shell', {'command': command})
+            found.append([k for k in kinds if k != 'unclear'] if '<<' in str(command) else kinds)  # a here-document of such text was asked already, and still is
+            self.assertLessEqual(len(self.asked), 1, command)
+        for one in found: self.assertEqual(one, found[0], lines)
+        return found[0]
+
+    def test_a_patch_given_to_a_command_is_read_as_the_tool_reads_it(self):
+        for name in ('apply_patch', 'applypatch'):
+            self.assertEqual(self.in_a_command('*** Delete File: notes.txt', name=name), ['delete'])
+            self.assertEqual(self.in_a_command('*** Update File: ~/.zshrc', '@@', '+x', name=name), ['system'])
+            self.assertEqual(self.in_a_command('*** Add File: ~/.ssh/authorized_keys', '+x', name=name), ['secret'])
+        self.assertEqual(self.in_a_command('*** Add File: notes.txt'), ['delete'])
+        self.assertEqual(self.in_a_command('*** Delete File: a.txt', before='cd sub && '), ['delete']); self.assertIn('sub/a.txt', str(self.asked))
+        self.assertEqual(self.check('codex', 'Bash', {'command': "apply_patch $'*** Begin Patch\\n*** Delete File: notes.txt\\n*** End Patch'"}), ['delete'])
+        self.assertEqual(self.check('codex', 'Bash', {'command': "bash -c \"apply_patch '*** Begin Patch\n*** Delete File: notes.txt\n*** End Patch'\""}), ['delete'])
+        self.assertEqual(self.check('codex', 'Bash', {'command': 'apply_patch < change.patch'}), ['unclear'])  # what it changes is not on the line
+
+    def test_ordinary_patches_given_to_a_command_go_ahead(self):
+        self.assertEqual(self.in_a_command('*** Add File: new.txt', '+hello'), [])
+        self.assertEqual(self.in_a_command('*** Update File: notes.txt', '@@', '-第一行', '+改過', ' 第二行'), [])
+        self.assertEqual(self.in_a_command('*** Update File: app.py', '@@ def a():', '-    print("a")', '+    return 1; x = [b](1)'), [])
+        self.assertEqual(self.in_a_command('*** Add File: a.txt', '+x', before='cd sub && '), [])
+        patch = self.whole_patch('*** Delete File: notes.txt')['command']
+        self.assertNotIn('delete', self.check('codex', 'Bash', {'command': "cat > how.md <<'EOF'\napply_patch\n%sEOF" % patch}))  # a text about patches, run by nothing
+        self.assertEqual(self.check('codex', 'Bash', {'command': 'which apply_patch; apply_patch --help'}), [])
+
     def test_antigravity_replacing_everything_with_nothing(self):
         text = self.full.read_text(encoding='utf-8')
         self.assertEqual(self.check('antigravity', 'replace_file_content', {'TargetFile': str(self.full), 'TargetContent': text, 'ReplacementContent': ''}), ['delete'])

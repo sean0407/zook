@@ -99,7 +99,7 @@ def _gh(args):
     if not _TEXT[0] and (subs[:2] in GH_KEYS or subs[:2] == ['repo', 'deploy-key'] and subs[2:3] in (['add'], ['delete'])):  # who may sign in to the account or the repository
         return [_hit('secret', '更改 GitHub 帳號或專案的登入金鑰（gh %s）%s' % (' '.join(subs[:3] if subs[0] == 'repo' else subs[:2]), where))] + ([_hit('send', 'gh %s%s' % (' '.join(subs[:2]), where))] if any(a in GH_ACTIONS for a in subs[1:4]) else [])
     if subs[:1] == ['api']:
-        if any(a.split('=', 1)[0] in ('--field', '--raw-field', '--input') or re.match(r'-[fF]', a) for a in args) or any(re.fullmatch(r'(-X|--method)=?(POST|PUT|PATCH|DELETE)?', a, re.I) for a in args):
+        if any(a.split('=', 1)[0] in ('--field', '--raw-field', '--input') or re.match(r'-i*[fF]', a) for a in args) or any(re.fullmatch(r'(-i*X|--method)=?(POST|PUT|PATCH|DELETE)?', a, re.I) for a in args):
             return [_hit('send', 'gh api %s%s' % (_short(_word(subs[1]) if subs[1:2] else '', 50), _gh_deletes(args)))]
         return []
     if any(a in GH_ACTIONS for a in subs[1:4]) or subs[1:2] and subs[1] in GH_MORE and not _TEXT[0] and subs[0] not in ('search', 'alias', 'extension', 'browse'):
@@ -128,15 +128,16 @@ def _curl(args, whole):
     where = next((w for w in map(_destination, urls) if w and '$' not in w), VARIED if any('$' in u or GLUED in u for u in urls) else '')
     if sends: return [_posted(words, files, where or ('' if urls else '網路'), whole)]
     if urls and all(_host(u) in LOOPBACK for u in urls) and not keys & {'-x', '--proxy', '--resolve', '--connect-to', '--socks5', '--socks5-hostname', '--preproxy'}: return []
-    carried = [v for k, v in words if k in ('', '--url', '--url-query', '-H', '--header', '-A', '--user-agent', '-e', '--referer', '-b', '--cookie', '-u', '--user', '--oauth2-bearer', '-Q', '--quote') and v and _carries(v, whole)]
+    marks = _file_marks('curl')
+    carried = [v for k, v in words if k in ('', '--url', '--url-query', '-H', '--header', '-A', '--user-agent', '-e', '--referer', '-b', '--cookie', '-u', '--user', '--oauth2-bearer', '-Q', '--quote') and v and (_carries(v, whole) or any(m in v and (m != v or k not in ('', '--url')) for m in marks))]
     return [_hit('send', '到 %s（網址或標頭帶入指令讀出的內容）' % (where or '網路'))] if carried else []
 
 
 def _wget(args, whole):
-    if any(a.startswith(WGET_SEND) for a in args): return [_hit('send', '到 %s' % (VARIED if '$' in _url_hosts(args) else _url_hosts(args) or '網路'))]
-    values, addresses = _wget_words(args)
+    values, addresses = _wget_words(args); marks = _file_marks('wget')
+    if any(a.startswith(WGET_SEND) for a in args): return [_hit('send', '到 %s' % (VARIED if '$' in _url_hosts(args) else _url_hosts(args) or (VARIED if any(map(_varied, addresses)) else '網路')))]
     told = addresses + values.get('U', []) + [a for i, a in enumerate(args) if re.match(r'--(?:header|user-agent|referer|user|password|http-user|http-password)\b', a) or i and args[i - 1] in ('--header', '--user-agent', '--referer', '--user', '--password')]
-    if all(_host(u) in LOOPBACK for u in addresses) or not any(_carries(v, whole) for v in told): return []
+    if all(_host(u) in LOOPBACK for u in addresses) or not any(_carries(v, whole) or any(m in v and m != v for m in marks) for v in told): return []
     return [_hit('send', '到 %s（網址或標頭帶入指令讀出的內容）' % (_url_hosts(addresses) or VARIED))]
 
 
@@ -167,6 +168,10 @@ def _uploads(name, args, whole):
     if name == 'aws' and plain[:1] == ['s3'] and plain[1:2] in (['cp'], ['sync'], ['mv']) and plain[-1].startswith(('s3:', '$')): return [_hit('send', '到 %s' % (_host(plain[-1]) or 'aws s3'))]
     if name in HTTP_CLIENTS and '--offline' not in args and (any(re.fullmatch(r'(?i)post|put|patch|delete', a) for a in plain[:2]) or any(re.match(r'[\w.\[\]-]+(?::?=(?!=)|@)', a) for a in plain[1:])):
         return [_hit('send', '到 %s' % (_url_hosts([a for a in plain if not re.match(r'[\w.-]+:?[=@]', a)]) or '網路'))]
+    if name in HTTP_CLIENTS and '--offline' not in args:  # only fetches, with what was read in the address or a header
+        marks = _file_marks(name); told = [a for a in args if _carries(a, whole) or any(m in a and m != a for m in marks)]
+        away = [a for a in plain if not re.fullmatch(r'(?i)get|head|options', a) and not re.match(r':\d*(?:/|$)', a) and _host(a) not in LOOPBACK]  # http :3000/x is this Mac
+        if told and away: return [_hit('send', '到 %s（網址或標頭帶入指令讀出的內容）' % (_url_hosts(away) or VARIED))]
     if name in ('lp', 'lpr'): return [_hit('send', '檔案 %s 到印表機' % (_names(_placed(plain[-1:])) or ''))]
     if name in ('shortcuts', 'automator') and (name == 'automator' or plain[:1] == ['run']): return [_hit('unclear', '（捷徑或自動化流程會做什麼，這裡看不到）')]
     return []
@@ -188,8 +193,7 @@ def _handed(name, args, words, stripped, whole, depth):
         given = [a for a in args if a not in ('--', '-', '-p', '-l')]
         line = given[:1] if len(given) > 1 else []
     elif name in ('fd', 'fdfind'):
-        at = next((i for i, a in enumerate(args) if a in ('-x', '-X', '--exec', '--exec-batch')), None)
-        argv = tail(at + 1) if at is not None else []
+        argv = _fd_runs(args)[1]
     elif name in ('tmux', 'screen') or name in ('hyperfine', 'concurrently'):
         line = [a for a in args if re.search(r'\s', a) and not a.startswith('-')] or ([' '.join(a for a in args[1:] if a not in ('Enter', 'C-m'))] if name == 'tmux' else [])
     elif name == 'git':
@@ -218,7 +222,15 @@ def _prints_nothing(words, read=()):
     if not words or words[:2] == ['cat', '/dev/null']: return True  # cat FILE: its input is not read
     if read: return False
     if os.path.basename(words[0]) in (':', 'true') and len(words) == 1: return True
-    return words[0] == 'echo' and not ''.join(w for w in words[1:] if w not in ('-n', '-e')).strip() or words[0] == 'printf' and len(words) == 2 and words[1].strip() in ('', '\\n')
+    return words[0] == 'echo' and not ''.join(w for w in words[1:] if w not in ('-n', '-e')).strip() or words[0] == 'printf' and _empty_printf(words[1:])
+
+
+def _empty_printf(args):
+    """printf "", printf '\\n', printf '%s\\n' "": nothing is written (_split leaves an empty word out). With xargs, %s is what it hands on."""
+    if args and args[0].strip() in ('', '\\n') and len(args) == 1: return True
+    f, n = _at(); argv = f['parts'][n] if f is not None else []
+    handed = any(os.path.basename(w) in ('xargs', 'parallel') for w in _redirects(argv)[0])
+    return not handed and not ('>>' in argv and '>' not in argv) and not re.sub(r'%s|\\n|\s', '', ''.join(args))
 
 
 def _full(path):

@@ -598,7 +598,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                     else:
                         access_args = ['--permission-mode', 'dontAsk', '--no-subagents', '--trust', '--sandbox', 'strict'] + (['--deny', 'Bash', '--allow', 'Read', '--allow', 'Write', '--allow', 'Edit'] if native else ['--deny', 'Bash', '--deny', 'Edit', '--deny', 'Write'])
                     if 'multi' in features: access_args = [a for a in access_args if a != '--no-subagents'] + ['--allow', 'Agent', '--allow', 'Task']
-                    if cli_gate: grok_gate_file(grok_dir, wait)
+                    if cli_gate or web: grok_gate_file(grok_dir, wait, held=not cli_gate)
                     args = [binary, '--prompt-file', str(prompt_file), '--output-format', 'streaming-json'] + access_args + [
                             '--allow', 'MCPTool(zook_*)', '--cwd', str(cli_cwd)] + (['--model', model] if model else []) + effort_args('grok', effort)
                     # zook_* (not zook__*) also lets a short tool name through, so Grok is told to use zook__… instead of being refused.

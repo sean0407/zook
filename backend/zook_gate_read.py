@@ -310,7 +310,11 @@ FILTERS = {'jq', 'grep', 'sed', 'cut', 'head', 'tail', 'tr', 'awk', 'sort', 'uni
 
 def _plain_output(text):
     """What runs inside $( … ) prints nothing read from this Mac: the date, the kind of Mac, a page fetched and filtered."""
-    parts = _split(_without_inner(text))[0]; piped = _PIPED[0]
+    parts = _split(_without_inner(text))[0]
+    return _plain_parts(parts, _PIPED[0])
+
+
+def _plain_parts(parts, piped):
     for n, part in enumerate(parts):
         words, read, _ = _redirects(part); words = _start(words)
         name = os.path.basename(words[0]) if words else ''
@@ -335,6 +339,19 @@ def _carries(value, whole):
     key = ('plain output', whole)  # once a line
     if key not in _FOLDERS[0]: inner = _all_inner(whole); _FOLDERS[0][key] = bool(inner) and all(map(_plain_output, inner))
     return not _FOLDERS[0][key]
+
+
+def _file_marks(name):
+    """The marks xargs or parallel puts what it is given in place of (xargs -I{} curl "…?d={}"), when that may come from a file."""
+    f, n = _at()
+    if f is None or _TEXT[0]: return []
+    raw, read, _ = _redirects(f['parts'][n])
+    lead = raw[:next((i for i, w in enumerate(raw) if os.path.basename(_program(w)) == name), 0)]
+    marks = _name_marks(lead) if any(os.path.basename(w) in ('xargs', 'parallel') for w in lead) else []
+    if not marks or read or _arg_files(raw): return marks
+    first = n
+    while first and _piped_on(f, first - 1): first -= 1
+    return [] if any(w.startswith(':::') for w in raw) or first < n and _plain_parts(f['parts'][first:n], set(range(1, n - first))) else marks
 
 
 # ---- the folder a command of the line runs in, for the card

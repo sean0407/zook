@@ -180,9 +180,9 @@ def claude_gate_after(store, env, gate, used_tools):
 CLI_GATE_KINDS = ('codex', 'grok', 'antigravity')
 
 
-def cli_gate_hook(kind, wait):
+def cli_gate_hook(kind, wait, *more):
     """The hook handler for one of CLI_GATE_KINDS: it waits a minute longer than the check itself, and anything but an answer refuses."""
-    return {'type': 'command', 'command': gate_command('cli_gate.py', kind) + ' || exit 2', 'timeout': int(wait) + 60}
+    return {'type': 'command', 'command': gate_command('cli_gate.py', kind, *more) + ' || exit 2', 'timeout': int(wait) + 60}
 
 
 def codex_gate_args(wait):
@@ -192,10 +192,19 @@ def codex_gate_args(wait):
     return ['--dangerously-bypass-hook-trust', '-c', 'hooks.PreToolUse=[{hooks=[{type="command",command=%s,timeout=%d,onFailure="block"}]}]' % (json.dumps(hook['command']), hook['timeout'])]
 
 
-def grok_gate_file(grok_dir, wait):
-    """Grok reads hooks from the trusted workspace's .grok/hooks (a folder of Zook's, removed after the reply); failClosed: a crash refuses."""
+def grok_gate_file(grok_dir, wait, held=False):
+    """Grok reads hooks from the trusted workspace's .grok/hooks (a folder of Zook's, removed after the reply); failClosed: a crash refuses.
+    held: its strict sandbox keeps it in its folder, so only the pages it opens are looked at, by a copy of the check it can read there
+    (as its copy of tool_server.py); no other tool is asked or answered for."""
     folder = pathlib.Path(grok_dir) / 'hooks'; folder.mkdir(mode=0o700, exist_ok=True)
-    (folder / 'zook-gate.json').write_text(json.dumps({'hooks': {'PreToolUse': [{'hooks': [dict(cli_gate_hook('grok', wait), failClosed=True)]}]}}), encoding='utf-8')
+    hook = dict(cli_gate_hook('grok', wait), failClosed=True); group = {'hooks': [hook]}
+    if held:
+        copy = pathlib.Path(grok_dir) / 'gate'; copy.mkdir(mode=0o700, exist_ok=True)
+        here = pathlib.Path(__file__).parent
+        for part in [here / 'cli_gate.py'] + sorted(here.glob('zook_gate*.py')): shutil.copyfile(str(part), str(copy / part.name))
+        hook['command'] = cli_gate_hook('grok', wait, 'web')['command'].replace(shlex.quote(str(here / 'cli_gate.py')), shlex.quote(str(copy / 'cli_gate.py')))
+        group['matcher'] = 'WebFetch|web_fetch'
+    (folder / 'zook-gate.json').write_text(json.dumps({'hooks': {'PreToolUse': [group]}}), encoding='utf-8')
 
 
 def gemini_gate_file(workspace, wait, env):

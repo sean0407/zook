@@ -278,7 +278,7 @@ def _split(command):
     """(simple commands, whether the quoting could be read). A simple command is a list of words; redirections stay in it."""
     clear = True
     if _MARKED[0] == 'words': command = _mark_words(command)
-    command = re.sub(r'(^|[\s;&|(])\d+(?=[<>])', r'\1' if _AS_ONE[0] else r'\1 ', command)  # the 2 of 2>/dev/null is which output, not a file: only when written right before it
+    command = re.sub(r'(^|[\s;&|()])\d+(?=[<>])', r'\1' if _AS_ONE[0] else r'\1 ', command)  # the 2 of 2>/dev/null is which output, not a file: only when written right before it
     quoted = '"$' in command and IN_QUOTES not in command
     if quoted: command = re.sub(r'(?<=")\$(?=\{?\w+\}?")', IN_QUOTES, command)  # "$NAME": one word, whatever it holds
     hidden = not set(command) & set('\\`') and "$'" not in command and '$(' not in command and not re.search('[\ue000-\ue0ff]', command)
@@ -299,6 +299,7 @@ def _split(command):
         words = re.split(r'\s+|(?=[;&|()<>])|(?<=[;&|()<>])', command if hidden else plain)
     parts, current, piped, pipe, joins, mark = [], [], set(), False, [], ''
     for w in (words if _AS_ONE[0] else _marks(words)) + [';']:
+        if not w and any(os.path.basename(x) in GREPS for x in current): w = NO_PATTERN  # grep -rn '' app: every line
         if not w: continue
         if set(w) <= set(';&|()<>') and not set(w) & set('<>'):
             if current: piped |= {len(parts)} if pipe else set(); parts.append(current); joins.append(mark); mark = ''
@@ -550,7 +551,7 @@ def _search_roots(name, args, whole='', depth=0):
 
 def _argv_boundaries(argv, whole, depth):
     if not argv: return []
-    word = argv[0]; name = os.path.basename(word); args = argv[1:]
+    word = argv[0]; name = os.path.basename(word); args = [a for a in argv[1:] if a != NO_PATTERN]
     if '$' in word and word != '$' or '`' in word or GLUED in word or GLUED in argv[:2] or word not in ('[', '[[') and re.search(r'\{[^}]*(,|\.\.)|[*?]|\[.|^\{\S*\}$', word): return [_hit('unclear', '（要執行的程式是變數）')]
     if (name in SHELLS | INTERPRETERS | {'source', '.', 'eval'} or name.startswith('python')) and any(re.fullmatch(r'/dev/(?:fd/\d+|stdin)', a) or a == '-' and name in SHELLS for a in args[:3]):  # python - <<PY: its code is read below
         return [_hit('unclear', '（要執行的程式來自另一個指令的輸出）')]  # bash <( … ): what it runs is that command's output
@@ -590,6 +591,7 @@ def _argv_boundaries(argv, whole, depth):
         if reads and not any(map(_secret_main, rooted + starts)) and any(_holds_any(s) for s in rooted): found.append(_hit('secret', '（搜尋 %s，範圍包含%s）' % (_names([s for s in rooted if _holds_any(s)]), _kept_in(rooted))))
         elif unknown and not any(map(_secret_main, rooted + starts)): found.append(_hit('secret', '（搜尋的資料夾要執行時才知道，可能包含 ~/.ssh 等金鑰資料夾）'))
         if reads and name in GREPS and not any(k == 'secret' for k, _ in found): found += _keys_hit(_search_keys(name, args, rooted))
+        if name in GREPS and not any(k == 'secret' for k, _ in found): found += _keys_hit(_every_line_keys(name, argv[1:]))
         if name == 'find':
             for i, a in enumerate(args):
                 if a in ('-exec', '-execdir', '-ok', '-okdir'):
@@ -631,7 +633,7 @@ def _argv_boundaries(argv, whole, depth):
         files += [v[1:].split(';')[0] for i, a in enumerate(args) for v in [a.split('=', 1)[1] if a.startswith('--') and '=' in a and a.split('=', 1)[0] in CURL_SEND else args[i + 1] if a in CURL_SEND and i + 1 < len(args) else '']
                   if '@' in v and v.split('=', 1)[-1].startswith('@') for v in [v.split('=', 1)[-1]]]
         urls = _curl_addresses(args)
-        globbed = any(set(u) & set('{}[]') for u in urls)  # curl may turn it into many addresses (host or path); -g can be undone by a later option
+        globbed = any(set(re.sub(r'\$\{\w+[^}]*\}', '', u)) & set('{}[]') for u in urls)  # curl may turn it into many addresses (host or path); -g can be undone by a later option
         if sends and any(a in ('-K', '--config') or a.startswith('--config=') or re.fullmatch(r'-[a-zA-Z]*K.*', a) and not a.startswith('--') for a in args):
             found.append(('split', '這個 curl 指令從設定檔讀取要傳的內容和目的地，看不出會傳幾次、傳到哪裡'))
         elif sends and globbed: found.append(('split', '這個 curl 的網址是一個樣式（例如 {a,b} 或 [1-3]），會展開成好幾個目的地'))
@@ -656,7 +658,7 @@ def _argv_boundaries(argv, whole, depth):
         found.append(_hit('install', '%s %s' % (name, packages(plain[:6]))))
     if name == 'defaults' and plain and plain[0] in ('write', 'delete', 'import', 'rename'): found.append(_hit('system', 'defaults %s %s' % (plain[0], _word(plain[1]) if len(plain) > 1 else '')))
     if name in SYSTEM_COMMANDS and name not in ('sudo', 'su', 'doas') and not (name == 'launchctl' and plain[:1] in (['list'], ['print'])) and not (name == 'diskutil' and plain[:1] in (['list'], ['info'])) and not (name == 'tmutil' and plain[:1] in (['status'], ['listbackups'])):
-        found.append(_hit('system', '%s %s' % (name, _word(plain[0]) if plain else '')))
+        found.append(_hit('system', _system_words(name, args, plain)))
     # Writing: where a command puts files.
     targets = []
     if name in ('cp', 'ln', 'install', 'ditto', 'rsync') and plain: targets = plain[-1:]

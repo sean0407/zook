@@ -45,11 +45,13 @@ def _service_words(args):
 
 def _service_loses(name, args, text=''):
     """What the command deletes in a service or a database, in words; '' when nothing. text: what it is given on its input."""
-    if name not in SERVICE_LOSES and name not in SQL_PROGRAMS and name != 'dropdb' or any(a.split('=', 1)[0] in ONLY_SHOWS for a in args): return ''
+    if name not in SERVICE_LOSES and name not in SQL_PROGRAMS and name not in ('dropdb', 'mysqladmin') or any(a.split('=', 1)[0] in ONLY_SHOWS for a in args): return ''
     if name == 'dropdb': return '刪除資料庫 %s' % ('、'.join(filter(None, map(_word, _positional(args, {'-h', '-p', '-U'})))))
+    if name == 'mysqladmin': return '刪除資料庫 %s（mysqladmin）' % (_word(''.join(args[args.index('drop') + 1:][:1])) or '（看不出名稱）') if 'drop' in args else ''
     if name in SQL_PROGRAMS:
         named = lambda m: '、'.join(mid(' '.join(re.sub(r'["`]', '', w).split()), 60) for w in re.findall(SQL_NAME, m.group(4)))
         found = [SQL_SAID[(m.group(1) or m.group(2) or m.group(3)).lower()] % (' ' + named(m) if named(m) else '（看不出名稱）') for m in SQL_LOSES.finditer(' '.join(args) + ' ' + text)]
+        if not found and SQL_TOO_LONG in text: return '（%s 要執行的檔案太大，讀不完，可能會刪除資料）' % name
         return '%s（%s）' % (mid(_few(found, 2), 150), name) if found else ''
     found = SERVICE_LOSES[name].match(_service_words(args))
     if not found: return ''
@@ -65,6 +67,27 @@ def _sql_given(whole):
     if any(w.startswith('<<') for w in f['parts'][n]): return whole
     before = _start(_redirects(f['parts'][n - 1])[0]) if n and _piped_on(f, n - 1) else []
     return ' '.join(before[1:]) if before[:1] in (['echo'], ['printf']) else ''
+
+
+def _sql_files(name, args, whole):
+    """What is in the files the program runs: psql -f FILE, or any of them given FILE on its input. A file this line writes: the line too."""
+    f, n = _at()
+    files = list(_redirects(f['parts'][n])[1]) if f is not None else []
+    before = _start(_redirects(f['parts'][n - 1])[0]) if f is not None and n and _piped_on(f, n - 1) else []
+    if before[:1] == ['cat']: files += [w for w in before[1:] if not w.startswith('-')]
+    if name == 'psql': files += _letter_values(args, 'f', 'cdhpULvPRTFo') + [a.split('=', 1)[1] if '=' in a else ''.join(args[i + 1:i + 2]) for i, a in enumerate(args) if a.split('=', 1)[0] == '--file']
+    text = ''
+    for one in _filled(files):
+        if _writes(one): text += '\n' + whole
+        for place in _resolved(one) or [one]:
+            try: data = _script_bytes(_abs(place))
+            except OSError: continue
+            if data is None: text += '\n' + SQL_TOO_LONG; continue
+            _script_read(_abs(place), data); text += '\n' + data.decode('utf-8', 'replace')
+    return text
+
+
+SQL_TOO_LONG = '\ue3fe'  # a file too big to read: what it deletes is not known
 
 
 # ---- sign-in tokens and passwords shown
@@ -174,7 +197,7 @@ def _system_acts(name, args, plain, whole):
 def _service_acts(name, args, plain, whole):
     """All of the above for one simple command (never for a here-document's text no shell runs)."""
     out = _installs(name, args, plain) + _system_acts(name, args, plain, whole) + _cli_settings(name, args) + _shows_keys(name, args)
-    lost = _service_loses(name, args, _sql_given(whole) if name in SQL_PROGRAMS else '')
+    lost = _service_loses(name, args, _sql_given(whole) + _sql_files(name, args, whole) if name in SQL_PROGRAMS else '')
     return out + ([('delete', lost)] if lost else [])
 
 
