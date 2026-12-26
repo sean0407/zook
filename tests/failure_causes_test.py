@@ -286,6 +286,8 @@ class ReplyTest(unittest.TestCase):
         while time.time() < end and not any(m.get('status') == 'failed' for m in self.me()['messages']): time.sleep(0.1)
         time.sleep(1.5); me = self.me()
         self.assertEqual([e['id'] for e in me['queue']], ['q2', 'q3']); self.assertEqual([m['content'] for m in me['messages'] if m['role'] == 'user'], ['第 1 則'])
+        phone = [m for m in self.req('GET', '/api/mobile/bots/' + self.bot['id'])[1]['messages'] if m['status'] == 'queued']
+        self.assertEqual([m['note'] for m in phone], ['排隊中，上一則重試成功後就會送出'] * 2)
         self.mode(codex='')
         self.assertEqual(self.req('POST', '/api/chat/redo', {'botId': self.bot['id'], 'mode': 'again'})[0], 202)
         end = time.time() + 20
