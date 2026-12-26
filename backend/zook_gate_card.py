@@ -172,6 +172,12 @@ def _printed_names():
     return _lister(parts, len(parts) - 1, lambda k: k in piped) if parts and len(piped) == len(parts) - 1 else ''
 
 
+def _built_name(name, marks):
+    """{}.bak in words: 〈原名〉.bak"""
+    bits = re.split('|'.join(map(re.escape, marks)), name); shown = [_word(b) if b else '' for b in bits]
+    return '〈原名〉'.join(shown) if all(w or not b for w, b in zip(shown, bits)) else '（看不出名稱）'
+
+
 def _targets(name, names):
     """The files named for the card: those written on the line, and what hands on the others."""
     if _TEXT[0] or _REMOTE[0]: return _names(_placed(names))
@@ -181,9 +187,12 @@ def _targets(name, names):
         names.remove('$ZOOKSUB'); listed = '、'.join(filter(None, (listed, printed)))
     if any(m in x for x in names for m in outer): marks = marks + outer; listed = listed or UNSEEN  # sh -c 'rm {}': filled in by what starts it
     made = [x for x in names if any(m in x for m in marks)]  # ~/x/{}: a name put together from what is listed
+    built = [x for x in made if x not in marks and (os.path.basename(x) not in marks or any(m in os.path.dirname(x) for m in marks))]  # {}.bak: another file than the one listed
+    made_all, made = made, [x for x in made if x not in built]
     under = [os.path.dirname(x) for x in made if os.path.dirname(x) and not any(m in os.path.dirname(x) for m in marks)]
     if under and listed: listed = '%s 裡的檔案，名稱來自：%s' % (_names(_placed(under)), listed)
-    return '、'.join(filter(None, (_names(_placed([x for x in names if x not in made])), listed)))
+    if built: other = '用名稱組成的 %s（名稱來自：%s）' % (_few([_built_name(x, marks) for x in built]), listed or UNSEEN); listed = '、'.join(filter(None, (listed if made else '', other)))
+    return '、'.join(filter(None, (_names(_placed([x for x in names if x not in made_all])), listed)))
 
 
 def _deleted(name, args, plain):
@@ -537,9 +546,13 @@ def _gh_deletes(args):
     return '（刪除）' if method.lstrip('=').upper() == 'DELETE' and not _TEXT[0] else ''
 
 
+GH_EDIT_VALUED = {'--visibility', '--description', '-d', '--homepage', '-h', '--default-branch', '--add-topic', '--remove-topic', '--squash-merge-commit-message'}
+
+
 def _gh_target(subs, args):
     """Which repository, release or the like gh deletes or changes for everyone."""
     if _TEXT[0] or subs[1:2] and subs[1] not in ('delete', 'archive', 'unarchive', 'rename', 'transfer') and subs[:2] != ['repo', 'edit']: return ''
     shown = next((v for i, a in enumerate(args) for v in [a.split('=', 1)[1] if a.startswith('--visibility=') else ''.join(args[i + 1:i + 2]) if a == '--visibility' else ''] if v), '')
+    if subs[:2] == ['repo', 'edit']: subs = _positional(args, GH_VALUED | GH_EDIT_VALUED)  # --visibility private names no project
     named = next(filter(None, (VARIED if _varied(x) else _word(x) or _host(x) for x in _filled(subs[2:3]))), '')
     return (' ' + named if named else '（目前資料夾的專案）' if subs[0] == 'repo' else '') + ('，改成 %s' % _word(shown) if shown else '')

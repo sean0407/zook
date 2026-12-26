@@ -340,6 +340,21 @@ class Forms(unittest.TestCase):
         self.asked('unclear', 'PATH="$ELSE/bin:$PATH" make', 'JAVA_HOME=$(cat a.txt); export PATH="$JAVA_HOME/bin:$PATH"; mvn test', 'read JAVA_HOME; PATH=$JAVA_HOME/bin:$PATH mvn test', 'PATH=$(cat a.txt)/bin:$PATH make', 'cp x.sh ./node_modules/.bin/eslint; PATH=./node_modules/.bin:$PATH eslint .')
         self.asked('delete', 'PATH=./node_modules/.bin:$PATH ls')
 
+    def test_the_card_names_the_very_thing(self):
+        """An option's value is no project, a name put together is not the listed file, a quoted name is told whole."""
+        def said(line): return ' '.join(t for _, t in self.card(line))
+        for line in ('gh repo edit --visibility private --accept-visibility-change-consequences', 'gh repo edit --description old --visibility public'):
+            self.assertIn('目前資料夾的專案', said(line), line); self.assertNotIn('repo edit private', said(line)); self.assertNotIn(' old', said(line))
+        self.assertIn('me/site', said('gh repo edit me/site --visibility private')); self.assertIn('me/site', said('gh repo edit --visibility private me/site'))
+        for line in ("find . -name '*.txt' | xargs -I{} rm {}.bak", "find . -name '*.txt' | xargs -I{} sh -c 'rm {}.bak'"):
+            self.assertIn('〈原名〉.bak', said(line), line); self.assertIn('用名稱組成', said(line), line)
+        self.assertNotIn('用名稱組成', said("find . -name '*.txt' | xargs -I{} rm {}")); self.assertNotIn('用名稱組成', said("ls | xargs -I{} rm sub/{}"))
+        for line, names in (("""psql app -c 'DROP TABLE "order history"'""", '刪除資料表 order history'), ("""psql app -c 'DROP TABLE a, "b, c", public."d e"'""", '刪除資料表 a、b, c、public.d e'),
+                            ("""psql app -c 'DELETE FROM "order history" WHERE a=1'""", '刪除資料表 order history 裡的資料')):
+            self.assertIn(names, said(line), line)
+        for line in ("""psql app -c 'DROP TABLE "order history'""", 'psql app -c "DROP TABLE $T"', 'psql app -c "DROP TABLE a, $T"', """mysql -e 'TRUNCATE `order history`'"""):
+            self.assertIn('看不出名稱', said(line), line); self.assertNotIn('ZOOKSUB', said(line), line)
+
     def test_a_branch_with_a_files_name(self):
         for name in ('main', 'v1', 'far', 'notes'): Path(self.work, name).write_text('x\n')
         self.free('git checkout main')  # no project here: git stops
