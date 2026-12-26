@@ -124,11 +124,11 @@ class LiveCli:
     def close(self, wait=0):
         """End the CLI and everything it started. With wait, do not return until it is gone (Zook is closing)."""
         self.writes.put(None)
-        try: self.proc.stdin.close()
-        except (OSError, ValueError): pass
         try:
             if self.alive(): terminate_tree(self.proc, self.turn is not None)  # between messages: what it left running on purpose stays
         except OSError: pass  # it ended on its own just now
+        try: self.proc.stdin.close()  # only now: a CLI may leave at once when its input ends, and what it started could not be found any more
+        except (OSError, ValueError): pass
         if not wait: return
         try: self.proc.wait(timeout=wait)
         except subprocess.TimeoutExpired: pass
