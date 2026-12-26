@@ -632,7 +632,7 @@ def quiet_reason(kind, limit):
 
 
 def prepare_antigravity_folder(workspace, scope, folder, wait, gate=False):
-    """Zook's tools reach agy through the workspace's .agents/mcp_config.json. The worker token stays in the environment, never in this file.
+    """Zook's tools reach agy through the workspace's .agents/mcp_config.json. The worker token has a file of its own (workerfile.py), never this one.
     gate: the whole Mac, asked at the safety boundaries by the .agents/hooks.json hook (#390; agy stops a tool whose hook fails)."""
     found = [name for name in AGY_ROOTS if scope == 'folder' and os.path.lexists(str(pathlib.Path(folder) / name))]
     if found: raise RuntimeError('這個資料夾裡有 %s 設定，為了安全，Antigravity Bot 不會在這裡執行。請移除該設定，或改用其他資料夾。' % found[0])

@@ -12,7 +12,7 @@ A Bot whose CLI has the whole Mac works without asking, except at the safety bou
   unclear  a command that cannot be read reliably (a variable as the command, broken quoting, inline code that may do any of the above)
 Every boundary in one tool call is listed on one approval card, one line each; the card holds what is done and where, never the
 command itself (it may hold a password). The answer comes from Zook through the reply's worker address and token
-(ZOOK_WORKER_URL, ZOOK_WORKER_TOKEN). Anything else is let through. Anything unexpected (no address, no answer, an error, a
+(ZOOK_WORKER_URL, ZOOK_WORKER_FILE). Anything else is let through. Anything unexpected (no address, no answer, an error, a
 timeout) is a refusal.
 
 This is a careful reading of what the CLI asked for, not a sandbox: a program written to a file and run later is not read.
@@ -778,11 +778,20 @@ def _cut(title):
     return ''.join(w[:20] + '…' + w[-60:] if w.count('/') >= 3 and len(w) > 90 else w for w in words)
 
 
+def worker_token():
+    """This reply's token, from the file Zook made for it. A reply that began before an update has it in its environment."""
+    path = os.environ.get('ZOOK_WORKER_FILE')
+    if not path: return os.environ.get('ZOOK_WORKER_TOKEN', '')
+    try:
+        with open(path, encoding='ascii') as f: return f.read(4096).strip()
+    except (OSError, ValueError): return ''
+
+
 def ask(actions, whole=False):
     """True only when the user allowed every one of these on Zook's approval card. Only what is done and where is sent. whole: the
     card is short enough only because a here-document's text was taken as one action (#415), or is asked every time: never answered by
     「總是同意」. An action may carry a web address, which Zook puts on its line."""
-    url, token = os.environ.get('ZOOK_WORKER_URL', ''), os.environ.get('ZOOK_WORKER_TOKEN', '')
+    url, token = os.environ.get('ZOOK_WORKER_URL', ''), worker_token()
     if not url.startswith('http://127.0.0.1:') or not token: return False
     try: wait = max(30, int(os.environ.get('ZOOK_TOOL_WAIT') or 660))
     except ValueError: wait = 660

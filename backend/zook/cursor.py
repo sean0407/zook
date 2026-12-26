@@ -50,7 +50,7 @@ def prepare_cursor_folder(workspace, adapter, tools, wait=660):
     python = GROK_PYTHON if os.path.exists(GROK_PYTHON) else sys.executable
     guard = str(pathlib.Path(adapter).with_name('cursor_guard.py'))
     hooks = {'version': 1, 'hooks': {'preToolUse': [{'command': '%s -s %s' % (shlex.quote(python), shlex.quote(guard)), 'failClosed': True, 'timeout': int(wait) + 60}]}}
-    servers = {'zook': {'command': python, 'args': [adapter], 'env': {k: '${env:%s}' % k for k in ('ZOOK_WORKER_URL', 'ZOOK_WORKER_TOKEN', 'ZOOK_TOOL_WAIT')}}} if tools else {}
+    servers = {'zook': {'command': python, 'args': [adapter], 'env': {k: '${env:%s}' % k for k in ('ZOOK_WORKER_URL', 'ZOOK_WORKER_FILE', 'ZOOK_TOOL_WAIT')}}} if tools else {}
     if folder.is_symlink(): raise RuntimeError('Bot 工作資料夾裡的 .cursor 被換成了連結，為了安全，Cursor 這次不執行。')
     for name, value in (('hooks.json', hooks), ('mcp.json', {'mcpServers': servers})):
         target, temp = folder / name, folder / ('.%s.zook-new' % name)

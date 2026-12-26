@@ -581,13 +581,13 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 with os.fdopen(fd, 'w', encoding='utf-8') as f: f.write(prompt)
                 if kind == 'grok':
                     # Zook tools reach Grok through a project-scoped .grok/config.toml in the Bot workspace (the user's
-                    # ~/.grok/config.toml is untouched). The worker URL/token stay in the environment (${VAR}), never on disk.
+                    # ~/.grok/config.toml is untouched). The worker's address and its token's file (workerfile.py) are named in the environment (${VAR}).
                     # Grok runs in its strict sandbox (reads/writes limited to the workspace), cannot edit files or run shell,
                     # and only Zook's MCP tools are pre-approved; Zook's own broker decides about each call.
                     shutil.copyfile(adapter, str(grok_dir / 'zook_tool_server.py'))
                     (grok_dir / 'config.toml').write_text(
                         '[mcp_servers.zook]\ncommand = %s\nargs = [%s]\nstartup_timeout_sec = 20\ntool_timeout_sec = %d\n'
-                        'env = { ZOOK_WORKER_URL = "${ZOOK_WORKER_URL}", ZOOK_WORKER_TOKEN = "${ZOOK_WORKER_TOKEN}", ZOOK_TOOL_WAIT = "${ZOOK_TOOL_WAIT}" }\n'
+                        'env = { ZOOK_WORKER_URL = "${ZOOK_WORKER_URL}", ZOOK_WORKER_FILE = "${ZOOK_WORKER_FILE}", ZOOK_TOOL_WAIT = "${ZOOK_TOOL_WAIT}" }\n'
                         % (json.dumps(GROK_PYTHON if os.path.exists(GROK_PYTHON) else sys.executable), json.dumps(str(grok_dir / 'zook_tool_server.py')), wait), encoding='utf-8')
                     # Grok no longer accepts --add-dir in a run like this ("a session works only in its cwd"), so its file tools
                     # stay in the workspace. With the whole Mac, its shell runs unsandboxed and reaches everything else.
@@ -639,7 +639,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                     for feature in (() if native else ('shell_tool', 'unified_exec')) + ('apps', 'plugins', 'browser_use', 'computer_use', 'skill_search', 'memories') + (() if 'multi' in features else ('multi_agent',)) + (() if 'image' in features else ('image_generation',)):
                         args += ['--disable', feature]
                     args += ['--enable', 'skip_host_skill_discovery', '-c', 'web_search=\"%s\"' % ('live' if web else 'disabled')]
-                    args += ['-c', 'mcp_servers.zook.command='+json.dumps(sys.executable), '-c', 'mcp_servers.zook.args='+json.dumps([adapter]), '-c', 'mcp_servers.zook.env_vars='+json.dumps(['ZOOK_WORKER_URL', 'ZOOK_WORKER_TOKEN', 'ZOOK_TOOL_WAIT']),
+                    args += ['-c', 'mcp_servers.zook.command='+json.dumps(sys.executable), '-c', 'mcp_servers.zook.args='+json.dumps([adapter]), '-c', 'mcp_servers.zook.env_vars='+json.dumps(['ZOOK_WORKER_URL', 'ZOOK_WORKER_FILE', 'ZOOK_TOOL_WAIT']),
                              '-c', 'mcp_servers.zook.default_tools_approval_mode="approve"',  # Zook's own approval broker gates writes.
                              '-c', 'mcp_servers.zook.tool_timeout_sec=%d' % wait]
                 if model: args += ['--model', model]

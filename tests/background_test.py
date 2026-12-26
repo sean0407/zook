@@ -22,7 +22,7 @@ if 'TOOL' in text:
     body = json.dumps({'method': 'tools/call', 'params': {'name': 'zook_create_schedule', 'arguments': {'content': '整理信箱', 'repeat': 'daily', 'time': '09:00'}}}).encode()
     import hmac; nonce, when = os.urandom(16).hex(), str(int(time.time() * 1000))  # signed with the token, as tool_server.py does
     import urllib.parse; where = urllib.parse.urlsplit(os.environ['ZOOK_WORKER_URL'])
-    sig = hmac.new(os.environ['ZOOK_WORKER_TOKEN'].encode(), b'\n'.join(x if isinstance(x, bytes) else x.encode() for x in ('call', nonce, when, '%s%s' % (where.port, where.path), body)), 'sha256').hexdigest()
+    sig = hmac.new(open(os.environ['ZOOK_WORKER_FILE']).read().encode(), b'\n'.join(x if isinstance(x, bytes) else x.encode() for x in ('call', nonce, when, '%s%s' % (where.port, where.path), body)), 'sha256').hexdigest()
     req = urllib.request.Request(os.environ['ZOOK_WORKER_URL'], data=body, headers={'X-Zook-Nonce': nonce, 'X-Zook-Time': when, 'X-Zook-Sig': sig, 'Content-Type': 'application/json'})
     try:
         with urllib.request.urlopen(req, timeout=120) as r: result = json.loads(r.read())
