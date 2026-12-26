@@ -34,6 +34,7 @@ function fire(target, type, init = {}) {
 }
 class El {
   constructor(id, value = '', o = {}) { Object.assign(this, {id, value, defaultValue: value, isConnected: true, dataset: {}, own: {}, selectionStart: 0, selectionEnd: 0, scrollTop: 0, scrollHeight: 0, clientHeight: 0, style: {}, kind: 'text'}, o); }
+  get attributes() { return Object.entries(this.dataset).map(([k, v]) => ({name: 'data-' + k, value: v})); }
   focus() { document.activeElement = this; }
   setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; }
   addEventListener(type, fn, o) { (this.own[type] = this.own[type] || []).push({fn, once: !!o?.once}); }
@@ -95,6 +96,15 @@ class RedrawHold(unittest.TestCase):
           out.after = drawn; out.value = page['chat-input'].value; out.focus = document.activeElement === page['chat-input']; out.heard = heard;""")
         self.assertEqual(out, {'during': 0, 'same': True, 'after': 1, 'value': '請幫我注', 'focus': True, 'heard': '請幫我注'})
 
+    def test_words_left_half_composed_hold_the_page_for_a_minute_at_most(self):
+        out = self.run_page(r"""
+          const real = Date.now; let ahead = 0; Date.now = () => real() + ahead;
+          const box = page['chat-input']; box.focus(); fire(box, 'compositionstart'); ahead = 50000;
+          box.value = '請幫我ㄓㄨ'; fire(box, 'compositionupdate'); fire(box, 'input', {isComposing: true});
+          ahead = 100000; render(true); out.typing = drawn;  // 50 seconds after the last key
+          ahead = 111000; render(true); out.left = drawn; out.value = page['chat-input'].value; out.focus = document.activeElement === page['chat-input'];""")
+        self.assertEqual(out, {'typing': 0, 'left': 1, 'value': '請幫我ㄓㄨ', 'focus': True})
+
     def test_opening_another_conversation_does_not_wait(self):
         out = self.run_page(r"""
           const box = page['chat-input']; box.focus(); fire(box, 'compositionstart'); state.selected = 'b'; render(); out.drawn = drawn;
@@ -129,6 +139,19 @@ class RedrawHold(unittest.TestCase):
           page.open.keyboard = true; page.open.focus(); render(true); out.keyboard = document.activeElement === page.open;
           document.activeElement = body; page.open.focus(); render(true); out.mouse = document.activeElement === page.open;""")
         self.assertEqual(out, {'keyboard': True, 'mouse': False})
+
+    def test_the_keyboard_goes_back_to_the_same_button_among_several_alike(self):
+        out = self.run_page(r"""
+          // Buttons of the page as the browser would find them: by every [data-...] the selector names.
+          const button = data => new El('', '', {kind: 'button', keyboard: true, dataset: data});
+          let list = []; const find = sel => list.filter(b => [...sel.matchAll(/\[data-([a-z-]+)="([^"]*)"\]/g)].every(m => b.dataset[m[1]] === m[2]));
+          app.querySelector = sel => find(sel)[0] || null;
+          const back = (...all) => { list = all.map(button); document.activeElement = list[1]; const k = focusedControl(); list = all.map(button); document.activeElement = body; restoreControlFocus(k); return list.indexOf(document.activeElement); };
+          out.name = back({action: 'connector-go', name: '甲'}, {action: 'connector-go', name: '乙'});
+          out.pane = back({action: 'open-privacy', pane: 'a'}, {action: 'open-privacy', pane: 'b'});
+          out.step = back({action: 'reply-version', id: '1', step: '-1'}, {action: 'reply-version', id: '1', step: '1'});
+          out.id = back({action: 'open', id: '1'}, {action: 'open', id: '2'});""")
+        self.assertEqual(out, {'name': 1, 'pane': 1, 'step': 1, 'id': 1})
 
     def test_each_conversation_keeps_its_own_unsent_words_through_a_reload(self):
         out = self.run_page(r"""

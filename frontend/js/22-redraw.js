@@ -1,15 +1,15 @@
   // The page is drawn again as a whole (render, 20-models.js) whenever something changes, also while the user is in the middle of
   // something. A redraw nobody asked for (render(true)) waits while an input method is composing, while the button is held down, and
   // while words of the conversation are selected; it is made once that ends. Opening another page or conversation never waits.
-  const HOLD_MOST = 60000;  // a press or a selection left behind does not keep a new reply or a 待核准 card out of sight for longer
-  const hold = {composing: null, pressed: 0, selected: 0, acted: false, pending: false, timer: 0};
+  const HOLD_MOST = 60000;  // words half composed, a press or a selection left behind do not keep a new reply or a 待核准 card out of sight for longer
+  const hold = {composing: null, composed: 0, pressed: 0, selected: 0, acted: false, pending: false, timer: 0};
   let drawing = false;  // true while the page is being replaced (drawPage)
   function chatSelected() {
     const s = window.getSelection?.(), box = $('#conversation');
     return !!s && !s.isCollapsed && !!box && !!String(s).trim() && [s.anchorNode, s.focusNode].some(n => box.contains(n));
   }
   function holding(now = Date.now()) {
-    return !!hold.composing?.isConnected || now - hold.pressed < HOLD_MOST || !hold.acted && now - hold.selected < HOLD_MOST && chatSelected();
+    return !!hold.composing?.isConnected && now - hold.composed < HOLD_MOST || now - hold.pressed < HOLD_MOST || !hold.acted && now - hold.selected < HOLD_MOST && chatSelected();
   }
   function holdRedraw() {
     hold.pending = holding();
@@ -20,7 +20,7 @@
     clearTimeout(hold.timer);
     hold.timer = setTimeout(() => { if (hold.pending) render(true); }, ms);
   }
-  document.addEventListener('compositionstart', e => { if (app.contains(e.target)) hold.composing = e.target; }, true);
+  for (const type of ['compositionstart', 'compositionupdate']) document.addEventListener(type, e => { if (app.contains(e.target)) { hold.composing = e.target; hold.composed = Date.now(); } }, true);
   document.addEventListener('compositionend', e => {
     hold.composing = null;
     // Search boxes and settings leave half-composed words alone; they get the finished ones here.
@@ -83,7 +83,7 @@
     if (a.id === 'chat-input') return null;  // showDraft
     const field = fieldKey(a);
     if (field) return {field, value: a.value, drawn: a.defaultValue, at: [a.selectionStart, a.selectionEnd]};
-    if (a.matches?.('button[data-action]:focus-visible')) return {field: `button[data-action="${CSS.escape(a.dataset.action)}"]` + (a.dataset.id ? `[data-id="${CSS.escape(a.dataset.id)}"]` : '')};
+    if (a.matches?.('button[data-action]:focus-visible')) return {field: 'button' + [...a.attributes].filter(x => x.name.startsWith('data-')).map(x => `[${x.name}="${CSS.escape(x.value)}"]`).join('')};  // all it says about itself: the same button of another card is not it
     return null;
   }
   function restoreControlFocus(k) {
