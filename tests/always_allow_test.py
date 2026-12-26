@@ -151,6 +151,21 @@ class AlwaysAllowTest(unittest.TestCase):
             self.assertEqual(status, 400); self.assertEqual(card['status'], 'pending')  # refused, and nothing decided
             self.req('POST', '/api/approvals/' + card['id'], {'decision': 'deny'}); self.assertFalse(result())
 
+    def test_a_program_left_open_for_typing_is_still_asked(self):
+        with self.store.lock: self.store.find('bots', self.bot['id'])['alwaysAllow'] = True
+        import cli_gate
+        for origin in ('user', 'schedule'):
+            job = self.job(origin=origin); s = self.session(job)
+            def ask(actions, whole=False): return s.gate(dict({'actions': [{'kind': a[0], 'title': a[1]} for a in actions]}, **({'merged': True} if whole else {})))
+            def call():
+                tool, data, cwd, _ = cli_gate.read_event('codex', {'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'tool_input': {'command': 'python3 -i'}, 'cwd': self.temp.name})
+                return cli_gate.decide(tool, data, cwd)[0]
+            with mock.patch.object(cli_gate.zook_gate, 'ask', ask):
+                card, result = self.asked(job, call)
+                self.assertIsNotNone(card, origin); self.assertEqual(card['status'], 'pending')
+                self.assertEqual(self.req('POST', '/api/approvals/' + card['id'], {'decision': 'approve', 'always': True})[0], 400)
+                self.req('POST', '/api/approvals/' + card['id'], {'decision': 'deny'}); self.assertFalse(result())
+
     def test_ordinary_cards_are_no_longer_asked_but_danger_ones_are(self):
         with self.store.lock: self.store.find('bots', self.bot['id'])['alwaysAllow'] = True
         tools = [({'name': 'zook_t_write', 'description': '', 'inputSchema': {'type': 'object', 'properties': {}, 'required': []}}, lambda a: 'wrote', True),

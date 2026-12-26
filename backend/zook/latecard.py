@@ -23,8 +23,42 @@ def kept_more(approval):
     out = ''
     for x in (approval.get('arguments') or {}).get('bots') or [] if approval.get('kept') else []:
         for key, word in (('persona', '新的人格'), ('instructions', '新的工作指示')):
-            if str(x.get(key) or '').strip(): out += '\n\n「%s」%s：\n%s' % (x.get('bot_name') or '', word, x[key])
+            if str(x.get(key) or '').strip(): out += '\n\n「%s」%s：\n%s' % (x.get('bot_name') or '', word, visible(x[key]))
+    text = approval.get('text') or ''
+    if not text and approval.get('category') not in ('', None, 'internal') or '請看詳細內容' in text or '以及另外' in text: out += phone_details(approval.get('arguments'))
     return out
+
+
+DETAIL_NAMES = dict(to='收件人', cc='副本', bcc='密件副本', attendees='與會者', subject='主旨', body='內文', text='文字', message='訊息', content='內容', title='標題', name='名稱',
+                    description='說明', channel='頻道', url='網址', path='檔案', argv='執行', time='時間', date='日期')
+MAC_HAS_ALL = '…（完整內容請在 Mac 看）'
+
+
+def phone_details(arguments, most=12, limit=300):
+    """What a card would do with what, a line for each: the phone has no details to open. The secrets are already taken out (runtime.py)."""
+    def words(v, depth=0):
+        if isinstance(v, dict): return '，'.join('%s：%s' % (named(k), words(x, depth + 1)) for k, x in v.items()) if depth < 4 else MAC_HAS_ALL
+        if isinstance(v, list): return '、'.join(words(x, depth + 1) for x in v) if depth < 4 else MAC_HAS_ALL
+        return '' if v is None else {True: '是', False: '否'}[v] if isinstance(v, bool) else str(v)
+    named = lambda k: DETAIL_NAMES.get(str(k).lower()) or re.sub(r'[_-]+', ' ', str(k))[:40]
+    rows = [(named(k), visible(words(v))) for k, v in (arguments if isinstance(arguments, dict) else {}).items() if k not in ('skill_id', 'schedule_id') and v not in (None, '', [], {})]
+    lines = ['%s：%s' % (k, v if len(v) <= limit else v[:limit] + MAC_HAS_ALL) for k, v in rows[:most]]
+    if len(rows) > most: lines.append('還有 %d 項%s' % (len(rows) - most, MAC_HAS_ALL))
+    return ''.join('\n' + x for x in lines)
+
+
+def visible(text):
+    """Text with each character that cannot be seen (one that turns the direction of the words, a zero-width one) said in its place, so
+    a card reads as what is really done. Line breaks, tabs and the joiner inside an emoji are ordinary."""
+    ordinary = lambda i, c: c in '\n\r\t' or unicodedata.category(c) not in ('Cc', 'Cf') or c == '\u200d' and i and (text[i - 1] == '\ufe0f' or unicodedata.category(text[i - 1]) in ('So', 'Sk'))
+    return ''.join(c if ordinary(i, c) else '〔看不見的字元〕' for i, c in enumerate(text))
+
+
+def mark_hidden(approval):
+    """An approval's words and details as shown, with such characters said. What is run is kept elsewhere, unchanged."""
+    def shown(v): return visible(v) if isinstance(v, str) else [shown(x) for x in v] if isinstance(v, list) else {visible(str(k)): shown(x) for k, x in v.items()} if isinstance(v, dict) else v
+    for key in ('text', 'label', 'sourceLabel', 'arguments'):
+        if key in approval: approval[key] = shown(approval[key])
 
 
 def open_approvals(job):

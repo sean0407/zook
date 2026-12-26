@@ -84,7 +84,7 @@ def knowledge_route(handler, store, parts, path):
     if path == '/api/knowledge' and method == 'POST':
         item = dict(id=ID(), title='', content='', tags=[], botId='', createdAt=NOW(), updatedAt=NOW()); body = handler.body()
         if (again := create_seen(handler, 'knowledge', body)): return handler.respond(200, dict(again, duplicate=True))
-        _knowledge_bot(store, body); update(item, body, 'knowledge'); store.data['knowledge'].append(item); store.save(); knowledge_index_touch(store, item['id']); return handler.respond(201, item)
+        _knowledge_bot(store, body); update(item, body, 'knowledge'); store.add('knowledge', item); knowledge_index_touch(store, item['id']); return handler.respond(201, item)
     if len(parts) == 3:
         item = store.find('knowledge', parts[2])
         if not item: return handler.error(404, '找不到知識項目。')
@@ -132,7 +132,8 @@ def knowledge_upload(handler, store):
               '知識庫最多放 %d 個檔案，請先刪掉不用的再上傳。' % KNOWLEDGE_FILES if sum(1 for x in store.data['knowledge'] if x.get('source')) >= KNOWLEDGE_FILES else ''
         if why: shutil.rmtree(str(folder), ignore_errors=True); return handler.error(400, why)  # never widened to every Bot; two uploads at once do not pass the limit
         item = dict(id=item_id, title=title, content='', tags=[], botId=bot_id, source=name, size=size, status='processing', createdAt=NOW(), updatedAt=NOW())
-        store.data['knowledge'].append(item); store.save()
+        try: store.add('knowledge', item)
+        except Exception: shutil.rmtree(str(folder), ignore_errors=True); raise
         answer = dict(item)  # #352: a copy taken now; the reader changes the stored item from another thread, maybe before this is sent
     knowledge_queue(store, item_id)
     return handler.respond(201, answer)

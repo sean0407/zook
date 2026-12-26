@@ -130,7 +130,7 @@ def bg_worker(handler, ident):
     me = threading.current_thread()
     if (me.zook_deadline and time.monotonic() >= me.zook_deadline) or client_gone(handler.connection): raise ValueError('呼叫的 CLI 已不再等待。')  # nothing is done for it
     me.zook_token = token  # its answer is proved with it (bg_answer)
-    try: body = json.loads(raw)
+    try: body = whole_text(json.loads(raw))
     except ValueError: raise ValueError('無效或過大的 JSON。')
     if not isinstance(body, dict): raise ValueError('無效或過大的 JSON。')
     handler.last_body = body
@@ -558,7 +558,7 @@ def bg_answer(handler, result):
     status = 200
     if threading.current_thread().__dict__.pop('zook_retry', False):
         app = handler.server; app.bg_answered = app.__dict__.get('bg_answered', 0) + 1; status, result = 503, {'retry': True}
-    raw = json.dumps(result, ensure_ascii=False).encode(); nonce = handler.headers.get('X-Zook-Nonce') or ''
+    raw = utf8(json.dumps(result, ensure_ascii=False)); nonce = handler.headers.get('X-Zook-Nonce') or ''
     token = threading.current_thread().__dict__.pop('zook_token', None)
     note_request(handler, status, result)
     handler.send_response(status); handler.send_header('Content-Type', 'application/json; charset=utf-8'); handler.send_header('Content-Length', str(len(raw))); handler.send_header('Cache-Control', 'no-store')

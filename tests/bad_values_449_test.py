@@ -85,12 +85,12 @@ class DataFile(unittest.TestCase):
                 (folder / 'swarmr.json').write_text(json.dumps(data))
                 self.assertEqual(server.Store(folder).data['deletedBots'], [], bad)
 
-    def test_every_backup_read_drops_the_preamble_mark(self):
-        """#462 ②: restore and the automatic recovery both read a backup through backup_check."""
+    def test_every_backup_read_drops_the_cli_conversation(self):
+        """#462 ②: restore and the automatic recovery both read a backup through backup_check; the next message goes from what Zook kept."""
         native = lambda: dict(session='s', preamble='abc', preambleFor='s')
         data = dict(bots=[dict(id='b1', name='N', chats=[dict(id='c1', native=native())])], deletedBots=[dict(id='b2', name='D', chats=[dict(id='c2', native=native())])], settings={})
         checked = server.backup_check(data)
-        self.assertEqual([c['native']['preamble'] for b in checked['bots'] + checked['deletedBots'] for c in b['chats']], ['', ''])
+        self.assertEqual([c for b in checked['bots'] + checked['deletedBots'] for c in b['chats'] if 'native' in c], [])
 
     def test_chat_native_of_another_kind_is_none(self):
         """#462 ①"""
@@ -167,7 +167,7 @@ class InApp(unittest.TestCase):
         self.say('一'); old = self.req('POST', '/api/backups', {})[1]['name']
         self.assertTrue(self.native()[0]['native'].get('preamble'))
         self.assertEqual(self.req('POST', '/api/backups/%s/restore' % old, {})[0], 200)
-        self.assertEqual(self.native()[0]['native'].get('preamble'), '')
+        self.assertNotIn('"native"', (self.root / 'data/swarmr.json').read_text())  # a new CLI conversation, told everything
 
 
 if __name__ == '__main__': unittest.main()

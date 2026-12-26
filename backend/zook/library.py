@@ -89,7 +89,7 @@ def skills_follow_now(store, found):
     with store.lock: mine = copy.deepcopy(store.data.get('skills') or [])
     for record in mine:
         origin = record.get('originPath')
-        if not origin or not record.get('stamp') or not record.get('folder'): continue
+        if not origin or not record.get('stamp') or not own_folder(record.get('folder')): continue
         if not os.path.isfile(os.path.join(origin, 'SKILL.md')):
             options = found.get(same_name(record.get('name'))) or []
             parent = pathlib.PurePath(os.path.normpath(origin)).parent
@@ -128,6 +128,7 @@ def inventory_for(store, tokens=True, testing=''):
     item = {'id': GMAIL_ID, 'name': 'Gmail', 'source': 'builtin', 'transport': 'stdio', 'status': 'configured', 'gmail': True, 'address': gmail.get('address', ''),
             'needsSetup': not gmail.get('address')}
     password = secret_get(gmail['secretId']) if gmail.get('secretId') else ''
+    keys = data['_private']['secrets'] = [password]  # every key taken from the Keychain here, only in memory: redactor.py takes them out of what is shown
     if gmail.get('address') and password:
         data['_private']['mcp'][GMAIL_ID] = dict(transport='stdio', command=sys.executable, args=[str(pathlib.Path(__file__).with_name('gmail_mcp.py'))],
                                                  env={'ZOOK_GMAIL_ADDRESS': gmail['address'], 'ZOOK_GMAIL_PASSWORD': password})
@@ -138,11 +139,12 @@ def inventory_for(store, tokens=True, testing=''):
     data['mcp'].insert(2, {'id': GOOGLE_ID, 'name': 'Google（Gmail、行事曆、雲端硬碟）', 'source': 'builtin', 'transport': 'stdio', 'status': 'configured', 'google': True,
                            'address': google.get('email', ''), 'write': bool(google.get('write')), 'needsSetup': not access, 'needsLogin': bool(google) and google_needs_login(store), 'accounts': google_accounts(store)})
     if access and tokens:
+        keys.append(access)
         data['_private']['mcp'][GOOGLE_ID] = dict(transport='stdio', command=sys.executable, args=[str(pathlib.Path(__file__).with_name('google_mcp.py'))],
                                                   env=dict({'ZOOK_GOOGLE_TOKEN': access, 'ZOOK_GOOGLE_WRITE': '1' if google.get('write') else '0'},
                                                            **({'ZOOK_GOOGLE_API': os.environ['ZOOK_GOOGLE_API']} if os.environ.get('ZOOK_GOOGLE_API') else {})))
     for record in own:  # Connectors added in Zook itself; they do not depend on any other app's settings.
-        ident = 'zook:' + record['id']; secret = secret_get(record['secretId']) if record.get('secretId') else ''
+        ident = 'zook:' + record['id']; secret = secret_get(record['secretId']) if record.get('secretId') else ''; keys.append(secret)
         if record['transport'] == 'stdio':
             parts = shlex.split(record['command'])
             config = dict(transport='stdio', command=parts[0], args=parts[1:], env=dict(record.get('env') or {}))
@@ -152,11 +154,11 @@ def inventory_for(store, tokens=True, testing=''):
             if secret: config['headers']['Authorization'] = 'Bearer ' + secret
             elif record.get('oauth') and tokens and (ident in shared_on or ident == testing):  # a sign-in is refreshed only for a connector the user turned on here, or is testing (#303: tested before it is on)
                 access = oauth_access(store, record)
-                if access: config['headers']['Authorization'] = 'Bearer ' + access
+                if access: config['headers']['Authorization'] = 'Bearer ' + access; keys.append(access)
             config['noCredentials'] = 'Authorization' not in config['headers']  # nothing to be refused: it has simply never been signed in
         waiting = bool(record.get('secretName')) and not secret  # brought in from a pack: the key has not been pasted yet
         for key, sid in (record.get('moreSecrets') or {}).items():
-            value = secret_get(sid) if sid else ''
+            value = secret_get(sid) if sid else ''; keys.append(value)
             if value and record['transport'] == 'stdio': config['env'][key] = value
             elif not value: waiting = True
         data['_private']['mcp'][ident] = config
@@ -174,6 +176,7 @@ def inventory_for(store, tokens=True, testing=''):
     with store.lock: mine = copy.deepcopy(store.data.get('skills') or [])
     names = set()
     for record in mine:  # Skills kept in Zook's own folder; they stay even when the tool they came from is removed
+        if not own_folder(record.get('folder')): continue
         root = store.dir / 'skills' / record['folder']
         if not (root / 'SKILL.md').is_file(): continue
         name, description = skill_title(root, record['name']); ident = ZOOK_SKILL + record['id']
@@ -547,24 +550,30 @@ def schedule_tool_body(store, bot, group_id, args, creating):
     return body
 
 
+def shortened(text, limit):
+    """Text for a card, cut at the limit and saying so: a sentence cut short never reads as a whole one."""
+    text = str(text or '')
+    return text if len(text) <= limit else '%s…（還有 %d 字，請看詳細內容）' % (text[:limit], len(text) - limit)
+
+
 def describe_schedule_call(store, bot, group_id, name, args):
     """The approval card's sentence for a schedule tool: what will be created, changed or deleted."""
     try:
         if name == 'zook_create_schedule':
             body = schedule_tool_body(store, bot, group_id, args, True)
             item = dict(body, groupId=body.get('groupId', ''), botId=body.get('botId', ''))
-            return '建立排程%s：%s，在「%s」執行「%s」' % ('「%s」' % str(args['name']).strip()[:60] if str(args.get('name') or '').strip() else '', schedule_when(item), schedule_target_name(store, item), str(args.get('content') or '')[:80])
+            return '建立排程%s：%s，在「%s」執行「%s」' % ('「%s」' % shortened(str(args['name']).strip(), 60) if str(args.get('name') or '').strip() else '', schedule_when(item), schedule_target_name(store, item), shortened(args.get('content'), 200))
         item = store.find('schedules', args.get('schedule_id'))
         if not item: return '修改排程' if name == 'zook_update_schedule' else '刪除排程'
-        what = '「%s」（%s）' % (item.get('content', '')[:40], schedule_when(item))
+        what = '「%s」（%s）' % (shortened(item.get('content'), 40), schedule_when(item))
         if (item.get('name') or '').strip(): what = '「%s」' % item['name'].strip() + what
         if name == 'zook_delete_schedule': return '刪除排程' + what
         body = schedule_tool_body(store, bot, group_id, args, False)
         after = dict(item, **{k: v for k, v in body.items() if k in ('repeat', 'time', 'date', 'day')})
         changes = []
         if schedule_when(after) != schedule_when(item): changes.append('改成' + schedule_when(after))
-        if 'name' in body: changes.append('名稱改成「%s」' % str(body['name'])[:60])
-        if 'content' in body: changes.append('內容改成「%s」' % str(body['content'])[:60])
+        if 'name' in body: changes.append('名稱改成「%s」' % shortened(body['name'], 60))
+        if 'content' in body: changes.append('內容改成「%s」' % shortened(body['content'], 200))
         if 'botId' in body or 'groupId' in body: changes.append('對象改成「%s」' % schedule_target_name(store, dict(groupId=body.get('groupId', ''), botId=body.get('botId', ''))))
         if 'on' in body: changes.append('啟用' if body['on'] else '停用')
         return '修改排程' + what + ('，' + '、'.join(changes) if changes else '')
@@ -596,7 +605,7 @@ def describe_send(label, args):
     text = '寄信給 %s' % _people(args['to'])
     for key, name in (('cc', '副本'), ('bcc', '密件副本')):
         if args.get(key): text += '，%s %s' % (name, _people(args[key]))
-    return text + '，主旨「%s」%s' % (str(args.get('subject') or '')[:80], '，內容開頭：' + re.sub(r'\s+', ' ', str(args['body']))[:80] if args.get('body') else '')
+    return text + '，主旨「%s」%s' % (shortened(args.get('subject'), 80), '，內容開頭：' + shortened(re.sub(r'\s+', ' ', str(args['body'])), 80) if args.get('body') else '')
 
 
 def _people(value, most=10):
@@ -608,7 +617,7 @@ def _people(value, most=10):
 def describe_write(label, args):
     """The approval card's sentence for Google's calendar and Drive changes, so a phone shows what is being approved."""
     name = str(label or '').lower(); args = args if isinstance(args, dict) else {}
-    short = lambda key, n=60: str(args.get(key) or '')[:n]
+    short = lambda key, n=60: shortened(args.get(key), n)
     if name == 'calendar_create':
         return '建立行程「%s」，%s 到 %s%s%s' % (short('title'), short('start', 25), short('end', 25), '，地點 ' + short('location', 40) if args.get('location') else '', '，邀請 ' + _people(args['attendees']) if args.get('attendees') else '')
     if name == 'calendar_update':

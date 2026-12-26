@@ -59,7 +59,7 @@
       const made = await post('team', {team: t.team, goal: t.goal, roles: t.roles, kickoff: t.kickoff});
       state.team = null; closeModal(); await refresh();
       state.page = 'chat'; state.groupId = made.group.id; render();
-      if (t.kickoff && typeof pollGroup === 'function') pollGroup(made.group.id);
-      toast(`已建立「${made.group.name}」和 ${made.bots.length} 個 Bot`);
+      if (t.kickoff && !made.kickoffFailed && typeof pollGroup === 'function') pollGroup(made.group.id);
+      toast(`已建立「${made.group.name}」和 ${made.bots.length} 個 Bot` + (made.kickoffFailed ? '，但討論沒有開始，請在群組裡傳訊息開始' : ''));
     } catch (err) { button.disabled = false; delete form.dataset.busy; toast(err.message); }
   }, true);
