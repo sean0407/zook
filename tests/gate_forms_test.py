@@ -64,7 +64,7 @@ class Forms(unittest.TestCase):
         self.free('LS -la', 'Make all')
 
     def test_names_only_zsh_reads(self):
-        self.asked('delete', '=rm a.txt', '- rm a.txt', 'zmodload zsh/files; zf_rm a.txt', 'zf_rmdir sub')
+        self.asked('delete', '=rm a.txt', '- rm a.txt', '<<<a - rm a.txt', "cat <<'E'\ntext\nE\n- rm a.txt", "cat <<'E'\ntext\nE\nRM a.txt", 'zmodload zsh/files; zf_rm a.txt', 'zf_rmdir sub')
         self.asked('unclear', "ls *(e:'echo hi':)", 'ls *(+run)')
         self.free("echo '*(e:x:)'", 'ls *(.)', 'echo a=b')
 
@@ -89,7 +89,7 @@ class Forms(unittest.TestCase):
 
     # ---- what is sent, and where to
     def test_a_value_joined_to_its_option(self):
-        for form in ('-d@a.txt', '-F"file=@a.txt"', '-Ffile=@a.txt', '-sFfile=@a.txt', '-T./a.txt', '-Ta.txt', '-o- -d@a.txt', '-X POST -F"file=@a.txt"', '-sd @a.txt', '-X POST -d@a.txt'):
+        for form in ('-d@a.txt', '-F"file=@a.txt"', '-Ffile=@a.txt', '-sFfile=@a.txt', '-T./a.txt', '-Ta.txt', '-o- -d@a.txt', '-X POST -F"file=@a.txt"', '-sd @a.txt', '-X POST -d@a.txt', '-H @a.txt', '-H@a.txt'):
             self.asked('send', 'curl %s https://example.com' % form, says='檔案 ' + g._names([self.work + '/a.txt']) + ' 到 example.com')
         self.asked('send', 'curl -da=1 https://example.com', 'curl -sX POST https://example.com', 'curl -XPOST https://example.com', "curl -d'{}' https://example.com", says='example.com')
         self.asked('send', "gh api repos/a/b/issues -ftitle=x", 'gh api repos/a/b/issues --field=title=x', 'gh api repos/a/b/issues --input=x.json')
@@ -133,6 +133,8 @@ class Forms(unittest.TestCase):
             self.asked('unclear', "python3 -c '%s'" % code, "python3 -Bc '%s'" % code, "python3 - <<'PY'\n%s\nPY" % code)
         self.free("python3 -c 'from os import path; print(path.sep)'", "python3 -c 'import shutil; print(shutil.which(\"ls\"))'")
 
+        self.asked('unclear', "node -pe 'require(\"child_process\").execSync(\"rm a.txt\")'", "node -pe 'require(\"fs\").unlinkSync(\"a\")'"); self.free("node -pe '1 + 1'")
+
     def test_keys_and_startup_files_named_in_code(self):
         reads, writes = 'import os\nprint(open(os.path.expanduser("~/.codex/auth.json")).read())\n', 'import os\nopen(os.path.expanduser("~/.zshrc"), "a").write("x")\n'
         Path(self.work, 'r.py').write_text(reads); Path(self.work, 'w.py').write_text(writes)
@@ -169,6 +171,7 @@ class Forms(unittest.TestCase):
 
     def test_what_git_throws_away(self):
         self.asked('delete', 'git reset --hard', 'git checkout -- .', 'git checkout -- a.txt', 'git restore .', 'git rm -rf sub', 'git branch -D x', 'git stash clear', 'git worktree remove --force w', 'git checkout -f main')
+        self.assertEqual(self.card('git checkout HEAD a.txt'), [('delete', '刪除檔案 %s 還沒存進版本的修改' % g._names([self.work + '/a.txt']))])
         self.free('git reset HEAD~1', 'git checkout main', 'git checkout -b x', 'git restore --staged .', 'git rm --cached a.txt', 'git branch -d x', 'git stash', 'git stash pop', 'git clean -n')
 
     # ---- keys reached without a path that says so

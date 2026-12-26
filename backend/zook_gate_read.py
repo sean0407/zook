@@ -24,22 +24,22 @@ _KNOWN = set()
 
 def _program(word):
     """The program's name as it is known here: macOS finds RM as rm; zsh runs =rm as rm, and zf_rm (zsh/files) does what rm does."""
-    if word[:1] == '=' and len(word) > 1: word = word[1:]
-    if set(word) & set('$`') or GLUED in word: return word
-    folder, name = os.path.split(word)
+    if set(word) & set('$`') or GLUED in word or word.islower() and word[:1] != '=' and 'zf_' not in word or not _own(word): return word
+    folder, name = os.path.split(word[1:] if word[:1] == '=' and len(word) > 1 else word)
     low = name.lower()[3:] if name.lower().startswith('zf_') else name.lower()
     return low if not folder else os.path.join(folder, low) if low != name and low in _known_programs() else word
 
 
-def _dash_runs():
-    """A lone - may start a command on the shell's own lines (zsh); in a here-document's text it is a list's (- one thing to do)."""
+def _own(word):
+    """The word is on the shell's own lines, not only in a here-document's text, where - starts a list's item and Security a sentence:
+    there only the plain way to write a command is read as one, as before."""
     line = _LINES[-1] if _LINES else ''
-    if '<<' not in line: return True
-    if _DASH[0] != line: _DASH[:] = [line, bool(re.search(r'(?:^|[\n;&|(])\s*-\s', shell_lines(line)[0]))]
-    return _DASH[1]
+    if not re.search(r'(?<!<)<<(?!<)', line): return True
+    if _OWN[0] != line: _OWN[:] = [line, set(re.split(r'''[\s;&|()<>'"]+''', shell_lines(line)[0]))]
+    return word in _OWN[1]
 
 
-_DASH = ['', False]
+_OWN = ['', set()]
 
 
 def _strip(argv):
@@ -48,7 +48,7 @@ def _strip(argv):
     argv = list(argv)
     while argv:
         word = argv[0]
-        if ASSIGN.fullmatch(word) and (len(argv) > 1 or not re.match(r'\w+\[', word)) or word == '-' and len(argv) > 1 and _dash_runs(): argv.pop(0); continue  # zsh: - command; a[0]=1 alone is asked, as before
+        if ASSIGN.fullmatch(word) and (len(argv) > 1 or not re.match(r'\w+\[', word)) or word == '-' and len(argv) > 1 and _own('-'): argv.pop(0); continue  # zsh: - command; a[0]=1 alone is asked, as before
         if word == 'coproc' and len(argv) > 2 and re.fullmatch(r'\w+', argv[1]) and argv[2] in ('{', '('): del argv[:2]; continue  # bash: coproc NAME { … }
         if word in SHELL_WORDS: argv.pop(0); continue
         if word == 'repeat' or word == 'function': del argv[:2]; continue  # zsh: repeat N command; function name { … }
@@ -117,11 +117,12 @@ def _curl_addresses(args):
 
 
 def _curl_files(words):
-    """The files curl's options send: -T FILE, -F name=@FILE or name=<FILE, -d @FILE, --data-urlencode name@FILE."""
+    """The files curl's options send: -T FILE, -F name=@FILE or name=<FILE, -d @FILE, -H @FILE, --data-urlencode name@FILE."""
     files = []
     for key, value in words:
         last = (value or '').split('=', 1)[-1]
         if key in ('-T', '--upload-file'): files.append(value)
+        elif key in ('-H', '--header') and (value or '').startswith('@'): files.append(value[1:])
         elif key in CURL_SEND and last.startswith('@') or key in ('-F', '--form') and last.startswith('<'): files.append(last[1:].split(';')[0])
         elif key in ('--data-urlencode', '--url-query') and re.match(r'[^=@]*@', value or ''): files.append(value.split('@', 1)[1])
     return [f for f in files if f and f not in ('-', '.')]  # - and .: what comes in on the input
@@ -148,6 +149,7 @@ def _letter_values(args, letters, valued):
 def _inline_code(name, args):
     """The program an interpreter is given on the line itself, all of it, with the modules loaded for it (-ropen-uri, -MHTTP::Tiny);
     None when there is none."""
+    if name in ('node', 'nodejs'): args = ['-e' if a in ('-pe', '-ep') else a for a in args]  # -p and -e, then the code
     letters, valued = ('c', 'WXmQ') if name.startswith('python') else CODE_LETTERS.get(name, ('e', ''))
     found = _letter_values(args, letters, valued) + [args[i + 1] for i, a in enumerate(args[:-1]) if a in ('--eval', '--print') or a in INLINE_FLAGS and a[1:] not in letters + valued]
     found += [a.split('=', 1)[1] for a in args if a.startswith(('--eval=', '--print='))] + (args[args.index('eval') + 1:] if name == 'deno' and 'eval' in args else [])
@@ -314,7 +316,9 @@ def _shadowed(stripped, depth):
     for raw, folder in _PATH_DIRS[0]:
         for place in (_resolved(folder) or [folder]):
             if os.path.isfile(os.path.join(_abs(place), name)): return _script_file('', os.path.join(_abs(place), name), [], '', depth)
-        if _writes(raw.rstrip('/') + '/'): return [_hit('unclear', '（要執行的程式在這一行才寫好）')]
+        key = ('writes', raw, tuple(_LINES))  # once a line: linear
+        if key not in _FOLDERS[0]: _FOLDERS[0][key] = _writes(raw.rstrip('/') + '/')
+        if _FOLDERS[0][key]: return [_hit('unclear', '（要執行的程式在這一行才寫好）')]
     return []
 
 
@@ -323,6 +327,7 @@ GLOB_CODE = re.compile(r"""[*?\]]\([^()\n]{0,40}?(?:e[:'"{\[<]|\+[A-Za-z_])""") 
 
 def _glob_runs(command):
     """A file name pattern of the line, outside quotes, that runs a command for each name (zsh)."""
+    if '<<' in command and GLOB_CODE.search(command): command = shell_lines(command)[0]
     found = list(GLOB_CODE.finditer(command))
     quoted = _quote_map(command) if found else []
     return any(not quoted[m.start()] for m in found)

@@ -100,7 +100,7 @@ UPLOADERS = {name: re.compile(r'(?:%s)(?: |$)' % words) for name, words in {
     'docker': '(?:image )?push|(?:compose|manifest) push', 'podman': 'push', 'docker-compose': 'push', 'skopeo': 'copy|sync', 'crane': 'push|copy', 'helm': 'push', 'vsce': 'publish', 'ovsx': 'publish',
     'aws': r's3api put-object|ses(?:v2)? send-\S+|sns publish|sqs send-\S+', 'gcloud': r'(?:.* )?deploy|builds submit|storage (?:cp|mv|rsync)', 'gsutil': '(?:cp|mv|rsync)',
     'az': r'(?:.* )?(?:upload|upload-batch|deploy|up)', 'azcopy': 'copy|sync|cp', 's3cmd': 'put|sync|cp|mv', 'mc': 'cp|mirror|mv', 'b2': r'(?:file )?(?:upload\S*|sync)', 'rclone': 'copy|copyto|sync|move|moveto|bisync|rcat',
-    'vercel': r'$|deploy|promote|redeploy|rollback|\S*[./]\S*', 'now': '$|deploy', 'netlify': 'deploy', 'ntl': 'deploy', 'wrangler': r'(?:pages )?(?:deploy|publish)|r2 object put|secret put|kv key put',
+    'vercel': r'$|deploy|promote|redeploy|rollback|\S*[./]\S*', 'netlify': 'deploy', 'ntl': 'deploy', 'wrangler': r'(?:pages )?(?:deploy|publish)|r2 object put|secret put|kv key put',
     'firebase': 'deploy|hosting:.*deploy', 'fly': 'deploy|launch', 'flyctl': 'deploy|launch', 'heroku': 'container:push|container:release', 'railway': 'up|deploy',
     'supabase': r'functions deploy|db push|secrets set|storage cp|config push', 'eas': 'submit|update|build', 'expo': 'publish', 'fastlane': r'(?:\w+ )?(?:deliver|pilot|supply|upload\S*|release|beta|deploy)', 'surge': '.*', 'gh-pages': '.*', 'cdk': 'deploy', 'sam': 'deploy', 'serverless': 'deploy', 'sls': 'deploy',
     'himalaya': r'(?:.* )?(?:send|reply|forward|write)', 'gam': r'(?:.* )?send\S*', 'croc': 'send', 'wormhole': 'send|tx'}.items()}

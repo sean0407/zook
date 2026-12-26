@@ -233,6 +233,13 @@ class Everyday(unittest.TestCase):
             if not ok or self.cards: asked.append((line, why, list(self.cards)))
         self.assertEqual(asked, [])
 
+    def test_a_text_written_is_no_command(self):  # a report, code or a commit message in a here-document: its words are not commands
+        for text in ('Security notes\nTrash is kept for 30 days\n- rm the old one\n- git push later', 'for c in lives:\n    if c.key == keep: print(c.key)\n', 'init(credentials: Credentials) {\n  keys = credentials.key\n}',
+                     '1. now deploy\n2. Mail the team (see notes)', 'a = [b](e: 1)\nx = y[0](+z)'):
+            for line in ("cat > out.md <<'EOF'\n%s\nEOF" % text, 'git commit -m "$(cat <<\'EOF\'\n%s\nEOF\n)"' % text):
+                self.cards.clear()
+                self.assertTrue(g.decide('Bash', {'command': line}, self.home)[0], line); self.assertEqual([a for c in self.cards for a in c if a[0] != 'unclear'], [], line)
+
     def test_everyday_searches_with_a_tool_are_not_asked(self):
         for tool, data in (('Grep', {'pattern': 'print', 'output_mode': 'content'}), ('Grep', {'pattern': 'a', 'glob': '*.{js,py}', 'output_mode': 'content'}), ('Grep', {'pattern': 'KEY'}),
                            ('Glob', {'pattern': '**/*.md'}), ('Read', {'file_path': os.path.join(self.home, 'package.json')}), ('LS', {'path': self.home})):

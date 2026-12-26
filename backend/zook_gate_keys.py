@@ -69,7 +69,7 @@ def _bare_keys(name, args):
     for i, a in enumerate(args):
         w = a.split('=', 1)[1] if a.startswith('--') and '=' in a else a
         if a.startswith('-') and w is a or set(w) & set('/$*?[{ ') or i and args[i - 1] in ('-m', '--message', '-e', '--regexp', '-t', '--title', '--arg', '--argjson', '-n'): continue
-        if not w.lower().startswith('.env') and CREDENTIAL_NAMES.match(w.lstrip('@')): out.append(w.lstrip('@'))
+        if not w.lower().startswith('.env') and CREDENTIAL_NAMES.match(w.lstrip('@')) and _own(a): out.append(w.lstrip('@'))
     return list(dict.fromkeys(out))
 
 

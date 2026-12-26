@@ -50,7 +50,8 @@ def _git_loses(sub, rest, plain):
     """What a git command throws away that is not in any commit, or a branch or its history: said on the card; None when nothing is."""
     short = lambda letter: any(re.fullmatch(r'-\w*%s\w*' % letter, a) for a in rest)
     has = lambda *names: any(a.split('=', 1)[0] in names for a in rest)
-    files = _names(_placed([a for a in (rest[rest.index('--') + 1:] if '--' in rest else plain)]))
+    files = _names(_placed([a for a in (rest[rest.index('--') + 1:] if '--' in rest else plain)
+                           if sub != 'checkout' or '--' in rest or a in ('.', ':/') or os.path.lexists(_abs(a))]))  # git checkout HEAD FILE
     if sub == 'clean': return '（git clean）' if (short('f') or has('--force')) and not (short('n') or has('--dry-run')) else None
     if sub == 'reset': return '（git reset --hard，還沒存進版本的修改會不見）' if has('--hard') else None
     if sub == 'restore': return '%s 還沒存進版本的修改' % files if not has('--staged') and not short('S') or has('--worktree') or short('W') else None
@@ -96,7 +97,7 @@ def _curl(args, whole):
     args = _filled(args); words = _curl_words(args)
     keys = {k for k, _ in words}
     sends = any(k in CURL_SEND or k in ('-X', '--request') and (v or '').upper() not in ('GET', 'HEAD', '') for k, v in words)
-    sends = sends or any(k == '--url-query' and re.match(r'[^=@]*@', v or '') for k, v in words)
+    sends = sends or any(k == '--url-query' and re.match(r'[^=@]*@', v or '') or k in ('-H', '--header') and (v or '')[:1] == '@' for k, v in words)
     urls, files = [v for k, v in words if k in ('', '--url')], _curl_files(words)
     if sends and keys & {'-K', '--config'}: return [('split', '這個 curl 指令從設定檔讀取要傳的內容和目的地，看不出會傳幾次、傳到哪裡')]
     if sends and any(set(re.sub(r'\$\{\w+[^}]*\}', '', u)) & set('{}[]') for u in urls):  # curl may turn it into many addresses (host or path); -g can be undone by a later option
