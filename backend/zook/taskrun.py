@@ -27,10 +27,11 @@ class TaskRuns:
                     store.save()
                 else:
                     starter = next((m for m in reversed(group['messages']) if m.get('role') == 'user' and not m.get('interjected')), {})  # 插話 is never the goal
-                    origin = 'schedule' if starter.get('author') == '排程' else 'bot' if starter.get('author') else 'user'
+                    origin = group_origin(starter); undecided = task_undecided(group)
                     run = task_new_run(starter.get('content'), host, origin); run['groupRunId'] = run_id; run['goalId'] = starter.get('id')
                     early = group.pop('interjectUnseen', None); group.pop('interjectNext', None); group.pop('interjectAll', None)  # 插話 while it got ready: the host hears it
                     if early: run['userAdded'] = [early]
+                    if undecided: group['messages'].append(dict(id=ID(), role='system', content='上一個任務還有 %d 項工作沒有決定，開始新任務後不能再重試或接受；做到哪裡看上面的紀錄。' % undecided, createdAt=NOW()))
                     group['taskRun'] = run
                     group['messages'].append(dict(id=ID(), role='system', taskBoard=run['id'], content=task_board_text(store, run), createdAt=NOW()))
                     store.save()

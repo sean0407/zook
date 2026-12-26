@@ -117,7 +117,7 @@
     const reply = (b.messages || []).filter(m => m.role !== 'user').slice(-1)[0];
     const job = reply && Object.values(state.jobDetails).find(j => j.messageId === reply.id);
     const acted = (job?.toolCalls || []).some(c => c.status === 'completed' && !['read', 'external_read'].includes(c.category));
-    return !acted || ask({title: '重新回答？', lines: ['上一次回覆已經做過的動作（例如改了檔案、寄了信）不會復原，重新回答時可能再做一次。'], ok: '重新回答', danger: false});
+    return !acted && !mayRepeat(job) || ask({title: '重新回答？', lines: [`上一次回覆${acted ? '已經' : '可能已經'}做過的動作（例如改了檔案、寄了信）不會復原，重新回答時可能再做一次。`], ok: '重新回答', danger: false});
   }
   async function redo(b, body) {
     const sent = await post('chat/redo', {...body, botId: b.id});
@@ -202,7 +202,7 @@
     let target = x.groupId ? 'group:' + x.groupId : x.botId ? 'bot:' + x.botId : state.page === 'chat' && state.groupId ? 'group:' + state.groupId : 'bot:' + ((state.page === 'chat' && state.selected) || state.data.bots[0].id);
     const targets = scheduleTargets();
     if (!targets.some(o => o.id === target)) { targets.unshift({id: '', name: x.groupId ? '（已刪除的群組）' : '（已刪除的 Bot）'}); target = ''; }  // #456②: never 管理員 in its place; chosen by the user before it is saved
-    modal(x.id ? '編輯排程' : '新增排程', `<form id="schedule-form"><div class="modal-body"><label class="field">名稱（可不填）<input name="name" maxlength="60" value="${esc(x.name || '')}" placeholder="例如：早上整理信件；不填就用要做的事開頭幾個字"></label><div class="field">對象${dropdown('target', target, targets)}<small class="field-hint quota-warn" data-target-warn hidden></small></div><label class="field">要做的事<textarea name="content" required placeholder="例如：整理今天的行事曆和未讀信件，列出三件最重要的事">${esc(x.content || '')}</textarea></label><details class="advanced" ${x.trigger && x.trigger !== 'time' ? 'open' : ''}><summary>進階：其他觸發方式</summary><div class="field">觸發方式${dropdown('trigger', x.trigger || 'time', TRIGGER_OPTIONS)}</div><div class="trig-folder"><div class="field">要看的資料夾<div class="watch-pick"><input type="hidden" name="watchFolder" value="${esc(x.watchFolder || '')}"><span class="watch-path">${esc(x.watchFolder || '尚未選擇')}</span><button type="button" class="secondary small-btn" data-up="pick-watch">選擇資料夾</button></div><small class="muted">只看這一層的檔案，現有的檔案不算。</small></div></div><div class="trig-mail"><label class="field">寄件者包含（可不填）<input name="mailFrom" maxlength="200" value="${esc(x.mailFrom || '')}" placeholder="例如：boss@company.com"></label><label class="field">主旨包含（可不填）<input name="mailSubject" maxlength="200" value="${esc(x.mailSubject || '')}" placeholder="例如：報價"></label><small class="muted">只把寄件者和主旨交給 Bot；要寄信或改動仍會先問你。</small></div></details><div class="sched-when" data-repeat="${esc(x.repeat || 'daily')}"><div class="field">重複${dropdown('repeat', x.repeat || 'daily', REPEATS.map(r => ({id: r[0], name: r[1]})))}</div><div class="field when-date">日期${dropdown('date', date, dates)}</div><div class="field when-day">日${dropdown('day', String(x.day || new Date().getDate()), Array.from({length: 31}, (_, i) => ({id: String(i + 1), name: (i + 1) + ' 號', hint: i >= 28 ? '沒有這天的月份在月底執行' : ''})))}</div><div class="field when-hour">時${dropdown('hour', h, Array.from({length: 24}, (_, i) => ({id: two(i), name: two(i)})))}</div><div class="field">分${dropdown('minute', m, minutes.map(v => ({id: v, name: v})))}</div></div><div class="setting-list in-form">${settingRow('啟用', '關閉後不會自動執行。', toggle('name="on"', x.on !== false, '啟用'))}${settingRow('沒有新消息時不通知', '只適用於 Bot。沒有新消息時 Bot 只回一句話，不跳通知。', toggle('name="quiet"', x.id ? !!x.quiet : true, '沒有新消息時不通知'))}<div class="catchup-row">${settingRow('錯過時補跑', '錯過時，24 小時內開啟會補做一次。', toggle('name="catchUp"', x.catchUp !== false, '錯過時補跑'))}</div></div><small class="error-text sched-err" role="alert" hidden></small></div><div class="modal-foot"><button type="button" class="secondary" data-action="close-modal">取消</button><button class="primary">儲存</button></div></form>`);
+    modal(x.id ? '編輯排程' : '新增排程', `<form id="schedule-form"><div class="modal-body"><label class="field">名稱（可不填）<input name="name" maxlength="60" value="${esc(x.name || '')}" placeholder="例如：早上整理信件；不填就用要做的事開頭幾個字"></label><div class="field">對象${dropdown('target', target, targets, '', '對象')}<small class="field-hint quota-warn" data-target-warn hidden></small></div><label class="field">要做的事<textarea name="content" required placeholder="例如：整理今天的行事曆和未讀信件，列出三件最重要的事">${esc(x.content || '')}</textarea></label><details class="advanced" ${x.trigger && x.trigger !== 'time' ? 'open' : ''}><summary>進階：其他觸發方式</summary><div class="field">觸發方式${dropdown('trigger', x.trigger || 'time', TRIGGER_OPTIONS, '', '觸發方式')}</div><div class="trig-folder"><div class="field">要看的資料夾<div class="watch-pick"><input type="hidden" name="watchFolder" value="${esc(x.watchFolder || '')}"><span class="watch-path">${esc(x.watchFolder || '尚未選擇')}</span><button type="button" class="secondary small-btn" data-up="pick-watch">選擇資料夾</button></div><small class="muted">只看這一層的檔案，現有的檔案不算。</small></div></div><div class="trig-mail"><label class="field">寄件者包含（可不填）<input name="mailFrom" maxlength="200" value="${esc(x.mailFrom || '')}" placeholder="例如：boss@company.com"></label><label class="field">主旨包含（可不填）<input name="mailSubject" maxlength="200" value="${esc(x.mailSubject || '')}" placeholder="例如：報價"></label><small class="muted">只把寄件者和主旨交給 Bot；要寄信或改動仍會先問你。</small></div></details><div class="sched-when" data-repeat="${esc(x.repeat || 'daily')}"><div class="field">重複${dropdown('repeat', x.repeat || 'daily', REPEATS.map(r => ({id: r[0], name: r[1]})), '', '重複')}</div><div class="field when-date">日期${dropdown('date', date, dates, '', '日期')}</div><div class="field when-day">日${dropdown('day', String(x.day || new Date().getDate()), Array.from({length: 31}, (_, i) => ({id: String(i + 1), name: (i + 1) + ' 號', hint: i >= 28 ? '沒有這天的月份在月底執行' : ''})), '', '日')}</div><div class="field when-hour">時${dropdown('hour', h, Array.from({length: 24}, (_, i) => ({id: two(i), name: two(i)})), '', '時')}</div><div class="field">分${dropdown('minute', m, minutes.map(v => ({id: v, name: v})), '', '分')}</div></div><div class="setting-list in-form">${settingRow('啟用', '關閉後不會自動執行。', toggle('name="on"', x.on !== false, '啟用'))}${settingRow('沒有新消息時不通知', '只適用於 Bot。沒有新消息時 Bot 只回一句話，不跳通知。', toggle('name="quiet"', x.id ? !!x.quiet : true, '沒有新消息時不通知'))}<div class="catchup-row">${settingRow('錯過時補跑', '錯過時，24 小時內開啟會補做一次。', toggle('name="catchUp"', x.catchUp !== false, '錯過時補跑'))}</div></div><small class="error-text sched-err" role="alert" hidden></small></div><div class="modal-foot"><button type="button" class="secondary" data-action="close-modal">取消</button><button class="primary">儲存</button></div></form>`);
     $('#schedule-form').dataset.id = x.id || ''; $('#schedule-form').dataset.trigger = x.trigger || 'time'; scheduleTargetWarn($('#schedule-form'));
   }
   function startPollers() {
@@ -212,7 +212,7 @@
       if (g.status === 'running') pollGroup(g.id)
   }
   // Conversations also change from outside this window (a paired phone, another Bot). Check regularly and redraw only when something differs.
-  const syncKey = d => JSON.stringify([d.bots, d.groups, d.schedules, (d.jobs || []).map(j => [j.id, j.status])]);  // #456①: a schedule run, failed or paused shows too
+  const syncKey = d => JSON.stringify([d.bots, d.groups, d.schedules, (d.jobs || []).map(j => [j.id, j.status]), (d.rings || []).map(r => [r.id, r.signedIn, r.issue])]);  // #456①: a schedule run, failed or paused shows too; so does a CLI signed out
   async function syncFromElsewhere() {
     const live = () => state.page === 'chat' || state.page === 'schedules';
     if (state.syncing || !state.data || !live() || document.querySelector('.modal') || document.querySelector('.dd.open')) return;
@@ -306,6 +306,11 @@
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 30000)
   }
+  // An edited question whose reply failed or was stopped: the conversation is as it was before, the new words go back to the empty box.
+  function giveBack(j) {
+    const b = activeBot(), input = $('#chat-input');
+    if (j.redoText && input && !input.value.trim() && !state.groupId && b?.id === j.botId && b.chatId === j.chatId) { input.value = j.redoText; input.dispatchEvent(new Event('input', {bubbles: true})); }
+  }
   async function poll(jobId, botId) {
     state.pollers[jobId] = { botId };
     try {
@@ -324,6 +329,7 @@
       }
       delete state.pollers[jobId];
       await refresh();
+      if (j.status !== 'completed') giveBack(j);
       setTimeout(() => refresh().then(startPollers).catch(() => {}), 700);  // the next message in line starts right after this one ends
       if (j.status === 'completed') loadOutputs(botId, true);  // so new files show up, and their names in the reply open a preview
       if (j.status === 'failed') toast(j.error || '回覆失敗');

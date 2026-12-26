@@ -41,8 +41,8 @@ def sync_moved(store, state):
 
 
 def sync_left_out(data):
-    """The data as a backup or an export holds it: where and as which Mac this one syncs stays with this folder (#421)."""
-    return {k: v for k, v in data.items() if k not in ('sync', 'syncLast')}
+    """The data as a backup or an export holds it: where and as which Mac this one syncs stays with this folder (#421), and no key typed into a connector or a custom CLI is in it (connkeys.py)."""
+    return settings_shown({k: v for k, v in data.items() if k not in ('sync', 'syncLast')})
 
 
 # What this Mac remembers about each item is kept beside the data, not in it: it is bookkeeping, and the window never needs it.

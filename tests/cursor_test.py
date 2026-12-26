@@ -113,7 +113,7 @@ class CursorTest(unittest.TestCase):
         self.assertIn('你好', run['prompt']); self.assertNotIn('你好', ' '.join(run['args']))  # the message goes in on stdin
         self.assertEqual(run['hooks']['hooks']['preToolUse'][0]['failClosed'], True)
         self.assertIn('cursor_guard.py', run['hooks']['hooks']['preToolUse'][0]['command'])
-        self.assertEqual(run['mcp']['mcpServers']['zook']['env']['ZOOK_WORKER_TOKEN'], '${env:ZOOK_WORKER_TOKEN}')  # the token itself is never written down
+        self.assertEqual(run['mcp']['mcpServers']['zook']['env']['ZOOK_WORKER_FILE'], '${env:ZOOK_WORKER_FILE}')  # the token itself is never written down
         self.assertEqual(run['egress'], '1')  # 上網搜尋 is off by default: Cursor's web search and fetch are off too
 
     def test_conversation_continues_and_a_lost_one_starts_over(self):

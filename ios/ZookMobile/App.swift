@@ -70,6 +70,17 @@ enum LockSetting {
     }
 }
 
+/// What is typed and picked in one conversation but not sent yet, kept while Zook runs (never written to the phone's storage):
+/// leaving the conversation, or the lock, does not lose it. A send still on its way finishes here even when its screen is gone.
+@MainActor
+final class ChatDraft: ObservableObject {
+    @Published var text = ""
+    @Published var photos: [Data] = []
+    @Published var sending = false
+    var sendId = UUID().uuidString  // stays the same while one message is being retried
+    var heard: Set<String> = []  // messages the Mac has said 收到 to: kept until it is known how they went
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     /// The paired Macs, in the user's order (「Mac 優先順序」).
@@ -88,6 +99,7 @@ final class AppModel: ObservableObject {
     @Published var seen: [String: String] = (UserDefaults.standard.dictionary(forKey: "seen") as? [String: String]) ?? [:]
     /// The conversation on screen, so finishing there does not also send a notification.
     var openChat: String?
+    private var drafts: [String: ChatDraft] = [:]
     private var active = true
     private var noticeSeqs: [String: Int] = [:]
     private var background = UIBackgroundTaskIdentifier.invalid
@@ -126,6 +138,11 @@ final class AppModel: ObservableObject {
     func unpin(_ id: String) { pins[id] = nil }
     /// 「只在 辦公室 Mac」: the Mac a Bot or group lives on, when it is on only one of several.
     func onlyOn(_ id: String) -> String? { mac(MacChoice.onlyOn(id, order: order, holders: holders)).map(name) }
+    func draft(for id: String) -> ChatDraft {
+        if let kept = drafts[id] { return kept }
+        let new = ChatDraft(); drafts[id] = new
+        return new
+    }
     func name(_ mac: PairedMac) -> String { mac.name.isEmpty ? "Mac \((macs.firstIndex(of: mac) ?? 0) + 1)" : mac.name }
     func state(of mac: PairedMac) -> LinkState { states[mac.id] ?? .connecting }
     private func mac(_ id: String?) -> PairedMac? { id.flatMap { id in macs.first { $0.id == id } } }
@@ -277,7 +294,7 @@ final class AppModel: ObservableObject {
     func unpair() {
         homeTask?.cancel(); homeTask = nil
         for link in links.values { link.stop() }
-        links = [:]; states = [:]; homes = [:]; noticeSeqs = [:]; heardAt = [:]; pins = [:]
+        links = [:]; states = [:]; homes = [:]; noticeSeqs = [:]; heardAt = [:]; pins = [:]; drafts = [:]
         CredentialStore.clear(); macs = []; home = nil
     }
 

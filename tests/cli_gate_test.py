@@ -50,6 +50,7 @@ if 'DELETE' in prompt:
     said.append('rm=' + d)
 said.append('ls=' + hook('ls -la'))
 text = ' '.join(said)
+if 'STOPS' in prompt and kind == 'gemini': sys.stderr.write('You have hit your usage limit.'); sys.exit(1)
 if kind == 'gemini': print(text)
 elif kind == 'codex':
     print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': text}})); print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 1, 'output_tokens': 1}}))
@@ -214,6 +215,11 @@ class Wiring(unittest.TestCase):
             if job['status'] != 'running': return job
             time.sleep(0.1)
         self.fail('no reply')
+
+    def test_no_backup_after_a_tool_was_checked_in_a_cli_that_does_not_show_its_tools(self):
+        self.req('PATCH', '/api/settings', {'addedProviders': ['codex', 'gemini'], 'fallbacks': ['codex']})
+        bot = self.req('POST', '/api/bots', {'name': 'G', 'provider': 'gemini'})[1]
+        job = self.ask(bot, 'STOPS'); self.assertEqual(job['status'], 'failed', job.get('content')); self.assertIn('沒有換備用模型', job['error'])
 
     def test_each_cli_asks_before_deleting(self):
         self.req('PATCH', '/api/settings', {'addedProviders': ['codex', 'claude', 'grok', 'antigravity', 'gemini']})

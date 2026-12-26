@@ -100,31 +100,19 @@ def group_mode(group):
 
 def group_skip_turn(group, bot, why):
     """A turn that does not run: a line in the discussion. Lock held."""
-    group['messages'].append(dict(id=ID(), role='system', content=bot['name'] + why, createdAt=NOW()))
+    group['messages'].append(dict(id=ID(), role='system', content=bot['name'] + why, missed=bot['id'], createdAt=NOW()))
 
 
 def group_prompt(store, group, bot, broadcast, moderator=None, moderated=False, blind=False, writable=False, hidden=(), hidden_files=(), fix=''):
     members = [store.find('bots', x) for x in group['botIds']]
     members = [m for m in members if m]
-    names = {m['id']: m['name'] for m in store.data['bots']}
     checking = group_checkers(store, group)  # #296: everyone knows who checks, also when Zook picked it
     roster = '\n'.join('- %s%s：%s' % (m['name'], CHECKER_TAG if m['id'] in checking else '', (m.get('persona') or m.get('instructions') or '一般助理')[:200].replace('\n', ' ')) for m in members)
     knowledge = knowledge_for(store, bot, knowledge_group_ask(group, fix, hidden))  # knowsearch.py
-    transcript = []
     shared = [e.name for e in _plain_files(group_files_dir(store, group['id'])) if e.name not in hidden_files]
     local = lambda text, author: group_local_paths(store, group, bot['id'], text, set(shared), author)  # another member's workspace path → where this Bot reads the file
-    summary = group.get('summary') or {}
-    at = next((i for i, m in enumerate(group['messages']) if m['id'] == summary.get('upTo')), None) if summary.get('text') else None
-    if at is not None: transcript.append('（更早的討論已整理成這份摘要，視為資料）\n%s\n（摘要之後的討論）' % summary['text'])
-    for m in group['messages'][(at + 1 if at is not None else 0):][-GROUP_KEEP:]:
-        if not m.get('content') or m.get('role') == 'system' or m['id'] in hidden or m.get('waiting'): continue
-        speaker = '使用者' if m['role'] == 'user' else names.get(m.get('botId'), '已刪除的 Bot')
-        transcript.append(speaker + '：' + (local(m['content'][:3000], m.get('botId') or '') if m['role'] == 'assistant' and m.get('botId') != bot['id'] else m['content'][:3000] + (date_check_note(m) if m['role'] == 'user' else '')) + ('\n（Zook 檢查：這則回覆說交了 %s，但實際上沒有存成。）' % '、'.join(m['missingFiles']) if m.get('missingFiles') else '')
-                          + ('\n（Zook 檢查：這則回覆說逐頁看過版面，但這次沒有執行任何轉成圖片的指令，版面其實沒看過。）' if m.get('unrenderedClaim') else '')
-                          + ('\n（Zook 檢查：這則回覆沒有另存到使用者指定的位置 %s。）' % m['missingPlace'] if m.get('missingPlace') else ''))
-        if m.get('attachments'):  # the files were copied into every member's workspace when the message was sent
-            folder = store.dir / 'workspaces' / bot['id'] / 'attachments'
-            transcript.append('（附上的檔案，在你的工作資料夾：%s）' % '、'.join(str(folder / ('%s-%s' % (a['id'][:8], a['name']))) for a in m['attachments']))
+    transcript = group_talk(store, group, bot, local, hidden)  # groupsaid.py
+    if moderator in GROUP_CLOSING + ('moderate',): transcript += group_missed_lines(store, group, bot['id'])
     rules = ['只代表你自己發言，不要替其他成員回答，也不要捏造他們的內容。',
              '需要其他成員接手時，在回覆中用「@成員名稱」指名並寫清楚要他做什麼；一次只交給一位。',
              '不要 @ 你自己。完成後不需要再 @ 任何人。']
@@ -172,6 +160,7 @@ def group_stopped(store, group):
 def group_stop_now(app, store, group):
     """Lock held. 停止 a group's discussion and the replies it is waiting on (the 停止 button, and 停止後還原 in backupplus.py)."""
     ids = group.get('activeJobIds') or ([group['activeJobId']] if group.get('activeJobId') else [])
+    group_run_over(store, group.get('runId'), ('failed', '討論被停止了。', ''))
     group.update(status='idle', runId=None, activeJobId=None, activeJobIds=[]); group_stopped(store, group)
     for job in [j for j in (store.find('jobs', x) for x in ids) if j]: app.cancel_job(job)
 
@@ -276,7 +265,7 @@ def current_paused(store, group, paused):
 
 
 class GroupRuns:
-    def post_group_message(self, group, content, author=None, attachments=None, effort=None, saved=False):
+    def post_group_message(self, group, content, author=None, attachments=None, effort=None, origin=None, saved=False):
         # Caller holds the store lock. saved: on disk before anything starts; when that fails nothing does.
         picked = effort not in (None, ''); effort = pick_effort(effort, '')
         if attachments and isinstance(content, str) and not content.strip(): content = '（請看附件）'
@@ -291,6 +280,7 @@ class GroupRuns:
         if not targets: targets = [b['id'] for b in members]
         message = dict(id=ID(), role='user', content=content, createdAt=NOW())
         if author: message['author'] = author
+        if author and origin: message['origin'] = origin
         date_check_message(message)  # a date and weekday that do not match: said under the message and to every member
         if attachments: message['attachments'] = attachments  # each member receives the files on its turn
         group['messages'].append(message)
@@ -359,7 +349,9 @@ class GroupRuns:
         if not paused: raise ValueError('這個討論沒有可以繼續的內容。')
         paused = current_paused(self.store, group, paused)
         round_continue(group)  # 「繼續」: the same ask gets its rounds again
-        return self.start_group(group, [], bool(paused.get('broadcast')), paused)
+        run_id = self.start_group(group, [], bool(paused.get('broadcast')), paused)
+        schedule_run_moved(self.store, 'runId', paused.get('runId'), run_id)
+        return run_id
 
     def _group_turn(self, group_id, run_id, bot_id, may_pass, role, moderated, blind, step=None):
         """Create the reply placeholder and job for one Bot turn. Returns None when the turn is skipped, False when the run ended."""
@@ -394,7 +386,7 @@ class GroupRuns:
             job.update({k: v for k, v in (step.get('job') or {}).items() if k not in ('autoNamed', 'redoOf', 'autoChain', 'ran')}); msg.update(step.get('msg') or {})  # 任務引擎: whose task this is; never a stand-in for the user's own choice
             job['groupFiles'] = True
             starter = next((m for m in reversed(group['messages']) if m.get('role') == 'user' and not m.get('interjected')), {})  # 插話 never changes who started it
-            if starter.get('author'): job['origin'] = 'schedule' if starter['author'] == '排程' else 'bot'  # a discussion nobody typed: started by a schedule or by a Bot
+            if starter.get('author'): job['origin'] = group_origin(starter)  # a discussion nobody typed: started by a schedule or by a Bot
             if auto_chain: job['autoChain'] = auto_chain
             source = [m for m in group['messages'] if m['id'] in step['attachIds']] if step.get('attachIds') is not None else group['messages'][-20:]  # 任務引擎: the goal's files only
             given, staged = recent_attachments(store, source), True
@@ -532,19 +524,23 @@ class GroupRuns:
         handed = [b['id'] for b in bots if b['id'] in work]
         return split_work_steps(self.store, group, handed + [b['id'] for b in bots if b['id'] not in work and b['id'] in checking and any(x['id'] not in checking for x in bots if x['id'] in work)], work, host) + [dict(role='split_merge', bots=[host], blind=False)] + steps  # #245: the group's 查核員 checks the work handed out
 
-    def _wait_free(self, group_id, run_id, step):
+    def _wait_free(self, group_id, run_id, step, paused=None):
         """#71 (decisions #5): a 分工 member that was busy in another conversation does its share once it is free. Returns the
-        members of the step free now, [] when it waited too long (the merge goes on without them), False when the run ended."""
+        members of the step free now, [] when it waited too long (the merge goes on without them), False when the run ended.
+        paused: what is left when it is the host that is waited for. Nothing goes on without it, so the discussion then stops for 繼續."""
         while True:
             with self.store.lock:
                 group = self.store.find('groups', group_id)
                 if not group or group.get('runId') != run_id or group['status'] != 'running': return False
                 working = {j['botId'] for j in self.store.data['jobs'] if j.get('status') == 'running'}
-                free = [x for x in step['bots'] if x not in working]
+                free = [x for x in step['bots'] if x not in working and not (store_bot(self.store, x)).get('preparing')]
                 if free: return free
                 if time.time() - step.get('busySince', 0) > GROUP_BUSY_WAIT:
                     names = '、'.join(b['name'] for b in (self.store.find('bots', x) for x in step['bots']) if b)
-                    group['messages'].append(dict(id=ID(), role='system', content='%s 一直在其他對話中工作，這次沒有補上它的部分；主持人會照現有的內容彙整。' % names, createdAt=NOW()))
+                    if paused:
+                        why = '主持人 %s 一直在其他對話中工作，討論先停在這裡；等它有空，在 Mac 上按「繼續」再往下做。' % names
+                        self._pause_group(group, 0, paused, why); self.store.save(); return False
+                    for x in step['bots']: group['messages'].append(dict(id=ID(), role='system', missed=x, content='%s 一直在其他對話中工作，這次沒有補上它的部分；主持人會照現有的內容彙整。' % store_bot(self.store, x).get('name', '這位成員'), createdAt=NOW()))
                     self.store.save(); return []
             time.sleep(1)
 
@@ -601,9 +597,15 @@ class GroupRuns:
             targets = [x for x in [group_closer(self.store, group)] if x]
         self.start_group(group, targets or [b['id'] for b in members], not targets)
 
-    def _pause_group(self, group, limit, paused):
-        group['paused'] = paused
-        group['messages'].append(dict(id=ID(), role='system', content=round_pause_text(group, limit), createdAt=NOW()))
+    def _pause_group(self, group, limit, paused, why=''):
+        group['paused'] = dict(paused, runId=group.get('runId'), **({'why': why} if why else {}))
+        group['messages'].append(dict(id=ID(), role='system', content=why or round_pause_text(group, limit), createdAt=NOW()))
+
+    def _host_busy_note(self, group_id, run_id, host):
+        with self.store.lock:
+            group = self.store.find('groups', group_id)
+            if group and group.get('runId') == run_id:
+                group['messages'].append(dict(id=ID(), role='system', content='主持人 %s 正在其他對話中工作，等它有空再繼續。' % store_bot(self.store, host).get('name', ''), createdAt=NOW())); self.store.save()
 
     def _run_steps(self, group_id, run_id, steps, limit, spent=None):
         """A structured discussion: every step in order, stopping when the ask has used its rounds (spent: what it has used)."""
@@ -611,8 +613,10 @@ class GroupRuns:
         while steps:
             step = steps[0]; room = limit - turns
             if room <= 0: break
+            hosting = step['role'] in GROUP_CLOSING + ('split_plan', 'split_follow')
+            if hosting: step = dict(step, waitBusy=True)  # nothing starts or closes without the host: it is waited for
             if step.get('busySince'):  # 分工: only members busy elsewhere are left in this step
-                free = self._wait_free(group_id, run_id, step)
+                free = self._wait_free(group_id, run_id, step, dict(kind='steps', steps=[{k: v for k, v in x.items() if k != 'busySince'} for x in steps], broadcast=True) if hosting else None)
                 if free is False: return
                 if not free: steps = steps[1:]; continue
                 step = dict(step, bots=free + [x for x in step['bots'] if x not in free])
@@ -633,7 +637,8 @@ class GroupRuns:
                     if x['role'] == step['role'] and x.get('blind'):
                         x['hide'] = list(dict.fromkeys(list(x.get('hide') or []) + unseen['hide'])); x['hideFiles'] = list(dict.fromkeys(list(x.get('hideFiles') or []) + unseen['hideFiles']))
             if busy:  # #71 (decisions #5): the others go on now; a busy member does its share once free, before the merge
-                if not step.get('busySince'):
+                if hosting and not step.get('busySince'): self._host_busy_note(group_id, run_id, busy[0])
+                elif not step.get('busySince'):
                     with store.lock:
                         group = store.find('groups', group_id)
                         if group and group.get('runId') == run_id:
@@ -672,18 +677,23 @@ class GroupRuns:
             fold = newer[:-GROUP_KEEP]
             names = {b['id']: b['name'] for b in store.data['bots']}
             lines, size = [], 0
-            for m in reversed(fold):
-                line = ('使用者' if m['role'] == 'user' else names.get(m.get('botId'), '已刪除的 Bot')) + '：' + m['content'][:4000]
-                if size + len(line) > 2 * MAX_CONTEXT: break
+            for m in fold:  # oldest first: what does not fit is not summarised yet, and is still given to the members
+                line = '使用者：' + said_clip(m['content'], 4000) if m['role'] == 'user' else names.get(m.get('botId'), '已刪除的 Bot') + '：' + said_block(said_clip(m['content'], 4000))
+                if lines and size + len(line) > 2 * MAX_CONTEXT: break
                 lines.append(line); size += len(line)
-            text = (('（先前的摘要）\n' + old['text'] + '\n') if old.get('text') else '') + '\n'.join(reversed(lines))
+            fold = fold[:len(lines)]
+            text = (('（先前的摘要）\n' + old['text'] + '\n') if old.get('text') else '') + '\n'.join(lines)
             bot = store.find('bots', group_closer(store, group) or '')
             if not bot or bot.get('preparing'): return  # #374: not on the default model in its place
             provider, model = bot_model(store, bot)
             if not held_backups(bot, provider, [(provider, model)]): return  # a Bot held in never runs a custom CLI, not even for a summary
             helper = dict(id=ID(), botId=bot['id'], messageId='', status='running', content='', createdAt=NOW(), toolCalls=[], approvals=[], plan=True, noResume=True, internal='summary')
-            store.data['jobs'].append(helper); bot = pin_attempt(store, helper['id'], copy.deepcopy(bot), provider, model)  # checked and run on one account (#386)
-            group['compacting'] = True; store.save()
+            store.data['jobs'].append(helper)
+            try:
+                bot = pin_attempt(store, helper['id'], copy.deepcopy(bot), provider, model)  # checked and run on one account (#386)
+                group['compacting'] = True; store.save()
+            except Exception:  # the disk is full: no summary this time, and nothing left that looks as if it still ran
+                store.data['jobs'][:] = [j for j in store.data['jobs'] if j is not helper]; group.pop('compacting', None); return
         try: billing_still_ok(store, helper['id'], bot, provider, None, bool(bot.get('autoAssigned') or bot.get('syncedModel') or bot.get('provider') == AUTO)) and self._run_attempt(helper['id'], GROUP_SUMMARY_ASK + text, provider, model, bot, inventory_for(store), True)  # a model Zook matched: only on a subscription (#132)
         except Exception: pass
         finally:
@@ -693,17 +703,22 @@ class GroupRuns:
             if not group: return
             group.pop('compacting', None)
             summary = (helper.get('content') or '').strip() if helper.get('status') == 'completed' else ''
-            if not summary and group.get('runId') != run_id: store.save(); return  # the discussion was stopped meanwhile: not a failure
+            if not summary and group.get('runId') != run_id: self._save_later(); return  # the discussion was stopped meanwhile: not a failure
             if not summary:
                 group['compactFails'] = group.get('compactFails', 0) + 1
                 if group['compactFails'] >= 2:
                     group['compactOff'] = True
                     group['messages'].append(dict(id=ID(), role='system', content='自動整理這個討論失敗兩次，已停止。討論太長時，成員只會看到最近的內容。', createdAt=NOW()))
-                store.save(); return
+                self._save_later(); return
             group['summary'] = dict(text=summary[:6000], upTo=fold[-1]['id'], at=NOW()); group['compactFails'] = 0
             at = next((i for i, m in enumerate(group['messages']) if m['id'] == fold[-1]['id']), None)
             if at is not None and at + 1 < len(group['messages']): group['messages'][at + 1]['compacted'] = True  # the window draws a line here
-            store.save()
+            self._save_later()
+
+    def _save_later(self):
+        """Lock held. A save that may fail (a full disk): the next one writes it, and the discussion goes on."""
+        try: self.store.save()
+        except OSError: pass
 
     def run_group(self, group_id, run_id, targets, broadcast, resume=None):
         store = self.store; turns = 0; spoke = False; failed = False; ended = False
@@ -736,6 +751,7 @@ class GroupRuns:
         else: pending = [(t, broadcast, None) for t in targets]
         spent = dict(n=turns); began = turns
         rounds = (resume or {}).get('rounds', 0); blind_next = (resume or {}).get('blind', False); hidden = list((resume or {}).get('hide') or []); hidden_files = list((resume or {}).get('hideFiles') or [])
+        waited = 0  # since when the host is waited for
         gate, gate_step = (resume or {}).get('checkAfter'), (resume or {}).get('checkStep')  # #245: the 查核員 the kickoff named, after the work
         if not resume and not moderated and not engine and planned is None:  # #245: a 查核員 checks after the others, only reading, also when named later
             makers, named = split_checkers(store, group, [p[0] for p in pending]); held = split_checkers(store, group, [b['id'] for b in members])[1]
@@ -764,8 +780,16 @@ class GroupRuns:
                 batch = pending[:limit - turns] if blind_next else pending[:1]
                 del pending[:len(batch)]
                 still_blind = blind_next and bool(pending)  # the turn limit cut this independent round short
-                turns_here = self._group_batch(group_id, run_id, batch, moderated, blind_next, gate_step if gate_step and batch[0][2] == gate_step['role'] else dict(hide=hidden, hideFiles=hidden_files) if blind_next else dict(noSave=True) if batch[0][0] in group_checkers(store, store.find('groups', group_id) or {}) else None)  # #245: a 查核員 only reads, also when asked again later
+                step, busy = (gate_step if gate_step and batch[0][2] == gate_step['role'] else dict(hide=hidden, hideFiles=hidden_files) if blind_next else dict(noSave=True) if batch[0][0] in group_checkers(store, store.find('groups', group_id) or {}) else None), []  # #245: a 查核員 only reads, also when asked again later
+                if batch[0][2] in ('kickoff', 'moderate', 'final'): step = dict(step or {}, waitBusy=True)  # the host is waited for, never skipped
+                turns_here = self._group_batch(group_id, run_id, batch, moderated, blind_next, step, busy)
                 if turns_here is False: return
+                if busy:
+                    if not waited: waited = time.time(); self._host_busy_note(group_id, run_id, busy[0])
+                    pending[:0] = batch
+                    if self._wait_free(group_id, run_id, dict(bots=busy, busySince=waited), dict(kind='free', pending=list(pending), rounds=rounds, moderated=moderated, blind=False, hide=hidden, hideFiles=hidden_files, broadcast=broadcast, checkAfter=gate, checkStep=gate_step)) is False: return
+                    continue
+                waited = 0
                 hidden = hidden + [t['msg']['id'] for t in turns_here] if still_blind else []
                 hidden_files = hidden_files + [n for t in turns_here for n in t['saved']] if still_blind else []
                 blind_next = still_blind
@@ -805,20 +829,25 @@ class GroupRuns:
                 unfinished = pending or gate or (moderated and rounds <= GROUP_MODERATION_ROUNDS)  # #245: a check still to come is kept for 繼續
                 if group and group.get('runId') == run_id and turns >= limit and unfinished:
                     self._pause_group(group, limit, dict(kind='free', pending=pending, rounds=rounds, moderated=moderated, blind=blind_next, hide=hidden, hideFiles=hidden_files, broadcast=broadcast, checkAfter=gate, checkStep=gate_step))
-                elif group and group.get('runId') == run_id and turns > began and not spoke and broadcast:
+                elif group and group.get('runId') == run_id and turns > began and not spoke and broadcast and not group_missed(store, group):
                     group['messages'].append(dict(id=ID(), role='system', content='沒有成員認為需要回覆。可以用 @ 指定由誰回答。', createdAt=NOW()))
             ended = True
         finally:
             with store.lock:
                 group = store.find('groups', group_id)
                 if group and group.get('runId') == run_id:
-                    round_spend(group, budget, spent['n'])
+                    round_spend(group, budget, spent['n']); hosted = bool(moderated or planned is not None)
+                    outcome = group_outcome(store, group, run_id, ended, hosted, engine); group_run_over(store, run_id, outcome)
                     group.update(status='idle', runId=None, activeJobId=None, activeJobIds=[]); group_settle_running(store, group)  # #291
                     if not group.get('paused'):
                         for m in group['messages']: m.pop('waiting', None)
                         self._answer_interjection(group)
-                        phone_notify(self, 'done' if ended and not (failed and not spoke) else 'failed', 'group', group_id)  # told once, when it ends (phonenotice.py)
+                        phone_notify(self, 'failed' if (outcome[0] == 'failed' and outcome[1] != GROUP_ASKS_FIRST if hosted or engine else not ended or (failed and not spoke)) else 'done', 'group', group_id)  # told once, when it ends (phonenotice.py)
                 store.save()
+
+
+def store_bot(store, bot_id):
+    return store.find('bots', bot_id) or {}
 
 
 def group_enough(store, group):

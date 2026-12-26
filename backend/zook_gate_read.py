@@ -15,6 +15,26 @@ def _marks(words):
     return [t for w in words for t in (MARKS.findall(w) if len(w) > 1 and set(w) <= set(';&|()<>') else [w])]
 
 
+_MARKED = ['']  # 'words': reading \( \) \; as words of the command, as the shell does (find . \( -name a -o -name b \) -delete); 'ends': as main
+_ESCAPED = re.compile(r'(?<!\\)\\[();](?=\s|$)')
+
+
+def _mark_words(command):
+    """Each such mark outside quotes under another sign, so it ends no command; _split gives it back."""
+    quoted = _quote_map(command)
+    return _ESCAPED.sub(lambda m: m.group() if quoted[m.start()] else chr(0xE200 + ord(m.group()[1])), command)
+
+
+def _marks_as_words(command, depth):
+    """The line read as main reads it, where \\( \\) and \\; end a command, and as the shell does: the stricter of the two."""
+    found = []
+    for as_word in (False, True):
+        _MARKED[0] = 'words' if as_word else 'ends'
+        try: found.append(_command_boundaries(command, depth))
+        finally: _MARKED[0] = ''
+    return _stricter(*found)
+
+
 def _known_programs():
     if not _KNOWN: _KNOWN.update(DELETE_COMMANDS, MAIL_COMMANDS, COPY_OUT, CONNECT, SYSTEM_COMMANDS, INSTALLERS, NODE_INSTALLERS, MORE_WRAPPERS, SHELLS, INTERPRETERS, UPLOADERS,
                                  LAUNCHERS, LAUNCH_SUBS, {'curl', 'wget', 'git', 'gh', 'security', 'find', 'defaults', 'mv', 'cp', 'ln', 'tee', 'dd', 'truncate', 'cat'})
