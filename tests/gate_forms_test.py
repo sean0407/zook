@@ -638,19 +638,21 @@ class Forms(unittest.TestCase):
 
     def test_what_a_file_of_a_database_loses(self):
         Path(self.work, 'gone.sql').write_text('DROP TABLE users;\n'); Path(self.work, 'more.sql').write_text('INSERT INTO t VALUES (1);\n'); Path(self.work, 'big.sql').write_text('-- x\n' * 200000)
-        self.asked('delete', 'psql -f gone.sql app', 'psql app -fgone.sql', 'psql --file=gone.sql app', 'psql app < gone.sql', 'mysql app < gone.sql', 'mysql -f app < gone.sql', 'cat gone.sql | psql app', 'cd sub && psql -f ../gone.sql app', says='gone.sql，裡面寫有刪除資料的語句')
+        self.asked('delete', 'psql -f gone.sql app', 'psql app -fgone.sql', 'psql --file=gone.sql app', 'psql app < gone.sql', 'mysql app < gone.sql', 'mysql -f app < gone.sql', 'cat gone.sql | psql app', 'cd sub && psql -f ../gone.sql app', says='gone.sql，可能會刪除資料')
         self.asked('delete', "echo 'DROP TABLE users' > n.sql; psql -f n.sql app", 'mysqladmin drop app', 'mysqladmin -u root -f drop app'); self.asked('delete', 'psql -f big.sql app', says='讀不完')
         self.free('psql -f more.sql app', 'psql app < more.sql', 'mysql app < more.sql', 'mysql -f app', 'mysqladmin status', 'mysqladmin create app', 'psql -f nothing.sql app')
 
     def test_a_file_of_a_database_is_named_but_never_what_is_in_it(self):
         def put(name, text): Path(self.work, name).write_text(text)
-        def named(line, file): self.says('delete', (line, '執行檔案 %s，裡面寫有刪除資料的語句' % file)); self.assertNotRegex(self.titles('delete', line), 'users|wrong|right_one|made-up')
+        def named(line, file): self.says('delete', (line, '執行檔案 %s，可能會刪除資料' % file)); self.assertNotRegex(self.titles('delete', line), 'users|wrong|right_one|made-up')
         (Path(self.work) / 'sub').mkdir(exist_ok=True); put('same.sql', 'DROP TABLE wrong;\n'); put('sub/same.sql', 'DROP TABLE right_one;\n'); put('one.sql', 'DROP TABLE wrong;\n'); put('sub/one.sql', 'SELECT 1;\n')
         for line in ('cd sub && psql -f same.sql app', '(cd sub); psql -f same.sql app', 'cd "$D" && psql -f same.sql app', '[ -f x ] && cd sub; psql -f same.sql app'): named(line, 'same.sql')
         self.free('cd sub && psql -f one.sql app'); named('(cd sub); psql -f one.sql app', 'one.sql')
         put('n.sql', 'DROP TABLE old_users;\n')
+        put('cleanup.sql', 'DROP TABLE users;\n')
+        for line, file in (("echo 'SELECT 1;' > ./n.sql; psql -f n.sql app", 'n.sql'), ('cp cleanup.sql backup.sql && psql -f cleanup.sql app', 'cleanup.sql')): named(line, file)
         for line in ("echo 'DROP TABLE users;' > n.sql; psql -f n.sql app", "echo 'DROP TABLE users;' > new.sql; psql -f new.sql app"):  # written by the line itself: only what it may do
-            self.says('delete', (line, '內容在這一行才寫入，可能會刪除資料')); self.assertNotIn('users', self.titles('delete', line))
+            self.says('delete', (line, '，可能會刪除資料')); self.assertNotIn('users', self.titles('delete', line))
         line = "echo 'SELECT 1;' > new.sql; psql -c 'DROP TABLE staging;' -f new.sql app"; self.says('delete', (line, '刪除資料表 staging')); self.assertNotIn('new.sql', self.titles('delete', line)); self.free("echo 'SELECT 1;' > new.sql; psql -f new.sql app")
         self.says('delete', ("psql -c 'DROP TABLE a' -f n.sql app", '刪除資料表 a；執行檔案 n.sql')); self.assertNotIn('old_users', self.titles('delete', "psql -c 'DROP TABLE a' -f n.sql app"))
         for text in ('-- DROP TABLE users;\n/* DELETE FROM users; */\nINSERT INTO t VALUES (1);\n', 'GRANT SELECT, TRUNCATE ON TABLE orders TO app_user;\nREVOKE TRUNCATE ON orders FROM x;\n', '\\connect app\nGRANT TRUNCATE ON orders TO x;\n'): put('note.sql', text); self.free('psql -f note.sql app', 'mysql app < note.sql')

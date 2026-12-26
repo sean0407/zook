@@ -111,8 +111,8 @@ def _sql_files(name, args, whole):
             if data is None: text += '\n' + SQL_TOO_LONG; continue
             _script_read(_abs(place), data); inside += '\n;' + _sql_runs(name, data.decode('utf-8', 'replace'))
         loses = lambda t: SQL_LOSES.search(SQL_RIGHTS.sub(' ', t))
-        if written: found = loses(inside) or loses(functools.reduce(lambda t, a: t.replace(a, ' '), filter(None, args), whole))  # the line without what this program is given itself
-        if found if written else loses(inside): named.append(('執行檔案 %s，內容在這一行才寫入，可能會刪除資料' if written else '執行檔案 %s，裡面寫有刪除資料的語句') % (_word(one) or '（看不出檔名）'))
+        if loses(inside) or written and loses(functools.reduce(lambda t, a: t.replace(a, ' '), filter(None, args), whole)):  # the line without what this program is given itself
+            named.append('執行檔案 %s，可能會刪除資料' % (_word(one) or '（看不出檔名）'))  # only may: what is in it now may be written again first
     return text + (SQL_IN_FILES + '\n'.join(named) if named else '')
 
 
