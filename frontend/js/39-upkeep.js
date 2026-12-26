@@ -131,7 +131,7 @@
     }
   };
   // Several Macs kept alike through a folder they all see.
-  const SYNC_JOIN = [{id: 'replace', name: '換成同步資料夾的內容', hint: '這台現有的 Bot、對話、知識和記憶會先備份再移除'}, {id: 'merge', name: '兩邊合併', hint: '這台現有的資料也會出現在其他 Mac'}];
+  const SYNC_JOIN = [{id: 'replace', name: '換成同步資料夾的內容', hint: '這台現有的 Bot、對話、知識和記憶會先備份再移除'}, {id: 'merge', name: '兩邊合併', hint: '這台現有的資料也會出現在其他 Mac；內容不同時以同步資料夾為準，停止同步後只在這台改過的除外'}];
   function syncSection() {
     const s = state.sync;
     const note = '<p class="muted small settings-note">選一個每台 Mac 都看得到的資料夾（例如 iCloud 雲碟）。只同步你自己的 Mac：Bot、對話、知識、記憶和自訂指示；密碼、登入、連接器、權限、群組和檔案留在各自的 Mac。排程只在建立它的 Mac 執行；名稱、內容和時間會放進同步資料夾，讓其他 Mac 看得到，但不能改、不能執行。</p>';
@@ -204,7 +204,7 @@
       p.back.length ? `備份裡有、現在已刪除的 ${backupNames(p.back)} 會回來，權限先收窄為只限工作資料夾、先問。` : '',
       p.hasFiles ? '這份含檔案：只補回現在不見的檔案，不覆蓋現有檔案。' : '這份不含檔案，現有的附件和產出不受影響。',
       '還原前的資料會另存一份「還原前」備份，想反悔就還原那一份。',
-      p.syncOn ? '多台 Mac 同步會先停止，確認資料後再重新開啟。' : '',
+      p.syncOn ? '多台 Mac 同步會先停止。之後重新開啟時，內容不同的項目會換成同步資料夾的版本，蓋掉剛還原的。' : '',
       busyNames ? `${busyNames}正在回覆。按「停止後還原」會先停止它們。` : ''];
     // Stopping and restoring are one request (backupplus.py), so a message waiting in line cannot start in between. The button shows
     // 還原中… meanwhile. Something that started answering after this was shown is asked about once more, now with its name.
@@ -224,7 +224,7 @@
       done.held?.length ? `<p>${esc(backupNames(done.held))}的權限先收窄為只限工作資料夾、先問。要放寬請在 Bot 的「編輯設定」改。</p>` : '',
       skillsLost(done.skillsLost),
       done.filesPending ? '<p>正在補回備份裡不見的檔案，完成後會通知。</p>' : '',
-      done.syncStopped ? '<p class="muted">多台 Mac 同步已停止，確認資料後再到設定重新開啟。</p>' : '',
+      done.syncStopped ? '<p class="muted">多台 Mac 同步已停止。到設定重新開啟時，內容不同的項目會換成同步資料夾的版本，蓋掉剛還原的；想留著還原的內容，先不要開啟。</p>' : '',
       '<p class="muted">想回到還原前的樣子：在備份清單找「還原前」那一份，按「還原」。</p>'].join('');
     modal('已還原', `<div class="modal-body">${body}</div>`, '<div class="modal-foot"><button class="primary" data-action="close-modal">知道了</button></div>');
     if (done.filesPending) backupWatch();
