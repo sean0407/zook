@@ -2361,8 +2361,8 @@ label.attach-btn { display: inline-flex; align-items: center; justify-content: c
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .dd-btn { position: relative; }
 .side-row:hover .side-preview, .side-row.active .side-preview, .side-row.picked .side-preview { color: #555; }
-.member-count { margin-left: 8px; font-weight: 600; }
-.question-card.answered { background: #f6f6f6; border-color: #e5e5e5; }
+.member-count { display: inline-block; font-weight: 600; white-space: nowrap; }
+.message > .question-card.answered { flex: 1 1 calc(100% - 44px); min-width: 0; max-width: calc(100% - 44px); margin: 4px 0 0 44px; background: #f6f6f6; border-color: #e5e5e5; }
 @media (max-width: 699px) and (max-height: 520px) {
   /* a low window (or a large text size): the whole sidebar scrolls, so its list is not squeezed to one line */
   .sidebar { overflow-y: auto; }

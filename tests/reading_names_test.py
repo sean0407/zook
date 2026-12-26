@@ -50,7 +50,8 @@ console.log(JSON.stringify([said(dropdown('repeat', 'a', opts, '', '重複')), s
         self.assertEqual(out, ['重複：每天', '深淺 $& 色✓：每天', '備用模型：每天'])
 
     def test_every_menu_outside_a_settings_row_has_a_field(self):
-        bare = [m for m in re.findall(r"<div class=\"(?:field|act-filter|usage-view|overview-\w+|effort-pick|team-model)[^`]*?\$\{(dropdown\([^`]*?\))\}<", ALL) if not re.search(r"(?:, '[^']+'|, label)\)$", m)]
+        self.assertRegex(line('const USAGE_VIEWS'), r'顯示方式：')  # its choices carry the name themselves
+        bare = [m for m in re.findall(r"<div class=\"(?:field|act-filter|overview-\w+|effort-pick|team-model)[^`]*?\$\{(dropdown\([^`]*?\))\}<", ALL) if not re.search(r"(?:, '[^']+'|, label)\)$", m)]
         self.assertEqual(bare, [])
 
     def test_a_schedule_switch_names_its_schedule(self):
