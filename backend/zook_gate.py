@@ -39,83 +39,7 @@ _load('zook_gate_words.py')
 _load('zook_gate_plain.py')  # the card's plain words (#234): only words, nothing here decides what is asked
 
 
-# ---- the Bot's own scratch folder (queue #261): its files are deleted by Zook's zook_clean_scratch tool (scratch.py), never by a
-# shell rm without asking. Zook makes one folder for each Bot (<data>/workspaces/<Bot>/.zook-scratch) and gives this hook its path
-# and device:inode (ZOOK_SCRATCH, ZOOK_SCRATCH_ID). What is in it is deleted by that tool without asking, so moving a file into a
-# scratch folder is asked as a delete: nothing of the user's gets there without the user's yes.
-SCRATCH_PART = re.compile(r'(?i)(?:^|/)\.zook-scratch(?:/|$)')
-
-
-def _in_scratch(path):
-    """A path that is named as, or really is (after links), in a Bot's scratch folder; the folder itself counts."""
-    if SCRATCH_PART.search(path): return True
-    real = os.path.realpath(path)
-    folder = os.environ.get('ZOOK_SCRATCH', '')
-    return bool(SCRATCH_PART.search(real)) or bool(folder) and _under(real, [folder])
-
-
-def _own_scratch(path):
-    """Already right in this Bot's own scratch folder, the very one Zook made (its device:inode): moving it about there deletes
-    nothing of the user's."""
-    ident = os.environ.get('ZOOK_SCRATCH_ID', '')
-    try: info = os.stat(os.path.dirname(path.rstrip('/')) or '/')
-    except OSError: return False
-    return bool(ident) and stat.S_ISDIR(info.st_mode) and '%d:%d' % (info.st_dev, info.st_ino) == ident
-
-
-def _line_folders(whole):
-    """Every folder a command of this line may run in: where it starts and each cd / pushd target, whatever their order (one may fail
-    or be skipped); None when one cannot be known (a variable, cd -, popd, a relative cd that CDPATH may lead elsewhere, env -C,
-    git -C)."""
-    if re.search(r'(?:^|[\s;&|(])(?:-C|--chdir)\b', whole) and re.search(r'\b(?:env|git)\b', whole): return None
-    if re.search(r'\bgit\b', whole) and re.search(r'(?:^|\s)--(?:git-dir|work-tree)\b', whole): return None
-    folders = [_CWD[0]]
-    for part in _split(_without_inner(whole))[0]:
-        words = _strip(list(_redirects(part)[0]))  # builtin cd, command cd, then cd …
-        if not words: continue
-        if words[0] == 'popd': return None
-        if words[0] in ('cd', 'pushd', 'chdir'):
-            rest = [w for w in words[1:] if not re.fullmatch(r'-[LPe@]+', w)]
-            where = rest[0] if rest else '~'
-            if where == '-' or set(where) & set('$`*?[]{}\\'): return None
-            where = _expand(where)
-            if not os.path.isabs(where): return None
-            folders.append(where)
-        elif len(words) == 1 and not set(words[0]) & set('$`*?[]{}\\') and os.path.isabs(_expand(words[0])) and os.path.isdir(_expand(words[0])):
-            folders.append(_expand(words[0]))  # zsh's AUTO_CD: a folder alone is a cd
-    return folders
-
-
-def _into_scratch(dest, folders):
-    """A move's destination is, or may be, in a scratch folder: a variable, a wildcard, {a,b}, or a relative path where the folder the
-    line runs in cannot be known may lead there."""
-    if not dest or set(dest) & set('$`*?[]{}\\'): return True
-    p = _expand(dest)
-    if os.path.isabs(p): return _in_scratch(p)
-    return folders is None or any(_in_scratch(os.path.join(f, p)) for f in folders)
-
-
-def _move_args(args):
-    """(sources, destination) of mv; sources is None when they cannot be told apart (only mv -t folder, from xargs or find)."""
-    ops, target, i, done = [], None, 0, False
-    while i < len(args):
-        a = args[i]
-        if done or a == '-' or not a.startswith('-'): ops.append(a)
-        elif a == '--': done = True
-        elif a.startswith('--'):
-            key, has, value = a.partition('=')
-            if key in ('--target-directory', '--suffix') and not has: value = args[i + 1] if i + 1 < len(args) else ''; i += 1
-            if key == '--target-directory': target = value
-        else:
-            for j, ch in enumerate(a[1:]):
-                if ch in 'tS':
-                    value = a[j + 2:]
-                    if not value: value = args[i + 1] if i + 1 < len(args) else ''; i += 1
-                    if ch == 't': target = value
-                    break
-        i += 1
-    if target is not None: return (ops or None), target
-    return (ops[:-1] or None), (ops[-1] if ops else '')
+_load('zook_gate_scratch.py')  # a Bot's own scratch folder: moving a file there is a delete (queue #261)
 
 
 def _expand(path):
@@ -732,6 +656,7 @@ def _argv_boundaries(argv, whole, depth):
     targets += [v for i in range(len(args)) for v in [_short_value(args, i, set(), letter) if letter else None] if v] + [a.split('=', 1)[1] for a in args if a.startswith(('--output=', '--output-document=')) and name in ('sort', 'curl', 'wget')]
     if name == 'unzip' and not any(a.startswith('-') and 'd' in a for a in args) or name in TARS and any(a in ('--extract', '--get') or re.fullmatch(r'-?[a-zA-Z]*x[a-zA-Z]*', a) for a in args[:1] + [a for a in args if a[:1] == '-']):
         targets += [v for i in range(len(args)) for v in [_short_value(args, i, {'-f', '-b', '-T', '-X', '-s'}, 'C') if name in TARS else None] if v] + [a[12:] for a in args if a.startswith('--directory=')] or ['.']  # unpacking here
+    more, unpacked = _write_targets(name, args, plain, targets)  # awk -i inplace, sponge, git clone, wget, patch (#494): read apart below
     if name == 'truncate' and any(re.fullmatch(r'(-s|--size=?)0?', a) or a in ('-s0', '--size=0') for a in args) and ('0' in args or any(a.endswith('0') for a in args)):
         found.append(_hit('delete', '清空 %s 的內容' % _names([a for a in plain if a != '0'])))
     if name in ('cp', 'mv') and plain[:1] == ['/dev/null'] and len(plain) == 2 and _nonempty(plain[1]): found.append(_hit('delete', '清空 %s 的內容' % _names(plain[1:])))
@@ -739,6 +664,7 @@ def _argv_boundaries(argv, whole, depth):
     if any(map(_secret_any, targets)) and not any(k == 'secret' for k, _ in found): found.append(_hit('secret', '寫入 ' + _names(map(_secret_any, targets))))  # sort -boauth.json
     if any(_guard_path(t) for t in targets): found.append(_hit('guard', '修改 ' + _names([t for t in targets if _guard_path(t)])))
     elif name not in DELETE_COMMANDS and any(_system_path(t) for t in targets) and name not in ('touch', 'mkdir'): found.append(_hit('system', '寫入 ' + _names([t for t in targets if _system_path(t)])))
+    found += _more_hits(more, unpacked, found)  # and unpacking or patching in ~, ~/.config, ~/Library (#494)
     if any(_guard_path(t) for t in removed): found.append(_hit('guard', '刪除 ' + _names([t for t in removed if _guard_path(t)])))
     local = [_file_url(a) if a.lower().startswith('file://') else a for a in args]  # file:// is a file on this Mac, checked like one
     web = set(_curl_addresses(args)) if name in ('curl', 'wget') else set()  # an address without https:// is still not a file here
@@ -755,6 +681,7 @@ def _argv_boundaries(argv, whole, depth):
     bare += [a for i, a in enumerate(args) if ('$' in a or GLUED in a) and a[:1] != '-' and '://' not in a and not (i and args[i - 1] in ('-m', '--message', '-e', '--regexp', '-t', '--title', '-b', '--body', '-p', '--pattern', '-c', '--command', '-d', '--data', '-H', '--header', '-u', '--user')) and not greps]  # a file named by a variable (not an option's value)
     hits = [x for x in list(map(_secret_any, touched)) + [_secret_any(a, name not in ('echo', 'printf', 'test', '[', '[[', 'export', 'cd', 'pushd', 'chdir', 'ls')) for a in bare] if x]
     if extra := [h for h in hits if not any(k == 'secret' and _where(h) in {x.split(' ')[-1] for x in t.split('、')} for k, t in found)]: found.append(_hit('secret', _names(extra)))  # a key not on the card yet (cp ~/.ssh/a ~/.s?h/b)
+    found += _more_secret(more, unpacked, found)  # wget -P ~/.ssh … (#494): after every key line main finds
     return found
 
 
@@ -805,7 +732,9 @@ def boundaries(tool, data, home=''):
         return command_boundaries(data.get('command') or '')
     paths = [_abs(x) for p in _paths(data) for x in dict.fromkeys([p, _file_url(p) if p.lower().startswith('file://') else p])]  # file:///…/.ssh/config too (#441)
     if low == 'delete': return [_hit('delete', _names(paths) or '檔案')] + ([_hit('guard', '刪除 ' + _names([p for p in paths if _guard_path(p)]))] if any(_guard_path(p) for p in paths) else [])
-    if low == 'glob' and isinstance(data.get('pattern'), str): paths.append(data['pattern'] if os.path.isabs(_expand(data['pattern'])) else os.path.join(paths[0] if paths else _CWD[0], data['pattern']))
+    if low == 'glob' and isinstance(data.get('pattern'), str):  # file:///…/.ssh/* as the file it names too (#494)
+        base, pat = paths[0] if paths else _CWD[0], data['pattern']
+        paths += [x if os.path.isabs(_expand(x)) else os.path.join(base, x) for x in dict.fromkeys([pat] + ([_file_url(pat), urllib.parse.unquote(re.sub(r'(?i)^file://[^/]*', '', pat))] if pat.lower().startswith('file://') else []))]  # ? is a wildcard, not a query
     found = []
     secret = [p for p in paths if _secret_path(p)]
     if secret: found.append(_hit('secret', '%s %s' % ('讀取' if low in READ_TOOLS else '修改', _names(secret))))
@@ -891,7 +820,9 @@ def outside_roots(tool, data, home=''):
         named = _command_paths(data.get('command') or '')
         return [p for p in named if p.startswith('（') or not _under(p, [str(r) for r in roots if isinstance(r, str) and r])]
     paths = [_abs(p) for p in _paths(data)]
-    if low == 'glob' and isinstance(data.get('pattern'), str): paths.append(data['pattern'] if os.path.isabs(_expand(data['pattern'])) else os.path.join(paths[0] if paths else _CWD[0], data['pattern']))
+    if low == 'glob' and isinstance(data.get('pattern'), str):  # file:///…/.ssh/* as the file it names too (#494)
+        base, pat = paths[0] if paths else _CWD[0], data['pattern']
+        paths += [x if os.path.isabs(_expand(x)) else os.path.join(base, x) for x in dict.fromkeys([pat] + ([_file_url(pat), urllib.parse.unquote(re.sub(r'(?i)^file://[^/]*', '', pat))] if pat.lower().startswith('file://') else []))]  # ? is a wildcard, not a query
     if low in ('grep', 'glob', 'ls', 'listdir', 'list_dir') and not paths: paths = [_CWD[0]]  # its default: where it started
     if not paths and low not in READ_TOOLS | WRITE_TOOLS | {'delete'}: return []
     return [p for p in (paths or ['（沒有路徑）']) if not (isinstance(roots, list) and _under(re.split(r'[*?\[{]', p)[0] or '/', [str(r) for r in roots if isinstance(r, str) and r]))]
