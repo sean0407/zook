@@ -65,6 +65,11 @@ class Inputs(unittest.TestCase):
         both = ('*** Add File: notes.txt', '*** Add File: ' + agents % 0, '+', '*** Add File: ok.txt', '+x')
         self.assertEqual(sorted(self.patch(*both)), ['delete', 'system']); self.assertEqual(len(self.asked), 1)
 
+    def test_a_program_given_what_to_run_in_one_word(self):
+        import cli_gate
+        for line in ('python3 -mpytest', 'python3 -mhttp.server', "python3 -c'print(1)'", "python3 -Bc'print(1)'", "ruby -e'puts 1'", "perl -e'print 1'", "perl -ne'print' a.txt", "node --eval='1'", 'arch -arm64 python3 -mpytest'): self.assertEqual(cli_gate._opens(line), '', line)
+        for line in ('python3', 'python3 -i', 'python3 -B', "python3 -ic 'x=1'", "python3 -ic'x=1'", 'node', 'ruby', 'bash', 'bash -l', 'arch -arm64e bash', 'npx node', 'uv run python'): self.assertNotEqual(cli_gate._opens(line), '', line)
+
     def test_a_large_file_emptied(self):
         lines = ['第 %d 行 %s' % (i, 'x' * 90) for i in range(26000)]; big = self.work / 'big.txt'; big.write_text('\n'.join(lines) + '\n', encoding='utf-8')
         self.assertGreater(big.stat().st_size, 2 * 1024 * 1024)

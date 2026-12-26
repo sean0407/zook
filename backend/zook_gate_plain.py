@@ -15,7 +15,7 @@ def _unquoted(command):
     NAME= keeps its quotes; a double-quoted word keeps only its $NAME uses; other quoted text (echo "D=/x", here-strings) is data."""
     out, scripts, pos = [], [], 0
     for m in QUOTED.finditer(command):
-        before, word = command[:m.start()], m.group(0)
+        before, word = ('_' if pos else '') + command[pos:m.start()], m.group(0)  # since the quote before it: a line of many quotes stays quick
         if re.search(r'(?:^|\s)-[A-Za-z]*c\s*$', before):
             inner = word[1:-1]
             scripts.append(re.sub(r'\\([$"`\\])', r'\1', inner) if word[0] == '"' else inner); keep = ' _ '
@@ -44,6 +44,7 @@ def line_vars(command, depth=0):
     rest = re.sub(r'\$\(\s*mktemp\b[^()`]*\)|\$\{[A-Za-z_]\w*\}', '', text)
     if re.search(r'\b(?:if|then|else|elif|fi|for|while|until|do|done|case|esac|select|function|coproc|read|unset|mapfile|readarray|getopts|eval|source|let)\b|\|\||[(){}`]|&&\s*(?:export\s+|local\s+)?[A-Za-z_]\w*=', rest):
         return {}
+    if re.search(r'(?:^|[;&|\n])[ \t]*\.[ \t]', rest): return {}  # . FILE is source FILE
     moves = re.search(r'(?:^|[\s;&|])(?:cd|pushd|popd|chdir)\b', rest)
     found, at = {}, {}
     for m in re.finditer(r'(?:^|[;\n]|&&)\s*(?:(?:export|readonly)\s+)?([A-Za-z_]\w*)=(\$\(\s*mktemp\b[^()`]*\)|"\$\(\s*mktemp\b[^()`"]*\)"|"[^"`]*"|\'[^\']*\'|[^\s;&|()`"\']*)(?=\s*(?:;|&&|\n|$))', text):
@@ -175,6 +176,7 @@ def _glob_why(found):
 def _where_plain(path):
     """Where a file is, whole, in plain words (#234): a variable set on the same line is shown as what it holds, one set elsewhere says
     so; this Bot's own folders and the Mac's temporary folder are named, not spelled out; a linked folder on the way is followed."""
+    if isinstance(path, _Unplaced): return '「%s」（資料夾要執行時才知道）' % mid(str(path).strip('"\''), 60)
     text = str(path or '').strip('"\'').replace('\\$', '$')  # \$ inside sh -c "…" is a $ once the inner shell reads it
     if '$' in text or '`' in text:
         known = None if '$ZOOKSUB' in text else _resolve(text)  # what $( … ) prints is not known here

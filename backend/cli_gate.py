@@ -85,13 +85,15 @@ def _opens(command):
     """The program this command leaves open for text typed later (bash, python3 -i x.py), which Codex may not show to any check; or ''."""
     parts, _ = zook_gate._split(zook_gate._without_inner(command)); piped = zook_gate._PIPED[0]
     for n, argv in enumerate(parts):
-        words, read, _ = zook_gate._redirects(argv); words = zook_gate._strip(words)
+        words, read, _ = zook_gate._redirects(argv); words = zook_gate._start(words)
         prog, args = os.path.basename(words[0]) if words else '', words[1:]
         shell, python = prog in zook_gate.SHELLS, bool(re.fullmatch(r'python[23]?(\.\d+)?', prog))
         if not (shell or python or prog in zook_gate.INTERPRETERS) or n in piped or read or any(a.startswith('<<') for a in argv): continue
         if any(a in INFO_ONLY or a == '-v' and not shell and not python for a in args): continue
         if not shell and prog not in ('perl', 'ruby') and any(a in ('-i', '--interactive') for a in args): return prog
+        if python and any(re.match(r'-[bBdEIOPqRsSuvx]*i', a) for a in zook_gate._own_words(prog, args)): return prog  # -ic CODE: stays open after it
         if any(re.fullmatch(r'-[a-zA-Z]*c[a-zA-Z]*', a) if shell else a in zook_gate.INLINE_FLAGS for a in args): continue  # given what to run
+        if not shell and (zook_gate._inline_code(prog, args) is not None or python and zook_gate._letter_values(args, 'm', 'WXcQ')): continue  # written together: -mpytest, -c'…'
         if all(a.startswith('-') for a in args): return prog
     return ''
 

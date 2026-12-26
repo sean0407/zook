@@ -6,17 +6,22 @@ SYSTEM_PROGRAMS = ('/bin/', '/sbin/', '/usr/bin/', '/usr/sbin/', '/usr/libexec/'
 BINARY_MAGIC = (b'\x7fELF', b'\xcf\xfa\xed\xfe', b'\xce\xfa\xed\xfe', b'\xca\xfe\xba\xbe', b'\xfe\xed\xfa')
 SHELL_VALUED = {'-o', '+o', '-O', '+O'}  # bash -o pipefail: an option's name, never a file
 
+SCRIPT_RUNNERS = {'cProfile', 'profile', 'pdb', 'trace', 'runpy'}  # python3 -m NAME x.py: runs the script named after it
+
 
 def _script_file(name, word, args, whole, depth):
     """A script file the command runs (bash x.sh, source x.sh, python3 x.py, deno run x.ts, ./x.sh): what it does is in the file, not
     the line, so the file is read as the line would be. The script is the first word that is a file there (options, their values and
     subcommands such as run are not); a file named twice in the line (it may be written by this same line before it runs), one Zook
     cannot read, or one too big, is asked."""
-    shell = name in SHELLS or name in ('source', '.')
+    shell, found = name in SHELLS or name in ('source', '.'), []
     if name in SHELLS | INTERPRETERS | {'source', '.'} or re.fullmatch(r'python[23]?(\.\d+)?', name):
         after = args[args.index('--') + 1:] if '--' in args else []  # after --, every word is a name, even one starting with -
         args = args[:args.index('--')] if '--' in args else args
-        if not shell and (any(a in INLINE_FLAGS and (a != '-r' or name == 'php') for a in args) or '-m' in args): return []  # node -r loads a file
+        own = args if shell else _own_words(name, args)
+        local = _python_file(name, own, _line_folders(whole) or _folders()) if name.startswith('python') else ''
+        if local: found += _script_file(name, word, [local], '', depth)  # -m NAME, FOLDER
+        if not shell and (any(a in INLINE_FLAGS and (a != '-r' or name == 'php') for a in own) or '-m' in own and own[-1] not in SCRIPT_RUNNERS): return found  # node -r loads a file
         if name in SHELLS and any(re.fullmatch(r'-[a-zA-Z]*c[a-zA-Z]*', a) for a in args): return []
         if name in SHELLS and any(re.fullmatch(r'-[a-zA-Z]*n[a-zA-Z]*', a) for a in args): return []  # bash -n: read, never run
         if shell:  # the script is the first word that is a file; what follows it are its arguments
@@ -26,11 +31,12 @@ def _script_file(name, word, args, whole, depth):
                 if a in SHELL_VALUED: skip = True; continue
                 if a != '--' and not a.startswith(('-', '+')): words.append(a)
         else:  # every word that is a file: the script, and what --require, --import, -r … load and run with it (a data file is read too)
+            if any(a in INLINE_FLAGS and (a != '-r' or name == 'php') for a in args) or '-m' in args: args = args[:len(own) + ('-m' in own)]  # x.py -p 80: its own options, main read none of it
             words = [a.split('=', 1)[1] if a.startswith('-') else a for a in args if not a.startswith(('-', '+')) or a.startswith('-') and '=' in a]
         words += after
     elif '/' in word and not _expand(word).startswith(SYSTEM_PROGRAMS): words = [word]  # ./x.sh, ~/bin/tool, /usr/local/bin/tool
     else: return []
-    folders, found = _line_folders(whole), []
+    folders = _line_folders(whole)
     for path in words:
         if set(path) & set('$`*?[]{}') or GLUED in path: return [_hit('unclear', '（要執行的腳本是變數）')]
         full = _expand(path)
@@ -52,6 +58,6 @@ def _script_file(name, word, args, whole, depth):
             first = text.split('\n', 1)[0]
             if shell or first.startswith('#!') and re.search(r'\b(?:ba|z|k|da|fi)?sh\b', first) and not re.search(r'python|node|perl|ruby|php|osascript|deno|bun', first):
                 found += command_boundaries(text, depth + 1)
-            elif CODE_HINTS.search(text): found.append(_hit('unclear', '（腳本 %s 的程式碼可能刪檔、對外送出或讀取金鑰）' % _word(path)))
+            else: found += ([_hit('unclear', '（腳本 %s 的程式碼可能刪檔、對外送出或讀取金鑰）' % _word(path))] if code_hints(text) else []) + _code_places(text)
         if shell or '/' in word and name not in INTERPRETERS: return found  # a shell runs the first file; the rest are its arguments
     return found

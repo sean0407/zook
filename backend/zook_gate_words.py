@@ -8,10 +8,10 @@ HOME = os.path.expanduser('~')
 # home folder, from the system's list of users, holds the keys too: both are checked, never only the one HOME names.
 HOMES = sorted({HOME, pwd.getpwuid(os.getuid()).pw_dir})  # no entry for this user: the check does not load, and every hook's command refuses (exit 2)
 # ---- what counts as a boundary
-DELETE_COMMANDS = {'rm', 'rmdir', 'unlink', 'trash', 'srm', 'shred'}
-MAIL_COMMANDS = {'mail', 'mailx', 'sendmail', 'msmtp', 'mutt'}
+DELETE_COMMANDS = {'rm', 'rmdir', 'unlink', 'trash', 'srm', 'shred', 'grm', 'grmdir', 'gunlink', 'gshred', 'rimraf', 'del-cli'}
+MAIL_COMMANDS = {'mail', 'mailx', 'sendmail', 'msmtp', 'mutt', 'neomutt', 'swaks'}
 COPY_OUT = {'scp', 'sftp', 'rsync', 'ftp'}
-CONNECT = {'ssh', 'nc', 'ncat', 'netcat', 'socat', 'telnet'}
+CONNECT = {'ssh', 'nc', 'ncat', 'netcat', 'socat', 'telnet', 'mosh', 'lftp', 'smbclient', 'ssh-copy-id'}
 SYSTEM_COMMANDS = {'sudo', 'su', 'doas', 'launchctl', 'systemsetup', 'networksetup', 'pmset', 'nvram', 'csrutil', 'spctl', 'softwareupdate',
                    'installer', 'kextload', 'kextunload', 'scutil', 'dscl', 'chsh', 'crontab', 'diskutil', 'tmutil', 'fdesetup', 'profiles'}
 INSTALLERS = {'brew': {'install', 'uninstall', 'remove', 'rm', 'reinstall', 'upgrade', 'tap', 'untap', 'link', 'unlink', 'services', 'autoremove', 'cleanup', 'update', 'pin', 'unpin'},
@@ -35,9 +35,12 @@ WRAPPER_VALUED = {'env': {'-u', '-P', '-C'}, 'nice': {'-n'}, 'timeout': {'-s', '
                   'xargs': {'-I', '-J', '-L', '-n', '-P', '-R', '-S', '-s', '-E', '-d', '-a', '--arg-file', '--delimiter', '--max-args', '--max-procs'},  # --eof, --replace: a value only with =
                   'stdbuf': {'-i', '-o', '-e'}, 'time': {'-o', '-f'}, 'exec': {'-a'},
                   'parallel': {'-j', '--jobs', '-S', '--sshlogin', '-a', '--arg-file', '--colsep', '-d', '--delimiter', '-n', '-N', '--timeout'}}
+MORE_WRAPPERS = WRAPPERS | {'setsid', 'gtimeout', 'gtime', 'gnice', 'gnohup', 'genv', 'gstdbuf', 'unbuffer', 'ionice', 'chronic'}  # read past as well, besides main's reading (_start)
+MORE_VALUED = dict(WRAPPER_VALUED, env={'-u', '-P', '-C', '--unset', '--chdir'}, genv={'-u', '-C', '--unset', '--chdir'}, gtimeout=WRAPPER_VALUED['timeout'], gnice={'-n'}, gstdbuf=WRAPPER_VALUED['stdbuf'],
+                   ionice={'-c', '-n', '-p'})
 SHELL_WORDS = {'if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', '!', '{', '}', 'coproc'}  # what runs after them is a command too
 SHELLS = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish'}
-INTERPRETERS = {'python', 'python3', 'python2', 'node', 'nodejs', 'perl', 'ruby', 'php', 'deno', 'bun', 'osascript', 'lua', 'Rscript', 'swift'}
+INTERPRETERS = {'python', 'python3', 'python2', 'node', 'nodejs', 'perl', 'ruby', 'php', 'deno', 'bun', 'osascript', 'lua', 'Rscript', 'rscript', 'swift'}
 INLINE_FLAGS = {'-c', '-e', '-E', '--eval', '-p', '--print', '-r'}
 CURL_SEND = {'-d', '--data', '--data-raw', '--data-binary', '--data-urlencode', '--data-ascii', '-F', '--form', '--form-string', '-T', '--upload-file', '--json',
              '-K', '--config', '--mail-rcpt', '--mail-from'}
@@ -65,10 +68,65 @@ CODE_HINTS = re.compile(r'\b(?:os\.(?:remove|unlink|rmdir|removedirs|system|pope
                         r'unlink(?:Sync)?|rmSync|rename\w*\s*\(|File::Copy|fs\.promises|renameSync|moveItem|removeItem|File\.rename|FileUtils|rmdirSync|rm_rf|child_process|execSync|spawnSync|requests\.|httpx|urlopen|urllib|http\.client|smtplib|ftplib|'
                         r'paramiko|socket|fetch\s*\(|XMLHttpRequest|keyring|Keychain|system\s*\(|exec\s*\(|eval\s*\(|IO\.popen|File\.delete|Net::|LWP|'
                         r'do shell script|delete\b|trash\b|rm(?:dir)?(?:Sync)?\s*\(|remove_(?:file|dir)\w*|Remove-Item|FileManager|Deno\.(?:remove|run|Command)|Bun\.(?:spawn|\$)|truncate\w*\s*\()|\.ssh\b|\.aws\b|\.env\b|id_rsa|id_ed25519|password|passwd|`', re.I)
-CURL_VALUED = CURL_SEND | {'-H', '--header', '-o', '--output', '-u', '--user', '-A', '--user-agent', '-e', '--referer', '-X', '--request', '-b', '--cookie',
+_LOSES = r'(?:remove|unlink|rmdir|removedirs|renames?|replace|move|rmtree|system|popen|exec\w*|spawn\w*)'
+CODE_MORE = re.compile(r'\b(?:rmtree|from\s+(?:os|posix|shutil)\s+import\b[^\n;]*(?:\b%s\b|\*)|(?:os|posix|shutil)\s+as\s+(?P<short>\w+)\b(?=[\s\S]*(?:\b(?P=short)\.%s\b|getattr\s*\(\s*(?P=short)\b))|import\s+posix\b|__import__|'  # the same, brought in under its own name
+                       r'io\.popen|passthru\s*\(|proc_open|popen\s*\(|system\s*[\'"]|qx\s*[{(/])|%%x[{(\[]' % (_LOSES, _LOSES), re.I)
+CODE_NET = re.compile(r'\b(?:https?\.(?:request|get)\s*\(|axios|nodemailer|net(?:[\'\"]\s*\))?\.(?:connect|createConnection|Socket)|tls(?:[\'\"]\s*\))?\.connect|dgram|WebSocket|sendBeacon|aiohttp|boto3?|pycurl|open_connection|create_connection|HTTPS?Connection|imaplib|poplib|telnetlib|xmlrpc|asyncssh|pysftp|'
+                      r'googleapiclient|google\.cloud|open-uri|URI\.open|HTTP::Tiny|IO::Socket|TCPSocket|Faraday|HTTParty|RestClient|mail\s*\(\s*[\'"$]|curl_(?:exec|init)|fsockopen|stream_socket_client|file_get_contents\s*\(\s*[\'"](?:https?|ftp))|\.request\s*\(', re.I)  # network and mail
+CODE_LOCAL = re.compile(r'(?:\bhttps?\.(?:get|request)|\baxios(?:\.\w+)?|\bWebSocket|\bHTTPConnection|\bcreate_connection|\bURI\.open|\bfile_get_contents)\s*\(\s*\(?\s*([\'"`])(?:(?:https?|wss?)://)?(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:/[^\'"`$\n]*)?\1\s*[,)]', re.I)  # a page on this Mac
+
+
+def code_hints(code):
+    """The program's text may delete, send out or reach keys: main's words for it, and more ways to write the same (a page on this Mac is no sending)."""
+    if CODE_HINTS.search(code) or CODE_MORE.search(code): return True
+    if not CODE_NET.search(code): return False
+    left, here = CODE_LOCAL.subn(' ', code)
+    return bool(CODE_NET.search(re.sub(r'\baxios\s*=\s*require\(\s*[\'"]axios[\'"]\s*\)|\bimport\s+(?:axios\s+from\s+[\'"]axios[\'"]|WebSocket\s+from\s+[\'"]ws[\'"])', ' ', left) if here else left))
+
+
+CURL_VALUED = CURL_SEND | {'--url-query', '--aws-sigv4', '--proxy-header', '-H', '--header', '-o', '--output', '-u', '--user', '-A', '--user-agent', '-e', '--referer', '-X', '--request', '-b', '--cookie',
                            '-c', '--cookie-jar', '-w', '--write-out', '-x', '--proxy', '-m', '--max-time', '--connect-timeout', '-r', '--range', '-E', '--cert',
                            '--key', '--cacert', '-U', '--proxy-user', '--retry', '--limit-rate', '-z', '--time-cond', '--resolve', '--connect-to', '-D',
                            '--dump-header', '-C', '--continue-at', '-Y', '-y', '--speed-limit', '--speed-time', '--max-redirs', '--interface', '--oauth2-bearer'}
+
+CURL_LETTERS = set('dFTKXHouAebcwxmrEUzDCYyPQt')  # curl's short options that take a value: the rest of the word, or the next one
+# Programs that only start another one: their own options taking a value, and how many words (a file, a folder) come before the command;
+# -1: the command is what follows a bare --. LAUNCH_SUBS: those that do it as a subcommand, and the options that may stand before it.
+_ENVS = {'-e', '--env', '-p', '--python', '--with', '--from', '--extra', '--group', '--env-file', '--directory', '--project', '--package'}
+LAUNCHERS = {'script': ({'-t', '-F'}, 1), 'xcrun': ({'--sdk', '-sdk', '--toolchain', '-toolchain'}, 0), 'lockf': ({'-t'}, 1), 'flock': ({'-w', '--timeout', '-E'}, 1),
+             'sandbox-exec': ({'-f', '-n', '-p', '-D'}, 0), 'watch': ({'-n', '--interval'}, 0), 'gwatch': ({'-n', '--interval'}, 0), 'entr': (set(), 0),
+             'npx': ({'-p', '--package', '-w', '--workspace', '--registry'}, 0), 'pnpx': ({'--package'}, 0), 'bunx': (set(), 0), 'uvx': (_ENVS, 0),
+             'npm exec': ({'-p', '--package', '-w', '--workspace'}, 0), 'npm x': ({'-p', '--package', '-w', '--workspace'}, 0), 'pnpm exec': (set(), 0), 'pnpm dlx': ({'--package'}, 0),
+             'yarn exec': (set(), 0), 'yarn dlx': ({'-p', '--package'}, 0), 'bun x': (set(), 0), 'uv run': (_ENVS, 0), 'pipx run': ({'--spec', '--python'}, 0),
+             'poetry run': (set(), 0), 'pipenv run': (set(), 0), 'pdm run': ({'-p', '--project'}, 0), 'rye run': (set(), 0), 'hatch run': (set(), 0),
+             'conda run': ({'-n', '-p', '--name', '--prefix', '--cwd'}, 0), 'mamba run': ({'-n', '-p', '--name', '--prefix', '--cwd'}, 0), 'bundle exec': ({'--gemfile'}, 0),
+             'rbenv exec': (set(), 0), 'pyenv exec': (set(), 0), 'direnv exec': (set(), 1), 'mise exec': (set(), -1), 'mise x': (set(), -1), 'doppler run': (set(), -1),
+             'op run': (set(), -1), 'zargs': (set(), -2), 'screen': ({'-S', '-c', '-t', '-s', '-h', '-p'}, 0)}
+LAUNCH_SUBS = {'npm': {'--prefix', '-w', '--workspace', '-C'}, 'pnpm': {'-C', '--dir', '--filter', '-F'}, 'yarn': {'--cwd'}, 'bun': {'--cwd'}, 'uv': {'--directory', '--project', '--python', '-p'},
+               'pipx': set(), 'poetry': {'-C', '-P', '--directory', '--project'}, 'pipenv': set(), 'pdm': {'-c', '--config'}, 'rye': set(), 'hatch': {'-e', '--env', '-p', '--project'},
+               'conda': set(), 'mamba': set(), 'bundle': set(), 'rbenv': set(), 'pyenv': set(), 'direnv': set(), 'mise': {'-C', '--cd'}, 'doppler': {'-t', '--token'}, 'op': {'--account'}}
+PACKAGE_RUNNERS = {'npx', 'pnpx', 'bunx', 'uvx', 'npm exec', 'npm x', 'pnpm dlx', 'yarn dlx', 'bun x', 'pipx run'}  # name@version is the program's name
+# Programs that put the user's files or words out on the network: the subcommands that do (read from the first word that is no option).
+UPLOADERS = {name: re.compile(r'(?:%s)(?: |$)' % words) for name, words in {
+    'npm': 'publish|unpublish|deprecate|dist-tag add|owner (?:add|rm)', 'pnpm': 'publish|deploy', 'yarn': '(?:npm )?publish', 'bun': 'publish', 'cargo': 'publish|yank', 'gem': 'push|yank',
+    'poetry': 'publish', 'uv': 'publish', 'hatch': 'publish', 'pdm': 'publish', 'flit': 'publish', 'twine': 'upload', 'pod': 'trunk push', 'mvn': '(?:.* )?deploy',
+    'docker': '(?:image )?push|(?:compose|manifest) push', 'podman': 'push', 'docker-compose': 'push', 'skopeo': 'copy|sync', 'crane': 'push|copy', 'helm': 'push', 'vsce': 'publish', 'ovsx': 'publish',
+    'aws': r's3api put-object|ses(?:v2)? send-\S+|sns publish|sqs send-\S+', 'gcloud': r'(?:.* )?deploy|builds submit|storage (?:cp|mv|rsync)', 'gsutil': '(?:cp|mv|rsync)',
+    'az': r'(?:.* )?(?:upload|upload-batch|deploy|up)', 'azcopy': 'copy|sync|cp', 's3cmd': 'put|sync|cp|mv', 'mc': 'cp|mirror|mv', 'b2': r'(?:file )?(?:upload\S*|sync)', 'rclone': 'copy|copyto|sync|move|moveto|bisync|rcat',
+    'vercel': r'$|deploy|promote|redeploy|rollback|\S*[./]\S*', 'netlify': 'deploy', 'ntl': 'deploy', 'wrangler': r'(?:pages )?(?:deploy|publish)|r2 object put|secret put|kv key put',
+    'firebase': 'deploy|hosting:.*deploy', 'fly': 'deploy|launch', 'flyctl': 'deploy|launch', 'heroku': 'container:push|container:release', 'railway': 'up|deploy',
+    'supabase': r'functions deploy|db push|secrets set|storage cp|config push', 'eas': 'submit|update|build', 'expo': 'publish', 'fastlane': r'(?:\w+ )?(?:deliver|pilot|supply|upload\S*|release|beta|deploy)', 'surge': '.*', 'gh-pages': '.*', 'cdk': 'deploy', 'sam': 'deploy', 'serverless': 'deploy', 'sls': 'deploy',
+    'himalaya': r'(?:.* )?(?:send|reply|forward|write)', 'gam': r'(?:.* )?send\S*', 'croc': 'send', 'wormhole': 'send|tx'}.items()}
+UPLOAD_VALUED = {'--filter', '--prefix', '-w', '--workspace', '-C', '--cwd', '--dir', '--profile', '--region', '--project', '--config', '--context', '--host', '--token', '--account', '--scope', '--team', '--endpoint-url', '--registry', '-f', '--file'}
+HTTP_CLIENTS = {'http', 'https', 'xh', 'xhs', 'curlie'}  # HTTPie and its kin: POST, or name=value and @file in the words
+# What decides what a program's name runs, or what runs beside it, when the line sets it (NAME=value command, export NAME=value).
+RUN_BY_NAME = {'BASH_ENV', 'ZDOTDIR', 'GIT_EDITOR', 'GIT_SEQUENCE_EDITOR', 'EDITOR', 'VISUAL', 'GIT_SSH', 'GIT_SSH_COMMAND', 'GIT_PAGER', 'PAGER', 'MANPAGER', 'LESSOPEN', 'GIT_EXTERNAL_DIFF',
+               'GIT_ASKPASS', 'SSH_ASKPASS', 'DYLD_INSERT_LIBRARIES', 'NODE_OPTIONS', 'PERL5OPT', 'RUBYOPT', 'PROMPT_COMMAND', 'PS4'}
+TOOL_HOMES = {'JAVA_HOME', 'GOPATH', 'GOROOT', 'GOBIN', 'NVM_DIR', 'NVM_BIN', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'CARGO_HOME', 'PNPM_HOME', 'BUN_INSTALL', 'PYENV_ROOT', 'RBENV_ROOT', 'VOLTA_HOME', 'DENO_INSTALL',
+              'FLUTTER_HOME', 'FLUTTER_ROOT', 'VIRTUAL_ENV', 'CONDA_PREFIX', 'HOMEBREW_PREFIX', 'SDKMAN_DIR', 'ASDF_DIR', 'MAVEN_HOME', 'M2_HOME', 'GRADLE_HOME', 'HOME'}  # where a tool was installed, set outside the line
+PLAIN_VIEWERS = {'cat', 'less', 'more', 'most', 'head', 'tail', 'true', ':', 'vi', 'vim', 'nvim', 'nano', 'emacs', 'code', 'cursor', 'subl', 'bat', 'delta', 'open', 'ssh', 'echo', 'false', '/dev/null'}
+SYSTEM_BINS = ('/bin', '/sbin', '/usr/bin', '/usr/sbin', '/usr/libexec')
+SHELL_BUILTINS = {'cd', 'echo', 'printf', 'export', 'set', 'unset', 'test', '[', '[[', 'read', 'true', 'false', ':', 'pwd', 'type', 'hash', 'exit', 'return', 'wait', 'trap', 'eval', 'source', '.', 'local', 'declare', 'typeset', 'alias', 'pushd', 'popd', 'shift', 'break', 'continue'}
 
 # ---- the CLI's own tools
 SHELL_TOOLS = {'bash', 'shell', 'terminal', 'runterminalcommand', 'run_terminal_cmd'}
