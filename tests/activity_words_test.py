@@ -94,7 +94,7 @@ class ActivityWordsTest(unittest.TestCase):
         self.assertEqual(store.data['jobs'][1]['toolCalls'], [])  # a list the screens can read
         self.assertEqual([c['arguments'] for c in store.data['jobs'][0]['toolCalls']], [{'summary': '執行 JavaScript 程式'}, {'summary': '查看資料夾內容'}, {'summary': '執行指令'}])
         with tempfile.TemporaryDirectory() as d:  # a data file from an earlier version or a restored backup is put in plain words when it is opened
-            (pathlib.Path(d) / 'swarmr.json').write_text(json.dumps({'bots': [], 'jobs': [{'id': 'j', 'status': 'completed', 'toolCalls': [{'name': 'native_command', 'arguments': {'command': 'echo hunter2 | pbcopy'}}]}]}), encoding='utf-8')
+            (pathlib.Path(d) / 'swarmr.json').write_text(json.dumps({'bots': [], 'jobs': [{'id': 'j', 'botId': 'b', 'status': 'completed', 'toolCalls': [{'name': 'native_command', 'arguments': {'command': 'echo hunter2 | pbcopy'}}]}]}), encoding='utf-8')
             self.assertEqual(m.Store(d).data['jobs'][0]['toolCalls'][0]['arguments'], {'summary': '複製到剪貼簿'})
 
     def test_codex_output_and_mobile_use_the_plain_line(self):

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """A backup may come from someone else or have been changed: what it names is checked in one place (foreign.py), nothing in it
 starts by itself, and an ordinary older backup still goes back as it did."""
-import copy, importlib.util, io, json, os, sys, tempfile, unittest
+import copy, importlib.util, io, json, os, shutil, sys, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -118,6 +118,79 @@ class Foreign(unittest.TestCase):
     def test_a_reply_being_done_again_keeps_the_answer_it_had(self):
         value = data(jobs=[job(status='running', askedId='m1', redoOf=[dict(id='m1', role='user', content='請整理'), dict(id='m0', role='assistant', content='原本的回覆', status='completed')])]); value['bots'][0]['messages'][1]['status'] = 'running'
         self.restore(value); self.assertEqual([m['content'] for m in self.store.data['bots'][0]['messages']], ['請整理', '原本的回覆'])
+
+    def redo(self, *later, **more):
+        """A copy made while m1 was being answered again: m0 and m9 are what the conversation had before."""
+        was = [dict(id='m0', role='user', content='請整理'), dict(id='m9', role='assistant', content='原本的回覆', status='completed')]
+        value = data(jobs=[job(**dict(dict(status='running', askedId='m1', redoOf=was), **more))], savedAt=server.NOW())
+        value['bots'][0]['messages'][1]['status'] = 'running'; value['bots'][0]['messages'] += later; return value
+
+    def said(self, store=None): return [(m['id'], m.get('status')) for m in (store or self.store).data['bots'][0]['messages']]
+
+    def test_the_answer_from_before_comes_back_only_in_its_own_place(self):
+        self.restore(self.redo()); self.assertEqual(self.said(), [('m0', None), ('m9', 'completed')])
+        self.assertNotIn('redoOf', self.store.data['jobs'][0]); self.assertEqual(self.store.data['jobs'][0]['status'], 'failed')
+        after = dict(id='m3', role='user', content='後來的話'); whole = [('m1', None), ('m2', 'failed')]
+        twice = [dict(id='m1', role='user', content='x')]
+        for value, want in ((self.redo(after), whole + [('m3', None)]), (self.redo(askedId='m2'), whole), (self.redo(askedId=None), whole), (self.redo(messageId='m1'), None), (self.redo(chatId='c2'), whole),
+                            (self.redo(botId='b2'), whole), (self.redo(groupId='g1'), whole), (self.redo(redoOf=twice + twice), whole), (self.redo(redoOf=[]), whole)):
+            self.restore(value); self.assertEqual([i for i, _ in self.said()], [i for i, _ in want or whole], value['jobs'])
+            if want: self.assertEqual(self.said(), want)
+            self.assertNotIn('redoOf', self.store.data['jobs'][0]); self.assertEqual(self.resumed(), [])
+
+    def test_an_edited_question_stays_after_a_restore(self):
+        value = self.redo(); value['bots'][0]['messages'][-2]['content'] = '改過的提問'
+        self.restore(value); self.assertEqual([m['content'] for m in self.store.data['bots'][0]['messages'] if m['role'] == 'user'], ['改過的提問'])
+        self.assertEqual(self.store.data['bots'][0]['messages'][-1]['status'], 'failed'); self.assertEqual(self.resumed(), [])
+
+    def test_the_answer_from_before_is_checked_like_any_message(self):
+        value = self.redo(); value['jobs'][0]['redoOf'][0]['attachments'] = [dict(id=A, name='x/../../y.txt', size=1, kind='file'), dict(id='../z', name='z')]
+        self.restore(value); self.assertEqual([(a['id'], a['name']) for a in self.store.data['bots'][0]['messages'][0]['attachments']], [(A, 'y.txt')])
+        for bad in ('x', [3], [dict(id='m0', role='user', content=['x'])], [dict(id='m0', role={}, content='x')], [dict(id='m0', role='user', content='x', note=3)]):
+            with self.assertRaises(ValueError, msg=str(bad)): server.backup_check(self.redo(redoOf=bad))
+
+    def test_the_recovery_keeps_what_the_conversation_file_says_now(self):
+        after = dict(id='m3', role='user', content='後來的話')
+        for later, want in (([], ['m0', 'm9']), ([after], ['m1', 'm2', 'm3'])):
+            server.backup_write(self.store, 'manual', self.redo()); self.store.data['bots'] = self.redo(*later)['bots']; self.store.save(everything=True); self.store.path.write_text('{"bots": [')
+            self.store = server.Store(self.store.dir); self.assertEqual([i for i, _ in self.said()], want); self.assertEqual(self.resumed(), [])
+
+    # ---- Zook ended by force at any moment while a copy is put back
+    def moments(self, act):
+        """The data folder as it was before and after every file that was put in its place while act() ran."""
+        real, kept = os.replace, []
+        def keep(): kept.append(self.root / ('at%d' % len(kept) + os.urandom(3).hex())); shutil.copytree(str(self.store.dir), str(kept[-1]))
+        def replace(*a, **k): keep(); real(*a, **k); keep()
+        with mock.patch.object(os, 'replace', replace): act()
+        keep(); return kept
+
+    def test_ended_at_any_moment_nothing_starts_and_no_message_is_missing(self):
+        now = server.NOW(); task = dict(id='t1', n=1, title='一', status='running', assignee='b1', spec='s', doneWhen='d', deps=[], attempts=[dict(id='a', state='running')])
+        plain = data(jobs=[job(status='running')], savedAt=now); plain['bots'][0]['messages'][1]['status'] = 'running'
+        plain['groups'][0].update(status='running', runId='x', taskRun=dict(id='r1', status='running', origin='user', hostId='b1', tasks=[task], gates=[]))
+        self.assertTrue(server.task_run_ok(plain['groups'][0]['taskRun'])); after = dict(id='m3', role='user', content='後來的話')
+        def full(value):
+            real = server.ChatFiles.save_main
+            def save(store):
+                if store is self.store: raise OSError(28, 'full')
+                real(store)
+            with mock.patch.object(server.ChatFiles, 'save_main', save), self.assertRaises(ValueError): self.restore(value)
+        def recover(value): server.Store(self.store.dir)
+        for value, want in ((plain, ['m1', 'm2']), (self.redo(), ['m0', 'm9']), (self.redo(after), ['m1', 'm2', 'm3'])):
+            for way in (self.restore, full, recover):
+                for old in server.backup_list(self.store): server.backup_path(self.store, old['name']).unlink()
+                here = data(); here['bots'][0]['messages'] = [dict(id='now', role='user', content='現在的')]; self.store.data.update(here); self.store.save(everything=True)
+                if way is recover: server.backup_write(self.store, 'manual', value); self.store.data['bots'] = copy.deepcopy(value['bots']); self.store.save(everything=True); self.store.path.write_text('{"bots": [')
+                places = self.moments(lambda: way(copy.deepcopy(value))); self.assertGreater(len(places), 6)
+                for at, place in enumerate(places):
+                    again = server.Store(place); ran = Resumer(again); ran._resume_all(None)
+                    self.assertEqual(ran.began, [], (way, at)); self.assertFalse([j for j in again.data['jobs'] if j['status'] == 'running'])
+                    self.assertIn([i for i, _ in self.said(again)], [want] if way is recover else [['now'], want], (way, at))
+
+    def test_this_macs_own_reply_cut_off_goes_on_after_a_start(self):
+        self.store.data.update(data(jobs=[job(status='running')])); self.store.data['bots'][0]['messages'][1]['status'] = 'running'; self.store.save(everything=True)
+        self.store = server.Store(self.store.dir); self.assertEqual(self.resumed(), ['j1'])
+        self.store.data.update(self.redo()); self.store.save(everything=True); self.assertEqual([i for i, _ in self.said(server.Store(self.store.dir))], ['m0', 'm9'])
 
     # ---- what the window shows
     def test_a_notice_in_a_copy_is_not_taken(self):

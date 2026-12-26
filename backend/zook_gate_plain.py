@@ -15,7 +15,7 @@ def _unquoted(command):
     NAME= keeps its quotes; a double-quoted word keeps only its $NAME uses; other quoted text (echo "D=/x", here-strings) is data."""
     out, scripts, pos = [], [], 0
     for m in QUOTED.finditer(command):
-        before, word = command[:m.start()], m.group(0)
+        before, word = ('_' if pos else '') + command[pos:m.start()], m.group(0)  # since the quote before it: a line of many quotes stays quick
         if re.search(r'(?:^|\s)-[A-Za-z]*c\s*$', before):
             inner = word[1:-1]
             scripts.append(re.sub(r'\\([$"`\\])', r'\1', inner) if word[0] == '"' else inner); keep = ' _ '

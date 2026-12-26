@@ -183,6 +183,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
         asked = dict(id=ID(), role='user', content=content, createdAt=NOW())
         date_check_message(asked)  # a date and weekday that do not match: said under the message and to the Bot
         prompt, short, brief, mark = build()
+        save = save_or_undo(self, bot, chat_id, place)  # a full disk leaves no reply that nobody writes (failures.py)
         msg = resume_reply(place) if place else dict(id=ID(), role='assistant', content='', createdAt=NOW(), status='running')
         redo_who = None
         if use and not place: msg['note'], redo_who = redo_note(store, bot, replaces, provider, model)  # 原本：X／這次：Y (redonote.py, #143)
@@ -216,7 +217,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
         else: self.__dict__.setdefault('brief_prompts', {})[job['id']] = (brief, mark)
         self.__dict__.setdefault('short_prompts', {})[job['id']] = short
         self.__dict__.setdefault('latest_asks', {})[job['id']] = content
-        store.data['jobs'].append(job); store.save(); self.start_job(job, prompt, provider, model, copy.deepcopy(bot), inventory)
+        store.data['jobs'].append(job); save(job); self.start_job(job, prompt, provider, model, copy.deepcopy(bot), inventory)
         return job
 
     def native_session(self, job, provider, model, account, folder):
@@ -366,13 +367,13 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             except OSError: pass
             with self.store.lock:
                 job = self.store.find('jobs', job_id)
-                if job: stall_finish(self.store, job); job.pop('fallbackNote', None)  # a stalled part nobody took over: said in the group (stall.py); fallbackNote only lives until the reply is done
+                if job: stall_finish(self.store, job); job.pop('fallbackNote', None); job.pop('failedBefore', None)  # a stalled part nobody took over: said in the group (stall.py); fallbackNote only lives until the reply is done
                 if job and job.get('long') and job['status'] != 'running':  # nobody is expected to be watching a long task
                     body = '長任務完成：' + (first_sentence(job.get('content') or '') or '已完成。') if job['status'] == 'completed' else '長任務已停止。' if job['status'] == 'cancelled' else '長任務失敗：' + (job.get('error') or '')
                     self.notify(self.target_name('bot', job['botId']), body, 'bot', job['botId'], job.get('messageId'), always=True)
                 phone_job_ended(self, job)  # finished or failed, in plain words (phonenotice.py)
                 if trim_jobs(self.store): self.store.save()
-                bot_id = job['botId'] if job else None
+                bot_id = job['botId'] if job and not queue_waits(self.store, job) else None  # signed out or used up: the line waits (failures.py)
             if bot_id:
                 try: self.queue_drain(bot_id)  # the Bot is free: whatever was waiting for it goes next
                 except Exception: pass
@@ -400,7 +401,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             for x in chain[:]:
                 p, a = x[0], x[2]
                 own = None if a is not None else bot_account(bot, p)  # the account this try really uses
-                used_up = quota_exhausted(store, p + '@' + (a or own['id'])) if a or own else quota_exhausted(store, p)
+                used_up = quota_exhausted(store, p + '@' + (a or own['id']) if a or own else p, x[1])
                 reason = '尚未安裝' if not find_cli(p) else '額度已用完' if used_up else '用量預算已用完' if budget_blocks(store, p) else None  # 'stop' too: a backup that is over its own budget must not answer instead
                 if reason and len(chain) > 1: skipped[x] = reason; chain.remove(x)
             keep = 1 if chain and chain[0] == first else 0  # the chosen model keeps its place; when it was skipped, every backup is sorted
@@ -410,6 +411,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 store.finish_message(job, '', 'failed'); store.save(); return
             billing_keys = auto_billing_keys(store, bot, [x for x in chain if fixed or not job.get('reattach') and (x != first or job.get('resumedBackup'))]); stale = auto_billing_stale(store, billing_keys)  # #132: no backup and no 自動配 model runs on API billing
         if stale: auto_recheck(store, [k for k in billing_keys if auto_billing_stale(store, [k]) and not auto_unwatched(k)], job_id)  # watched sign-ins, checked now
+        tries = [(x[0], x[1], x[2], reason) for x, reason in skipped.items()]  # said when the last one fails too
         why, compacted, reattach = skipped.get(first), bool(job.get('reattach')), bool(job.get('reattach'))
         for index, (p, m, a, check) in enumerate(chain):
             final = index == len(chain) - 1
@@ -422,13 +424,14 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 problem = run_problem(store, run_bot, p, a) if guard else ''  # #132: a 自動配 model and every backup, checked lately to be a subscription (quotasource.py)
                 if problem:
                     if (p, a) == (first[0], first[2]): why = problem
+                    tries.append((p, m, a, problem))
                     if not final: backup and (store.find('jobs', job_id) or {}).setdefault('attempts', []).append(dict(provider=p, reason=problem)); continue  # said in the reply (#132)
                     job = store.find('jobs', job_id) or {}
-                    job.update(status='failed', error=backup_skip_error(store, bot, first, why, p, a, problem) if (p, a) != (first[0], first[2]) else '自動配的 %s 現在不能用（%s）。Zook 只用訂閱額度，請到「各模型使用量」確認，或在編輯 Bot 換模型。' % (auto_choice_name(p, (bot_account(bot, p) or {}).get('id', '')), problem), finishedAt=NOW())
+                    job.update(refused_try(store, bot, first, why, p, a, problem), status='failed', finishedAt=NOW())
                     store.finish_message(job, '', 'failed'); store.save(); return
             if job.get('compact') and not compacted: compacted = True; prompt = self.compact_chat(job_id, prompt, (p, m), run_bot, inventory)  # two long replies in a row: start this one from a summary
             with store.lock:
-                before = len(store.find('jobs', job_id).get('toolCalls') or [])
+                before = len(store.find('jobs', job_id).get('toolCalls') or []); failed_before(store, bot, store.find('jobs', job_id), sorted(tries, key=lambda x: x[0] != first[0]) if (p, a) != (first[0], first[2]) else [])
                 # Whether this model's tries so far may have changed something: asked anew before each automatic retry and before a backup.
                 acted = lambda job, before=before: job.get('mayHaveActed') or (not job.get('stallNow') and any(c.get('category') not in ('read', 'external_read') for c in (job.get('toolCalls') or [])[before:]))  # a stall: #60's rule (stall.py)
                 # a backup's reply carries its note from the moment it shows as done, not a moment later (store.finish_message)
@@ -438,7 +441,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             with store.lock:
                 job = store.find('jobs', job_id) or {}
                 retry = job.get('status') == 'running' and job.get('resumed') and job.get('resumeGone') and not acted(job)
-                if retry: job.update(noResume=True, resumeLost=True, resumed=False, resumeGone=False); self.attempt_errors.pop(job_id, None)
+                if retry: job.update(noResume=True, resumeLost=True, resumed=False, resumeGone=False); job.pop('errorKind', None); self.attempt_errors.pop(job_id, None)
             if retry and billing_still_ok(store, job_id, run_bot, p, a, guard): self._run_attempt(job_id, prompt, p, m, run_bot, inventory, final)  # the CLI could not continue: the saved conversation
             with store.lock:
                 job = store.find('jobs', job_id) or {}
@@ -462,9 +465,10 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 error = self.attempt_errors.pop(job_id, '')
                 reason = fallback_why(error, job.pop('errorKind', None))  # this try's own kind; the next try starts without it
                 if (p, a) == (first[0], first[2]): why = reason
+                tries.append((p, m, a, reason))
                 job.setdefault('attempts', []).append(dict(provider=p, reason=reason))  # only a fixed reason: what a CLI said may hold an account name or more
                 if acted(job):  # It already changed something; repeating the work on another model could do it twice.
-                    fail_reply(store, job, (error or 'CLI 執行失敗。') + ('' if final else NO_BACKUP)); return
+                    fail_reply(store, job, failed_after(job, error or 'CLI 執行失敗。') + ('' if final else NO_BACKUP)); return
                 if job.get('stallNow'): job['stallSwitch'] = job.pop('stallNow')  # said in the group when the backup starts
 
     def _run_attempt(self, job_id, prompt, provider, model, bot, inventory, final):
@@ -743,27 +747,28 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             if proc.returncode != 0 or parsed['isError']:
                 with store.lock: keep_words(job, parsed, kind in PLAN_KINDS)
                 # What the CLI itself reported: its error field and its error output. For a CLI whose output Zook cannot take apart,
-                # the end of that output too. The Bot's own words in a structured reply are never searched for error phrases.
+                # the end of that output, but only when its error output says nothing known (Gemini: is empty, its output is the reply). The Bot's own words in a structured reply are never searched for error phrases.
                 said = (stderr or b'').decode('utf-8', errors='replace')
-                reported = parsed['error'] + '\n' + said[-6000:] + ('' if kind in PLAN_KINDS else '\n' + output.decode('utf-8', errors='replace')[-3000:])
+                reported = parsed['error'] + '\n' + said[-6000:] + ('' if kind in PLAN_KINDS or said.strip() and (provider == 'gemini' or classify_error(said[-6000:]) != 'unknown') else '\n' + output.decode('utf-8', errors='replace')[-3000:])
                 if kind == 'antigravity' and antigravity_error(parsed['error'], said): raise RuntimeError(antigravity_error(parsed['error'], said))
                 if kind == 'cursor' and cursor_error(parsed['error'] + '\n' + said[-3000:]):
                     with store.lock: job['errorKind'] = 'quota' if '額度' in cursor_error(parsed['error'] + '\n' + said[-3000:]) else 'auth'
                     raise RuntimeError(cursor_error(parsed['error'] + '\n' + said[-3000:]))
                 issue = cli_issue(said) if provider == 'gemini' and proc.returncode != 0 else ''  # what the CLI itself reports, not the Bot's text
                 if issue:
+                    with store.lock: job['errorKind'] = 'auth'
                     if not account: self.note_provider_issue(provider, issue)
                     raise RuntimeError(issue)
-                failure, sentence = cli_failure(provider, reported)
+                failure, sentence = cli_failure(provider, reported, reported_kind(kind, output.decode('utf-8', errors='replace'), reported))
                 with store.lock:
                     job['errorKind'] = failure
-                    if failure == 'quota': job['quotaResetAt'] = quota_reset_at(store, provider, account['id'] if account else '')  # said with the failure (errors.py)
+                    if failure == 'quota': job['quotaResetAt'] = quota_reset_at(store, provider, account['id'] if account else '', model)  # said with the failure (errors.py)
                 raise RuntimeError(sentence)
             if parsed['unparsable']: raise RuntimeError('CLI 回傳無法解析的結果。')
             content, unfinished = whole_reply(parsed) if direct_reply(job) else (parsed['content'], False)  # carry.py
             if not content and kind == 'antigravity' and 'auto-denied' in (stderr or b'').decode('utf-8', errors='replace'):
                 raise RuntimeError('Antigravity 想讀取目前權限不允許的檔案，所以沒有回覆。請再傳一次，或到 Bot 設定放寬存取範圍。')
-            if not content and not job.get('taskReported'): raise RuntimeError('CLI 沒有回傳內容。')  # a task reply may end in silence after its report (taskrun.py fills it in)  # a task reply may end in silence after its report (taskrun.py fills it in)
+            if not content and not job.get('taskReported'): raise RuntimeError('模型沒有回任何內容。請再傳一次，或換一個模型。')  # a task reply may end in silence after its report (taskrun.py fills it in)  # a task reply may end in silence after its report (taskrun.py fills it in)
             if not account and (store.data.get('providerIssues') or {}).get(provider, {}).get('issue'): self.note_provider_issue(provider, '')
             missing = [] if job.get('groupId') else reply_missing_links(content)  # looked up before the lock: a slow disk must not hold everyone up
             with store.lock:
@@ -796,7 +801,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 message = str(exc) if isinstance(exc, RuntimeError) else '無法啟動 CLI。'
                 if job and job['status'] == 'running' and (not final or job.get('resumeGone') or (job.get('errorKind') == 'context' and not job.get('compactTried') and can_compact(store, job))): self.attempt_errors[job_id] = message
                 elif job and job['status'] == 'running':
-                    fail_reply(store, job, message)
+                    fail_reply(store, job, failed_after(job, message))
         finally:
             with store.lock: partial_end(job_id, (store.find('jobs', job_id) or {}).get('status') == 'running')  # under the lock, like 停止 (cancel_job); only now: the words stay on screen until the reply is marked finished, or another model starts
             with store.lock:
