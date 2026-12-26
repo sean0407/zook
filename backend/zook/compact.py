@@ -28,12 +28,12 @@ def can_compact(store, job):
 def chat_record(bot, chat_id): return next((c for c in bot.get('chats') or [] if c['id'] == chat_id), None)
 
 
-def chat_context(bot, chat_id, messages):
+def chat_context(bot, chat_id, messages, jobs=(), cut=None):
     """The saved conversation as it is handed to a CLI that starts fresh: the summary of the earlier part, if there is one, then what came after it."""
     summary = (chat_record(bot, chat_id) or {}).get('summary')
     at = next((i for i, m in enumerate(messages) if m.get('id') == summary.get('upTo')), None) if summary else None
-    if at is None: return conversation_context(messages)
-    return '（更早的對話已整理成這份摘要）\n%s\n（摘要之後的對話）\n%s' % (summary['text'], conversation_context(messages[at + 1:]))
+    if at is None: return conversation_context(messages, jobs, cut)
+    return '（更早的對話已整理成這份摘要）\n%s\n（摘要之後的對話）\n%s' % (summary['text'], conversation_context(messages[at + 1:], jobs, cut))
 
 
 def compact_note_usage(store, job, kind, usage):
@@ -58,23 +58,20 @@ class Compacting:
             job = store.find('jobs', job_id); live = store.find('bots', (job or {}).get('botId')); chat = chat_record(live or {}, (job or {}).get('chatId'))
             if not job or not chat or job['status'] != 'running': return prompt
             messages = chat_messages(live, chat['id'])
-            ask = next((i for i, m in enumerate(messages) if m.get('id') == job.get('messageId')), len(messages)) - 1  # the user's message is just before the reply
-            earlier = [m for m in messages[:max(0, ask)] if m.get('content')]
+            ask = next((i for i, m in enumerate(messages) if m.get('id') == job.get('askedId')), None)
+            if ask is None: ask = next((i for i, m in enumerate(messages) if m.get('id') == job.get('messageId')), len(messages)) - 1  # the user's message is just before the reply
+            earlier = [m for m in messages[:max(0, ask)] if m.get('content') or m.get('status') in UNFINISHED]
             if len(earlier) < 4: chat.pop('compactDue', None); return prompt
             old = chat.get('summary') or {}
             start = next((i + 1 for i, m in enumerate(earlier) if m.get('id') == old.get('upTo')), 0)
-            lines, size = [], 0
-            for m in reversed(earlier[start:]):
-                line = m['role'] + ': ' + m['content'][:4000]
-                if size + len(line) > 2 * MAX_CONTEXT: break
-                lines.append(line); size += len(line)
-            text = (('（先前的摘要）\n' + old['text'] + '\n') if old.get('text') and start else '') + '\n'.join(reversed(lines))
+            cut = []; lines = conversation_context(earlier[start:], store.data['jobs'], cut, 2 * MAX_CONTEXT)
+            text = (('（先前的摘要）\n' + old['text'] + '\n') if old.get('text') and start else '') + lines
             helper = dict(id=ID(), botId=live['id'], messageId='', status='running', content='', createdAt=NOW(), toolCalls=[], approvals=[], plan=True, noResume=True, internal='summary')
-            store.data['jobs'].append(helper)
+            store.data['jobs'].append(helper); job['compacting'] = helper['id']  # stopping the reply stops this too (cancel_job)
         try: self._run_attempt(helper['id'], SUMMARY_ASK + text, model[0], model[1], bot, inventory, True)
         finally:
             with store.lock:
-                store.data['jobs'][:] = [j for j in store.data['jobs'] if j['id'] != helper['id']]
+                store.data['jobs'][:] = [j for j in store.data['jobs'] if j['id'] != helper['id']]; job.pop('compacting', None)
         with store.lock:
             job = store.find('jobs', job_id); live = store.find('bots', (job or {}).get('botId')); chat = chat_record(live or {}, (job or {}).get('chatId'))
             if not job or not chat or job['status'] != 'running': return prompt
@@ -95,6 +92,7 @@ class Compacting:
             chat['summary'] = dict(text=summary[:6000], upTo=earlier[-1]['id'], at=NOW())
             chat['compactedFrom'] = (chat.get('ctx') or [0])[-1]; chat['compactFails'] = 0; chat.pop('native', None)
             job['noResume'] = True
+            if cut: job['contextCut'] = True  # said under the reply (carry.py)
             if asked is not None: asked['compacted'] = True  # the window draws a line here
             build = self.__dict__.get('prompt_builders', {}).get(job_id)
             store.save()

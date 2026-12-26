@@ -110,18 +110,18 @@
   });
 
   // Voice input: the Mac app listens and sends the words back; they are added to what is already typed.
-  const VOICE_ERRORS = {mic: '沒有麥克風權限。請到「系統設定 → 隱私權與安全性 → 麥克風」打開 Zook。', speech: '沒有語音辨識權限。請到「系統設定 → 隱私權與安全性 → 語音辨識」打開 Zook。', unavailable: '這台 Mac 目前無法辨識這個語言。'};
+  const VOICE_ERRORS = {interrupted: '語音辨識中斷，請再試一次。', mic: '沒有麥克風權限。請到「系統設定 → 隱私權與安全性 → 麥克風」打開 Zook。', speech: '沒有語音辨識權限。請到「系統設定 → 隱私權與安全性 → 語音辨識」打開 Zook。', unavailable: '這台 Mac 目前無法辨識這個語言。'};
   function toggleVoice() {
     const bridge = window.webkit?.messageHandlers?.zookVoice;
     if (!bridge) { toast('語音輸入要在 Zook App 裡使用'); return; }
     if (state.voice) { bridge.postMessage({stop: true}); return; }
-    state.voice = {base: $('#chat-input')?.value || '', key: effortKey()};
+    state.voice = {base: $('#chat-input')?.value || '', key: pendingKey()};
     bridge.postMessage({start: true, lang: ''});  // #364: the system's language, no choice in 設定
   }
   window.zookVoice = info => {
     if (!info || !state.voice) return;
     if (info.state === 'listening') { document.body.dataset.voice = 'on'; toast(info.onDevice ? '正在聽，再按一次麥克風結束' : '正在聽（由 Apple 的語音服務辨識），再按一次結束'); }
-    if (info.state === 'partial' && typeof info.text === 'string' && state.voice.key === effortKey()) {
+    if (info.state === 'partial' && typeof info.text === 'string' && state.voice.key === pendingKey()) {
       const input = $('#chat-input'), base = state.voice.base;
       if (input) { input.value = (base + (base && !/\s$/.test(base) ? ' ' : '') + info.text).slice(0, 30000); updateInputMirror(); }
     }
@@ -151,7 +151,7 @@
         if (!picked) return;
         const found = await post('sync/check', {folder: picked});
         if (!found.others.length) { state.sync = await post('sync', {folder: found.folder, join: 'merge'}); render(true); toast('已開始同步'); return; }
-        modal('加入同步', `<form id="sync-form" data-folder="${esc(found.folder)}"><div class="modal-body"><p class="muted">這個資料夾已有其他 Mac 的資料：${esc(found.others.map(o => o.name).join('、'))}。</p><div class="field">這台 Mac 現有的資料${dropdown('join', 'replace', SYNC_JOIN)}</div></div><div class="modal-foot"><button type="button" class="secondary" data-action="close-modal">取消</button><button class="primary">開始同步</button></div></form>`);
+        modal('加入同步', `<form id="sync-form" data-folder="${esc(found.folder)}"><div class="modal-body"><p class="muted">這個資料夾已有其他 Mac 的資料：${esc(found.others.map(o => o.name).join('、'))}。</p><div class="field">這台 Mac 現有的資料${dropdown('join', 'replace', SYNC_JOIN, '', '這台 Mac 現有的資料')}</div></div><div class="modal-foot"><button type="button" class="secondary" data-action="close-modal">取消</button><button class="primary">開始同步</button></div></form>`);
       }
       if (el.dataset.up === 'sync-now') { el.disabled = true; state.sync = await post('sync/now'); await refresh(); toast(state.sync.lastError || '已同步'); }
       if (el.dataset.up === 'sync-stop' && await ask({title: '停止同步？', lines: ['這台 Mac 的資料會留著，只是不再和其他 Mac 同步。'], ok: '停止同步'})) { state.sync = await post('sync', {}, 'DELETE'); render(true); toast('已停止同步'); }
@@ -192,6 +192,8 @@
   });
   const backupNames = list => list.slice(0, 5).map(n => `「${n}」`).join('、') + (list.length > 5 ? ` 等 ${list.length} 個` : '');
   const skillsLost = list => list?.length ? `<p>這些 Skill 沒有回來，因為檔案已經不在這台 Mac，備份也不含 Skill 的檔案：${esc(list.map(n => `「${n}」`).join('、'))}。</p>` : '';
+  const connectorsTold = r => (r.connectorKeys?.length ? `<p>這些連接器要重新貼上金鑰才能用（備份不含金鑰），請到「Skills 與連接器」編輯：${esc(r.connectorKeys.map(n => `「${n}」`).join('、'))}。</p>` : '')
+    + (r.connectorsSkipped?.length ? `<p>這些連接器沒有回來，因為備份裡的設定不完整，無法使用：${esc(r.connectorsSkipped.map(n => `「${n}」`).join('、'))}。</p>` : '');
   // 還原: say first what will be gone and who is busy; afterwards, what came back and what was held in (#50).
   async function backupRestore(name, again) {
     const p = await api('backups/' + encodeURIComponent(name) + '/preview');
@@ -222,7 +224,7 @@
     const body = [`<p>現在有 ${r.bots} 個 Bot、${r.groups} 個群組、${r.chats} 段對話。</p>`,
       halted ? `<p>還原前先停止了${esc(halted)}的回覆。</p>` : '',
       done.held?.length ? `<p>${esc(backupNames(done.held))}的權限先收窄為只限工作資料夾、先問。要放寬請在 Bot 的「編輯設定」改。</p>` : '',
-      skillsLost(done.skillsLost),
+      skillsLost(done.skillsLost), connectorsTold(done),
       done.filesPending ? '<p>正在補回備份裡不見的檔案，完成後會通知。</p>' : '',
       done.syncStopped ? '<p class="muted">多台 Mac 同步已停止。到設定重新開啟時，內容不同的項目會換成同步資料夾的版本，蓋掉剛還原的；想留著還原的內容，先不要開啟。</p>' : '',
       '<p class="muted">想回到還原前的樣子：在備份清單找「還原前」那一份，按「還原」。</p>'].join('');
@@ -249,7 +251,7 @@
     if (r.chatsOnly) return modal(chats ? '有對話無法讀取' : '有訊息沒有存到', `<div class="modal-body">${lost}</div>`, done);
     const kept = r.chatsKept ? '對話內容各自存在自己的檔案裡，沒有受影響；' : '';
     const what = r.backup ? `${kept}Bot 清單、設定、排程等已改用 ${esc(formatDate(r.backupAt))} 的備份，那之後對它們的變動沒有保留。` : r.chatsKept ? '找不到可用的備份，所以 Bot 清單與設定從全新的狀態開始。原本的對話檔案沒有刪除，留在 Zook 的資料夾裡。' : '找不到可用的備份，所以從全新的狀態開始。';
-    modal('資料檔無法讀取', `<div class="modal-body"><p>Zook 的資料檔損壞了。${what}</p>${r.adopted > 0 ? `<p class="muted">有 ${Number(r.adopted)} 個備份之後才開始的對話，已經放回原本的 Bot。</p>` : ''}${lost}${skillsLost(r.skillsLost)}${r.kept ? `<p class="muted">損壞的檔案沒有刪除，改名為 <code>${esc(r.kept)}</code>，留在 Zook 的資料夾裡。</p>` : ''}${r.backup ? '<p class="muted">多台 Mac 同步如果原本開著，已經先停止，確認資料後再到設定重新開啟。</p>' : ''}</div>`, done);
+    modal('資料檔無法讀取', `<div class="modal-body"><p>Zook 的資料檔損壞了。${what}</p>${r.adopted > 0 ? `<p class="muted">有 ${Number(r.adopted)} 個備份之後才開始的對話，已經放回原本的 Bot。</p>` : ''}${lost}${skillsLost(r.skillsLost)}${connectorsTold(r)}${r.kept ? `<p class="muted">損壞的檔案沒有刪除，改名為 <code>${esc(r.kept)}</code>，留在 Zook 的資料夾裡。</p>` : ''}${r.backup ? '<p class="muted">多台 Mac 同步如果原本開著，已經先停止，確認資料後再到設定重新開啟。</p>' : ''}</div>`, done);
   }
   document.addEventListener('click', async e => {
     if (!e.target.closest?.('[data-up="recovery-ok"]')) return;

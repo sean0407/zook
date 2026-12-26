@@ -90,6 +90,8 @@
   });
   // #162 (G46): what 編輯 Bot edits, as the Bot was when the window opened; the Mac refuses the save if it changed since (fields.py).
   const BOT_FORM_KEYS = ['name', 'persona', 'instructions', 'provider', 'model', 'account', 'effort', 'fallbacks', 'fallbackModels', 'features', 'access', 'accessFolder', 'shape', 'color', 'alwaysAllow'];
+  const GROUP_FORM_KEYS = ['name', 'botIds', 'hostId', 'mode', 'turnLimit', 'checkMode', 'checkerId', 'instructions'];  // what a group's form edits
+  const groupBase = g => Object.fromEntries(GROUP_FORM_KEYS.map(k => [k, g[k] ?? null]));
   const botBase = b => Object.fromEntries(BOT_FORM_KEYS.map(k => [k, b[k] === undefined ? null : JSON.parse(JSON.stringify(b[k]))]));
   // One of the form's own menus (思考強度…) set from code, as picking it would: the hidden value, the label and the tick.
   function setDropdown(form, name, value) {

@@ -77,6 +77,7 @@ def custom_skill_edit(store, record_id, body):
     name, about, text = _skill_text(body)
     path = store.dir / 'skills' / record['folder'] / 'SKILL.md'
     with store.lock:
+        if edit_conflict(custom_skill_read(store, record_id), body, ('name', 'description', 'body')): raise RuntimeError(EDIT_ELSEWHERE)
         _skill_clash(store, name, record['id'])
         _skill_write(path, name, about, text)
         for x in store.data['skills']:
@@ -92,6 +93,7 @@ def custom_skill_route(store, method, rest, body):
         if len(rest) == 1 and method == 'GET': return 200, custom_skill_read(store, rest[0])
         if len(rest) == 1 and method == 'PATCH': return 200, custom_skill_edit(store, rest[0], body)
     except LookupError as exc: return 404, {'error': str(exc)}
+    except RuntimeError as exc: return 409, {'error': str(exc)}
     return 404, {'error': '找不到資源。'}
 
 
@@ -130,7 +132,7 @@ def connector_keys_write(record, secret, more):
     made, plan = [], ([('', secret)] if secret else []) + sorted(more.items())
     try:
         for key, value in plan:
-            ident = ID(); secret_set(ident, value); made.append((key, ident))
+            ident = ID(); key_note(ident); secret_set(ident, value); made.append((key, ident))
     except Exception:
         for _, ident in made: secret_delete(ident)
         raise
@@ -146,26 +148,34 @@ def secret_drop(ident):
     if not secret_delete(ident): sys.stderr.write('zook: could not delete an unused connector key (%s) from the Keychain\n' % ident); sys.stderr.flush()
 
 
-def connector_publish(store, record, written):
+def connector_publish(store, record, written, opened=None):
     """Save an edited or new connector with its new keys, as one change. Keys this edit did not change follow what is saved now
-    (another edit may have replaced them meanwhile). If saving fails, nothing changes and the new keys are deleted.
-    Returns (the keys nothing uses any more, sign-ins to delete); both are deleted by the caller once this is saved."""
+    (another edit may have replaced them meanwhile). opened: the connector as the edit began. If saving fails, nothing changes and the new keys are deleted.
+    Returns (the keys nothing uses any more, sign-ins and keys in the settings to delete); both are deleted by the caller once this is saved."""
+    def undo():
+        for ident in written.values(): secret_delete(ident)
+        blob_delete(record.get('private'))
     with store.lock:
+        try:
+            if opened: connector_still(store, opened)  # connkeys.py
+            _connector_name_free(store, record)  # one of the same name may have been added meanwhile
+        except (ValueError, RuntimeError): undo(); raise
         current = copy.deepcopy(next((c for c in store.data['connectors'] if c['id'] == record['id']), None)) or {}
         if '' not in written and record.get('secretId') and current.get('secretId'): record['secretId'] = current['secretId']
         for key in record['moreSecrets']:
             if key not in written and (current.get('moreSecrets') or {}).get(key): record['moreSecrets'][key] = current['moreSecrets'][key]
         stale, drop = current.get('oauth'), connector_blob_ids(current)  # read now, so a sign-in that just finished is not lost
-        if stale and record['transport'] == 'http' and record['url'] == current.get('url') and '' not in written:  # still the same sign-ins
-            record['oauth'] = stale; drop = []
-            if current.get('otherAccounts'): record['otherAccounts'] = current['otherAccounts']
+        if stale and record['transport'] == 'http' and '' not in written:
+            same = connector_hidden(current)[0]  # as the edit form showed it, with marks where a key is
+            if record['url'] == same.get('url'):  # still the same sign-ins
+                record['oauth'] = same['oauth']; drop = []
+                if same.get('otherAccounts'): record['otherAccounts'] = same['otherAccounts']
+        if current.get('private') and current['private'] != record.get('private'): drop = drop + [current['private']]
         before = list(store.data['connectors'])
         store.data['connectors'] = [c for c in before if c['id'] != record['id']] + [record]; connector_touch(record['id'])  # settings and keys published together
         try: store.save()
         except Exception:
-            store.data['connectors'] = before
-            for ident in written.values(): secret_delete(ident)
-            raise
+            store.data['connectors'] = before; undo(); raise
     keep = set(connector_secret_ids(record))
     return [x for x in connector_secret_ids(current) if x not in keep], drop
 
@@ -173,13 +183,15 @@ def connector_publish(store, record, written):
 def settings_patch(store, body):
     """設定 changed from the page. Under the lock with the change count, so a connector the user switches off while a test is
     finishing stays off: either the test sees the change, or the user's list is saved after it.
-    None: the backup list changed since the page drew it (another Mac, by sync); nothing is saved."""
+    Returns why nothing was saved ('' when it was): the backup list, or 自訂指示, changed since the page drew it (another Mac, by sync)."""
     with store.lock:
         base, st = body.pop('fallbacksBase', None), store.data['settings']  # #472②: the backup list as the page drew it, never stored
-        if isinstance(base, dict) and [base.get('fallbacks') or [], base.get('fallbackModels') or {}] != [st.get('fallbacks') or [], st.get('fallbackModels') or {}]: return None
+        if isinstance(base, dict) and [base.get('fallbacks') or [], base.get('fallbackModels') or {}] != [st.get('fallbacks') or [], st.get('fallbackModels') or {}]: return '備用模型已在別處改過（另一台 Mac 或另一個視窗），這次沒有存。已載入最新的清單，請再選一次。'
+        rules, now = body.pop('rulesBase', None), st.get('rules') or ''
+        if isinstance(rules, str) and rules != now and str(body.get('rules')).strip() != now: return '自訂指示已在別處改過（另一台 Mac 或另一個視窗），這次沒有存。'
         was = list(store.data['settings'].get('sharedMcp') or [])
         update(store.data['settings'], body, 'settings'); shared_touch(was, store.data['settings'].get('sharedMcp')); store.save()
-        return store.data['settings']
+        return ''
 
 
 def connector_rev(connector_id):

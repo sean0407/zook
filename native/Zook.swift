@@ -42,6 +42,7 @@ final class ZookApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
     private var noticeTimer: Timer?
     private var noticeBusy = false
     private var pendingOpen: [String]?
+    private var pageCrashes: [Date] = []
     private lazy var voice = VoiceInput { [weak self] info in self?.tellPage("zookVoice", info) }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -55,16 +56,15 @@ final class ZookApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         webView = ZookWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = self
         webView.uiDelegate = self
-        webView.underPageBackgroundColor = .white
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = Bundle.main.bundleIdentifier == "local.swarmr.preview" ? "Zook Preview" : "Zook"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        window.backgroundColor = NSColor(calibratedWhite: 0.98, alpha: 1)
         window.minSize = NSSize(width: 940, height: 640)
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.contentView = webView
+        matchBackground()
         if let screen = NSScreen.main?.visibleFrame {
             // Fit the first window on smaller screens so every edge can be grabbed to resize.
             let size = NSSize(width: min(1440, screen.width - 40), height: min(900, screen.height - 40))
@@ -74,8 +74,16 @@ final class ZookApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         window.setFrameAutosaveName("ZookMainWindow")
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        webView.loadHTMLString("<html><body style='background:#fafafa;color:#777;font:14px -apple-system;display:grid;place-items:center;height:95vh'>正在啟動 Zook…</body></html>", baseURL: nil)
+        webView.loadHTMLString("<html><style>:root{color-scheme:light dark}body{background:#fafafa;color:#777}@media(prefers-color-scheme:dark){body{background:#151515;color:#aaa}}</style><body style='font:14px -apple-system;display:grid;place-items:center;height:95vh'>正在啟動 Zook…</body></html>", baseURL: nil)
         startBackend()
+    }
+
+    /// What shows behind the page (before it loads, and when it is pulled past its edge) follows light and dark.
+    private func matchBackground() {
+        let dark = window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let color = dark ? NSColor(srgbRed: 0x15 / 255, green: 0x15 / 255, blue: 0x15 / 255, alpha: 1) : NSColor(srgbRed: 0xfa / 255, green: 0xfa / 255, blue: 0xfa / 255, alpha: 1)
+        window.backgroundColor = color
+        webView.underPageBackgroundColor = color
     }
 
     private func buildMenu() {
@@ -91,7 +99,7 @@ final class ZookApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         menu.addItem(appItem)
         let editItem = NSMenuItem()
         let edit = NSMenu(title: "編輯")
-        for (title, action, key) in [("復原", "undo:", "z"), ("剪下", "cut:", "x"), ("複製", "copy:", "c"), ("貼上", "paste:", "v"), ("全選", "selectAll:", "a")] {
+        for (title, action, key) in [("復原", "undo:", "z"), ("重做", "redo:", "Z"), ("剪下", "cut:", "x"), ("複製", "copy:", "c"), ("貼上", "paste:", "v"), ("全選", "selectAll:", "a")] {
             edit.addItem(withTitle: title, action: Selector(action), keyEquivalent: key)
         }
         editItem.submenu = edit
@@ -132,7 +140,7 @@ final class ZookApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         if body["relogin"] as? Bool == true { if message.frameInfo.isMainFrame { signIn() }; return }  // an update is ready to be swapped in
         if let zoom = body["zoom"] as? Double {  // 設定 → 外觀：text size for the whole window, and light or dark for its frame
             webView.pageZoom = CGFloat(min(1.6, max(0.6, zoom)))
-            if let dark = body["dark"] as? Bool { window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua) }
+            if let dark = body["dark"] as? Bool { window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua); matchBackground() }
             return
         }
         let scale = Double(webView.pageZoom)  // the page reports its own units; an enlarged page covers more of the window
@@ -221,6 +229,19 @@ final class ZookApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         webView.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) { [weak self] in
             self?.webView.load(URLRequest(url: url))
         }
+    }
+
+    /// The page's own process ended (macOS was short of memory, or it crashed): the window would stay blank, so the page is
+    /// loaded again. When it keeps ending, it is not tried over and over; the next try waits for the user.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        voice.stop()  // nothing on the page can turn the microphone off any more
+        pageCrashes = pageCrashes.filter { Date().timeIntervalSince($0) < 60 } + [Date()]
+        if pageCrashes.count <= 3 { signIn(); return }
+        let alert = NSAlert()
+        alert.messageText = "Zook 的畫面一直中斷"
+        alert.informativeText = "進行中的工作不受影響。按「重新載入」再試一次；還是不行時，請重新開啟 Zook。"
+        alert.addButton(withTitle: "重新載入")
+        alert.beginSheetModal(for: window) { [weak self] _ in self?.pageCrashes = []; self?.signIn() }
     }
 
     private func showError(_ message: String) {

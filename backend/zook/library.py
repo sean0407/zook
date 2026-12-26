@@ -4,11 +4,12 @@ def connector_keep_secrets(record, found):
     saved = []
     try:
         for index, (key, value) in enumerate(found.items()):
-            ident = ID(); secret_set(ident, value); saved.append(ident)
+            ident = ID(); key_note(ident); secret_set(ident, value); saved.append(ident)
             if index == 0: record['secretName'], record['secretId'] = key, ident
             else: record['moreSecrets'][key] = ident
-    except (ValueError, RuntimeError):
+    except (ValueError, RuntimeError) as exc:
         for ident in saved: secret_delete(ident)
+        if isinstance(exc, RuntimeError): raise  # the Keychain, not the key
         raise ValueError('這個連接器的金鑰含有鑰匙圈存不了的字元，無法複製。請改用「新增連接器」手動輸入。')
 
 
@@ -156,7 +157,8 @@ def inventory_for(store, tokens=True, testing=''):
                 access = oauth_access(store, record)
                 if access: config['headers']['Authorization'] = 'Bearer ' + access; keys.append(access)
             config['noCredentials'] = 'Authorization' not in config['headers']  # nothing to be refused: it has simply never been signed in
-        waiting = bool(record.get('secretName')) and not secret  # brought in from a pack: the key has not been pasted yet
+        values = connector_values(record); keys += values.values()  # typed into its settings (connkeys.py)
+        waiting = connector_open(config, values) or bool(record.get('secretName')) and not secret  # brought in from a pack: the key has not been pasted yet
         for key, sid in (record.get('moreSecrets') or {}).items():
             value = secret_get(sid) if sid else ''; keys.append(value)
             if value and record['transport'] == 'stdio': config['env'][key] = value
@@ -446,6 +448,8 @@ SCHEDULE_REPEATS = set(SCHEDULE_WEEKLY) | {'once', 'hourly', 'monthly'}
 
 def schedule_fields(store, body, record):
     """Check and apply what the schedule form sends. Times are the Mac's local time."""
+    timing = lambda: (record.get('time'), record.get('repeat'), record.get('date'), record.get('day'), bool(record.get('on')))
+    before = timing()
     # A schedule talks to one Bot or one group, never both.
     if body.get('groupId'):
         if not store.find('groups', body['groupId']): raise ValueError('找不到這個群組。')
@@ -463,7 +467,7 @@ def schedule_fields(store, body, record):
         if not isinstance(body['time'], str) or not re.fullmatch(r'([01]\d|2[0-3]):[0-5]\d', body['time']): raise ValueError('時間格式無效。')
         record['time'] = body['time']
     if 'repeat' in body:
-        if body['repeat'] not in SCHEDULE_REPEATS: raise ValueError('重複方式無效。')
+        if not isinstance(body['repeat'], str) or body['repeat'] not in SCHEDULE_REPEATS: raise ValueError('重複方式無效。')
         record['repeat'] = body['repeat']
     if 'date' in body:
         try: record['date'] = datetime.datetime.strptime(str(body['date']), '%Y-%m-%d').strftime('%Y-%m-%d')
@@ -481,14 +485,23 @@ def schedule_fields(store, body, record):
         raise ValueError('這個排程的 Bot 已刪除，請先喚回或改選 Bot。')
     if not (record.get('botId') or record.get('groupId')) or not record.get('content') or not record.get('time'): raise ValueError('請選擇 Bot 或群組、填寫內容和時間。')
     now = datetime.datetime.now()
+    if record.get('on') and not schedule_time_ok(record): raise ValueError('請重新選擇時間和重複方式。')  # saved by something that broke it
+    restart = 'since' not in record or timing() != before and bool(record.get('on') or before[-1])  # a new name or wording leaves the run it is waiting for alone
     if record.get('repeat') == 'monthly' and not record.get('day'): raise ValueError('請選擇每月幾號。')
     if record.get('repeat') == 'once':
         if not record.get('date'): raise ValueError('請選擇日期。')
-        if record.get('on') and datetime.datetime.strptime(record['date'] + ' ' + record['time'], '%Y-%m-%d %H:%M') <= now:
+        if record.get('on') and restart and datetime.datetime.strptime(record['date'] + ' ' + record['time'], '%Y-%m-%d %H:%M') <= now:
             raise ValueError('這個時間已經過了，請改日期或時間。')
     if record.get('on'): record.pop('done', None)
-    record['since'] = now.isoformat()  # only times after this moment count
+    if restart: record['since'] = now.isoformat(); record.pop('held', None); record.pop('watchLoop', None)  # only times after this moment count
     return record
+
+
+def schedule_time_ok(item):
+    """Whether a saved schedule's time can be read at all."""
+    if not isinstance(item.get('time'), str) or not re.fullmatch(r'([01]\d|2[0-3]):[0-5]\d', item['time']): return False
+    if not isinstance(item.get('repeat') or '', str) or item.get('repeat') and item['repeat'] not in SCHEDULE_REPEATS: return False
+    return isinstance(item.get('since', ''), str) and (item.get('repeat') != 'monthly' or type(item.get('day') or 1) is int and 1 <= (item.get('day') or 1) <= 31)
 
 
 SCHEDULE_HISTORY = 20

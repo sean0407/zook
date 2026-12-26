@@ -93,6 +93,7 @@ def knowledge_route(handler, store, parts, path):
             return handler.respond(200, {'ok': True})
         if method == 'PATCH':
             body = handler.body()
+            if edit_conflict(item, body, ('title', 'content', 'botId')): return handler.error(409, EDIT_ELSEWHERE)
             if item.get('source') and 'content' in body and body['content'] != item.get('content'): raise ValueError('檔案的內容不能在這裡修改；要換內容，請刪除後重新上傳。')
             _knowledge_bot(store, body); update(item, body, 'knowledge'); item['updatedAt'] = NOW(); store.save(); knowledge_index_touch(store, item['id']); return handler.respond(200, item)
     return handler.error(404, '找不到資源。')

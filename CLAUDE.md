@@ -34,7 +34,7 @@ Zook 是 macOS App（Swift 視窗 + Python 後端 + 純 JS 介面）加 iPhone A
 | `native/Browser.swift` | Bot 的內建瀏覽器（`Zook --zook-browser`，同一個執行檔）：不保存資料的 WKWebView，可瀏覽與在搜尋框輸入 |
 | `native/remote/` | `zook-remote`，與中繼伺服器的加密連線 |
 | `backend/server.py` | 啟動入口：依序載入 `backend/zook/` 的檔案，全部共用同一個命名空間 |
-| `backend/zook/` | 依 `server.py` 裡的順序載入，共用同一個命名空間。`core` 資料儲存、`accounts` 帳號與更新、`agyhome` Antigravity 額外帳號的家目錄、`agykeychain` 額外帳號各自的鑰匙圈、`library` Skills 與連接器清單、排程規則、`oauth` 連接器與 Google 登入、`catalog` 連接器目錄、`outputs` 產出、`mobile` 手機、`groupfiles` 群組共用檔案、`groups` 群組討論、`triggers` 資料夾與信件觸發、`sync` 多台 Mac 同步、`errors` CLI 失敗原因分類、`stream` 回覆逐字顯示、`progress` 等待時的進度與強制停止、`waiting` 忙碌時排隊、`intake` 送出訊息立刻收下、`paging` 長對話分頁與搜尋、`compact` 對話過長自動整理、`automation` 本機腳本介面、`choices` 選項按鈕與 Bot 提問、`teams` 一句話建立團隊、`live` 保持 CLI 開啟、`cursor` Cursor、`browser` 內建瀏覽器（擋私有位址的轉送層、工具、誰能用）、任務引擎（[設計](docs/task-engine-design.md)）：`tasks` 帳本、提示詞與工具，`taskrun` 執行迴圈，`taskcheck` 交叉驗收、重試、決策關卡與確認，`taskplus` 依驗收紀錄派工與派助手、`app` 回覆、`parsing` 解讀 CLI 輸出、`abilities` 各家能力對照、`sessions` 接續 CLI 原生對話與即時讀取輸出、`routing` 建 Bot 時自動配一次模型、只用訂閱帳號的確認、`fields` 欄位檢查、`foreign` 備份檔等外來資料的欄位檢查（要加欄位就加在這裡）、`upkeep` 備份、活動紀錄、用量預算、固定規則、舊工作瘦身、已刪除的 Bot、`templates` Skill 範本、`usageview` 用量頁、`handler` HTTP 路由 |
+| `backend/zook/` | 依 `server.py` 裡的順序載入，共用同一個命名空間。`core` 資料儲存、`accounts` 帳號與更新、`agyhome` Antigravity 額外帳號的家目錄、`agykeychain` 額外帳號各自的鑰匙圈、`library` Skills 與連接器清單、排程規則、`oauth` 連接器與 Google 登入、`catalog` 連接器目錄、`outputs` 產出、`mobile` 手機、`groupfiles` 群組共用檔案、`groups` 群組討論、`triggers` 資料夾與信件觸發、`sync` 多台 Mac 同步、`errors` CLI 失敗原因分類、`stream` 回覆逐字顯示、`progress` 等待時的進度與強制停止、`waiting` 忙碌時排隊、`intake` 送出訊息立刻收下、`paging` 長對話分頁與搜尋、`compact` 對話過長自動整理、`automation` 本機腳本介面、`choices` 選項按鈕與 Bot 提問、`teams` 一句話建立團隊、`live` 保持 CLI 開啟、`cursor` Cursor、`workerfile` 把工具權杖用檔案交給 CLI、`browser` 內建瀏覽器（擋私有位址的轉送層、工具、誰能用）、任務引擎（[設計](docs/task-engine-design.md)）：`tasks` 帳本、提示詞與工具，`taskrun` 執行迴圈，`taskcheck` 交叉驗收、重試、決策關卡與確認，`taskplus` 依驗收紀錄派工與派助手、`app` 回覆、`parsing` 解讀 CLI 輸出、`abilities` 各家能力對照、`sessions` 接續 CLI 原生對話與即時讀取輸出、`routing` 建 Bot 時自動配一次模型、只用訂閱帳號的確認、`fields` 欄位檢查、`foreign` 備份檔等外來資料的欄位檢查（要加欄位就加在這裡）、`upkeep` 備份、活動紀錄、用量預算、固定規則、舊工作瘦身、已刪除的 Bot、`templates` Skill 範本、`usageview` 用量頁、`handler` HTTP 路由 |
 | `backend/runtime.py` | MCP 客戶端、工具執行、核准分級；連接器的工具用到才載入 |
 | `backend/discovery.py` | 掃描這台 Mac 上 Codex、Claude 與共用庫的 Skills、連接器、插件（由 `runtime.py` 以路徑載入） |
 | `backend/redactor.py` | 把金鑰、密碼、登入內容從畫面與紀錄中拿掉（由 `runtime.py` 以路徑載入） |
@@ -179,10 +179,11 @@ GitHub Actions（`.github/workflows/test.yml`）在每個 PR 和推送到 `main`
   - 驗收一定找另一家；群組裡沒有另一家能驗時改成「等你看結果」。驗收沒通過最多重試三次，做過對外動作的不自動重試。
   - 成員可以派助手，最多兩層（主持人派的工作是第一層，助手是第二層，助手不能再派），一項工作最多三位助手，助手能做的不能比原工作多。
   - 依驗收紀錄派工：某家在某類工作（寫程式、分析、簡短工作、圖片，用自動選擇的分類）至少驗收三次、通過不到一半，而另一位成員那家的通過率高 30 個百分點以上，才改派；紀錄存在 `swarmr.json` 的 `taskStats`。
-  - 沒做：Zook 工具的權杖仍放在 CLI 的環境變數（0.16 以前就這樣，所有 Zook 工具共用，和上面「內部權杖不放環境變數」的規則衝突，待改）；換到備用模型那一刻不再檢查每家 CLI 的同時上限；重試時主持人會看到之後的群組對話。
+  - 沒做：換到備用模型那一刻不再檢查每家 CLI 的同時上限；重試時主持人會看到之後的群組對話。
 - 自動整理用的輸入量是 CLI 回報的整個回合總和，是估算；所以要連續兩則都超過門檻才觸發。
+- Zook 工具的權杖（`workerfile.py`）：每次啟動 CLI 時寫進只有本人可讀的檔案，CLI 的環境變數只有檔案位置（`ZOOK_WORKER_FILE`），CLI 結束就刪：背景執行的由 runner 刪（Zook 關著也會），其他的由 Zook 刪，異常中斷留下的下次開啟時清掉。所有 CLI 都在 `bg_popen` 換成檔案，新增 CLI 也要從那裡啟動。限制：和本機腳本介面一樣，同一個使用者的程式只要知道位置仍讀得到；檔名以 `.key` 結尾，用指令或 Zook 的讀檔工具讀它都會先問。
 - 來源規則擋的是 Zook 自己的工具。CLI 的原生工具仍可直接改 Mac 上的檔案，包含 Zook 的資料檔。
 - 本機腳本介面：同一個使用者的任何程式都讀得到權杖檔，包含 Bot 自己的 CLI。它能用已開啟的 Bot 的身分做事，但不能核准、不能改設定。
 - Grok 的 Zook 工具伺服器必須用 `/usr/bin/python3` 啟動，嚴格沙箱擋得住 Xcode 內的 Python。
 - 內建瀏覽器（`browser.py`、`native/Browser.swift`）：需要 macOS 14（用 WKWebView 的轉送設定）。每則回覆第一次用到時才啟動，回覆結束就關掉。所有連線經過 Zook 自己的轉送層，名稱由它解析、任何一個答案是私有位址就整個拒絕，並連到它檢查過的位址；WebKit 的內容規則另外先擋字面上的私有位址。只開放 http(s) 的 GET 換頁（包含用 GET 送出的搜尋表單）；POST 表單、下載、上傳、新視窗、登入對話框、WebRTC 都關掉。Bot 只能在搜尋欄位（不在 POST 表單裡）輸入，不能在密碼、信箱、電話、驗證碼欄位或任何和密碼欄同一區塊的欄位輸入。網頁自己的程式可以在文字打進去的當下就送走，Zook 擋不到，所以每次輸入不論主動性都先問使用者，卡片寫出網站、欄位和文字，核准後網頁或欄位變了就不輸入；Bot 自己組出、帶資料（查詢參數、片段或很長的路徑）的網址也一樣先問。macOS 會讓結尾有點的名稱（`localhost.`）不經轉送層，所以這種網址一律拒絕。群組討論的回合算非使用者的回合。活動紀錄只留動作與網址，不留網頁內容。因為沒有使用者的登入，Bot 無法以使用者身分發文或下單。網頁內容只放在回覆的 `page` 裡，內文用每次不同的標記包住。轉送層也擋這台 Mac 所在、有公開位址的網段（用介面的實際網段；讀不到時一律不連），每則回覆最多同時 24 條連線、全部回覆合計 96 條。路由器的對外 IPv4 位址沒有擋（要查外部服務才知道）。Bot 能把資料放進網址開啟，這和上網搜尋一樣，靠「上網搜尋」開關與每個 Bot 的開關控制。
-- Cursor：用 `--force` 跑，靠工作資料夾 `.cursor/hooks.json` 的 preToolUse 檢查（`cursor_guard.py`）限制範圍；它的網頁搜尋不經過這個檢查，「上網搜尋」關閉時用 `CURSOR_FORCED_SHELL_EGRESS=1` 關掉。
+- Cursor：用 `--force` 跑，靠工作資料夾 `.cursor/hooks.json` 的 preToolUse 檢查（`cursor_guard.py`）限制範圍；它的網頁搜尋與網頁抓取不經過這個檢查，「上網搜尋」關閉時用 `CURSOR_FORCED_SHELL_EGRESS=1` 關掉。Codex 內建的網頁搜尋由 Codex 自己執行，也不經過這類檢查，由「上網搜尋」開關控制。

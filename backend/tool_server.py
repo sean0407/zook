@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Per-job MCP stdio adapter; credentials exist only in its inherited environment."""
+"""Per-job MCP stdio adapter; its token is in a file of the reply's own (ZOOK_WORKER_FILE)."""
 import hmac
 import json
 import os
@@ -12,9 +12,20 @@ import urllib.request
 MAX_LINE = 1024 * 1024
 MAX_RESPONSE = 3 * 1024 * 1024  # the runtime sends up to 2 MiB (a screenshot), plus the JSON around it
 BASE = os.environ.get('ZOOK_WORKER_URL', '')
-TOKEN = os.environ.get('ZOOK_WORKER_TOKEN', '')
 try: WAIT = max(30, int(os.environ.get('ZOOK_TOOL_WAIT') or 660))  # a tool call may wait for the user's approval
 except ValueError: WAIT = 660
+
+
+def worker_token():
+    """This reply's token, from the file Zook made for it. A reply that began before an update has it in its environment."""
+    path = os.environ.get('ZOOK_WORKER_FILE')
+    if not path: return os.environ.get('ZOOK_WORKER_TOKEN', '')
+    try:
+        with open(path, encoding='ascii') as f: return f.read(4096).strip()
+    except (OSError, ValueError): return ''
+
+
+TOKEN = worker_token()
 
 
 def sign(*parts):

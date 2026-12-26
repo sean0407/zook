@@ -113,7 +113,7 @@ class DateCheck(unittest.TestCase):
         self.assertIn('Zook 檢查日期', line)
 
     def test_every_place_a_bot_reads_the_users_words(self):
-        for name in ('groups.py', 'tasks.py', 'sessions.py', 'live.py', 'resume.py'):
+        for name in ('groupsaid.py', 'tasks.py', 'sessions.py', 'live.py', 'resume.py'):
             self.assertIn('date_check_note(m' if name != 'live.py' else 'date_check_note(message)', (ROOT / 'backend/zook' / name).read_text(encoding='utf-8'), name)
         groups = (ROOT / 'backend/zook/groups.py').read_text(encoding='utf-8')
         self.assertEqual(groups.count('date_check_message(message)'), 2)  # a new round and 插話

@@ -256,7 +256,7 @@ class HostedProc:
             return json.loads(data or b'{}')
         finally: conn.close()
 
-    def signal(self, sig):
+    def signal(self, sig, strays=True):
         """Through the runner, which ends the CLI's whole group while the CLI is not collected yet (so its number is still its own).
         A runner that cannot be reached is asked to end it with SIGTERM, when it is still that runner (pid and start time). The
         CLI's own number is never signalled from here. Nothing once it ended."""
@@ -264,7 +264,7 @@ class HostedProc:
         if not self.load() and self.runner is not None:  # still starting, under this Zook: ended (its CLI never starts, or goes with it)
             try: self.runner.send_signal(signal.SIGKILL if sig == signal.SIGKILL else signal.SIGTERM); return True
             except OSError: return False
-        try: return bool(self.control({'action': 'signal', 'sig': int(sig)}).get('sent'))
+        try: return bool(self.control({'action': 'signal', 'sig': int(sig), 'strays': strays}).get('sent'))
         except (OSError, ValueError, http.client.HTTPException): return bg_kill_runner(self.folder, self.runner_pid, self.started, signal.SIGKILL if sig == signal.SIGKILL else signal.SIGTERM)
 
     def size(self):
@@ -315,13 +315,14 @@ def bg_popen(app, job, args, cwd, env, use_stdin, kind, live=False, name=None):
     if job.get('reattach') and job.get('runner'): return bg_adopt(app, job)
     base = store.dir / 'runs'
     if not bg_on(store) or not bg_fits(job) or not RUNNER_SCRIPT.is_file() or base.is_symlink() or not base.is_dir():
-        return subprocess.Popen(args, stdin=subprocess.PIPE if use_stdin or live else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, cwd=str(cwd), env=dict(env, PWD=str(cwd)))
+        return worker_popen(app, args, cwd, env, use_stdin or live, kind)
     os.chmod(str(base), 0o700)
     folder = base / (name or job['id'])
     if os.path.lexists(str(folder)): bg_remove(folder)
     folder.mkdir(mode=0o700); (folder / '.zook-run').write_text('')  # Zook's own: the only kind of folder bg_sweep removes
+    given, handed = worker_handed(store, env, args, cwd, kind, folder)  # the token in a file, not in the CLI's environment (workerfile.py)
     url = env.get('ZOOK_WORKER_URL') or ''; long = bool(job.get('long')); salt = '' if live else (job.pop('runnerSalt', '') or secrets.token_hex(8))
-    cfg = dict(dir=str(folder), args=[str(a) for a in args], cwd=str(cwd), env=dict(env, PWD=str(cwd)), stdin=bool(use_stdin or live), live=live,
+    cfg = dict(dir=str(folder), args=[str(a) for a in args], cwd=str(cwd), env=dict(given, PWD=str(cwd)), stdin=bool(use_stdin or live), live=live,
                key=bg_secret(store, 'control', folder.name, salt), token=env.get('ZOOK_WORKER_TOKEN') or '', ident=url.rsplit('/', 1)[-1] if url else '', url=url,
                quiet=runner_quiet(kind, job), quiet_why=quiet_reason(kind, runner_quiet(kind, job)), limit=LONG_JOB_TIMEOUT if long else max(JOB_HARD_TIMEOUT, JOB_TIMEOUT),
                wait=int(env.get('ZOOK_TOOL_WAIT') or tool_wait(False)), hold=int(env.get('ZOOK_TOOL_WAIT') or tool_wait(False)) + 60, zook_pid=os.getpid(),
@@ -332,8 +333,8 @@ def bg_popen(app, job, args, cwd, env, use_stdin, kind, live=False, name=None):
     # On disk before the runner gets its settings, so before the CLI can do anything: a crash from here on finds the run again.
     started = process_started(runner.pid)[0]
     if not started:  # it could not be told apart from another process later: this reply runs the usual way instead
-        runner.kill(); runner.wait(); bg_remove(folder)
-        return subprocess.Popen(args, stdin=subprocess.PIPE if use_stdin or live else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, cwd=str(cwd), env=dict(env, PWD=str(cwd)))
+        runner.kill(); runner.wait(); bg_remove(folder); worker_keep(app, handed, runner)
+        return worker_popen(app, args, cwd, env, use_stdin or live, kind)
     job['runner'] = dict(dir=folder.name, salt=salt, live=bool(live), offset=0, cost=0.0, pid=runner.pid, started=started); store.save()
     def send():
         try: runner.stdin.write(json.dumps(cfg, ensure_ascii=False).encode('utf-8') + b'\n'); runner.stdin.flush()
@@ -341,7 +342,7 @@ def bg_popen(app, job, args, cwd, env, use_stdin, kind, live=False, name=None):
     threading.Thread(target=send, daemon=True).start()  # a runner that does not read never holds Zook here
     # Its report is waited for after the lock is let go (bg_ready, #290): a slow start never holds up the rest of Zook.
     proc = HostedProc(folder, None, cfg['key'], runner, 0, salt, started, runner.pid)
-    proc.start_by, proc.job_id = time.monotonic() + 15, job['id']
+    proc.start_by, proc.job_id = time.monotonic() + 15, job['id']; worker_keep(app, handed, proc)
     if not (use_stdin or live): proc.fed.set()  # its prompt is in its arguments: nothing is written to it
     return proc
 
@@ -582,7 +583,7 @@ def bg_reattach(app):
 def bg_sweep(app):
     """The folders of runs that are over and no longer needed (a kept CLI's while it is open, a running reply's, stay). Decided
     and removed under the store lock, which a new run's folder is made and recorded under."""
-    store = app.store; base = store.dir / 'runs'
+    store = app.store; base = store.dir / 'runs'; worker_sweep(app)
     try: here = os.lstat(str(base))
     except OSError: return 0
     if not stat.S_ISDIR(here.st_mode) or here.st_uid != os.getuid() or stat.S_IMODE(here.st_mode) != 0o700: return 0  # only Zook's own private folder
@@ -624,6 +625,7 @@ def _bg_sweep_in(app, store, base, base_fd, guard):
     with store.lock, guard:
         used = {(j.get('runner') or {}).get('dir') for j in store.data['jobs'] if j['status'] == 'running'} | {c.ident for c in (app.__dict__.get('lives') or {}).values()}
         for name in os.listdir(base_fd):
+            if WORKER_KEY.fullmatch(name): worker_left(app, base_fd, name); continue  # workerfile.py
             if name in used or not re.fullmatch(r'(live-)?[0-9a-f]{24,32}', name) or not _ours_at(base_fd, name): continue
             folder = base / name; info = bg_info(folder)
             if info and not (folder / 'exit').exists() and (pid_alive(info['runner']) and str(folder) in (process_started(info['runner'])[1] or '')): continue  # still running

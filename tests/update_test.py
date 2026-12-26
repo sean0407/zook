@@ -49,6 +49,13 @@ class UpdateCheckTest(unittest.TestCase):
             self.assertFalse(u.view()['available'])
             with self.assertRaises(RuntimeError): u.download()
 
+    def test_a_release_without_a_check_code_is_not_installed(self):
+        for digest in (None, '', 'md5:abc', 'sha256:'):
+            asked = []
+            with patch.object(server.urllib.request, 'urlopen', lambda *a, **k: asked.append(a) or (_ for _ in ()).throw(OSError())):
+                u = server.Updater(lambda: False); u.state = 'downloading'; u._download(dict(url='http://127.0.0.1:9/x.dmg', digest=digest or '', size=5), '9.0.0')
+            self.assertEqual((u.state, asked), ('idle', [])); self.assertIn('檢查碼', u.error)
+
     def test_unreachable_server_is_not_an_update(self):
         with patch.dict(os.environ, {'ZOOK_UPDATE_URL': 'http://127.0.0.1:9/none'}):
             u = server.Updater(lambda: False); u.check(force=True)

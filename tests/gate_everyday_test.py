@@ -211,6 +211,42 @@ say done
 qlmanage -t -s 800 a.png
 sips -g pixelWidth a.png
 rsync -a src/ dist/
+env | grep PATH
+env | cut -d= -f1 | sort
+printenv PATH
+echo $HOME
+echo ${#API_KEY}
+claude mcp list
+codex features list
+gemini extensions list
+uv sync
+uv run pytest -q
+uv pip list
+python3 -m pip list
+python3 -m venv .venv
+gh auth status
+gh api repos/a/b --jq .name
+gh pr list
+aws s3 ls
+aws configure get region
+gcloud config list
+kubectl get pods
+kubectl logs app
+psql app -c 'select count(*) from t'
+sqlite3 app.db .tables
+docker ps
+docker compose logs app
+terraform plan
+supabase status
+vercel ls
+redis-cli GET x
+plutil -p Info.plist
+osascript -e 'set volume 3'
+at -l
+find . \( -name '*.js' -o -name '*.py' \) -print
+find . -name '*.py' -exec grep -l print {} \;
+find . -name '*.md' | xargs wc -l
+ls ~/Library/Application\ Support
 '''.strip('\n').split('\n')
 
 

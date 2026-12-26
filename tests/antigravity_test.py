@@ -19,7 +19,7 @@ if a == ['--version']: print('1.5.10'); sys.exit(0)
 if a[:2] == ['-p', '/usage']: print(open(os.path.join(here, 'usage.json')).read()); sys.exit(0)
 config = open('.agents/mcp_config.json').read() if os.path.exists('.agents/mcp_config.json') else ''
 prompt = json.loads(sys.stdin.readline())['message']['content']
-json.dump(dict(args=a, cwd=os.getcwd(), config=config, token=os.environ.get('ZOOK_WORKER_TOKEN', ''), prompt=prompt, pid=os.getpid()), open(os.path.join(here, 'run.json'), 'w'))
+json.dump(dict(args=a, cwd=os.getcwd(), config=config, token=open(os.environ['ZOOK_WORKER_FILE']).read(), prompt=prompt, pid=os.getpid()), open(os.path.join(here, 'run.json'), 'w'))
 print(json.dumps(dict(event='init', init=dict(cwd=os.getcwd()))), flush=True)
 if 'HANG' in prompt:
     import time; time.sleep(120)
@@ -167,7 +167,7 @@ class Units(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             store, _ = self.grants_store(d)
             (store.dir / 'workspaces/b2').mkdir(parents=True); os.symlink(str(store.dir / 'workspaces/b2'), str(store.dir / 'workspaces/b1'))
-            fake = types.SimpleNamespace(store=store, run_job=mock.Mock(), processes={})
+            fake = types.SimpleNamespace(store=store, run_job=mock.Mock(), processes={}, _save_later=store.save)
             fake._group_stage_failed = lambda *a: server.GroupRuns._group_stage_failed(fake, *a)
             for staged in (True, False):
                 job = dict(id='j%s' % staged, botId='b1', groupId='g1', messageId='m', status='running'); store.data['jobs'].append(job)

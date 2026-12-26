@@ -6,7 +6,7 @@
   //   run:   the work itself, done while the dialog shows 刪除中… (working) with both buttons off, so a second press sends nothing twice.
   //          It closes when it worked. When it did not, the reason stays inside the question (a toast after it closed looked like
   //          nothing happened, #339①) and only 取消 is left: the promise then resolves false.
-  // Resolves true when the person said yes (after run, when given), false otherwise.
+  // Resolves true when the person said yes (after run, when given), false for the other button, null when it was only closed.
   function ask({title, lines = [], ok = '刪除', keep = '取消', danger = true, run = null, working = ok + '中…'}) {
     $('#ask-root')?.dispatchEvent(new Event('ask-cancel'));  // only one question at a time; an older one counts as no
     const back = document.activeElement, root = document.createElement('div');
@@ -18,7 +18,7 @@
     return new Promise(resolve => {
       let busy = false;
       const close = () => { document.removeEventListener('keydown', keys, true); root.remove(); if (back?.isConnected) back.focus?.(); };
-      const cancel = () => { if (busy) return; close(); resolve(false); };
+      const cancel = pressed => { if (busy) return; close(); resolve(pressed === true ? false : null); };
       const keys = e => {  // ahead of the page's own keys: Esc must not also close the window underneath
         if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); cancel(); }
         else if (e.key === 'Tab') { e.preventDefault(); e.stopImmediatePropagation(); (document.activeElement === yes || !yes.isConnected ? no : yes).focus(); }
@@ -28,7 +28,7 @@
       root.addEventListener('ask-cancel', cancel);
       root.addEventListener('click', async e => {
         e.stopPropagation();
-        if (e.target.classList.contains('ask-overlay') || e.target === no) return cancel();
+        if (e.target.classList.contains('ask-overlay') || e.target === no) return cancel(e.target === no);
         if (e.target !== yes || busy) return;
         if (!run) { close(); return resolve(true); }
         busy = true; yes.disabled = no.disabled = true; yes.textContent = working; root.querySelector('.ask').setAttribute('aria-busy', 'true');

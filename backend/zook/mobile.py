@@ -115,6 +115,19 @@ def remote_prune(store):
     for d in gone: log_activity(store, 'device', '「%s」超過 %d 天沒有使用，已自動失效' % (d.get('name') or '裝置', days), by='Zook')
 
 
+def remote_reset_at(folder):
+    """When zook-remote last found this Mac's identity file damaged and made a new one (0: never). The damaged file is kept
+    beside it with that time in its name (native/remote/main.swift)."""
+    times = [re.fullmatch(r'remote-host\.damaged-(\d{1,12})\.json', p.name) for p in pathlib.Path(folder).glob('remote-host.damaged-*.json')]
+    return max((int(t.group(1)) for t in times if t), default=0)
+
+
+def paired_before(device, reset):
+    """A phone paired before that knows only the old identity: it cannot connect until it is paired again."""
+    made = _remote_stamp(device.get('createdAt'))
+    return bool(reset) and (made is None or made < reset)
+
+
 def remote_device(store, device_id):
     """The paired device making a request through the relay, or None when unknown, revoked or expired. Lock held.
     Checked on every request, so a revoked device stops at once."""

@@ -370,7 +370,16 @@ class ConversationTest(Case):
         self.b.add('x', 'B 說的'); self.rounds()
         got = self.a.bot('x')['messages']; self.assertEqual(len(got), 3); self.assertEqual({k: got[1].get(k) for k in extra}, extra)
         self.b.save(lambda d: self.b.bot('x')['messages'][1].update(content='改寫過')); self.rounds()
-        self.assertNotIn('versions', self.a.bot('x')['messages'][1])  # another answer: the old one's versions are not its own
+        now = self.a.bot('x')['messages'][1]; self.assertEqual((now['content'], now['versions']), ('改寫過', extra['versions']))  # the same reply carried on elsewhere: the answers before it stay to be read
+        for k in ('who', 'options', 'missingFiles'): self.assertNotIn(k, now)  # these were about the words it had
+
+    def test_an_answer_with_words_added_midway_is_kept_too(self):
+        self.together('x')
+        added = dict(id='mid', role='user', content='補充', status='completed', interjected=True)
+        self.a.save(lambda d: self.a.bot('x')['messages'].extend([dict(id='q1', role='user', content='問', status='completed'), copy.deepcopy(added), dict(id='a1', role='assistant', content='先前的', status='completed')])); self.rounds()
+        def redo(data): self.b.bot('x')['messages'][-3:] = [dict(id='q2', role='user', content='問', status='completed'), copy.deepcopy(added), dict(id='a2', role='assistant', content='後來的', status='completed')]
+        self.b.save(redo); self.rounds()
+        last = self.a.bot('x')['messages'][-1]; self.assertEqual((last['id'], [v['content'] for v in last['versions']]), ('a2', ['先前的']))
 
     def test_the_copy_kept_of_this_macs_version_is_whole(self):
         self.together('x'); self.a.save(lambda d: self.a.bot('x')['messages'][1].update(versions=[dict(id='v', content='第一版')]))

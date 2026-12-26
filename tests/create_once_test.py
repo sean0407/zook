@@ -48,6 +48,16 @@ class CreateOnce(unittest.TestCase):
         status, remade = self.req('POST', '/api/bots', body)
         self.assertEqual(status, 201); self.assertNotEqual(remade['id'], first['id'])
 
+    def test_a_bot_made_on_the_phone_and_sent_again_is_made_once(self):
+        before = len(self.state()['bots'])
+        body = {'name': '手機小幫手', 'provider': 'codex', 'clientId': 'phone-0001-abcdef'}
+        status, first = self.req('POST', '/api/mobile/bots', body); self.assertEqual(status, 201, first)
+        status, again = self.req('POST', '/api/mobile/bots', body)
+        self.assertEqual((status, again['id'], again['duplicate']), (200, first['id'], True))
+        self.assertEqual(len(self.state()['bots']), before + 1)
+        for _ in range(2): self.assertEqual(self.req('POST', '/api/mobile/bots', {'name': '手機小幫手', 'provider': 'codex'})[0], 201)  # an older App sends no id
+        self.assertEqual(len(self.state()['bots']), before + 3)
+
     def test_two_presses_at_the_same_time(self):
         before = len(self.state()['bots'])
         body = {'name': '同時', 'persona': '直接', 'provider': 'codex', 'clientId': 'form-race-abcdef'}

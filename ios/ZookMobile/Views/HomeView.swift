@@ -33,8 +33,8 @@ struct HomeView: View {
             .navigationTitle("Zook").navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: Route.self) { route in
                 switch route {
-                case .bot(let id, let name): ChatView(kind: .bot, id: id, title: name)
-                case .group(let id, let name): ChatView(kind: .group, id: id, title: name)
+                case .bot(let id, let name): ChatView(kind: .bot, id: id, title: name, kept: model.draft(for: id))
+                case .group(let id, let name): ChatView(kind: .group, id: id, title: name, kept: model.draft(for: id))
                 }
             }
             .toolbar {
@@ -207,6 +207,7 @@ struct NewBotView: View {
     @State private var color = BotLook.colors.randomElement() ?? "#2585f6"
     @State private var providers: [ProviderOption] = []
     @State private var saving = false
+    @State private var formId = UUID().uuidString  // one Bot for each opening of this form, however often 建立 is sent
     @State private var problem: String?
 
     var body: some View {
@@ -272,7 +273,7 @@ struct NewBotView: View {
         guard let api = model.api else { problem = "連不到你的 Mac。"; return }
         saving = true; problem = nil
         do {
-            try await api.createBot(name: name.trimmingCharacters(in: .whitespacesAndNewlines), instructions: instructions, provider: provider, color: color, shape: String(shape))
+            try await api.createBot(name: name.trimmingCharacters(in: .whitespacesAndNewlines), instructions: instructions, provider: provider, color: color, shape: String(shape), clientId: formId)
             Haptics.tap(); await model.refreshHome(); dismiss()
         } catch { problem = error.localizedDescription }
         saving = false
@@ -289,7 +290,6 @@ struct SettingsView: View {
     @State private var settings: MacSettings?
     @State private var confirmUnpair = false
     @State private var addingMac = false
-    private let modes = ["manual": "謹慎", "auto": "自動", "bypass": "全部允許"]
 
     var body: some View {
         NavigationStack {
@@ -323,7 +323,6 @@ struct SettingsView: View {
                     NavigationLink { SwitchListView(title: "Skills", items: settings?.skills, empty: "Mac 上還沒有 Skill。") } label: { row("Skills", "sparkles", settings.map { "已開啟 \($0.skills.filter(\.on).count) 個" }) }
                 } footer: { Text("所有 Bot 共用。要開啟或關閉請在 Mac 上操作。") }
                 Section {
-                    row("主動性", "hand.raised", settings.map { modes[$0.permissionMode] ?? $0.permissionMode })
                     row("上網搜尋", "globe", settings.map { $0.webSearch ? "開啟" : "關閉" })
                     row("預設模型", "cpu", settings?.model)
                     NavigationLink { DeviceListView(devices: settings?.devices, this: settings?.thisDevice) } label: { row("已配對的裝置", "iphone", settings.map { "\($0.devices.count) 台" }) }
@@ -385,7 +384,7 @@ private struct DeviceListView: View {
                         Text(shortTime(device.lastSeenAt)).font(.caption).foregroundStyle(.secondary)
                     }
                 }
-            } footer: { Text("要撤銷其他裝置，請在 Mac 的「設定 → 遠端連線」操作。") }
+            } footer: { Text("要撤銷其他裝置，請在 Mac 的「設定 → 裝置」操作。") }
         }
         .navigationTitle("已配對的裝置").navigationBarTitleDisplayMode(.inline)
     }

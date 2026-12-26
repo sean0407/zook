@@ -130,6 +130,7 @@ class Updater:
     def _download(self, asset, latest):
         work = pathlib.Path(tempfile.mkdtemp(prefix='zook-update-')); mount = work / 'mount'; attached = False
         try:
+            if not re.fullmatch(r'sha256:[0-9a-fA-F]{64}', asset['digest']): raise RuntimeError('這個版本沒有提供檢查碼，無法確認檔案正確，已取消。')
             image = work / 'Zook.dmg'; digest = hashlib.sha256(); size = 0
             request = urllib.request.Request(asset['url'], headers={'User-Agent': 'Zook-updater'})
             with urllib.request.urlopen(request, timeout=60) as response, open(image, 'wb') as out:
@@ -139,7 +140,7 @@ class Updater:
                     size += len(chunk)
                     if size > UPDATE_MAX_BYTES: raise RuntimeError('下載的檔案過大，已取消。')
                     digest.update(chunk); out.write(chunk)
-            if asset['digest'].startswith('sha256:') and asset['digest'][7:].lower() != digest.hexdigest(): raise RuntimeError('下載的檔案和發佈的檢查碼不符，已取消。')
+            if asset['digest'][7:].lower() != digest.hexdigest(): raise RuntimeError('下載的檔案和發佈的檢查碼不符，已取消。')
             mount.mkdir()
             run = lambda *argv: subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180).returncode
             if run('/usr/bin/hdiutil', 'attach', '-nobrowse', '-readonly', '-noautoopen', '-mountpoint', str(mount), str(image)) != 0: raise RuntimeError('無法開啟下載的安裝檔。')
@@ -237,6 +238,7 @@ def secret_set(account_id, value):
     """Store an API key in the macOS Keychain. The key travels on stdin, never on a command line."""
     _secret_forget(account_id)
     try: _secret_write(account_id, value)
+    except (OSError, subprocess.TimeoutExpired): secret_delete(account_id); raise RuntimeError('無法把金鑰存進鑰匙圈，請確認磁碟還有空間、鑰匙圈沒有鎖住，再試一次。')
     finally: _secret_forget(account_id)  # again once written: a read made while it was being written may hold the old value
 
 
@@ -413,9 +415,9 @@ def codex_account(path, account=None):
 
 class LoginFlow:
     """Runs the provider CLI's own interactive login; Zook never sees credentials."""
-    def __init__(self, provider, args, account=None, failure='登入沒有完成。請重試，或在終端機執行登入指令查看詳細訊息。', kind=''):
+    def __init__(self, provider, args, account=None, failure='登入沒有完成。請重試，或在終端機執行登入指令查看詳細訊息。', kind='', done=None):
         self.provider, self.lines, self.state, self.error = provider, [], 'running', ''
-        self.failure, self.kind = failure, kind  # kind: 'install' or 'update' for an install flow (#424: what the toast says)
+        self.failure, self.kind, self.done = failure, kind, done  # done: run once it succeeded, before that is said; kind: 'install' or 'update' for an install flow (#424: what the toast says)
         self.started = time.time(); self.lock = threading.Lock()
         self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                      env=provider_env(provider, account), start_new_session=True)
@@ -433,6 +435,7 @@ class LoginFlow:
         except subprocess.TimeoutExpired:
             terminate_tree(self.proc); code = None
         self.reader.join(timeout=5)  # the last lines (who signed in) must be read before the result is announced
+        if code == 0 and self.done: self.done()
         with self.lock:
             if self.state != 'running': return
             if code == 0: self.state = 'succeeded'
@@ -632,7 +635,7 @@ def quiet_reason(kind, limit):
 
 
 def prepare_antigravity_folder(workspace, scope, folder, wait, gate=False):
-    """Zook's tools reach agy through the workspace's .agents/mcp_config.json. The worker token stays in the environment, never in this file.
+    """Zook's tools reach agy through the workspace's .agents/mcp_config.json. The worker token has a file of its own (workerfile.py), never this one.
     gate: the whole Mac, asked at the safety boundaries by the .agents/hooks.json hook (#390; agy stops a tool whose hook fails)."""
     found = [name for name in AGY_ROOTS if scope == 'folder' and os.path.lexists(str(pathlib.Path(folder) / name))]
     if found: raise RuntimeError('這個資料夾裡有 %s 設定，為了安全，Antigravity Bot 不會在這裡執行。請移除該設定，或改用其他資料夾。' % found[0])
@@ -832,6 +835,7 @@ def connector_fields(body, existing=None):
 
 def connector_view(record):
     """What the interface may know about a Zook connector: everything except the secret itself."""
+    record = connector_hidden(record)[0]  # nor one typed into its settings (connkeys.py)
     return dict(command=record.get('command', ''), url=record.get('url', ''), env=record.get('env') or {},
                 secretName=record.get('secretName', ''), hasSecret=bool(record.get('secretId')),
                 moreSecrets=[dict(name=k, saved=bool(v)) for k, v in sorted((record.get('moreSecrets') or {}).items())])

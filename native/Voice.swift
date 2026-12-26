@@ -11,6 +11,7 @@ final class VoiceInput {
     private var task: SFSpeechRecognitionTask?
     private var limit: Timer?
     private var round = 0
+    private var stopping = false
     private let report: ([String: Any]) -> Void
 
     init(report: @escaping ([String: Any]) -> Void) { self.report = report }
@@ -46,12 +47,13 @@ final class VoiceInput {
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in request.append(buffer) }
         engine.prepare()
         do { try engine.start() } catch { input.removeTap(onBus: 0); fail("mic"); return }
-        self.request = request; round += 1
+        self.request = request; round += 1; stopping = false
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             DispatchQueue.main.async {
                 guard let self = self, self.task != nil else { return }
                 if let result = result { self.report(["state": "partial", "text": result.bestTranscription.formattedString]) }
-                if error != nil || result?.isFinal == true { self.finish() }
+                if let error = error as NSError?, !self.stopping, !VoiceInput.nothingSaid(error) { self.finish(failed: "interrupted") }
+                else if error != nil || result?.isFinal == true { self.finish() }
             }
         }
         report(["state": "listening", "onDevice": request.requiresOnDeviceRecognition])
@@ -61,10 +63,11 @@ final class VoiceInput {
     /// Stop listening; the last words still arrive, then "ended".
     func stop() {
         guard task != nil else { return }
+        stopping = true
         stopAudio()
         request?.endAudio()
-        let stopping = round
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in if self?.round == stopping { self?.finish() } }  // in case the recognizer never says it is done; a new round is left alone
+        let ending = round
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in if self?.round == ending { self?.finish() } }  // in case the recognizer never says it is done; a new round is left alone
     }
 
     private func stopAudio() {
@@ -73,12 +76,15 @@ final class VoiceInput {
         engine.inputNode.removeTap(onBus: 0)
     }
 
-    private func finish() {
+    /// The recognizer's own way of saying that it heard no words; not a failure.
+    private static func nothingSaid(_ error: NSError) -> Bool { error.domain == "kAFAssistantErrorDomain" && error.code == 1110 }
+
+    private func finish(failed reason: String? = nil) {
         guard let running = task else { return }
         task = nil; request = nil
         stopAudio()
         running.cancel()
-        report(["state": "ended"])
+        if let reason = reason { fail(reason) } else { report(["state": "ended"]) }
     }
 
     private func fail(_ reason: String) {

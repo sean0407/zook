@@ -97,7 +97,7 @@ class Outer(unittest.TestCase):
         allowed, card, merged, _ = decide("# it's\necho $(ls @(a|#b) ; git push origin main)\n# it's")  # its ) not found: 無法判讀
         self.assertFalse(allowed); self.assertIsNotNone(card); self.assertTrue(merged)
         card = decide("# it's\ngit push origin main\nls @(a|#b) ; git push origin dev ; git push origin x\n# it's")[1]
-        self.assertIn('對外送出 git push 到 origin（共 3 次）', [t for _, t in card])  # each push once, by count
+        self.assertEqual(sorted(t for _, t in card if 'git push' in t), ['對外送出 git push 到 origin，推送 ' + b for b in ('dev', 'main', 'x')])  # each push once
         for n in (400, 800):  # many ( … ): as quick as main (the glob reading then adds 無法判讀 alone)
             allowed, card, merged, sec = decide("# it's\n" + '(a|#b) ' * n + '\ngit push origin main')
             self.assertLess(sec, 1, n); self.assertFalse(allowed); self.assertIn('send', [k for k, _ in card]); self.assertTrue(merged)

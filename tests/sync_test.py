@@ -113,6 +113,42 @@ class SyncTest(unittest.TestCase):
             self.assertEqual(len(texts), 2)
         self.assertTrue(any('這台 Mac 的版本' in c['title'] for c in self.a.bots()['共用']['chats']))
 
+    def again(self, mac, bot_id, **more):
+        status, out = mac.req('POST', '/api/chat/redo', dict(botId=bot_id, mode='again', **more)); self.assertEqual(status, 202, out)
+        end = time.time() + 15
+        while mac.req('GET', '/api/jobs/' + out['jobId'])[1]['status'] == 'running': self.assertLess(time.time(), end); time.sleep(0.1)
+        return mac.bots()['共用']['messages'][-1]['id']
+
+    def answers(self, mac):
+        """Every answer this Mac can show, in each conversation: the ids of the earlier versions, then the reply itself."""
+        bot = mac.bots()['共用']
+        return [[[v['id'] for v in m.get('versions') or []] + [m['id']] for m in (bot['messages'] if c['id'] == bot['chatId'] else c.get('messages') or []) if m['role'] == 'assistant'] for c in bot['chats']]
+
+    def shared(self):
+        bot = self.a.req('POST', '/api/bots', {'name': '共用', 'provider': 'codex'})[1]; self.a.ask(bot['id'], '開頭')
+        first = self.a.bots()['共用']['messages'][-1]['id']; second = self.again(self.a, bot['id'], provider='codex')  # 換模型重答 keeps the first
+        self.join(self.a); self.join(self.b, 'replace'); self.both()
+        self.assertEqual((self.answers(self.a), self.answers(self.b)), ([[[first, second]]], [[[second]]]))
+        return bot['id'], first, second
+
+    def test_answered_again_elsewhere_keeps_every_answer_here(self):
+        bot_id, first, second = self.shared()
+        third = self.again(self.b, bot_id); self.b.sync(); self.both()
+        self.assertEqual(self.answers(self.a), [[[first, second, third]]]); self.assertEqual(self.answers(self.b), [[[third]]])
+        on_disk = ''.join(p.read_text(encoding='utf-8') for p in (self.a.root / 'data/chats').rglob('*.json'))
+        for x in (first, second, third): self.assertIn(x, on_disk)
+        self.b.ask(bot_id, '接著問'); self.b.sync(); self.both(3)
+        self.assertEqual([x[0] for x in self.answers(self.a)], [[first, second, third]]); self.assertEqual(len(self.answers(self.a)[0]), 2)
+        cloud = {p.name: p.read_bytes() for p in self.folder.iterdir()}; self.both(2)
+        self.assertEqual(cloud, {p.name: p.read_bytes() for p in self.folder.iterdir()})  # settled: nothing goes back and forth
+
+    def test_answered_again_on_both_keeps_every_answer_once(self):
+        bot_id, first, second = self.shared()
+        here = self.again(self.a, bot_id, provider='codex'); time.sleep(0.05); there = self.again(self.b, bot_id)
+        self.a.sync(); time.sleep(0.05); self.b.sync(); self.both(3)
+        self.assertEqual(sorted(self.answers(self.a)), sorted([[[there]], [[first, second, here]]]))  # its own version is the copy
+        self.assertEqual(sorted(self.answers(self.b)), sorted([[[there]], [[here]]]))
+
     def test_what_never_travels_and_bad_files(self):
         bot = self.a.req('POST', '/api/bots', {'name': '權限測試', 'provider': 'codex', 'permissionMode': 'bypass'})[1]
         self.a.req('PATCH', '/api/settings', {'permissionMode': 'bypass'})

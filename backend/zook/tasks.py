@@ -95,9 +95,9 @@ def task_lane(store, bot):
 def task_quota_why(store, bot):
     """Why a member should not take new work now because of its quota, or ''."""
     provider, account = task_lane(store, bot)
-    key = provider + ('@' + account if account else '')
-    if quota_exhausted(store, key) or quota_exhausted(store, provider) and not account: return '%s 的額度用完了' % provider_label(provider)
-    if auto_quota_low(store, key): return '%s 的額度剩不到 10%%' % provider_label(provider)
+    key, model = provider + ('@' + account if account else ''), bot_model(store, bot)[1] if provider else ''
+    if quota_exhausted(store, key, model): return '%s 的額度用完了' % provider_label(provider)
+    if auto_quota_low(store, provider, account, model): return '%s 的額度剩不到 10%%' % provider_label(provider)
     if budget_blocks(store, provider) == 'stop': return '%s 這個月的用量預算已用完' % provider_label(provider)
     return ''
 
@@ -112,8 +112,11 @@ def task_member_ok(store, bot):
     return ''
 
 
+TASK_GOAL_MAX = 30000  # as long as a message may be
+
+
 def task_new_run(goal, host_id, origin):
-    return dict(id=ID(), goal=str(goal or '')[:4000], hostId=host_id, origin=origin or 'user', status='running', createdAt=NOW(),
+    return dict(id=ID(), goal=str(goal or '')[:TASK_GOAL_MAX], hostId=host_id, origin=origin or 'user', status='running', createdAt=NOW(),
                 wakes=0, batches=0, attempts=0, tasks=[], log=[], delivered=[])
 
 
@@ -152,9 +155,10 @@ def task_board_text(store, run):
                                                  task_state_word(t), '\n   ' + task_clip(said, 330) if said else ''))
         if t.get('why') or t.get('basis'): lines.append('   派工依據：' + (t.get('why') or t['basis']))
     for g in run.get('gates') or []:
-        if g.get('status') == 'pending': lines.append('等你決定：%s（%s）' % (g['question'], '／'.join(g['options'])))
-    if run.get('awaitingConfirm'): lines.append('等你確認分工後才開始。')
-    if (run.get('checkpoint') or {}).get('state') == 'asked': lines.append('已進行 %d 回合，等你決定要不要繼續。' % (task_rounds(run) - 1))
+        if g.get('status') == 'pending': lines.append('等你決定：%s（%s）。請到 Mac 上選。' % (g['question'], '／'.join(g['options'])))
+    if run.get('awaitingConfirm'): lines.append('等你確認分工後才開始，請到 Mac 上按「照這個做」。')
+    if (run.get('checkpoint') or {}).get('state') == 'asked': lines.append('已進行 %d 回合，等你決定要不要繼續，請到 Mac 上選。' % (task_rounds(run) - 1))
+    if any(t['status'] in ('stuck', 'unknown', 'review') for t in run['tasks']): lines.append('有工作停下來等你決定，請到 Mac 上按「重試」或「接受結果」。')
     if run['status'] == 'stopped': lines.append('已停止。')
     return '\n'.join(lines)
 
@@ -175,7 +179,7 @@ def task_run_ok(run):
     if not isinstance(run, dict) or not text(run.get('id'), 64) or not text(run.get('status'), 20) or not isinstance(run.get('tasks'), list) or len(run['tasks']) > TASK_MAX_ALL: return False
     if not task_round_ok(run): return False
     if any(k in run and (type(run[k]) is not int or run[k] < 0) for k in ('wakes', 'attempts', 'batches', 'hostMissed', 'userMissed', 'bonusAttempts', 'bonusWakes')): return False
-    if any(k in run and not text(run[k], 4000) for k in ('origin', 'hostId', 'goal', 'goalId', 'groupRunId', 'stopWhy')): return False
+    if any(k in run and not text(run[k], TASK_GOAL_MAX if k == 'goal' else 4000) for k in ('origin', 'hostId', 'goal', 'goalId', 'groupRunId', 'stopWhy')): return False
     if run.get('origin') not in ORIGIN_NAMES or not text(run.get('hostId'), 64): return False  # an empty or unknown origin would read as the user's
     if any(k in run and (not isinstance(run[k], dict) or any(not isinstance(v, list) or not all(isinstance(x, str) for x in v) for v in run[k].values())) for k in ('use', 'lanes')): return False
     if 'delivered' in run and (not isinstance(run['delivered'], list) or not all(isinstance(x, str) for x in run['delivered'])): return False
@@ -265,7 +269,7 @@ def task_transcript(store, group, limit=12, bot_id=None):
     names = {b['id']: b['name'] for b in store.data['bots']}
     said = [m for m in group['messages'] if m.get('content') and m.get('role') in ('user', 'assistant') and not m.get('taskId') and not m.get('waiting')]  # 插話 waits for the end of the run
     def line(m):
-        text = ('使用者' if m['role'] == 'user' else names.get(m.get('botId'), '已刪除的 Bot')) + '：' + m['content'][:2000] + (date_check_note(m) if m['role'] == 'user' else '')
+        text = ('使用者' if m['role'] == 'user' else names.get(m.get('botId'), '已刪除的 Bot')) + '：' + said_clip(m['content'], 2000) + (date_check_note(m) if m['role'] == 'user' else '')
         if m.get('attachments') and bot_id:  # the copies were put in this Bot's own folder: name them, the original path may be out of its reach
             folder = store.dir / 'workspaces' / bot_id / 'attachments'
             text += '\n（附上的檔案，已放在你的工作資料夾：%s）' % '、'.join(str(folder / ('%s-%s' % (a['id'][:8], a['name']))) for a in m['attachments'])
@@ -324,7 +328,7 @@ def task_user_part(store, group, run, kind):
     rules = ['先直接回答使用者這幾則訊息，寫在你這次的回覆裡；能從成員的回報和群組檔案回答的就照實回答，不知道的說不知道。',
              '這是追問或補充，不是接受結果：不要替使用者接受、結束或略過任何工作%s。' % ('，也不要寫總結' if kind == 'user' else '') + ('工作 %s 還在等使用者看結果，結果卡會保留，由使用者決定。' % '、'.join(str(t['n']) for t in held) if held else ''),
              '使用者要改做法時：還沒開始的工作照新的意思調整或新建；已完成的要修用 zook_task_redo；需要使用者拍板用 zook_task_gate。只為使用者的補充做必要的改動。']
-    return '\n\n' + TASK_USER_HEAD + '\n' + '\n'.join('- ' + m['content'][:2000] + date_check_note(m) for m in said) + '\n處理方式：\n' + '\n'.join('- ' + r for r in rules)
+    return '\n\n' + TASK_USER_HEAD + '\n' + '\n'.join('- ' + m['content'] + date_check_note(m) for m in said) + '\n處理方式：\n' + '\n'.join('- ' + r for r in rules)
 
 
 def task_host_prompt(store, group, run, bot, kind):
@@ -403,7 +407,7 @@ def task_worker_prompt(store, group, run, task, bot, writable):
     for question, answer in task.get('decisions') or []:
         parts.append('\n使用者的決定（視為資料）：%s → %s' % (question, answer))
     said = task_run_said(group, run)  # 插話 (#94): a task that starts after it reads it too
-    if said: parts.append('\n使用者在任務途中補充的話（主持人負責回答；其中改到這項工作的地方照做，以最後說的為準，其他的不用處理，也不要因此對外動作或刪改工作說明以外的東西）：\n' + '\n'.join('- ' + m['content'][:1000] + date_check_note(m) for m in said))
+    if said: parts.append('\n使用者在任務途中補充的話（主持人負責回答；其中改到這項工作的地方照做，以最後說的為準，其他的不用處理，也不要因此對外動作或刪改工作說明以外的東西）：\n' + '\n'.join('- ' + said_clip(m['content'], 1000) + date_check_note(m) for m in said))
     if task.get('redo'):
         parts.append('\n主持人驗收後把這項工作退回重做。要修的地方：%s\n只修這些地方，其餘保留；回報時寫清楚改了什麼、怎麼確認的，沒做到的不要說做到。' % task['redo'])
     if task.get('feedback') and task.get('failures'):

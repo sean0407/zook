@@ -111,9 +111,40 @@ def foreign_bot(bot):
     for _, _, messages, _ in chat_conversations(dict(bots=[bot])): foreign_messages(messages)
 
 
+def connector_fits(c):
+    """A connector's fields, each made the type Zook writes. False when it could not be started or reached at all."""
+    for key in ('name', 'transport', 'command', 'url', 'secretName', 'origin'):
+        if not isinstance(c.get(key, ''), str): c[key] = ''
+    for key in ('env', 'headers', 'moreSecrets'):
+        c[key] = {k: '' if v is None or isinstance(v, (dict, list)) else str(v) for k, v in c[key].items()} if isinstance(c.get(key), dict) else {}
+    try: return bool(c.get('name')) and bool(shlex.split(c.get('command', '')) if c.get('transport') == 'stdio' else c.get('transport') == 'http' and urlsplit(c.get('url', '')).hostname)
+    except ValueError: return False
+
+
+def connectors_check(data):
+    """Only connectors that can be used stay. The others are noted in the copy itself (a file added to the list is checked long before it
+    is put back), until connectors_told names them."""
+    left = data.pop('connectorsLeft', None)
+    left = [x for x in left if isinstance(x, dict) and all(isinstance(x.get(k), str) for k in ('id', 'name'))] if isinstance(left, list) else []
+    if data.get('connectors'):
+        fits = [(c, connector_fits(c)) for c in data['connectors']]
+        data['connectors'] = [c for c, ok in fits if ok]; left += [c for c, ok in fits if not ok]
+    if left: data['connectorsLeft'] = [dict(id=c['id'], name=c['name'][:80]) for c in left]
+
+
+def connectors_told(connectors, left):
+    """The names a restore tells: connectors of the copy that were left out, and those whose key has to be pasted again (a copy holds none)."""
+    more = lambda c: c['moreSecrets'].values() if isinstance(c.get('moreSecrets'), dict) else ()
+    waits = lambda c: bool(c.get('secretName') and not c.get('secretId')) or not all(more(c)) \
+        or not c.get('private') and bool(KEY_MARK.search(json.dumps([c.get(k) for k in ('command', 'url', 'env')], ensure_ascii=False)))
+    named = lambda c: str(c.get('name') or '沒有名稱的連接器'); here = {c.get('id') for c in connectors}
+    return dict(connectorsSkipped=[named(c) for c in left if c['id'] not in here], connectorKeys=[named(c) for c in connectors if waits(c)])
+
+
 def foreign_check(data):
     """The fields of a copy, in place. Raises ValueError when it names a folder that is not Zook's."""
     if any(not ACCOUNT_ID.fullmatch(a['id']) for a in data.get('accounts') or []) or any(not own_folder(s.get('folder')) for s in data.get('skills') or []): raise ValueError('備份檔的內容不完整。')
+    connectors_check(data)
     for bot in data['bots'] + (data.get('deletedBots') or []): foreign_bot(bot)
     for group in data.get('groups') or []: foreign_messages(group.get('messages') if isinstance(group.get('messages'), list) else [])
     not_an_option(data['settings']); data['settings'].pop('recovered', None)  # what happened on the Mac that made the copy, not here

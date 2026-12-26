@@ -187,14 +187,19 @@ def _own_lines(command, outer, unsure, fed, depth):
     other = [] if glob == outer else [_hit('unclear', '（%s）' % GLOB_WHY)]
     if other and len(glob) * (glob.count('(') + 1) <= GLOB_COST: other = _command_boundaries(glob, depth) + other  # more: 無法判讀 alone (quick)
     if fed and depth >= 4: more.append(_hit('unclear', '（指令包了太多層）')); fed = []
+    far, held = _far_host(command) if fed else None, _REMOTE[0]  # ssh host bash -s <<EOF: run on that computer
+    if far and not re.search(r'''['"\\]''', re.search(HEREDOC, command).group()) and not any(re.search(r'\\[$`]', text) for text in fed):  # <<EOF: its $( … ) run on this Mac
+        here = _inner(command)
+        fed = [_without_inner(text) if all(x in here for x in _inner(text)) else text for text in fed]  # read there with the line itself
     _LINES.append(outer)
     try:
         for text in fed:
             inner = []
             lines, _, end = shell_lines(text, fed=inner)
+            _REMOTE[0] = far[0] if far else held
             m, o, end = _own_lines(text, lines, end, inner, depth + 1)
-            more += m; other += o; unsure = unsure or end
-    finally: _LINES.pop()
+            more += _far(m, far[0]) if far else m; other += o; unsure = unsure or end
+    finally: _LINES.pop(); _REMOTE[0] = held
     return more, other, unsure
 
 
@@ -205,6 +210,8 @@ def _added(found, more):
     for hit in more:
         same = hit if hit in left else _covered(hit, left)
         if same: left.remove(same); continue
+        less = next((x for x in left if hit[0] == x[0] == 'send' and hit[1].startswith((x[1] + '，', x[1] + '（'))), None)  # the same sending, said closer (ssh host, and what it runs there)
+        if less: left.remove(less); found[found.index(less)] = hit; continue
         if hit[0] == 'unclear' and any(k == 'unclear' for k, _ in found + add) and not (GLOB_WHY in hit[1] and not any(GLOB_WHY in t for _, t in found + add)): continue
         add.append(hit)
     return add

@@ -29,6 +29,12 @@ def _unquoted(command):
     return ''.join(out), scripts
 
 
+def _runs_a_dot(command):
+    held = _PIPED[0], _JOINS[0]
+    try: return any(_strip(_redirects(p)[0])[:1] == ['.'] for p in _split(_without_inner(command))[0])
+    finally: _PIPED[0], _JOINS[0] = held
+
+
 def line_vars(command, depth=0):
     """The variables a command line plainly sets to something readable, for the card's words only: a statement of its own NAME=value
     (also after export/local …), a value made of other such variables, or $(mktemp …). Nothing is known when the line could set it
@@ -45,6 +51,7 @@ def line_vars(command, depth=0):
     if re.search(r'\b(?:if|then|else|elif|fi|for|while|until|do|done|case|esac|select|function|coproc|read|unset|mapfile|readarray|getopts|eval|source|let)\b|\|\||[(){}`]|&&\s*(?:export\s+|local\s+)?[A-Za-z_]\w*=', rest):
         return {}
     if re.search(r'(?:^|[;&|\n])[ \t]*\.[ \t]', rest): return {}  # . FILE is source FILE
+    if re.search(r'\.\s', command) and _runs_a_dot(re.split(r'<<(?!<)', command)[0]): return {}  # command . FILE, \\. FILE, >x . FILE
     moves = re.search(r'(?:^|[\s;&|])(?:cd|pushd|popd|chdir)\b', rest)
     found, at = {}, {}
     for m in re.finditer(r'(?:^|[;\n]|&&)\s*(?:(?:export|readonly)\s+)?([A-Za-z_]\w*)=(\$\(\s*mktemp\b[^()`]*\)|"\$\(\s*mktemp\b[^()`"]*\)"|"[^"`]*"|\'[^\']*\'|[^\s;&|()`"\']*)(?=\s*(?:;|&&|\n|$))', text):

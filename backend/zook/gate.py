@@ -150,12 +150,13 @@ def claude_gate_env(store, env, tools, scope, root, workspace, files=(), group_b
 
 def gate_ran(gate):
     """gate is [mark file, this CLI's word, how much of the file was read before]: only new lines with this CLI's own word prove its
-    hook checked a tool since (the start of a CLI alone proves nothing)."""
+    hook checked a tool since (the start of a CLI alone proves nothing). 'did' when Gemini's hook let more than reading through."""
     try:
         with open(gate[0], 'rb') as f: f.seek(gate[2]); new = f.read(1 << 20)
     except OSError: new = b''
     gate[2] += len(new)
-    return (gate[1] + ':tool').encode() in new.split(b'\n')
+    seen = new.split(b'\n')
+    return 'did' if (gate[1] + ':did').encode() in seen else (gate[1] + ':tool').encode() in seen
 
 
 def claude_gate_after(store, env, gate, used_tools):
@@ -192,10 +193,32 @@ def codex_gate_args(wait):
     return ['--dangerously-bypass-hook-trust', '-c', 'hooks.PreToolUse=[{hooks=[{type="command",command=%s,timeout=%d,onFailure="block"}]}]' % (json.dumps(hook['command']), hook['timeout'])]
 
 
-def grok_gate_file(grok_dir, wait):
-    """Grok reads hooks from the trusted workspace's .grok/hooks (a folder of Zook's, removed after the reply); failClosed: a crash refuses."""
+# Runs the check from one file, only when it is exactly what Zook wrote: read once, compared, and run from memory. -I: no folder but
+# Python's own is looked in for modules. Whatever fails ends in a refusal.
+HELD_GATE = """import hashlib, json, sys, types
+with open(sys.argv[1], 'rb') as f: data = f.read()
+if hashlib.sha256(data).hexdigest() != sys.argv[2]: sys.exit(2)
+parts = json.loads(data.decode('utf-8'))
+gate = sys.modules['zook_gate'] = types.ModuleType('zook_gate'); gate.__file__, gate._PARTS = sys.argv[1], parts
+exec(compile(parts['zook_gate.py'], 'zook_gate.py', 'exec'), gate.__dict__)
+sys.argv = ['cli_gate.py'] + sys.argv[3:]
+exec(compile(parts['cli_gate.py'], 'cli_gate.py', 'exec'), {'__name__': '__main__', '__file__': gate.__file__})"""
+
+
+def grok_gate_file(grok_dir, wait, held=False):
+    """Grok reads hooks from the trusted workspace's .grok/hooks (a folder of Zook's, removed after the reply); failClosed: a crash refuses.
+    held: its strict sandbox reads its own folder only, so the pages it opens are looked at by a copy of the check kept there; no other
+    tool is asked or answered for. The Bot may write in that folder, but not to this hook file (Grok write-denies the hook files that are
+    there when it starts), so the hook itself holds what the copy must be (HELD_GATE): a copy changed or gone refuses."""
     folder = pathlib.Path(grok_dir) / 'hooks'; folder.mkdir(mode=0o700, exist_ok=True)
-    (folder / 'zook-gate.json').write_text(json.dumps({'hooks': {'PreToolUse': [{'hooks': [dict(cli_gate_hook('grok', wait), failClosed=True)]}]}}), encoding='utf-8')
+    hook = dict(cli_gate_hook('grok', wait), failClosed=True); group = {'hooks': [hook]}
+    if held:
+        here = pathlib.Path(__file__).parent; copy = pathlib.Path(grok_dir) / 'zook-gate-copy.json'
+        data = json.dumps({p.name: p.read_text(encoding='utf-8') for p in [here / 'cli_gate.py'] + sorted(here.glob('zook_gate*.py'))}).encode('utf-8')
+        copy.write_bytes(data)
+        hook['command'] = ' '.join(map(shlex.quote, [gate_python(), '-I', '-c', HELD_GATE, str(copy), hashlib.sha256(data).hexdigest(), 'grok', 'web'])) + ' || exit 2'
+        group['matcher'] = 'WebFetch|web_fetch'
+    (folder / 'zook-gate.json').write_text(json.dumps({'hooks': {'PreToolUse': [group]}}), encoding='utf-8')
 
 
 def gemini_gate_file(workspace, wait, env):
@@ -241,8 +264,10 @@ def gemini_gate_worker(app, job_id, bot, workspace, inventory, env):
 
 
 def cli_gate_after(store, kind, gate, used_tools):
-    """After a reply of one of CLI_GATE_KINDS: a built-in tool that ran without the hook's mark was not checked. Said in the activity record."""
-    if gate_ran(gate) or not used_tools: return
+    """After a reply of one of CLI_GATE_KINDS: a built-in tool that ran without the hook's mark was not checked. Said in the activity record.
+    Returns what gate_ran saw, the only sign of a tool from a CLI whose output does not show them (Gemini)."""
+    ran = gate_ran(gate)
+    if ran or not used_tools: return ran
     name = {'codex': 'Codex', 'grok': 'Grok', 'antigravity': 'Antigravity'}.get(kind, kind)
     with store.lock:
         log_activity(store, 'tool', '%s 用了內建工具，但這一次 Zook 的安全檢查沒有執行（可能被管理政策或 CLI 的設定關掉），刪除、對外送出這類動作沒有先問。' % name, by='Zook')
@@ -312,7 +337,7 @@ def restore_keep_access(old, new):
     known = {c.get('id') for c in local_connectors}
     brought = [copy.deepcopy(c) for c in new.get('connectors') or [] if isinstance(c, dict) and c.get('id') not in known]  # off: not in sharedMcp
     for c in brought:  # and with no sign-in or key of this Mac's: it is signed in again once the user turns it on here
-        for key in ('oauth', 'otherAccounts', 'secretId'): c.pop(key, None)
+        for key in ('oauth', 'otherAccounts', 'secretId', 'private'): c.pop(key, None)
         if isinstance(c.get('moreSecrets'), dict): c['moreSecrets'] = {k: '' for k in c['moreSecrets']}
     new['connectors'] = copy.deepcopy(local_connectors) + brought
     if isinstance(old.get('claudeGate'), dict): new['claudeGate'] = copy.deepcopy(old['claudeGate'])

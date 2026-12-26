@@ -2,7 +2,7 @@
 """The 「先問」 gate for Codex, Grok, Antigravity (#390) and Gemini (#392): their own PreToolUse hook, set up by Zook for a reply with the whole Mac.
 
 The checking is zook_gate.py, exactly as for Claude and Cursor; this file only reads each CLI's event and answers in its words.
-Usage: cli_gate.py codex|grok|antigravity|gemini|claude (claude: only its WebFetch), with the event on stdin. Checked on the real CLIs (2026-11-30):
+Usage: cli_gate.py codex|grok|antigravity|gemini|claude (claude: only its WebFetch; grok web: only the pages it opens), with the event on stdin. Checked on the real CLIs (2026-11-30):
   codex 0.172   hooks given with -c hooks.PreToolUse=… run only with --dangerously-bypass-hook-trust; the event is Claude's
                 (tool_name, tool_input, cwd, tool_use_id). It refuses an "allow" answer, so an allowed call gets no answer at all.
   grok 1.0.92   hooks in the workspace's .grok/hooks/ (the folder is trusted with --trust); the event carries Claude's names too
@@ -15,7 +15,7 @@ Usage: cli_gate.py codex|grok|antigravity|gemini|claude (claude: only its WebFet
 Anything unexpected is a refusal: exit 2, which every one of them treats as "do not run it".
 """
 import collections, json, os, re, shlex, signal, sys, urllib.parse
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+if 'zook_gate' not in sys.modules: sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # there already: the checked copy a held Grok runs, whose folder is not to be trusted
 import zook_gate  # noqa: E402  (next to this file)
 
 # Each CLI's own tool names, as the names zook_gate.py reads (its SHELL_TOOLS, READ_TOOLS, WRITE_TOOLS, 'delete').
@@ -64,6 +64,53 @@ def _patch_takes(text):
             if found.group(1): files.append((marks[-1][0], found.group(3), [], []))
         elif files and not line.startswith(('@@', '***')): files[-1][2 if line.startswith('-') else 3].append(line[1:])
     return marks, [(path, None if what == 'Add' else out) for what, path, out, left in files if what != 'Delete' and not ''.join(left).strip() and (what == 'Add' or out)]
+
+
+def _patch_data(text):
+    """What a patch adds, changes, moves, deletes and empties, as decide() reads it; None when it names no file."""
+    (found, takes), moves, last = _patch_takes(text), [], ''
+    for what, path in found:
+        if what == 'Move' and last: moves.append((last, path))  # Update File: a, then Move to: b
+        last = path if what == 'Update' else ''
+    return {'paths': [p for _, p in found], 'deleted': [p for what, p in found if what == 'Delete'], 'moves': moves, 'takes': takes} if found else None
+
+
+PATCHERS = ('apply_patch', 'applypatch')  # Codex puts this program on its shell's path: the patch is its argument, or comes in on its input
+PATCH_TEXT = re.compile(r'\*\*\* Begin Patch.*?(?:\*\*\* End Patch|\Z)', re.S)
+
+
+def _patch_places(command, depth=0):
+    """For each apply_patch a shell line runs: (the folder it runs in, or None when not known; every folder it may run in, or None when one
+    cannot be known). Followed as the card's paths are (_here): a cd in ( … ), $( … ) or another shell ends with it."""
+    gate, fed = zook_gate, []; own, _, unsure = gate.shell_lines(command, fed=fed)
+    text = command if fed or unsure else own; out = []
+    parts = gate._split(gate._without_inner(text))[0]; frame = gate._frame(parts, gate._JOINS[0], None, bool(fed or unsure))
+    gate._LINES.append(text); gate._AT.append(frame); gate._FOLDERS[0] = {}
+    try:
+        for inner in gate._inner(text) if depth < 4 else (): out += _patch_places(inner, depth + 1) if inner else []
+        for n, part in enumerate(parts):
+            frame['at'] = n; words = gate._start(gate._redirects(part)[0]); name, args = os.path.basename(words[0]) if words else '', words[1:]
+            if name in PATCHERS and args[:1] not in (['--help'], ['-h'], ['--version']): out.append((None if gate._elsewhere(frame) else gate._here(), gate._folders()))
+            if name in gate.SHELLS and depth < 4:
+                script = next((args[i + 1] for i, a in enumerate(args[:-1]) if re.fullmatch(r'-[a-z]*c[a-z]*', a)), '')
+                out += _patch_places(script, depth + 1) if script else []
+    finally: gate._LINES.pop(); gate._AT.pop(); gate._FOLDERS[0] = {}
+    return out
+
+
+def _patches(command, cwd):
+    """[(patch, folder, folders)] a shell line applies with apply_patch (the folders as in _patch_places); the patch is None when what it
+    changes is not on the line."""
+    if not any(p in command for p in PATCHERS): return []
+    held, zook_gate._CWD[0] = zook_gate._CWD[0], cwd
+    try: places = _patch_places(PATCH_TEXT.sub(lambda m: 'PATCH' if m.group().endswith('End Patch') else m.group(), command))  # its text moves nothing
+    finally: zook_gate._CWD[0] = held
+    if not places: return []
+    texts = [t if '\n' in t else t.replace('\\n', '\n') for t in PATCH_TEXT.findall(command)]  # $'…\n…', printf '…\n…'
+    if len(texts) != len(places) and any(p != places[0] for p in places):  # which patch goes where is not known
+        every = None if any(p[1] is None for p in places) else list(dict.fromkeys(f for p in places for f in p[1]))
+        places = [(None, every)] * len(places)
+    return [(_patch_data(t),) + places[min(i, len(places) - 1)] for i, t in enumerate(texts)] + [(None,) + p for p in places[len(texts):]]
 
 
 def _whole(path, lines):
@@ -205,12 +252,8 @@ def read_event(kind, event):
     low = tool.lower()
     if low in ('apply_patch', 'applypatch'):  # Codex: the patch text names the files it adds, changes, moves and deletes
         text = next((data[k] for k in ('command', 'patch', 'input') if isinstance(data.get(k), str)), '')
-        (found, takes), moves, last = _patch_takes(text), [], ''
-        if not found: raise ValueError('patch')  # a patch Zook cannot read: refused
-        for what, path in found:
-            if what == 'Move' and last: moves.append((last, path))  # Update File: a, then Move to: b
-            last = path if what == 'Update' else ''
-        data = {'paths': [p for _, p in found], 'deleted': [p for what, p in found if what == 'Delete'], 'moves': moves, 'takes': takes}
+        data = _patch_data(text)
+        if not data: raise ValueError('patch')  # a patch Zook cannot read: refused
     if low == 'write_stdin':  # Codex: text typed into a program that is already open; none only waits for more output
         chars = data.get('chars')
         if chars is not None and not isinstance(chars, str): raise ValueError('chars')
@@ -221,6 +264,7 @@ def read_event(kind, event):
     if shell and kind == 'codex': data['opens'] = _opens(data['command'])
     cwd, where = str(event.get('cwd') or ''), str(data.pop('_cwd', '') or '')
     cwd = os.path.join(cwd, where) if where else cwd  # a relative folder is from where the CLI is
+    if shell and kind == 'codex': data['patches'] = _patches(data['command'], cwd)
     return tool, data, cwd, str(ident or '')[:100]
 
 
@@ -234,6 +278,8 @@ def decide(tool, data, cwd):
     checked for each file it deletes and moves, then for the rest, those it empties too, as one write. Every check must allow."""
     src, dst = data.pop('_src', None), data.pop('_dst', None)
     deleted, moves = data.pop('deleted', None) or [], data.pop('moves', None) or []
+    patches = data.pop('patches', None)
+    if patches: return _with_patches(tool, dict(data), cwd, patches)
     takes, opens, low = data.pop('takes', None) or [], data.pop('opens', ''), tool.lower()
     if low in WEB_TOOLS:
         actions = _web_actions(data)
@@ -263,9 +309,52 @@ def decide(tool, data, cwd):
     return _asked([zook_gate._hit('unclear', '開啟「%s」等待輸入，Zook 可能看不到之後輸入的內容' % opens)])
 
 
-def _asked(actions):
-    """(allowed, why) from the user's answer on one card, never 「總是同意」's; nothing to ask is allowed."""
-    if not actions or zook_gate.ask(actions, True): return True, ''
+def _with_patches(tool, data, cwd, patches):
+    """decide() for a shell line that applies patches: each patch as Codex's own tool is read, and the line itself, on one card."""
+    real, held, asked = zook_gate.ask, [], []
+    def collect(actions, whole=False): held.extend(a for a in actions if a not in held); return True
+    def ask(actions, whole=False):
+        first = [] if asked else held; asked.append(True)
+        rest = [a for a in actions if a not in first]
+        return real(first + rest, whole) if len(first + rest) <= zook_gate.MAX_ACTIONS else real(first, whole) and real(rest, whole)
+    try:
+        zook_gate.ask = collect
+        for patch, folder, folders in patches:
+            if not patch: collect([zook_gate._hit('unclear', '（apply_patch 要改的內容看不到）')]); continue
+            fixed = all(os.path.isabs(zook_gate._expand(p)) for p in patch['paths'])
+            allowed, why = decide('apply_patch', dict(patch), folder or cwd) if folder or fixed else _patch_anywhere(patch, cwd, folders)
+            if not allowed: return allowed, why
+        if len(held) > zook_gate.MAX_ACTIONS: return False, '這一步要做太多件需要核准的事，一張核准卡放不下。請分成幾次。'
+        zook_gate.ask = ask
+        allowed, why = decide(tool, data, cwd)
+    finally: zook_gate.ask = real
+    return (allowed, why) if not allowed or asked else _asked(held, False)
+
+
+NOWHERE = '（看不出是哪個資料夾）'
+
+
+def _patch_anywhere(patch, cwd, folders):
+    """decide() for a patch whose folder is not known: judged in every folder it may be in, the strictest counting, and what depends on
+    the folder says so, so that the card never names a file of the same name elsewhere. No folder known at all: asked."""
+    ask, seen = zook_gate.ask, []
+    try:
+        for folder in (folders or [cwd]) + [os.path.join(cwd, NOWHERE)]:  # the last: what is asked there too does not depend on the folder
+            one = []; zook_gate.ask = lambda actions, whole=False: one.extend(actions) or True
+            allowed, why = decide('apply_patch', dict(patch), folder)
+            if not allowed and NOWHERE not in folder: return allowed, why
+            seen.append((folder, one))
+    finally: zook_gate.ask = ask
+    same, found = seen.pop()[1], [] if folders else [zook_gate._hit('unclear', '（看不出 apply_patch 改的是哪個資料夾裡的檔案）')]
+    for folder, actions in seen:
+        found += [(k, t) if (k, t) in same else (k, t.replace(zook_gate._where(folder).rstrip('/') + '/', '') + NOWHERE) for k, t in actions]
+    if any(len(t) > zook_gate.MAX_TITLE for _, t in found): return False, '看不出 apply_patch 改的是哪個資料夾，檔名又太長，一張核准卡放不下。請寫出完整的資料夾再試。'
+    return (True, '') if not found or ask(list(dict.fromkeys(found))) else (False, '')
+
+
+def _asked(actions, whole=True):
+    """(allowed, why) from the user's answer on one card, never 「總是同意」's (whole); nothing to ask is allowed."""
+    if not actions or zook_gate.ask(actions, whole): return True, ''
     return False, '沒有獲准（使用者沒有允許，或這一則只能讀）：%s。' % '；'.join(dict.fromkeys(a[1] + '那個網站' * (len(a) > 2) for a in actions))
 
 
@@ -302,11 +391,14 @@ def main():
         if not isinstance(event, dict): raise ValueError('not an object')
         if kind != 'gemini' and str(event.get('hook_event_name') or event.get('hookEventName') or '') in ('SessionStart', 'session_start'): return 0
         if kind != 'claude': zook_gate._mark('tool')  # the sign that this hook really runs in this CLI (gate.py checks it after the reply)
+        pages = sys.argv[2:3] == ['web']  # a held Grok: only the pages it opens are looked at; its own rules decide the rest
+        if pages and str(event.get('tool_name') or event.get('toolName') or '').lower() not in WEB_TOOLS: return 0
         tool, data, cwd, ident = read_event(kind, event)
         zook_gate._TOOL_USE[0] = ident
         allowed, why = decide(tool, data, cwd)
+        if allowed and kind == 'gemini' and tool.lower() not in zook_gate.READ_TOOLS: zook_gate._mark('did')  # more than reading: not to be done again
         if not allowed: why += ' 請不要改用其他方法繞過，直接告訴使用者。'
-        out = answer(kind, allowed, why)
+        out = answer(kind, allowed, why) if not (pages and allowed) else None
         if out is not None: print(json.dumps(out, ensure_ascii=False))
         return 0
     except Exception:

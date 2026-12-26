@@ -26,6 +26,13 @@ def _whole(full, part):
     return full == part or (full.endswith(part) and not full[len(full) - len(part) - 1].isalnum())
 CHECKER_NAME_WRITES = re.compile(r'撰寫|寫手|起草|整理|製作|設計|開發|企劃|規劃')  # 「驗收報告撰寫」 makes a document about checking; 「文件審核員」 checks
 CHECKER_NOT = re.compile(r'[不沒没非無无別]')  # 「不負責查核」「我不是負責查核的」: said not to be its job
+CHECKER_NOT_NOT = re.compile(r'不只|不僅|不但|不斷|不同|不論|無論|無誤|非常|特別|個別|分別|類別|級別|識別|別人|別家|別的|有沒有|是不是')  # not a refusal, whatever the character
+# Words that say checking is not its job: the refusal reaches the duty itself (「不需要負責查核」「不要讓我…查核」「沒有義務…查核」), not something else in
+# the clause (「不改動原稿的情況下負責查核」「不做設計只負責查核」 still check, and so still only read).
+CHECKER_REFUSED = re.compile(r'[不沒没非无無别別](?:(?:是|有|用|必|需|須|要|再|會|能|可|以|應|該|想|願|意|得|法|曾|常|一定|直接|由|讓|叫|請|你|我|他|她|正?在|辦法|一?[個位]|太|打算|適合|被|指派|安排|時間|空|資格|權限)*(?:負責|專門|主要|擔任|身為|作為)+(?:(?!只|負責|專門|主要|擔任).)*'
+                             r'|(?:是|有|用|必|需|須|要|再|會|能|可|以|應|該|想|願|意|正?在|辦法)*(?:做|進行)?'
+                             r'|(?:要|用|必|需要|准|想|希望|願意|能|可以|會|該|應該)?(?:讓|叫|請|派|找|由)(?:你|我|他|她)(?:(?!只|專門|而是|但).)*'
+                             r'|有?(?:義務|責任|必要)(?:(?!只|專門|而是|但).)*)(?:查核|驗收|審核|審查|校對|稽核|覆核|複核|把關|檢查)$')
 CHECKER_WRITES = re.compile(r'撰寫|寫|整理|製作|起草|報告|文件|紀錄|記錄|表單|清單')  # 「主要撰寫驗收報告」: it makes a document about checking
 MODERATOR_RULES['split_check'] = ['現在輪到你查核。照主持人分派給你的查核工作（沒有分派時，查核其他成員這次交出的成果），實際打開要查的檔案（成員交的，或使用者給的）逐項核對，不要只看別人的說法。',
                                   '第一行只寫【判定】同意、【判定】有疑慮、【判定】有錯誤 或 【判定】無法查核 其中之一，接著用最多 4 點說明依據；有檔案沒打開，就寫明哪個沒看，不能判定通過。原檔和文字版都讀不到時寫【判定】無法查核，不要因為讀不到就判有疑慮或有錯誤。',
@@ -33,7 +40,7 @@ MODERATOR_RULES['split_check'] = ['現在輪到你查核。照主持人分派給
                                   '只讀：不要修改、重做或另存任何檔案，也不要對外動作。', _NO_MENTION]
 MODERATOR_RULES['split_resave'] = ['你剛才說交了檔案，但 Zook 檢查到群組檔案裡沒有。只把那些檔案存好，不要改內容或做別的事。',
                                    '存好後用一兩句話回報存了哪些檔名；存不了就直接說存不了和原因，不要說已經存好。', _NO_MENTION]
-MODERATOR_RULES['split_plan'] = MODERATOR_RULES['split_plan'][:-1] + ['負責查核或驗收的成員，Zook 會等其他成員交件後才請他查核；他那一行寫要查什麼。', _NO_MENTION]
+MODERATOR_RULES['split_plan'] = MODERATOR_RULES['split_plan'][:-1] + ['成員會同時開始，不要派需要等別人交件的工作；有先後的合併給同一位。', '負責查核或驗收的成員，Zook 會等其他成員交件後才請他查核；他那一行寫要查什麼。', _NO_MENTION]
 
 
 CHECK_MODES = ('auto', 'none', 'same', 'pick')  # the group form's 驗收方式 (#296); 'name' (or none) is a group from before it
@@ -85,7 +92,7 @@ def named_checker(bot):
     if not CHECKER_NAME_WRITES.search(name) and any(not CHECKER_NOT.search(re.sub('不只|不僅|不但', '', name[:hit.start()])) for hit in CHECKER_NAME.finditer(name)): return True  # 「非查核員」「不負責查核員」 are not
     persona = re.split(r'[。.！!？?\n]', str((bot or {}).get('persona') or (bot or {}).get('instructions') or '').strip())[0][:80]  # its first sentence says what it is now
     clause = lambda hit: re.split(r'[，,；;、]', persona[:hit.start()])[-1]  # the words before it in the same clause
-    return any(not re.search(r'曾|以前|過去|原本|之前|前任', clause(hit)) and not CHECKER_NOT.search(re.sub('不只|不僅|不但', '', persona[max(0, hit.start() - 4):hit.end()])) and not CHECKER_WRITES.search(hit.group(0) + re.split(r'[，。,.；;、\n]', persona[hit.end():hit.end() + 4])[0])
+    return any(not re.search(r'曾|以前|過去|原本|之前|前任', clause(hit)) and not CHECKER_REFUSED.search(CHECKER_NOT_NOT.sub('', clause(hit) + hit.group(0))) and not CHECKER_WRITES.search(hit.group(0) + re.split(r'[，。,.；;、\n]', persona[hit.end():hit.end() + 4])[0])
                for hit in CHECKER_DUTY.finditer(persona))
 
 

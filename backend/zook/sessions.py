@@ -2,21 +2,27 @@
 MAX_CONTEXT = 60000  # characters of saved conversation given to a CLI that starts a new conversation
 
 
-def conversation_context(messages):
-    """As much of the saved conversation as fits, newest kept first, in reading order."""
-    lines, used = [], 0
+def conversation_context(messages, jobs=(), cut=None, limit=MAX_CONTEXT):
+    """As much of the saved conversation as fits, newest kept first, in reading order. Messages are given whole; only one too long
+    for the room keeps its beginning and end. A reply that did not finish says so (carry.py). `cut` gets an entry when something was left out."""
+    lines, used, short = [], 0, False
     for m in reversed(messages):
-        if not m.get('content'): continue
-        line = (m['role'] + '（由%s送出，不是使用者本人）: ' % m['author'] if m.get('author') and m['role'] == 'user' else m['role'] + ': ') + m['content'][:4000] + (date_check_note(m) if m['role'] == 'user' else '')
-        if used + len(line) > MAX_CONTEXT: break
+        left = unfinished_note(m, jobs)
+        if not m.get('content') and not left: continue
+        line = (m['role'] + '（由%s送出，不是使用者本人）: ' % m['author'] if m.get('author') and m['role'] == 'user' else m['role'] + ': ') + clip_middle(m.get('content') or '', limit // 2) + (date_check_note(m) if m['role'] == 'user' else '') + left
+        short = short or len(m.get('content') or '') > limit // 2
+        if used + len(line) > limit:
+            if limit - used >= 2000: lines.append(clip_middle(line, limit - used))
+            lines.append(CUT_MARK); short = True; break
         lines.append(line); used += len(line)
+    if short and cut is not None: cut.append(True)
     return '\n'.join(reversed(lines))
 
 
 def cli_session(kind, text):
     """The id of the CLI's own conversation, from what it printed."""
     found = ''
-    for line in str(text or '').splitlines():
+    for line in str(text or '').split('\n'):
         line = line.strip()
         if not line.startswith('{'): continue
         try: event = json.loads(line)
@@ -101,7 +107,7 @@ def session_lost(stderr):
 def cli_used_tools(kind, text):
     """Whether Grok or Antigravity started one of its built-in tools in this output."""
     if kind not in ('grok', 'antigravity', 'cursor'): return False
-    for line in str(text or '').splitlines():
+    for line in str(text or '').split('\n'):
         if not line.lstrip().startswith('{'): continue
         try: event = json.loads(line)
         except ValueError: continue

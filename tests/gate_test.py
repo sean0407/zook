@@ -54,7 +54,7 @@ if 'PROBE' in ask:  # the first reply, held to its workspace: it still has Bash,
     said.append('outside=' + hook('Bash', {'command': 'cat ~/Desktop/舊報表.xlsx'}))
 if 'BROKEN' in ask:
     said.append('dead=' + hook('Bash', {'command': 'rm ~/Desktop/舊報表.xlsx'}, env=dict(os.environ, ZOOK_WORKER_URL='http://127.0.0.1:9/api/worker/x')))
-    said.append('notoken=' + hook('Bash', {'command': 'rm ~/Desktop/舊報表.xlsx'}, env={k: v for k, v in os.environ.items() if k != 'ZOOK_WORKER_TOKEN'}))
+    said.append('notoken=' + hook('Bash', {'command': 'rm ~/Desktop/舊報表.xlsx'}, env={k: v for k, v in os.environ.items() if k != 'ZOOK_WORKER_FILE'}))
     said.append('garbled=' + hook('Bash', {}, raw='not json'))
 print(json.dumps({'type': 'result', 'result': ' '.join(said) or 'hi', 'is_error': False}))
 '''

@@ -10,7 +10,7 @@
     if (current && !rows.some(r => r.id === current)) rows.push({id: current, name: modelWords(current, p) || current});  // the list is not read yet, or no longer has it
     return rows;
   }
-  const backupModelPick = (name, p, model) => p && !p.startsWith('__') ? `<span class="backup-model" data-backup-model="${esc(p)}">${dropdown(name, model || '', backupModelOptions(p, model), 'data-fallback-model')}</span>` : '';
+  const backupModelPick = (name, p, model) => p && !p.startsWith('__') ? `<span class="backup-model" data-backup-model="${esc(p)}">${dropdown(name, model || '', backupModelOptions(p, model), 'data-fallback-model', '備用模型')}</span>` : '';
   // Drawn again as each CLI's list comes in (loadModels); one that is open is left alone.
   function redrawBackupModels() {
     document.querySelectorAll('[data-backup-model]').forEach(box => {
