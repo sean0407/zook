@@ -25,7 +25,9 @@ def queue_add(store, bot, body, origin='user', chat_id=None):
     for key in ('plan', 'long'):
         if body.get(key): entry[key] = True
     if origin != 'user': entry['origin'] = origin  # who put it in line is who started the turn it becomes
-    line.append(entry); store.save()
+    line.append(entry)
+    try: store.save()
+    except OSError: line.remove(entry); raise  # the user is told it did not go in, so it must not be sent later
     return entry
 
 
@@ -104,7 +106,7 @@ class Waiting:
                     self.send_to_bot(bot, entry['content'], inventory, chat_id=entry['chatId'], attachments=attachments_for(store, entry.get('attachments')) or None,
                                      effort=entry.get('effort'), plan=bool(entry.get('plan')), long=bool(entry.get('long')), origin=entry.get('origin') or 'user',
                                      author='本機腳本' if entry.get('origin') == 'script' else None, queue_id=entry['id'])
-                except Busy:
+                except (Busy, NotSaved):  # still busy, or the disk is full: it keeps its place
                     bot['queue'].insert(0, entry); return
                 except Exception as exc:
                     # It cannot be sent after all (the model was removed meanwhile, a file is gone). Shown as a failed message, never dropped
@@ -117,5 +119,6 @@ class Waiting:
         if again: self.queue_drain(bot_id)  # the next one in line
 
     def queue_drain_all(self):
-        with self.store.lock: waiting = [b['id'] for b in self.store.data['bots'] if b.get('queue')]
+        last = lambda b: next((j for j in reversed(self.store.data['jobs']) if j.get('botId') == b['id'] and j.get('chatId') == b['queue'][0].get('chatId') and not j.get('groupId')), None)
+        with self.store.lock: waiting = [b['id'] for b in self.store.data['bots'] if b.get('queue') and not queue_waits(self.store, last(b))]  # a line held by a failed reply is still held after a restart
         for bot_id in waiting: self.queue_drain(bot_id)

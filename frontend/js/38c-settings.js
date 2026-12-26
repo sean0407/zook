@@ -16,7 +16,7 @@
     selects.forEach(sel => {
       const options = [...sel.options].map(o => ({id: o.value, name: o.textContent, group: o.parentElement?.tagName === 'OPTGROUP' ? o.parentElement.label : ''}));
       const box = document.createElement('div');
-      box.innerHTML = dropdown(sel.name + 'Menu', sel.value, options, `data-mirror-of="${esc(sel.name)}"`);
+      box.innerHTML = dropdown(sel.name + 'Menu', sel.value, options, `data-mirror-of="${esc(sel.name)}"`, sel.getAttribute('aria-label') || '');
       const dd = box.firstElementChild, old = sel.parentElement.querySelector(':scope > .dd[data-mirror]'), focused = old?.contains(document.activeElement);
       dd.dataset.mirror = ''; dd.querySelector('.dd-btn').disabled = sel.disabled;
       if (old?.classList.contains('open')) {  // the list arrived while it is open: new choices in place, the menu stays open
@@ -51,16 +51,42 @@
     lastChanged = null;
     try {
       const out = await post('settings', change, 'PATCH');
-      if (seq !== autoSave.seq) return false;
+      if (seq !== autoSave.seq) return 'late';  // saved, but a later answer is the one to show
       state.data.settings = out; state.savedFlash = {title, at: Date.now()}; setTimeout(showSavedFlash);
       return true;
-    } catch (err) { if (seq === autoSave.seq) toast(err.message); return false; }
+    } catch (err) { if (err.status === 409 && 'rulesBase' in change) return 'changed'; if (seq === autoSave.seq) toast(err.message); return false; }
   }
+  // One save at a time: the next one starts from what this one saved, so a change that is not from here is never taken for our own.
   async function saveRules(box) {
     clearTimeout(saveRules.timer);
+    if (saveRules.busy) { saveRules.next = box; return; }
     const value = box.value;
     if (value.trim() === (state.data.settings.rules || '')) { state.rulesDraft = null; return; }
-    if (await autoSave('自訂指示', {rules: value}) && box.value === value) state.rulesDraft = null;
+    saveRules.busy = true; saveRules.next = null;
+    try {
+      const done = await autoSave('自訂指示', {rules: value, rulesBase: state.rulesBase ?? (state.data.settings.rules || '')});
+      if (done === 'changed') saveRules.next = await rulesElsewhere() ? $('#rules-form textarea') || {value: state.rulesDraft || ''} : null;
+      else if (done) {
+        state.rulesBase = state.data.settings.rules = value.trim();
+        if (box.value === value) state.rulesDraft = null;
+      }
+    } finally { saveRules.busy = false; }
+    if (saveRules.next) return saveRules(saveRules.next);
+  }
+  // 自訂指示 were changed elsewhere while they were typed here: the person says which to keep, and what was typed can still be brought back.
+  // Closing the question without choosing changes nothing: what was typed stays in the box, not saved. True: save what was typed.
+  async function rulesElsewhere() {
+    try {
+      const now = (await api('state')).settings.rules || '';
+      const mine = await ask({title: '自訂指示已在別處改過', lines: ['另一台 Mac 或另一個視窗剛改過，你這次打的還沒有存。', '別處的內容：' + (now.length > 200 ? now.slice(0, 200) + '…' : now || '（空白）')], ok: '改存我打的', keep: '用別處的內容', danger: false});
+      if (mine === null) { toast('你打的還沒有存，先留在輸入框裡'); return false; }
+      state.data.settings.rules = state.rulesBase = now;
+      if (mine) return true;
+      const box = $('#rules-form textarea'), typed = box?.value ?? state.rulesDraft;
+      state.rulesDraft = null; if (box) box.value = now;
+      toast('已改用別處的內容', 10000, {label: '改存我打的', run: () => { state.rulesDraft = typed; keepRulesDraft(); saveRules({value: typed}); }});
+    } catch (err) { toast(err.message); }
+    return false;
   }
   const soon = (fn, ms) => { clearTimeout(soon.timer); soon.timer = setTimeout(fn, ms); };
   document.addEventListener('change', e => {
@@ -69,8 +95,8 @@
     setTimeout(() => saveModelSettings(form));  // after 50-forms.js has put the choice into the form
   });
   document.addEventListener('input', e => {
-    if (e.target.name === 'modelCustom' && e.target.form?.id === 'settings-form') soon(() => saveModelSettings(e.target.form), 900);
-    if (e.target.name === 'rules' && e.target.closest('#rules-form')) { state.rulesDraft = e.target.value; clearTimeout(saveRules.timer); saveRules.timer = setTimeout(() => saveRules(e.target), 900); }
+    if (e.target.name === 'modelCustom' && e.target.form?.id === 'settings-form' && !e.isComposing) soon(() => saveModelSettings(e.target.form), 900);
+    if (e.target.name === 'rules' && e.target.closest('#rules-form')) { if (state.rulesDraft == null) state.rulesBase = state.data.settings.rules || ''; state.rulesDraft = e.target.value; clearTimeout(saveRules.timer); if (!e.isComposing) saveRules.timer = setTimeout(() => saveRules(e.target), 900); }  // half-composed words are not saved
   });
   document.addEventListener('focusout', e => { if (e.target.name === 'rules' && e.target.closest?.('#rules-form')) saveRules(e.target); });
   // Typing that has not been saved yet survives the page being drawn again.
@@ -133,22 +159,7 @@
   // Keyboard: 「跳到頁面內容」 skips the sidebar (#188⑤).
   document.addEventListener('click', e => {
     if (!e.target.closest?.('[data-skip]')) return;
-    const inner = $('.page-inner');
-    const first = inner?.querySelector('button:not([disabled]), [href], input:not([type=hidden]):not([hidden]), textarea');
+    const inner = $('.page-inner') || $('.main');
+    const first = $('#chat-input') || inner?.querySelector('button:not([disabled]), [href], input:not([type=hidden]):not([hidden]), textarea');
     first?.focus();
   });
-  // A switch or menu that was just used keeps the keyboard when the page is drawn again, instead of it going back to the top.
-  function focusedControl() {
-    const a = document.activeElement;
-    if (!a || a === document.body) return null;
-    const dd = a.closest?.('.dd');
-    if (dd) { const name = dd.querySelector('input[type=hidden]')?.name; return name ? {dd: name} : null; }
-    if (a.matches?.('.switch') && a.getAttribute('aria-label')) return {sw: a.getAttribute('aria-label')};
-    return null;
-  }
-  function restoreControlFocus(k) {
-    if (!k || (document.activeElement && document.activeElement !== document.body)) return;
-    const el = k.dd ? [...document.querySelectorAll('.dd > input[type=hidden]')].find(i => i.name === k.dd)?.closest('.dd').querySelector('.dd-btn')
-      : [...document.querySelectorAll('.switch')].find(x => x.getAttribute('aria-label') === k.sw);
-    el?.focus({preventScroll: true});
-  }

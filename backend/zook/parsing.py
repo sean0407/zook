@@ -64,7 +64,7 @@ def add_thinking(out, text):
 def parse_cli_output(provider, text, model=''):
     """Reply text, token usage and quota snapshot from Codex --json / Claude stream-json output."""
     objs = []
-    for line in text.splitlines():
+    for line in text.split('\n'):  # one event a line; U+2028 and the like are part of what is said
         line = line.strip()
         if line.startswith('{'):
             try:
@@ -76,7 +76,7 @@ def parse_cli_output(provider, text, model=''):
             whole = whole_json(text)
             if isinstance(whole, dict): objs.append(whole)
         except ValueError: pass
-    out = dict(content='', usage=None, quota=None, error='', isError=False, unparsable=False, web=[], thinking=[])
+    out = dict(content='', usage=None, quota=None, error='', isError=False, unparsable=False, web=[], thinking=[], earlier=[], open=False)  # earlier: what it said before an action; open: it may be cut short (carry.py)
     if provider == 'plain':
         out['content'] = ANSI.sub('', text).strip(); return out
     if provider == 'antigravity':
@@ -85,9 +85,11 @@ def parse_cli_output(provider, text, model=''):
         out['content'] = str(d.get('response') or '').strip()
         if d.get('status') != 'SUCCESS': out['isError'] = True; out['error'] = str(d.get('error') or out['content'])[:2000]
         # The result's figures are the whole conversation's so far (every earlier message too); each finished step's are its own.
-        steps = {}
+        steps, said = {}, {}
         for o in objs:
             step = o.get('step_update') if o.get('event') == 'step_update' and isinstance(o.get('step_update'), dict) else {}
+            if step.get('step_type') == 'agent_response' and isinstance(step.get('text_delta'), str): said[step.get('step_index')] = said.get(step.get('step_index'), '') + step['text_delta']
+            elif step.get('step_type') == 'tool': out['earlier'] += said.values(); said = {}
             if step.get('state') == 'DONE' and isinstance(step.get('usage'), dict): steps[('step', step['step_index']) if 'step_index' in step else ('line', len(steps))] = step['usage']
             if step.get('state') == 'DONE' and step.get('step_type') == 'tool':  # a file it wrote or a command it ran, for 動態 and 產出
                 tool = str(step.get('tool_name') or '').lower(); info = step.get('tool_info') if isinstance(step.get('tool_info'), dict) else {}
@@ -109,7 +111,7 @@ def parse_cli_output(provider, text, model=''):
                 words = ''.join(b.get('text', '') for b in o['message'].get('content') or [] if isinstance(b, dict) and b.get('type') == 'text' and isinstance(b.get('text'), str))
                 (partial if 'timestamp_ms' in o else chunks).append(words)
             elif kind == 'tool_call' and o.get('subtype') == 'started':
-                chunks, partial = [], []  # only what it says after its last action is the reply
+                out['earlier'].append(''.join(chunks or partial)); chunks, partial = [], []  # what it says after its last action is the reply
                 call = o.get('tool_call') if isinstance(o.get('tool_call'), dict) else {}
                 name = next(iter(call), ''); raw = (call.get(name) or {}).get('args') if isinstance(call.get(name), dict) else {}
                 raw = raw if isinstance(raw, dict) else {}
@@ -139,6 +141,7 @@ def parse_cli_output(provider, text, model=''):
     if provider == 'grok':
         # grok --output-format json: {text, usage{input_tokens, cache_read_input_tokens, ...}, total_cost_usd, modelUsage}
         end = next((o for o in reversed(objs) if o.get('type') == 'end'), None)
+        if end is None and any(o.get('type') in ('text', 'tool_call', 'thought') for o in objs): end = dict(error='回覆沒有完成。')  # its output stopped midway
         if end is not None:
             # grok --output-format streaming-json: text deltas, tool_call events, then one 'end' event with usage.
             chunks, listed_web = [], False
@@ -146,7 +149,7 @@ def parse_cli_output(provider, text, model=''):
                 kind = o.get('type')
                 if kind == 'text': chunks.append(str(o.get('data') or ''))
                 elif kind == 'tool_call':
-                    chunks = []  # Keep only what the Bot says after its last action.
+                    out['earlier'].append(''.join(chunks)); chunks = []  # what the Bot says after its last action is the reply
                     tool = str(o.get('toolName') or o.get('kind') or '').lower(); raw = o.get('rawInput') if isinstance(o.get('rawInput'), dict) else {}
                     if tool in ('write', 'edit', 'search_replace', 'multi_edit') or o.get('kind') in ('write', 'edit'):
                         out['web'].append(native_action('write', raw.get('file_path') or raw.get('path') or ''))
@@ -158,9 +161,11 @@ def parse_cli_output(provider, text, model=''):
             d = dict(end, text=''.join(chunks))
             if listed_web: d = dict(d, modelUsage={k: dict(v, webSearchRequests=0) if isinstance(v, dict) else v for k, v in (d.get('modelUsage') or {}).items()})
             if end.get('stopReason') == 'cancelled' and not d['text'].strip(): d['error'] = '回覆被中斷。'
+            out['open'] = end.get('stopReason') in ('cancelled', 'max_tokens')
         else:
             d = next((o for o in reversed(objs) if 'text' in o or 'usage' in o), None)
         if d is None:
+            if objs: out['unparsable'] = True; return out  # events without an answer: never shown as one
             out['content'] = ANSI.sub('', text).strip(); return out
         out['content'] = str(d.get('text') or '').strip()
         if d.get('is_error') or d.get('error'): out['isError'] = True; out['error'] = str(d.get('error') or out['content'])[:2000]
@@ -205,14 +210,18 @@ def parse_cli_output(provider, text, model=''):
             elif kind in ('error', 'turn.failed'):
                 err = d.get('error') if isinstance(d.get('error'), dict) else d
                 out['error'] += str(err.get('message') or '')[:2000] + '\n'; out['isError'] = True
-        out['content'] = messages[-1].strip() if messages else ''
+        out['content'] = messages[-1].strip() if messages else ''; out['earlier'] = messages[:-1]
+        out['open'] = any(d.get('type') == 'turn.started' for d in objs) and not any(d.get('type') == 'turn.completed' for d in objs)
         if out['content']: out['isError'] = False
         if seen_usage: out['usage'] = dict(totals, model=model or '預設模型', costUsd=None)
         return out
-    result = None
+    result, said = None, []
     for d in objs:
         message = d.get('message') if d.get('type') == 'assistant' and isinstance(d.get('message'), dict) else {}
         for block in message.get('content') or []:
+            if isinstance(block, dict) and not d.get('parent_tool_use_id'):  # a helper it started is not the reply
+                if block.get('type') == 'text': said.append(str(block.get('text') or ''))
+                elif block.get('type') == 'tool_use': out['earlier'].append(''.join(said)); said = []
             if isinstance(block, dict) and block.get('type') == 'thinking': add_thinking(out, block.get('thinking'))
             elif isinstance(block, dict) and block.get('type') == 'tool_use' and block.get('name') in ('Read', 'Grep', 'Glob', 'LS'):
                 inp = block.get('input') if isinstance(block.get('input'), dict) else {}
@@ -235,7 +244,7 @@ def parse_cli_output(provider, text, model=''):
                 if isinstance(block, dict) and block.get('type') == 'tool_result':
                     mark_result(out, block.get('tool_use_id'), block.get('is_error') is True, json.dumps(block.get('content'), ensure_ascii=False)[:5000])
         if d.get('type') == 'rate_limit_event' and isinstance(d.get('rate_limit_info'), dict): out['quota'] = d['rate_limit_info']
-        if d.get('type') == 'result' or ('result' in d and 'type' not in d): result = d
+        if d.get('type') == 'result' or ('result' in d and 'type' not in d): result, said = d, []
     if result is None:
         out['unparsable'] = True; return out
     out['content'] = str(result.get('result') or '').strip()
@@ -347,12 +356,12 @@ def bot_usage(store):
     return dict(bots=result, days=days, untracked=sum(1 for j in store.data['jobs'] if j.get('status') == 'completed' and not j.get('usage')))
 
 
-def signal_group(proc, sig):
+def signal_group(proc, sig, strays=True):
     """Send a signal to a CLI and everything it started. False when nothing is left to signal. macOS refuses (EPERM) a group whose
     leader has ended but is not yet collected; then each process still in the group is signalled by itself, and the leader too
     while it was not collected yet."""
     proc = getattr(getattr(proc, 'cli', None), 'proc', None) or proc  # a kept CLI's reply (live.py) stands for its process
-    if isinstance(proc, HostedProc): return proc.signal(sig)  # through its runner, never by a number that may be reused (background.py)
+    if isinstance(proc, HostedProc): return proc.signal(sig, strays)  # through its runner, never by a number that may be reused (background.py)
     try: os.killpg(proc.pid, sig); return True
     except ProcessLookupError: return False
     except OSError: pass
@@ -385,7 +394,7 @@ def group_alive(proc):
     except OSError: return bool(group_members(proc.pid))
 
 
-def kill_group(proc): signal_group(proc, signal.SIGKILL)
+def kill_group(proc): signal_group(proc, signal.SIGKILL, False)  # what left the group was noted when it was asked to end (terminate_tree)
 
 
 def kill_and_collect(proc):
@@ -398,9 +407,51 @@ def kill_and_collect(proc):
         except subprocess.TimeoutExpired: pass
 
 
-def terminate_tree(proc):
-    if not signal_group(proc, signal.SIGTERM): return
+def process_table():
+    """{pid: (parent, group, when it started)} of everything that runs."""
+    try: out = subprocess.run(['/bin/ps', '-A', '-o', 'pid=,ppid=,pgid=,lstart='], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError): return {}
+    rows = [line.split(None, 3) for line in out.splitlines()]
+    return {int(r[0]): (int(r[1]), int(r[2]), r[3].strip()) for r in rows if len(r) == 4 and all(x.isdigit() for x in r[:3])}
+
+
+def left_group(pid, group, earlier=None):
+    """{pid: when it started} of what a CLI started that left its process group (a command given a session of its own). earlier:
+    what an earlier reply of a kept CLI left running, which is left out with everything it started."""
+    table, found, look = process_table(), {}, [pid]
+    while look:
+        parent = look.pop()
+        for child, (above, its_group, started) in table.items():
+            if above == parent and child not in found and child not in (pid, os.getpid()) and (earlier or {}).get(child) != started: found[child] = (its_group, started); look.append(child)
+    return {p: started for p, (its_group, started) in found.items() if its_group != group}
+
+
+def signal_left(left, sig):
+    """Only the very same processes: a number may be another program's by now."""
+    now = process_table() if left else {}
+    for pid, started in left.items():
+        if now.get(pid, (0, 0, ''))[2] != started: continue
+        try: os.kill(pid, sig)
+        except OSError: pass
+
+
+def note_earlier(proc):
+    """A kept CLI is about to get its next message: what it has running outside its group belongs to earlier replies, so stopping the
+    new one leaves it alone."""
+    if isinstance(proc, HostedProc):
+        try: proc.control({'action': 'turn'})
+        except (OSError, ValueError, http.client.HTTPException): pass
+    elif proc.poll() is None: proc.earlier = left_group(proc.pid, proc.pid)
+
+
+def terminate_tree(proc, strays=True):
+    """End a CLI and what it started. strays: also what this reply started that left its process group, found before anything is stopped."""
+    inner = getattr(getattr(proc, 'cli', None), 'proc', None) or proc
+    left = left_group(inner.pid, inner.pid, getattr(inner, 'earlier', None)) if strays and isinstance(inner, subprocess.Popen) and inner.returncode is None else {}  # under a runner: runner.py
+    sent = signal_group(proc, signal.SIGTERM, strays); signal_left(left, signal.SIGTERM)
+    if not sent and not left: return
     # Kill the process group even if its leader exited; descendants may still run.
-    timer = threading.Timer(2.0, kill_and_collect, (proc,)); timer.daemon = True; timer.start()
+    def later(): signal_left(left, signal.SIGKILL); kill_and_collect(proc)
+    timer = threading.Timer(2.0, later); timer.daemon = True; timer.start()
 
 
