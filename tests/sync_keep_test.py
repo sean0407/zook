@@ -378,6 +378,12 @@ class NewerWinsTest(Case):
         self.a.leave(); self.set(self.a, '改'); self.folder = self.a.folder = self.b.folder = self.root / 'cloud2'; self.folder.mkdir()
         self.b.join(); self.a.join(); self.rounds(); self.assertEqual(self.both(self.get), ('較新', '較新'))
 
+    def test_half_a_character_in_another_macs_file_does_not_stop_the_rounds(self):
+        self.together('x'); self.set(self.a, '改過 HALF'); self.a.sync()
+        for path in self.folder.glob('zook-sync-*.json'): path.write_text(path.read_text(encoding='utf-8').replace('HALF', '\\ud83d'), encoding='utf-8')
+        self.b.sync(); self.set(self.b, '之後照常'); self.rounds()
+        self.assertEqual(self.both(self.get), ('之後照常', '之後照常'))
+
 
 if __name__ == '__main__':
     unittest.main()
