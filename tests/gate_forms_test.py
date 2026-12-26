@@ -638,33 +638,27 @@ class Forms(unittest.TestCase):
 
     def test_what_a_file_of_a_database_loses(self):
         Path(self.work, 'gone.sql').write_text('DROP TABLE users;\n'); Path(self.work, 'more.sql').write_text('INSERT INTO t VALUES (1);\n'); Path(self.work, 'big.sql').write_text('-- x\n' * 200000)
-        self.asked('delete', 'psql -f gone.sql app', 'psql app -fgone.sql', 'psql --file=gone.sql app', 'psql app < gone.sql', 'mysql app < gone.sql', 'mysql -f app < gone.sql', 'cat gone.sql | psql app', 'cd sub && psql -f ../gone.sql app', says='users')
+        self.asked('delete', 'psql -f gone.sql app', 'psql app -fgone.sql', 'psql --file=gone.sql app', 'psql app < gone.sql', 'mysql app < gone.sql', 'mysql -f app < gone.sql', 'cat gone.sql | psql app', 'cd sub && psql -f ../gone.sql app', says='gone.sql，裡面寫有刪除資料的語句')
         self.asked('delete', "echo 'DROP TABLE users' > n.sql; psql -f n.sql app", 'mysqladmin drop app', 'mysqladmin -u root -f drop app'); self.asked('delete', 'psql -f big.sql app', says='讀不完')
         self.free('psql -f more.sql app', 'psql app < more.sql', 'mysql app < more.sql', 'mysql -f app', 'mysqladmin status', 'mysqladmin create app', 'psql -f nothing.sql app')
 
-    def test_a_file_of_a_database_is_read_as_the_database_does(self):
+    def test_a_file_of_a_database_is_named_but_never_what_is_in_it(self):
         def put(name, text): Path(self.work, name).write_text(text)
-        (Path(self.work) / 'sub').mkdir(exist_ok=True); put('same.sql', 'DROP TABLE wrong;\n'); put('sub/same.sql', 'DROP TABLE right_one;\n')
-        self.assertNotIn('wrong', self.titles('delete', 'cd sub && psql -f same.sql app')); self.says('delete', ('cd sub && psql -f same.sql app', 'right_one'), ('(cd sub); psql -f same.sql app', 'wrong'))
-        for line in ('cd "$D" && psql -f same.sql app', '[ -f x ] && cd sub; psql -f same.sql app'):  # which of them is not known: no name
-            self.says('delete', (line, '可能會刪除資料')); self.assertNotRegex(self.titles('delete', line), 'wrong|right_one')
-        put('note.sql', '-- DROP TABLE users;\n/* DELETE FROM users; */\nINSERT INTO t VALUES (1);\n'); self.free('psql -f note.sql app', 'mysql app < note.sql')
-        put('text.sql', "INSERT INTO t VALUES ('-- not a comment'); DROP TABLE users;\n"); self.says('delete', ('psql -f text.sql app', '刪除資料表 users（'))
-        put('said.sql', "INSERT INTO t VALUES ('DROP TABLE users');\n"); self.says('delete', ('psql -f said.sql app', '可能會刪除資料（'))
-        put('move.sql', '-- DROP TABLE users;\nDO $$ BEGIN /* DROP TABLE users; */ PERFORM 1; END $$;\nCREATE FUNCTION f() RETURNS int AS $f$ SELECT 1 -- DROP TABLE users\n $f$ LANGUAGE sql;\n'); self.free('psql -f move.sql app')
-        put('move.sql', '-- DROP TABLE users;\nDO $$ BEGIN PERFORM 1; END $$; DROP TABLE old_ones;\n'); self.says('delete', ('psql -f move.sql app', '刪除資料表 old_ones（')); self.assertNotIn('users', self.titles('delete', 'psql -f move.sql app'))
-        put('n.sql', 'DROP TABLE old_users;\n'); line = "echo 'DROP TABLE staging;' > n.sql; psql -f n.sql app"
-        self.says('delete', (line, '刪除資料表 staging，檔案裡可能還有其他刪除')); self.assertNotIn('old_users', self.titles('delete', line))
-        put('rows.sql', "COPY t (a) FROM stdin;\nit's DROP TABLE users;\n\\.\nDROP TABLE old_ones;\n"); self.says('delete', ('psql -f rows.sql app', '刪除資料表 old_ones')); self.assertNotIn('users', self.titles('delete', 'psql -f rows.sql app'))
-        for text in ('copy a from stdin;\n' * 25000, 'copy ' * 100000, ''.join('$a%d$ ' % i for i in range(3000)) + ''.join('$a%d$ ' % i for i in range(2999, -1, -1)), '/* ' * 170000, "'" * 499999):
-            put('large.sql', text + '\nDROP TABLE users;\n'); began = time.time(); self.asked('delete', 'psql -f large.sql app'); self.assertLess(time.time() - began, 3, text[:20])
-        put('two.sql', "INSERT INTO t VALUES ('please drop table', 'made-up-pw');\n"); self.assertNotIn('made-up', str(self.card('psql -f two.sql app')))
-        for text in ("DO $$ BEGIN DROP TABLE users; END $$;\n", "SELECT 'it\\'s'; -- '\nDROP TABLE users;\n", "SELECT 'open;\nDROP TABLE users;\n", '/* a /* b */ DROP TABLE users; */\n', '/* open\nDROP TABLE users;\n'):
-            put('odd.sql', text); self.says('delete', ('psql -f odd.sql app', '可能會刪除資料（')); self.assertNotIn('users', self.titles('delete', 'psql -f odd.sql app'))
-        put('my.sql', '/*!40000 DROP TABLE users */;\n'); self.says('delete', ('mysql app < my.sql', '刪除資料表 users'))
-        put('my.sql', 'SELECT 5--1; DROP TABLE users;\n'); self.says('delete', ('mysql app < my.sql', '刪除資料表 users'))
-        put('my.sql', "SELECT 1 # 2; it's\n; DROP TABLE users;\n"); self.asked('delete', 'psql -f my.sql app')
-        put('my.sql', "SELECT 1 # '\n; DROP TABLE users; -- '\n"); self.asked('delete', 'psql -f my.sql app'); self.says('delete', ('mysql app < my.sql', '刪除資料表 users'))
+        def named(line, file): self.says('delete', (line, '執行檔案 %s，裡面寫有刪除資料的語句' % file)); self.assertNotRegex(self.titles('delete', line), 'users|wrong|right_one|made-up')
+        (Path(self.work) / 'sub').mkdir(exist_ok=True); put('same.sql', 'DROP TABLE wrong;\n'); put('sub/same.sql', 'DROP TABLE right_one;\n'); put('one.sql', 'DROP TABLE wrong;\n'); put('sub/one.sql', 'SELECT 1;\n')
+        for line in ('cd sub && psql -f same.sql app', '(cd sub); psql -f same.sql app', 'cd "$D" && psql -f same.sql app', '[ -f x ] && cd sub; psql -f same.sql app'): named(line, 'same.sql')
+        self.free('cd sub && psql -f one.sql app'); named('(cd sub); psql -f one.sql app', 'one.sql')
+        put('n.sql', 'DROP TABLE old_users;\n')
+        for line in ("echo 'DROP TABLE users;' > n.sql; psql -f n.sql app", "echo 'DROP TABLE users;' > ./n.sql; psql -f n.sql app"): named(line, 'n.sql')
+        self.says('delete', ("psql -c 'DROP TABLE a' -f n.sql app", '刪除資料表 a；執行檔案 n.sql')); self.assertNotIn('old_users', self.titles('delete', "psql -c 'DROP TABLE a' -f n.sql app"))
+        for text in ('-- DROP TABLE users;\n/* DELETE FROM users; */\nINSERT INTO t VALUES (1);\n', 'GRANT SELECT, TRUNCATE ON TABLE orders TO app_user;\nREVOKE TRUNCATE ON orders FROM x;\n'): put('note.sql', text); self.free('psql -f note.sql app', 'mysql app < note.sql')
+        put('note.sql', '-- DROP TABLE users;\nDO $$ BEGIN /* DROP TABLE users; */ PERFORM 1; END $$;\nCREATE FUNCTION f() RETURNS int AS $f$ SELECT 1 -- DROP TABLE users\n $f$ LANGUAGE sql;\n/*! DROP TABLE users */\n'); self.free('psql -f note.sql app')
+        for text in ("INSERT INTO t VALUES ('-- not a comment'); DROP TABLE users;\n", "INSERT INTO t VALUES ('DROP TABLE users');\n", "DO $$ BEGIN DROP TABLE users; END $$;\n", "SELECT 'it\\'s'; -- '\nDROP TABLE users;\n",
+                     "SELECT 'open;\nDROP TABLE users;\n", '/* a /* b */ DROP TABLE users; */\n', '/* open\nDROP TABLE users;\n', "SELECT 1 # 2; it's\n; DROP TABLE users;\n", "SELECT 1 # '\n; DROP TABLE users; -- '\n", 'GRANT ALL ON a TO b; TRUNCATE users;\n'):
+            put('odd.sql', text); named('psql -f odd.sql app', 'odd.sql')
+        for text in ('/*!40000 DROP TABLE users */;\n', 'SELECT 5--1; DROP TABLE users;\n', "SELECT 1 # '\n; DROP TABLE users; -- '\n"): put('my.sql', text); named('mysql app < my.sql', 'my.sql')
+        for text in ("copy a from stdin;\n" * 25000, ''.join('$a%d$ ' % i for i in range(3000)) + ''.join('$a%d$ ' % i for i in range(2999, -1, -1)), '/* ' * 170000, "'" * 499999, 'grant ' * 80000, 'truncate ' * 50000):
+            put('large.sql', text + '\n;DROP TABLE users;\n'); began = time.time(); self.asked('delete', 'psql -f large.sql app'); self.assertLess(time.time() - began, 3, text[:20])
 
     def test_what_a_text_given_to_the_other_computer_does(self):
         self.says('send', ("ssh me@host.example bash <<< 'rm -rf /srv/x'", '在那台電腦刪除 /srv/x'), ("echo 'rm -rf /srv/x' | ssh me@host.example bash", '在那台電腦刪除 /srv/x'), ("printf 'rm -rf /srv/x\\n' | ssh me@host.example 'bash -s'", '在那台電腦刪除 /srv/x'),
