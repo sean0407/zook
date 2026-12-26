@@ -642,6 +642,21 @@ class Forms(unittest.TestCase):
         self.asked('delete', "echo 'DROP TABLE users' > n.sql; psql -f n.sql app", 'mysqladmin drop app', 'mysqladmin -u root -f drop app'); self.asked('delete', 'psql -f big.sql app', says='讀不完')
         self.free('psql -f more.sql app', 'psql app < more.sql', 'mysql app < more.sql', 'mysql -f app', 'mysqladmin status', 'mysqladmin create app', 'psql -f nothing.sql app')
 
+    def test_a_file_of_a_database_is_read_as_the_database_does(self):
+        def put(name, text): Path(self.work, name).write_text(text)
+        (Path(self.work) / 'sub').mkdir(exist_ok=True); put('same.sql', 'DROP TABLE wrong;\n'); put('sub/same.sql', 'DROP TABLE right_one;\n')
+        self.assertNotIn('wrong', self.titles('delete', 'cd sub && psql -f same.sql app')); self.says('delete', ('cd sub && psql -f same.sql app', 'right_one'), ('(cd sub); psql -f same.sql app', 'wrong'))
+        self.asked('delete', 'cd "$D" && psql -f same.sql app', '[ -f x ] && cd sub; psql -f same.sql app')
+        put('note.sql', '-- DROP TABLE users;\n/* DELETE FROM users; */\nINSERT INTO t VALUES (1);\n'); self.free('psql -f note.sql app', 'mysql app < note.sql')
+        put('text.sql', "INSERT INTO t VALUES ('-- not a comment'); DROP TABLE users;\n"); self.says('delete', ('psql -f text.sql app', '刪除資料表 users（'))
+        put('said.sql', "INSERT INTO t VALUES ('DROP TABLE users');\n"); self.says('delete', ('psql -f said.sql app', '可能會刪除資料表 users'))
+        for text in ("DO $$ BEGIN DROP TABLE users; END $$;\n", "SELECT 'it\\'s'; -- '\nDROP TABLE users;\n", "SELECT 'open;\nDROP TABLE users;\n", '/* a /* b */ DROP TABLE users; */\n', '/* open\nDROP TABLE users;\n'):
+            put('odd.sql', text); self.says('delete', ('psql -f odd.sql app', '可能會刪除資料表 users'))
+        put('my.sql', '/*!40000 DROP TABLE users */;\n'); self.says('delete', ('mysql app < my.sql', '刪除資料表 users'))
+        put('my.sql', 'SELECT 5--1; DROP TABLE users;\n'); self.says('delete', ('mysql app < my.sql', '刪除資料表 users'))
+        put('my.sql', "SELECT 1 # 2; it's\n; DROP TABLE users;\n"); self.asked('delete', 'psql -f my.sql app')
+        put('my.sql', "SELECT 1 # '\n; DROP TABLE users; -- '\n"); self.asked('delete', 'psql -f my.sql app', says='users'); self.says('delete', ('mysql app < my.sql', '刪除資料表 users'))
+
     def test_what_a_text_given_to_the_other_computer_does(self):
         self.says('send', ("ssh me@host.example bash <<< 'rm -rf /srv/x'", '在那台電腦刪除 /srv/x'), ("echo 'rm -rf /srv/x' | ssh me@host.example bash", '在那台電腦刪除 /srv/x'), ("printf 'rm -rf /srv/x\\n' | ssh me@host.example 'bash -s'", '在那台電腦刪除 /srv/x'),
                   ("echo uptime | ssh me@host.example sh", '在那台電腦執行 uptime'))
