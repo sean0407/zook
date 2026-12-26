@@ -28,21 +28,21 @@
       f.elements.model.value = e.target.value;
       if (f.id === 'bot-form') saveBotDraft(f);
     }
-    if (e.target.id === 'dir-search') {
+    if (e.target.id === 'dir-search' && !e.isComposing) {
       const pos = e.target.selectionStart;
       state.dirQuery = e.target.value;
       render(true);
       const x = $('#dir-search'); x.focus(); x.setSelectionRange(pos, pos);
       return;
     }
-    if (e.target.id === 'skill-search') {
+    if (e.target.id === 'skill-search' && !e.isComposing) {
       const pos = e.target.selectionStart;
       state.skillQuery = e.target.value;
       render(true);
       const x = $('#skill-search'); x.focus(); x.setSelectionRange(pos, pos);
       return;
     }
-    if (e.target.id === 'chat-search') {
+    if (e.target.id === 'chat-search' && !e.isComposing) {
       const value = e.target.value, bot = activeBot();
       const show = () => { chatsModal(bot, value); const box = $('#chat-search'); box.focus(); box.setSelectionRange(value.length, value.length); };
       show();
@@ -52,7 +52,7 @@
       }).catch(() => {});
       return;
     }
-    if (e.target.id === 'side-search') {
+    if (e.target.id === 'side-search' && !e.isComposing) {
       let pos = e.target.selectionStart;
       state.query = e.target.value;
       searchMessages();

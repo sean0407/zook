@@ -56,10 +56,10 @@
     try { sessionStorage.setItem(ACTIVITY_SAVED, JSON.stringify(Object.fromEntries(ACTIVITY_FILTERS.map(([key]) => [key, state[key] || ''])))); } catch (_) {}
   }
   function activityRender() {
-    const box = $('#act-search'), typing = box && document.activeElement === box ? [box.selectionStart, box.selectionEnd] : null;
+    const box = $('#act-search'), typing = box && document.activeElement === box ? [box.selectionStart, box.selectionEnd, box.value] : null;
     if (state.page === 'activity') render(true);
     const again = $('#act-search');
-    if (typing && again) { again.focus(); again.setSelectionRange(typing[0], typing[1]); }
+    if (typing && again && again !== box) { again.value = typing[2]; again.focus(); again.setSelectionRange(typing[0], typing[1]); }
   }
   async function loadActivity(more = false) {
     restoreActivityFilters(); saveActivityFilters();
@@ -93,7 +93,7 @@
   });
   let activityTyping = null;
   document.addEventListener('input', e => {
-    if (e.target.id !== 'act-search') return;
+    if (e.target.id !== 'act-search' || e.isComposing) return;
     clearTimeout(activityTyping);
     const value = e.target.value;
     activityTyping = setTimeout(() => { state.activityQ = value.trim().slice(0, 100); state.activityOpen = ''; loadActivity(); }, 300);

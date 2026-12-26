@@ -69,8 +69,8 @@
     setTimeout(() => saveModelSettings(form));  // after 50-forms.js has put the choice into the form
   });
   document.addEventListener('input', e => {
-    if (e.target.name === 'modelCustom' && e.target.form?.id === 'settings-form') soon(() => saveModelSettings(e.target.form), 900);
-    if (e.target.name === 'rules' && e.target.closest('#rules-form')) { state.rulesDraft = e.target.value; clearTimeout(saveRules.timer); saveRules.timer = setTimeout(() => saveRules(e.target), 900); }
+    if (e.target.name === 'modelCustom' && e.target.form?.id === 'settings-form' && !e.isComposing) soon(() => saveModelSettings(e.target.form), 900);
+    if (e.target.name === 'rules' && e.target.closest('#rules-form')) { state.rulesDraft = e.target.value; clearTimeout(saveRules.timer); if (!e.isComposing) saveRules.timer = setTimeout(() => saveRules(e.target), 900); }  // half-composed words are not saved
   });
   document.addEventListener('focusout', e => { if (e.target.name === 'rules' && e.target.closest?.('#rules-form')) saveRules(e.target); });
   // Typing that has not been saved yet survives the page being drawn again.
@@ -133,22 +133,7 @@
   // Keyboard: 「跳到頁面內容」 skips the sidebar (#188⑤).
   document.addEventListener('click', e => {
     if (!e.target.closest?.('[data-skip]')) return;
-    const inner = $('.page-inner');
-    const first = inner?.querySelector('button:not([disabled]), [href], input:not([type=hidden]):not([hidden]), textarea');
+    const inner = $('.page-inner') || $('.main');
+    const first = $('#chat-input') || inner?.querySelector('button:not([disabled]), [href], input:not([type=hidden]):not([hidden]), textarea');
     first?.focus();
   });
-  // A switch or menu that was just used keeps the keyboard when the page is drawn again, instead of it going back to the top.
-  function focusedControl() {
-    const a = document.activeElement;
-    if (!a || a === document.body) return null;
-    const dd = a.closest?.('.dd');
-    if (dd) { const name = dd.querySelector('input[type=hidden]')?.name; return name ? {dd: name} : null; }
-    if (a.matches?.('.switch') && a.getAttribute('aria-label')) return {sw: a.getAttribute('aria-label')};
-    return null;
-  }
-  function restoreControlFocus(k) {
-    if (!k || (document.activeElement && document.activeElement !== document.body)) return;
-    const el = k.dd ? [...document.querySelectorAll('.dd > input[type=hidden]')].find(i => i.name === k.dd)?.closest('.dd').querySelector('.dd-btn')
-      : [...document.querySelectorAll('.switch')].find(x => x.getAttribute('aria-label') === k.sw);
-    el?.focus({preventScroll: true});
-  }

@@ -439,7 +439,8 @@
   }
 
   function render(keepScroll = false) {
-    if (expired) return;  // 連線已過期 stays (#388)
+    if (expired || keepScroll && holdRedraw()) return;  // 連線已過期 stays (#388); 22-redraw.js: not in the middle of typing, a press or a selection
+    hold.pending = false;
     applyLook();
     let settingsForm = $('#settings-form');
     let settingsDraft = settingsForm ? Object.fromEntries(new FormData(settingsForm)) : null;
@@ -449,17 +450,14 @@
     const pageY = keepScroll ? $('.page')?.scrollTop : null;  // long pages stay where they were when data arrives
     let nearBottom = !conv || conv.scrollHeight - conv.scrollTop - conv.clientHeight < 120;
     let previousInput = $('#chat-input');
-    let input = previousInput?.value || '';
+    keepDraft();
     let cursor = document.activeElement === previousInput ? [previousInput.selectionStart, previousInput.selectionEnd] : null;
     let openApprovals = [...document.querySelectorAll('[data-approval-details][open]')].map(x => x.dataset.approvalDetails);
     const controlFocus = focusedControl();  // a switch or menu just changed keeps the keyboard when the page is redrawn (#188⑤)
     const keepSide = sideScrollKeep();  // 34f-sidescroll.js: the sidebar list stays where it was (#367)
-    app.innerHTML = `<div class="layout">${state.page === 'chat' ? '' : '<button type="button" class="skip-link" data-skip>跳到頁面內容</button>'}${sidebar()}${state.page==='chat'?(activeGroup()?groupChat():chat()):page()}</div>`;
-    keepSide();
-    if ($('#chat-input')) {
-      $('#chat-input').value = input;
-      if (cursor !== null) { $('#chat-input').focus(); $('#chat-input').setSelectionRange(cursor[0], cursor[1]); }
-    }
+    drawPage(`<div class="layout">${state.page === 'chat' ? '<button type="button" class="skip-link" data-skip>跳到輸入框</button>' : '<button type="button" class="skip-link" data-skip>跳到頁面內容</button>'}${sidebar()}${state.page==='chat'?(activeGroup()?groupChat():chat()):page()}</div>`);
+    keepSide(); chatHeading();
+    showDraft(cursor);  // what was typed in this conversation
     updateMentionMenu();
     saveLastOpen();
     if (pageY && $('.page')) $('.page').scrollTop = pageY;

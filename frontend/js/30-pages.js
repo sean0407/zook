@@ -212,7 +212,7 @@
       if (g.status === 'running') pollGroup(g.id)
   }
   // Conversations also change from outside this window (a paired phone, another Bot). Check regularly and redraw only when something differs.
-  const syncKey = d => JSON.stringify([d.bots, d.groups, d.schedules, (d.jobs || []).map(j => [j.id, j.status])]);  // #456①: a schedule run, failed or paused shows too
+  const syncKey = d => JSON.stringify([d.bots, d.groups, d.schedules, (d.jobs || []).map(j => [j.id, j.status]), (d.rings || []).map(r => [r.id, r.signedIn, r.issue])]);  // #456①: a schedule run, failed or paused shows too; so does a CLI signed out
   async function syncFromElsewhere() {
     const live = () => state.page === 'chat' || state.page === 'schedules';
     if (state.syncing || !state.data || !live() || document.querySelector('.modal') || document.querySelector('.dd.open')) return;

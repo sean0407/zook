@@ -115,13 +115,13 @@
     const bridge = window.webkit?.messageHandlers?.zookVoice;
     if (!bridge) { toast('語音輸入要在 Zook App 裡使用'); return; }
     if (state.voice) { bridge.postMessage({stop: true}); return; }
-    state.voice = {base: $('#chat-input')?.value || '', key: effortKey()};
+    state.voice = {base: $('#chat-input')?.value || '', key: pendingKey()};
     bridge.postMessage({start: true, lang: ''});  // #364: the system's language, no choice in 設定
   }
   window.zookVoice = info => {
     if (!info || !state.voice) return;
     if (info.state === 'listening') { document.body.dataset.voice = 'on'; toast(info.onDevice ? '正在聽，再按一次麥克風結束' : '正在聽（由 Apple 的語音服務辨識），再按一次結束'); }
-    if (info.state === 'partial' && typeof info.text === 'string' && state.voice.key === effortKey()) {
+    if (info.state === 'partial' && typeof info.text === 'string' && state.voice.key === pendingKey()) {
       const input = $('#chat-input'), base = state.voice.base;
       if (input) { input.value = (base + (base && !/\s$/.test(base) ? ' ' : '') + info.text).slice(0, 30000); updateInputMirror(); }
     }
