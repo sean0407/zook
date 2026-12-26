@@ -4,7 +4,7 @@ def connector_keep_secrets(record, found):
     saved = []
     try:
         for index, (key, value) in enumerate(found.items()):
-            ident = ID(); secret_set(ident, value); saved.append(ident)
+            ident = ID(); key_note(ident); secret_set(ident, value); saved.append(ident)
             if index == 0: record['secretName'], record['secretId'] = key, ident
             else: record['moreSecrets'][key] = ident
     except (ValueError, RuntimeError) as exc:

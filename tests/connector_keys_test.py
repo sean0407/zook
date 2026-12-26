@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """A key typed into a connector's command, address or environment variables is kept in the Keychain: the data, the page, the phone,
 an export and a backup have a mark in its place, and the program that is started still gets the key."""
-import base64, gzip, hashlib, http.client, importlib.util, json, os, shlex, sys, tempfile, threading, time, unittest
+import base64, gzip, hashlib, http.client, importlib.util, json, os, shlex, subprocess, sys, tempfile, threading, time, unittest
 from pathlib import Path
 from unittest.mock import patch
 
@@ -94,6 +94,87 @@ class ConnectorKeysTest(unittest.TestCase):
         kept = next(c for c in self.store.data['connectors'] if c['id'] == 'web'); self.assertEqual(kept['oauth']['url'], kept['url'])  # and still signed in
         with patch.object(m, 'oauth_token', lambda info, resource, lost: resource): self.assertEqual(m.oauth_access(self.store, kept), 'https://svc.example/mcp?api_key=' + URL)
 
+    def test_one_saved_by_an_older_version_is_moved_at_the_start(self):
+        old = dict(id='old', name='Old', transport='stdio', command=self.command, url='', env={'API_KEY': ENV}, secretName='', secretId='', headers={}, moreSecrets={}, origin='')
+        web = dict(old, id='web', name='Web', transport='http', command='', env={}, url='https://svc.example/mcp?api_key=' + URL)
+        web['oauth'] = dict(secretId='a' * 32, url=web['url'], resource=web['url'], clientId='c', name='帳號 1')
+        plain = dict(old, id='plain', name='Plain', command='/usr/bin/true', env={})
+        self.store.data['connectors'] = [old, web, plain]; self.store.save()
+        with patch.object(m, 'secret_set', side_effect=RuntimeError('locked')): m.connectors_lock(self.store)
+        self.assertEqual(self.store.data['connectors'], [old, web, plain])  # as they were, for the next start
+        with patch.object(self.store, 'save', side_effect=OSError('full')): m.connectors_lock(self.store)
+        self.assertEqual((self.store.data['connectors'], list(self.keys.iterdir())), ([old, web, plain], []))
+        proc = subprocess.Popen([sys.executable, str(SERVER), '--port', '0', '--data-dir', str(self.root / 'data'), '--assets', self.temp.name], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=dict(os.environ))
+        try: self.assertTrue(json.loads(proc.stdout.readline())['port']); self.wait(lambda: 'FAKE' not in (self.root / 'data/swarmr.json').read_text(encoding='utf-8'))
+        finally: proc.terminate(); proc.wait(20); proc.stdout.close()
+        m._secret_cache.clear(); self.store.data['connectors'] = json.loads((self.root / 'data/swarmr.json').read_text(encoding='utf-8'))['connectors']
+        self.nowhere(); self.assertEqual((self.config('old')['args'][2], self.config('old')['env']['API_KEY'], self.config('web')['url']), (ARG, ENV, 'https://svc.example/mcp?api_key=' + URL))
+        kept = next(c for c in self.store.data['connectors'] if c['id'] == 'web'); self.assertEqual(kept['oauth']['url'], kept['url'])
+        self.assertEqual(self.store.data['connectors'][2], plain); files = sorted(self.keys.iterdir()); m.connectors_lock(self.store); self.assertEqual(sorted(self.keys.iterdir()), files)  # once
+
+    def wait(self, ready):
+        end = time.time() + 20
+        while not ready(): self.assertLess(time.time(), end); time.sleep(0.05)
+
+    def during(self, step, change, body, ident):
+        """An edit during which something else is saved, just before the step named."""
+        real, left = getattr(m, step), [change]
+        def late(*args, **kwargs):
+            if left: left.pop()()
+            return real(*args, **kwargs)
+        with patch.object(m, step, late): return self.req('PATCH', '/api/connectors/' + ident, body)
+
+    def test_two_edits_at_once_keep_the_newer_key(self):
+        one, _ = self.add(); env = self.shown(one)['config']['env']
+        newer = lambda: self.assertEqual(self.req('PATCH', '/api/connectors/' + one, dict(env=dict(env, API_KEY='FAKEenv-new-1')))[0], 200)
+        for step in ('connector_values', 'connector_publish'):
+            for body in (dict(name='Renamed ' + step), dict(env=dict(env, API_KEY='FAKEenv-late'))):
+                code, out = self.during(step, newer, body, one); self.assertEqual(code, 409, out); self.assertIn('別處', out['error'])
+                self.assertEqual((self.config(one)['env']['API_KEY'], self.config(one)['args'][2], self.shown(one)['name']), ('FAKEenv-new-1', ARG, 'Program')); self.nowhere()
+        count = len(list(self.keys.iterdir())); self.assertEqual(self.req('PATCH', '/api/connectors/' + one, dict(name='After'))[0], 200); self.assertEqual(len(list(self.keys.iterdir())), count)  # none left over
+
+    def test_an_edit_does_not_bring_back_one_that_was_removed(self):
+        for step in ('connector_values', 'connector_publish'):
+            one, two = self.add()
+            code, _ = self.during(step, lambda: self.req('DELETE', '/api/connectors/' + one), dict(name='Renamed'), one); self.assertEqual(code, 409)
+            self.assertEqual([c['id'] for c in self.store.data['connectors']], [two]); self.req('DELETE', '/api/connectors/' + two); self.assertEqual(list(self.keys.iterdir()), [])
+
+    def test_odd_fields_stop_neither_the_page_nor_a_backup(self):
+        base = dict(name='Odd', transport='stdio', command='/usr/bin/true', url='')
+        odd = [dict(base, id='a', env=['API_KEY=x']), dict(base, id='b', env={'API_KEY': 12345678, 'PORT': 3000}), dict(base, id='c', command=['x'], env={}), dict(base, id='d', oauth='x', url=5, env=None, headers=[1])]
+        self.store.data['connectors'] = json.loads(json.dumps(odd))
+        code, state = self.req('GET', '/api/state'); self.assertEqual(code, 200); self.assertNotIn('12345678', json.dumps(state)); self.assertNotIn('12345678', m.backup_pack(self.store.data).decode())
+        self.store.data['connectors'] = []; copy = dict(json.loads(m.backup_pack(self.store.data)), connectors=odd); m.backup_check(copy)
+        self.assertEqual([(c['id'], c['env'], c['headers']) for c in copy['connectors']], [('a', {}, {}), ('b', {'API_KEY': '12345678', 'PORT': '3000'}, {}), ('d', {}, {})])  # c could not be started
+        m.restore_keep_access(self.store.data, copy); self.store.data['connectors'] = copy['connectors']
+        self.assertEqual((self.req('GET', '/api/state')[0], self.req('GET', '/api/integrations')[0], self.req('POST', '/api/export', {})[0]), (200, 200, 200))
+
+    def test_a_sign_in_never_takes_the_key_to_the_browser(self):
+        _, two = self.add(); found = dict(authorize='https://svc.example/authorize', token='https://svc.example/token', register='https://svc.example/register', scope='', local=False)
+        asked = []
+        for resource, code in (('https://svc.example/mcp?mode=a&api_key=' + URL, 409), ('https://svc.example/mcp?api_key=' + URL.replace('-', '%2D'), 409), ('https://svc.example/mcp', 200)):
+            with patch.object(m, 'oauth_discover', lambda url: dict(found, resource=resource)), patch.object(m, '_oauth_request', lambda *a, **k: (asked.append(a), (201, {}, {'client_id': 'c'}))[1]), patch.dict(os.environ, {'ZOOK_NO_BROWSER': '1'}):
+                got, out = self.req('POST', '/api/connectors/%s/login' % two, {})
+            self.assertEqual((got, len(asked)), (code, int(code == 200)), out); self.assertNotIn('FAKEurl', json.dumps(out)); self.assertNotIn('FAKEurl', json.dumps([f['resource'] for f in self.app.__dict__.get('oauth_flows', {}).values()]))
+        self.assertIn('api_key', self.config(two)['url'])
+
+    def test_what_was_being_written_when_zook_ended_is_deleted(self):
+        class Ended(BaseException): pass
+        one, _ = self.add(); long = {'1': 'x' * 1500}; used = sorted(self.keys.iterdir()); real = m.secret_set; private = next(c for c in self.store.data['connectors'] if c['id'] == one)['private']
+        def ends(at):
+            left = [at]
+            def write(ident, value):
+                left[0] -= 1
+                if not left[0]: raise Ended()
+                real(ident, value)
+            return write
+        for ident, at in ((m.ID(), 3), (private, 3)):  # a new one, and one that was being renewed
+            with patch.object(m, 'secret_set', ends(at)): self.assertRaises(Ended, m.blob_set, ident, long)
+        m.blob_set(m.ID(), long); m.connector_keys_write(dict(moreSecrets={}, secretName='K'), 'fake-key-12345', {})  # written, never saved
+        self.assertGreater(len(list(self.keys.iterdir())), len(used)); self.assertNotIn('FAKE', (self.root / 'data/keys-writing.json').read_text())
+        with patch.object(m, 'secret_delete', lambda ident: False): m.keys_settle(self.store)  # cannot be deleted now: next time
+        m.keys_settle(self.store); self.assertEqual(sorted(self.keys.iterdir()), used); self.assertFalse((self.root / 'data/keys-writing.json').exists()); self.assertEqual(self.config(one)['args'][2], ARG)
+
     def test_one_copied_from_another_tool(self):
         (self.root / 'home/.claude.json').write_text(json.dumps({'mcpServers': {'Svc': {'command': sys.executable, 'args': [str(self.root / 'mcp.py'), '--token', ARG], 'env': {'API_KEY': 'FAKEenv-12345'}}}}))
         m.forget_discovered(); ident = next(x['id'] for x in m.inventory_for(self.store)['mcp'] if x['name'] == 'Svc')
@@ -108,9 +189,11 @@ class ConnectorKeysTest(unittest.TestCase):
 
     def test_a_custom_cli(self):
         body = dict(name='Mine', command='mycli', args='-p {prompt}', login='mycli login')
-        for change in (dict(args='-p {prompt} --api-key ' + ARG), dict(login='mycli login --token=' + ARG), dict(install='API_TOKEN=%s sh x' % ARG)):
+        for change in (dict(args='-p {prompt} --api-key ' + ARG), dict(login='mycli login --token=' + ARG), dict(login='mycli login --api-key abcdefghijklmnop'), dict(login='mycli login --api-key abc'), dict(login="sh -c 'mycli --token abcdefghij'"), dict(install='API_TOKEN=%s sh x' % ARG)):
             code, out = self.req('POST', '/api/accounts/custom', dict(body, **change)); self.assertEqual(code, 400); self.assertIn('金鑰', out['error'])
         self.assertEqual(self.req('POST', '/api/accounts/custom', dict(body, args='-p {prompt} --auth oauth --max-tokens 40960000 --token-file /a/b12345678'))[0], 201)
+        for login in ('mycli login --auth oauth', 'mycli login --api-key $MY_KEY', 'mycli login --api-key "$(cat ~/.key)"', 'mycli login --api-key-env MY_KEY', 'mycli login --password-stdin'):
+            self.assertEqual(self.req('POST', '/api/accounts/custom', dict(body, name='Fine', id='custom-fine', login=login))[0], 201, login)
         self.store.data['customProviders'] = [dict(id='custom-old', name='Old', command='mycli', args='--api-key %s {prompt}' % ARG, model_args='', models=[], install='', login='', status='')]; self.store.save()
         self.nowhere(data_file=False); self.assertEqual(self.req('GET', '/api/state')[1]['customProviders'], [dict(id='custom-old', name='Old')])
         self.assertEqual(self.req('POST', '/api/accounts/custom', dict(id='custom-old', name='New name', command='mycli', args='--api-key %s {prompt}' % ARG))[0], 201)  # what was there is not lost
@@ -120,7 +203,7 @@ class ConnectorKeysTest(unittest.TestCase):
 class FindingKeysTest(unittest.TestCase):
     def check(self, command, *keys):
         found = {}
-        def put(value): return '【已存金鑰%s】' % found.setdefault(value, str(len(found) + 1))
+        def put(value, name=''): return '【已存金鑰%s】' % found.setdefault(value, str(len(found) + 1))
         out = m.command_keys_out(command, put); values = {n: v for v, n in found.items()}
         self.assertEqual(sorted(found), sorted(keys), command)
         self.assertEqual([m.keys_in(w, values) for w in m.shlex.split(out)], m.shlex.split(command))  # the same words once the keys are put back
@@ -131,6 +214,22 @@ class FindingKeysTest(unittest.TestCase):
                               ('abc-server --secret abc', ['abc']), ('npx mcp-remote https://x.example/a?token=q1&b=2 --header "Authorization: ApiKey one two"', ['q1', 'ApiKey one two']),
                               ('npx mcp-remote https://x.example --header Authorization:Bearer\\ zz9', ['zz9']), ('npx pg postgres://u:pw@h/db', ['pw']), ('npx pkg sk-abcdefghijkl1234', ['sk-abcdefghijkl1234']),
                               ("bash -c 'API_KEY=abcd node x'", ['abcd']), ('npx pkg --api-key same1 --token same1', ['same1'])): self.check(command, *keys)
+
+    def test_a_command_inside_the_command(self):
+        for command, keys in (("sh -c 'server --api-key abcdefgh12345678'", ['abcdefgh12345678']), ("bash -lc 'cd /a && server --token \"a b\" --port 3000 | tee x'", ['"a b"']),
+                              ("sh -c 'API_KEY=\"ab cd\" server'", ['"ab cd"']), ("sh -c 'server --token -Ab12345678 --verbose'", ['-Ab12345678']),
+                              ('sh -c "server --api-key abc\\"d e\\"f"', ['abc"d e"f'])): self.check(command, *keys)
+        for command in ("sh -c 'server --api-key \"$KEY\" --port 1'", "sh -c 'server --auth --token --port 3000'"): self.check(command)
+
+    def test_a_key_that_starts_like_an_option(self):
+        self.check('npx pkg --token -Ab12345678 --port 3000', '-Ab12345678'); self.check('npx pkg --token --9fA_xyz', '--9fA_xyz')
+        for command in ('npx pkg --auth --verbose', 'npx pkg --auth -v x', 'npx pkg --auth --max-tokens=5'): self.check(command)
+
+    def test_headers_written_as_json(self):
+        for text, key in (('{"X-Api-Key": "abc\'d-1"}', "abc'd-1"), ('{"Authorization": "Bearer zz9"}', 'zz9'), ("{'X-Api-Key':'abc1'}", 'abc1'), ('--api-key abc1 --port 3', 'abc1')):
+            out, found = m.connector_hidden(dict(command='x', env={'EXTRA': text}))
+            self.assertNotIn(key, out['env']['EXTRA']); self.assertEqual((list(found.values()), m.keys_in(out['env']['EXTRA'], found)), ([key], text))
+        self.assertEqual(m.connector_hidden(dict(command='x', env={'EXTRA': '{"mode": "fast", "token": null}'}))[1], {})
 
     def test_what_is_not_a_key(self):
         for command in ('npx -y @scope/server /Users/a/keyboard', 'npx pkg --max-tokens 4096 --port 3000', 'npx pkg --no-auth https://x.example:8080/a?mode=b', 'npx pkg --token-file /a/b',

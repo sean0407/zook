@@ -51,40 +51,42 @@
     lastChanged = null;
     try {
       const out = await post('settings', change, 'PATCH');
-      if (seq !== autoSave.seq) return false;
+      if (seq !== autoSave.seq) return 'late';  // saved, but a later answer is the one to show
       state.data.settings = out; state.savedFlash = {title, at: Date.now()}; setTimeout(showSavedFlash);
       return true;
     } catch (err) { if (err.status === 409 && 'rulesBase' in change) return 'changed'; if (seq === autoSave.seq) toast(err.message); return false; }
   }
+  // One save at a time: the next one starts from what this one saved, so a change that is not from here is never taken for our own.
   async function saveRules(box) {
     clearTimeout(saveRules.timer);
-    const value = box.value, sent = saveRules.sent;
-    if (saveRules.asking) return;
+    if (saveRules.busy) { saveRules.next = box; return; }
+    const value = box.value;
     if (value.trim() === (state.data.settings.rules || '')) { state.rulesDraft = null; return; }
-    saveRules.sent = value.trim();
-    const done = await autoSave('自訂指示', {rules: value, rulesBase: state.rulesBase ?? (state.data.settings.rules || '')});
-    if (done === 'changed') return rulesElsewhere(sent);
-    if (!done) return;
-    state.rulesBase = state.data.settings.rules || '';
-    if (box.value === value) state.rulesDraft = null;
+    saveRules.busy = true; saveRules.next = null;
+    try {
+      const done = await autoSave('自訂指示', {rules: value, rulesBase: state.rulesBase ?? (state.data.settings.rules || '')});
+      if (done === 'changed') saveRules.next = await rulesElsewhere() ? $('#rules-form textarea') || {value: state.rulesDraft || ''} : null;
+      else if (done) {
+        state.rulesBase = state.data.settings.rules = value.trim();
+        if (box.value === value) state.rulesDraft = null;
+      }
+    } finally { saveRules.busy = false; }
+    if (saveRules.next) return saveRules(saveRules.next);
   }
   // 自訂指示 were changed elsewhere while they were typed here: the person says which to keep, and what was typed can still be brought back.
-  async function rulesElsewhere(sent) {
-    if (saveRules.asking) return;
-    saveRules.asking = true;
-    let mine = false;
+  // Closing the question without choosing changes nothing: what was typed stays in the box, not saved. True: save what was typed.
+  async function rulesElsewhere() {
     try {
       const now = (await api('state')).settings.rules || '';
+      const mine = await ask({title: '自訂指示已在別處改過', lines: ['另一台 Mac 或另一個視窗剛改過，你這次打的還沒有存。', '別處的內容：' + (now.length > 200 ? now.slice(0, 200) + '…' : now || '（空白）')], ok: '改存我打的', keep: '用別處的內容', danger: false});
+      if (mine === null) { toast('你打的還沒有存，先留在輸入框裡'); return false; }
       state.data.settings.rules = state.rulesBase = now;
-      mine = now === sent || await ask({title: '自訂指示已在別處改過', lines: ['另一台 Mac 或另一個視窗剛改過，你這次打的還沒有存。', '別處的內容：' + (now.length > 200 ? now.slice(0, 200) + '…' : now || '（空白）')], ok: '改存我打的', keep: '用別處的內容', danger: false});  // now === sent: only an earlier save from here
-      if (!mine) {
-        const typed = $('#rules-form textarea')?.value ?? state.rulesDraft, box = $('#rules-form textarea');
-        state.rulesDraft = null; if (box) box.value = now;
-        toast('已改用別處的內容', 10000, {label: '改存我打的', run: () => { state.rulesDraft = typed; keepRulesDraft(); saveRules({value: typed}); }});
-      }
+      if (mine) return true;
+      const box = $('#rules-form textarea'), typed = box?.value ?? state.rulesDraft;
+      state.rulesDraft = null; if (box) box.value = now;
+      toast('已改用別處的內容', 10000, {label: '改存我打的', run: () => { state.rulesDraft = typed; keepRulesDraft(); saveRules({value: typed}); }});
     } catch (err) { toast(err.message); }
-    finally { saveRules.asking = false; }
-    if (mine) return saveRules($('#rules-form textarea') || {value: state.rulesDraft || ''});
+    return false;
   }
   const soon = (fn, ms) => { clearTimeout(soon.timer); soon.timer = setTimeout(fn, ms); };
   document.addEventListener('change', e => {

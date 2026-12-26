@@ -148,6 +148,7 @@ def backup_restore(app, name, stop=False):
     finally:
         if undo.exists(): undo.unlink()
     shutil.rmtree(str(aside), ignore_errors=True)
+    connectors_lock(store)  # a copy made by an earlier version may hold keys (connkeys.py)
     held_names = held_told(store, held, '還原備份後，這些 Bot 不是這台 Mac 現在允許的樣子')
     files = backup_is_files(path)
     if files:  # the files that are missing now are put back in the background; the user is told when it is done

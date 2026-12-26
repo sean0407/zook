@@ -566,6 +566,7 @@ class Handler(BaseHTTPRequestHandler):
                         return self.respond(201, dict(id='zook:' + record['id'], name=record['name'], on=on, test=test))
                     if existing and self.command == 'DELETE':
                         with store.lock:
+                            existing = next((c for c in store.data['connectors'] if c['id'] == existing['id']), existing)  # as it is now: an edit may have replaced its keys
                             store.data['connectors'] = [c for c in store.data['connectors'] if c['id'] != existing['id']]; connector_touch(existing['id'])
                             st = store.data['settings']; st['sharedMcp'] = [x for x in st.get('sharedMcp') or [] if x != 'zook:' + existing['id']]
                             store.save()
@@ -911,6 +912,7 @@ def main():
     def stop_server(signum, frame):
         threading.Thread(target=stop_serving, args=(app,), daemon=True).start()
     signal.signal(signal.SIGTERM, stop_server)
+    keys_settle(app.store); connectors_lock(app.store)  # connkeys.py
     prep_leftovers(app.store); auto_migrate(app.store)  # before anything can reply: Bots left on 自動選擇 get a fixed model, old switches and unfingerprinted checks dropped (routing.py)
     threading.Thread(target=app.sync_remote, daemon=True).start()
     threading.Thread(target=app.schedule_loop, daemon=True).start()

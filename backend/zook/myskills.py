@@ -132,7 +132,7 @@ def connector_keys_write(record, secret, more):
     made, plan = [], ([('', secret)] if secret else []) + sorted(more.items())
     try:
         for key, value in plan:
-            ident = ID(); secret_set(ident, value); made.append((key, ident))
+            ident = ID(); key_note(ident); secret_set(ident, value); made.append((key, ident))
     except Exception:
         for _, ident in made: secret_delete(ident)
         raise
@@ -148,16 +148,18 @@ def secret_drop(ident):
     if not secret_delete(ident): sys.stderr.write('zook: could not delete an unused connector key (%s) from the Keychain\n' % ident); sys.stderr.flush()
 
 
-def connector_publish(store, record, written):
+def connector_publish(store, record, written, opened=None):
     """Save an edited or new connector with its new keys, as one change. Keys this edit did not change follow what is saved now
-    (another edit may have replaced them meanwhile). If saving fails, nothing changes and the new keys are deleted.
+    (another edit may have replaced them meanwhile). opened: the connector as the edit began. If saving fails, nothing changes and the new keys are deleted.
     Returns (the keys nothing uses any more, sign-ins and keys in the settings to delete); both are deleted by the caller once this is saved."""
     def undo():
         for ident in written.values(): secret_delete(ident)
         blob_delete(record.get('private'))
     with store.lock:
-        try: _connector_name_free(store, record)  # one of the same name may have been added meanwhile
-        except ValueError: undo(); raise
+        try:
+            if opened: connector_still(store, opened)  # connkeys.py
+            _connector_name_free(store, record)  # one of the same name may have been added meanwhile
+        except (ValueError, RuntimeError): undo(); raise
         current = copy.deepcopy(next((c for c in store.data['connectors'] if c['id'] == record['id']), None)) or {}
         if '' not in written and record.get('secretId') and current.get('secretId'): record['secretId'] = current['secretId']
         for key in record['moreSecrets']:
