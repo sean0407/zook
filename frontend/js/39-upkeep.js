@@ -221,7 +221,7 @@
     const body = [`<p>現在有 ${r.bots} 個 Bot、${r.groups} 個群組、${r.chats} 段對話。</p>`,
       halted ? `<p>還原前先停止了${esc(halted)}的回覆。</p>` : '',
       done.held?.length ? `<p>${esc(backupNames(done.held))}的權限先收窄為只限工作資料夾、先問。要放寬請在 Bot 的「編輯設定」改。</p>` : '',
-      done.skillsLost?.length ? `<p>${esc(backupNames(done.skillsLost))}這些 Skill 的檔案已經不在這台 Mac，備份也不含 Skill 的檔案，所以沒有放回清單。</p>` : '',
+      done.skillsLost?.length ? `<p>這些 Skill 沒有回來，因為檔案已經不在這台 Mac，備份也不含 Skill 的檔案：${esc(backupNames(done.skillsLost))}。</p>` : '',
       done.filesPending ? '<p>正在補回備份裡不見的檔案，完成後會通知。</p>' : '',
       done.syncStopped ? '<p class="muted">多台 Mac 同步已停止，確認資料後再到設定重新開啟。</p>' : '',
       '<p class="muted">想回到還原前的樣子：在備份清單找「還原前」那一份，按「還原」。</p>'].join('');
