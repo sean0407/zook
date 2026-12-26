@@ -117,7 +117,7 @@ class Scheduling:
         wait = float(os.environ.get('ZOOK_SCHEDULE_TICK') or 15)
         while True:
             time.sleep(wait)
-            for step in (self.run_schedules, self.run_triggers, self.sync_tick, lambda: live_tidy(self), lambda: bg_sweep(self), lambda: usage_detect_tick(self), lambda: backup_tick(self)):  # 自動偵測使用量: usagewatch.py
+            for step in (self.run_schedules, self.run_triggers, self.sync_tick, lambda: live_tidy(self), lambda: bg_sweep(self), lambda: usage_detect_tick(self), lambda: backup_tick(self), lambda: remote_keep(self)):  # 自動偵測使用量: usagewatch.py
                 try: step()
                 except Exception: pass
             try:

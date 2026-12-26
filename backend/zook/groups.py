@@ -265,8 +265,8 @@ def current_paused(store, group, paused):
 
 
 class GroupRuns:
-    def post_group_message(self, group, content, author=None, attachments=None, effort=None, origin=None):
-        # Caller holds the store lock.
+    def post_group_message(self, group, content, author=None, attachments=None, effort=None, origin=None, saved=False):
+        # Caller holds the store lock. saved: on disk before anything starts; when that fails nothing does.
         picked = effort not in (None, ''); effort = pick_effort(effort, '')
         if attachments and isinstance(content, str) and not content.strip(): content = '（請看附件）'
         if not isinstance(content, str) or not content.strip() or len(content) > 30000: raise ValueError('訊息內容無效。')
@@ -287,6 +287,7 @@ class GroupRuns:
         group['runMode'] = group_mode(group)
         group_settle_interjections(group)  # a new message starts afresh; earlier 插話 is part of the conversation now
         group.pop('paused', None)
+        if saved: self.store.save()
         return self.start_group(group, targets, broadcast)
 
     def user_group_message(self, group, body):

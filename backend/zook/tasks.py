@@ -95,9 +95,9 @@ def task_lane(store, bot):
 def task_quota_why(store, bot):
     """Why a member should not take new work now because of its quota, or ''."""
     provider, account = task_lane(store, bot)
-    key = provider + ('@' + account if account else '')
-    if quota_exhausted(store, key) or quota_exhausted(store, provider) and not account: return '%s 的額度用完了' % provider_label(provider)
-    if auto_quota_low(store, key): return '%s 的額度剩不到 10%%' % provider_label(provider)
+    key, model = provider + ('@' + account if account else ''), bot_model(store, bot)[1] if provider else ''
+    if quota_exhausted(store, key, model): return '%s 的額度用完了' % provider_label(provider)
+    if auto_quota_low(store, provider, account, model): return '%s 的額度剩不到 10%%' % provider_label(provider)
     if budget_blocks(store, provider) == 'stop': return '%s 這個月的用量預算已用完' % provider_label(provider)
     return ''
 

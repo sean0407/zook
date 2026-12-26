@@ -1011,7 +1011,7 @@ button {
 .modal { max-height: calc(100vh - 80px); display: flex; flex-direction: column; overflow: hidden; }
 .modal-head, .modal-foot { flex: none; }
 .modal > form { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-.modal-body { overflow-y: auto; }
+.modal-body { overflow-y: auto; overflow-wrap: break-word; }
 .advanced summary { cursor: pointer; color: var(--muted); padding: 6px 0 14px; font-size: 12px; }
 .shapes { display: grid; grid-template-columns: repeat(5, 38px); gap: 6px; }
 .swatches { display: grid; grid-template-columns: repeat(6, 24px); gap: 10px; }
@@ -2042,6 +2042,7 @@ html.zoomed .modal { max-height:calc((100vh - 80px) / var(--zoom, 1)); }
 
 /* #238: a failed reply: kind, whether retry helps, the reason, the next step and its buttons */
 .failure-card { border: 1px solid #f3c7c2; background: #fff8f7; color: inherit; white-space: normal; }
+.bubble + .failure-card { margin: 8px 0 0 40px; }  /* under what it had written */
 .failure-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; }
 .failure-card p { margin: 8px 0 0; }
 .failure-why { color: #b3261e; }
@@ -2054,6 +2055,8 @@ html.zoomed .modal { max-height:calc((100vh - 80px) / var(--zoom, 1)); }
 /* G49–G50 (#324 #309): what a new Bot still needs, the sample 人格, the way to 設定 → 模型 */
 .setting-copy .link { font-size: inherit; text-decoration: underline; }
 .form-need { flex: 1; min-width: 0; margin: 0; align-self: center; text-align: right; color: #c0392b; font-size: 13px; font-weight: 500; }
+.modal-foot:has(.form-need) { align-items: center; }
+@media (max-width: 640px) { .form-need { flex: 1 0 100%; order: -1; text-align: left; } }  /* a line of its own above the buttons */
 .char-count { display: block; margin-top: 4px; text-align: right; font-size: 11px; }
 .char-count.at-limit { color: #c0392b; font-weight: 500; }
 .char-count[hidden], .name-taken[hidden] { display: none; }

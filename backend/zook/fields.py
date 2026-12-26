@@ -175,10 +175,13 @@ BOT_FORM_KEYS = ('name', 'jobTitle', 'persona', 'instructions', 'provider', 'mod
                  'fallbacks', 'fallbackModels', 'features', 'access', 'accessFolder', 'shape', 'color', 'alwaysAllow')
 EDIT_CONFLICT = '這個 Bot 已在別處修改（另一個視窗或手機）。請按「取消」關閉，重新打開「編輯設定」再改一次。'
 
+EDIT_ELSEWHERE = '這筆內容已在別處修改（另一個視窗、手機或另一台 Mac），這次沒有存。請先複製你打的內容，按「取消」關閉，重新打開再改一次。'
+GROUP_FORM_KEYS = ('name', 'botIds', 'hostId', 'mode', 'turnLimit', 'checkMode', 'checkerId', 'instructions')
 
-def edit_conflict(bot, body):
-    """True when the Bot changed since the form was opened. base is taken out of body, so it is never stored."""
+
+def edit_conflict(bot, body, keys=BOT_FORM_KEYS):
+    """True when the Bot (or another item, with the keys its form edits) changed since the form was opened. base is taken out of body, so it is never stored."""
     base = body.pop('base', None)
     if not isinstance(base, dict): return False
     same = lambda v: None if v in (None, '') else v
-    return any(same(bot.get(k)) != same(base[k]) for k in BOT_FORM_KEYS if k in base)
+    return any(same(bot.get(k)) != same(base[k]) for k in keys if k in base)

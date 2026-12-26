@@ -31,6 +31,7 @@ def _script_file(name, word, args, whole, depth):
                 if a in SHELL_VALUED: skip = True; continue
                 if a != '--' and not a.startswith(('-', '+')): words.append(a)
         else:  # every word that is a file: the script, and what --require, --import, -r … load and run with it (a data file is read too)
+            if any(a in INLINE_FLAGS and (a != '-r' or name == 'php') for a in args) or '-m' in args: args = args[:len(own) + ('-m' in own)]  # x.py -p 80: its own options, main read none of it
             words = [a.split('=', 1)[1] if a.startswith('-') else a for a in args if not a.startswith(('-', '+')) or a.startswith('-') and '=' in a]
         words += after
     elif '/' in word and not _expand(word).startswith(SYSTEM_PROGRAMS): words = [word]  # ./x.sh, ~/bin/tool, /usr/local/bin/tool
@@ -57,6 +58,6 @@ def _script_file(name, word, args, whole, depth):
             first = text.split('\n', 1)[0]
             if shell or first.startswith('#!') and re.search(r'\b(?:ba|z|k|da|fi)?sh\b', first) and not re.search(r'python|node|perl|ruby|php|osascript|deno|bun', first):
                 found += command_boundaries(text, depth + 1)
-            else: found += ([_hit('unclear', '（腳本 %s 的程式碼可能刪檔、對外送出或讀取金鑰）' % _word(path))] if CODE_HINTS.search(text) else []) + _code_places(text)
+            else: found += ([_hit('unclear', '（腳本 %s 的程式碼可能刪檔、對外送出或讀取金鑰）' % _word(path))] if code_hints(text) else []) + _code_places(text)
         if shell or '/' in word and name not in INTERPRETERS: return found  # a shell runs the first file; the rest are its arguments
     return found

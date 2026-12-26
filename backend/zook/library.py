@@ -4,11 +4,12 @@ def connector_keep_secrets(record, found):
     saved = []
     try:
         for index, (key, value) in enumerate(found.items()):
-            ident = ID(); secret_set(ident, value); saved.append(ident)
+            ident = ID(); key_note(ident); secret_set(ident, value); saved.append(ident)
             if index == 0: record['secretName'], record['secretId'] = key, ident
             else: record['moreSecrets'][key] = ident
-    except (ValueError, RuntimeError):
+    except (ValueError, RuntimeError) as exc:
         for ident in saved: secret_delete(ident)
+        if isinstance(exc, RuntimeError): raise  # the Keychain, not the key
         raise ValueError('這個連接器的金鑰含有鑰匙圈存不了的字元，無法複製。請改用「新增連接器」手動輸入。')
 
 
@@ -156,7 +157,8 @@ def inventory_for(store, tokens=True, testing=''):
                 access = oauth_access(store, record)
                 if access: config['headers']['Authorization'] = 'Bearer ' + access; keys.append(access)
             config['noCredentials'] = 'Authorization' not in config['headers']  # nothing to be refused: it has simply never been signed in
-        waiting = bool(record.get('secretName')) and not secret  # brought in from a pack: the key has not been pasted yet
+        values = connector_values(record); keys += values.values()  # typed into its settings (connkeys.py)
+        waiting = connector_open(config, values) or bool(record.get('secretName')) and not secret  # brought in from a pack: the key has not been pasted yet
         for key, sid in (record.get('moreSecrets') or {}).items():
             value = secret_get(sid) if sid else ''; keys.append(value)
             if value and record['transport'] == 'stdio': config['env'][key] = value

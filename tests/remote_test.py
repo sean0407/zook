@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Remote access: what the backend allows a paired device to do, pairing rules, and (when the local relay
 and the zook-remote program are available) the whole path device -> relay -> Mac."""
-import base64, hashlib, http.client, importlib.util, json, os, socket, subprocess, sys, tempfile, threading, time, unittest
+import base64, hashlib, http.client, importlib.util, json, os, socket, subprocess, sys, tempfile, threading, time, unittest, unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,6 +47,24 @@ class BackendRulesTest(unittest.TestCase):
     def test_off_by_default(self):
         self.assertEqual(self.store.data['settings']['remote'], {'enabled': False, 'relayUrl': ''})
         self.assertEqual(self.store.data['remoteDevices'], [])
+
+    def test_a_connection_that_ended_is_started_again(self):
+        tool = Path(self.temp.name) / 'fake-remote'; tool.write_text('#!/bin/sh\nread token\nexec sleep 60\n'); tool.chmod(0o755)
+        self.app.remote_try = {}
+        with unittest.mock.patch.dict(os.environ, {'ZOOK_REMOTE_TOOL': str(tool)}):
+            m.remote_keep(self.app, 0); self.assertIsNone(self.app.remote_proc)  # switched off: nothing is started
+            self.store.data['settings']['remote'] = {'enabled': True, 'relayUrl': 'ws://127.0.0.1:9'}
+            try:
+                self.app.sync_remote(); first = self.app.remote_proc; self.assertIsNone(first.poll())
+                m.remote_keep(self.app, 100); self.assertIs(self.app.remote_proc, first)  # still there: left alone
+                first.kill(); first.wait(); m.remote_keep(self.app, 200)
+                second = self.app.remote_proc; self.assertIsNot(second, first); self.assertIsNone(second.poll())
+                second.kill(); second.wait(); m.remote_keep(self.app, 201); self.assertIs(self.app.remote_proc, second)  # one that keeps ending waits longer each time
+                m.remote_keep(self.app, 231); third = self.app.remote_proc; self.assertIsNot(third, second)
+                third.kill(); third.wait(); m.remote_keep(self.app, 270); self.assertIs(self.app.remote_proc, third)
+                m.remote_keep(self.app, 292); self.assertIsNone(self.app.remote_proc.poll())
+                last = self.app.remote_proc; self.app.closing = True; last.kill(); last.wait(); m.remote_keep(self.app, 9999); self.assertIs(self.app.remote_proc, last)  # not while Zook closes
+            finally: self.app.stop_remote()
 
     def test_pairing_needs_the_current_secret_and_is_single_use(self):
         self.assertEqual(self.req('GET', '/api/remote/bridge/pairing', token='bridge-token')[0], 404)  # nothing in progress
