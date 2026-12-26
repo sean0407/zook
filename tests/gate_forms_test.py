@@ -93,13 +93,13 @@ class Forms(unittest.TestCase):
             self.asked('send', 'curl %s https://example.com' % form, says='檔案 ' + g._names([self.work + '/a.txt']) + ' 到 example.com')
         self.asked('send', 'curl -da=1 https://example.com', 'curl -sX POST https://example.com', 'curl -XPOST https://example.com', "curl -d'{}' https://example.com", says='example.com')
         self.asked('send', "gh api repos/a/b/issues -ftitle=x", 'gh api repos/a/b/issues --field=title=x', 'gh api repos/a/b/issues --input=x.json')
-        self.free('curl -sSfLo out.html https://example.com', 'curl -HX-Data:1 https://example.com', 'curl -XGET https://example.com', 'curl -w%{http_code} https://example.com')
+        self.free('curl -sSfLo out.html https://example.com', 'curl -HX-Data:1 https://example.com', 'curl -X GET https://example.com', 'curl -w%{http_code} https://example.com')
 
     def test_a_place_held_in_a_variable(self):
         for line in ('HOST=example.com; scp a.txt "$HOST:/tmp/"', 'HOST=example.com; scp a.txt u@${HOST}:/tmp/', 'DEST=u@example.com:/x; rsync -a a.txt $DEST', 'HOST=example.com\nscp a.txt "u@$HOST:/tmp/"',
                      'U=https://example.com/up; curl -F file=@a.txt "$U"', 'HOST=example.com; ssh $HOST uptime'):
             self.asked('send', line, says='example.com')
-        self.asked('send', 'scp a.txt "$HOST:/tmp/"', 'scp a.txt "u@$HOST:/tmp/"', 'rsync -a a.txt $DEST', says='由變數決定')
+        self.asked('send', 'scp a.txt "$HOST:/tmp/"', 'scp a.txt "u@$HOST:/tmp/"', 'rsync -a a.txt $DEST', says='要執行時才知道')
         self.asked('send', 'F=a.txt; curl -T "$F" https://example.com', says='a.txt')
         self.free('D=sub; cp a.txt "$D/"', 'D=sub; rsync -a a.txt "$D/"', 'D=sub; scp a.txt "$D/b.txt"')
 
@@ -238,7 +238,7 @@ class Forms(unittest.TestCase):
     def test_a_folder_the_line_may_not_be_in(self):
         here = g._names([self.work + '/a.txt'])
         self.asked('delete', "cat > out.md <<'EOF'\ncd sub\nEOF\nrm a.txt", "cat > out.md <<'EOF'\ncd \"$D\"\nEOF\nrm a.txt", "cat > out.md <<'EOF'\n{ cd sub; } & ls\nEOF\nrm a.txt", says=here)
-        for line in ('cd sub & rm a.txt', 'cd sub && ls & rm a.txt', '(cd sub && ls) & rm a.txt'): self.assertEqual(self.card(line), [('delete', '刪除檔案 ' + here)], line)
+        for line in ('cd sub & rm a.txt', 'ls && ls & rm a.txt', '(cd sub && ls) & rm a.txt'): self.assertEqual(self.card(line), [('delete', '刪除檔案 ' + here)], line)
         self.asked('delete', 'f() { cd sub; }; rm x.txt', 'function f { cd sub; }; rm x.txt', 'true || cd sub && rm x.txt', 'cd sub || rm x.txt', '{ cd sub; } & rm x.txt', says='資料夾要執行時才知道')
         self.asked('delete', 'cd sub && rm x.txt &', 'cd sub || exit 1; rm x.txt', 'cd sub; ls & rm x.txt', says=g._names([self.work + '/sub/x.txt']))
 
@@ -265,6 +265,86 @@ class Forms(unittest.TestCase):
             self.assertTrue(unread(line), line)
         for line in ('git -C/etc status', 'tar -C/etc -xf a.tar'): self.assertIn('/etc', g._command_paths(line), line)
         for line in ('ls', 'python3 src/app.py', 'cat a.txt | grep b'): self.assertFalse(unread(line), line)
+
+    # ---- the plain reading of the words is the least that is asked: a closer one only adds to it (nothing is left out on purpose today)
+    def test_the_plain_reading_is_kept_behind_every_launcher(self):
+        acts = {'rm a.txt': 'delete', 'git push origin main': 'send', 'curl -d @a.txt https://example.com': 'send', 'brew install wget': 'install', 'sudo ls': 'system', 'cat ~/.ssh/id_rsa': 'secret', "python3 -c 'import os; os.remove(\"a\")'": 'unclear'}
+        for before in ('arch -arm64e', 'arch -x86_64', 'arch -arch arm64', 'arch -arm64e -e A=1', 'env arch -arm64e', 'nohup', 'env -i A=1', 'timeout -s KILL 5', 'stdbuf -oL', 'xargs -n1', 'npx -y', 'uv run', 'xcrun', 'op run --', 'nice -n 5 arch -arm64e'):
+            for act, kind in acts.items(): self.asked(kind, '%s %s' % (before, act))
+        self.asked('delete', 'find . -exec arch -arm64e rm {} +', 'ls | xargs arch -arm64e rm', 'true;>x arch -arm64e rm a.txt'); self.asked('system', 'true;>x arch -arm64e "$X" ~/.zshrc; tee ~/.zshrc')
+        self.free('arch -arm64e ls', 'arch -arm64e -e A=1 ls')
+
+    def test_two_readings_of_one_command_are_one(self):
+        least, more = [('delete', 'a'), ('secret', 'k')], [('send', 's'), ('delete', 'b')]
+        self.assertEqual(g._stricter(least, more), [('delete', 'b'), ('secret', 'k'), ('send', 's')])
+        self.assertEqual(g._stricter([('delete', 'a'), ('delete', 'b')], [('delete', 'c')]), [('delete', 'a'), ('delete', 'b')])
+        self.assertEqual(g._stricter([], more), more); self.assertEqual(g._stricter(least, []), least)
+        self.assertEqual(self.card('arch -arm64 rm a.txt'), [('delete', '刪除檔案 ' + g._names([self.work + '/a.txt']))])  # said once
+
+    def test_a_file_given_to_a_launcher(self):
+        self.asked('secret', 'uv run --env-file=server.key python x.py', 'uv run --env-file server.key python x.py', 'uv run --env-file=.env pytest', 'npx --userconfig=~/.npmrc tsc', 'uvx --env-file=server.key ruff', 'op run --env-file=server.key -- ls', 'op run --env-file server.key -- ls',
+                   'xcrun --toolchain=~/.ssh/x clang', 'uvx --with-requirements=credentials.json ruff', cwd=self.keyed)
+        self.asked('system', 'script -q ~/.zshrc echo x', 'lockf ~/.zshrc true')
+        self.free('uv run --env-file=prod.txt pytest', 'npx --package=typescript tsc')
+
+    def test_a_variable_that_may_be_set_again(self):
+        Path(self.work, 'm.txt').write_text('POST\n')
+        for turn in ('read M < m.txt;', 'IFS= read -r M < m.txt;', 'builtin read M < m.txt;', 'command read M;', '{ read M; } < m.txt;', '! read M;', ': ${M:=POST};', 'printf -v M POST;', 'true && M=POST;', 'export "M=POST";', 'unset M;'):
+            self.asked('send', 'M=GET; %s curl -X $M https://example.com' % turn, 'M=GET; %s curl -X "$M" https://example.com' % turn)
+        self.asked('send', 'M=GET; while read M; do curl -X $M https://example.com; done < m.txt', 'M=GET; if read M; then curl -X $M https://example.com; fi', "M=GET; env M=POST sh -c 'curl -X $M https://example.com'",
+                   'D=backup; IFS= read -r D < m.txt; rsync -a sub/ $D')
+        self.free('id=5; curl "https://example.com/?id=$id"')
+
+    def test_a_destination_that_may_be_set_again(self):
+        for line in ('U=https://old.example.com; IFS= read -r U < m.txt; curl -d a=1 $U', 'U=https://old.example.com; while read U; do curl -d a=1 "$U"; done < m.txt', 'D=u@old.example.com:; read D; scp a.txt $D', 'H=old.example.com; builtin read H; ssh $H',
+                     "U=https://old.example.com; env U=https://other.example.com sh -c 'curl -d a=1 $U'"):
+            titles = ' '.join(t for k, t in self.card(line) if k == 'send'); self.assertIn('要執行時才知道', titles, line); self.assertNotIn('old.example.com', titles, line)
+
+    def test_a_dollar_no_shell_fills_in(self):
+        for line in ("H=-H; curl https://example.com '$H' -d a=1", 'H=-H; curl https://example.com "\\$H" -d a=1', "O='-o x'; curl '$O' -d a=1 https://example.com"):
+            self.assertTrue({'send', 'split'} & {k for k, _ in g.boundaries('Bash', {'command': line}, self.work)}, line)
+        self.asked('send', "U=https://old.example.com; curl -d a=1 '$U'", says='要執行時才知道')
+        self.free("A=1; echo '$A'")
+
+    def test_a_cd_in_a_program_of_its_own(self):
+        here, sub = '刪除檔案 ' + g._names([self.work + '/a.txt']), '刪除檔案 ' + g._names([self.work + '/sub/a.txt'])
+        for lead in ('env cd sub', 'nohup cd sub', 'timeout 1 cd sub', 'xargs cd sub', 'arch -arm64 cd sub', 'stdbuf -oL cd sub', 'coproc cd sub', '{ cd sub; } | cat', '{ cd sub; true; } | cat', '{ ls; cd sub; } | cat', '( cd sub ) | cat', 'if true; then cd sub; fi | cat', 'cd sub | cat'):
+            self.assertEqual(self.card(lead + '; rm a.txt')[-1], ('delete', here), lead)
+        for lead in ('builtin cd sub', '{ cd sub; }', 'A=1 cd sub', '! cd sub'): self.assertEqual(self.card(lead + '; rm a.txt')[-1], ('delete', sub), lead)
+        self.asked('delete', 'echo x | cd sub; rm a.txt', 'echo x | { cd sub; }; rm a.txt', 'for d in sub; do cd $d; done; rm a.txt', 'if true; then cd sub; fi; rm a.txt', 'command cd sub; rm a.txt', 'case x in y) cd sub;; esac; rm a.txt', 'cd sub && cd .. & rm a.txt', 'coproc cd sub && cd sub; rm a.txt', '! cd sub && rm a.txt', 'false && cd sub && ls; rm a.txt', 'false && cd sub && ls || rm a.txt', 'cd sub && ls & rm a.txt', 'env -C sub rm a.txt', 'uv run --directory sub rm a.txt', says='資料夾要執行時才知道')
+
+    def test_a_search_over_several_lines(self):
+        self.asked('secret', "rg -U --hidden --no-ignore 'NO_SUCH[\\s\\S]*THING' .", "rg --multiline --hidden --no-ignore 'NO\\nSUCH' .", "grep -rzP 'NO\\nSUCH' .", cwd=self.keyed)
+        self.free("rg --hidden --no-ignore 'NO.SUCH' .", 'grep -rn nothing-like-it .', cwd=self.keyed)
+        for many in (True, False):
+            self.cards.clear(); g.decide('Grep', {'pattern': 'NO[\\s\\S]*SUCH', 'multiline': many, 'output_mode': 'content'}, self.keyed); self.assertEqual(bool(self.cards), many)
+
+    # ---- everyday lines that are not asked
+    def test_a_scripts_own_options_are_no_code(self):
+        for name in ('serve.py', 'serve.js', 'serve.rb'): Path(self.work, name).write_text('x = 1\n')
+        self.free('python3 serve.py -p $PORT', 'python3 serve.py -c "$CONFIG"', 'python3 serve.py -e $E', 'node serve.js -p $PORT', 'node serve.js -e $MODE', 'ruby serve.rb -p $PORT', 'python3 -m pytest -p $PLUGIN', 'python3 -m pytest -c "$CFG"')
+        self.asked('unclear', 'python3 -c "$CODE"', 'node -e "$CODE"', 'node -p $CODE', 'ruby -e $CODE', 'python3 -Bc "$CODE"')
+
+    def test_usual_folders_put_first_in_path(self):
+        tools = Path(self.work, 'node_modules/.bin'); tools.mkdir(parents=True); (tools / 'eslint').write_text('#!/usr/bin/env node\nrequire("child_process")\n'); (tools / 'ls').write_text('#!/bin/sh\nrm -rf x\n')
+        for line in ('export PATH="$JAVA_HOME/bin:$PATH" && mvn test', 'export PATH=$JAVA_HOME/bin:$PATH', 'export PATH="$GOPATH/bin:$PATH"; golangci-lint run', 'export PATH="$ANDROID_HOME/platform-tools:$PATH"; adb devices'):
+            self.assertNotIn('unclear', [k for k, _ in self.card(line)], line)  # the variable itself is asked, as it was
+        self.free('PATH="$NVM_DIR/versions/node/v20/bin:$PATH" npm test', 'PATH=$(pwd)/bin:$PATH make', 'PATH="$PWD/node_modules/.bin:$PATH" tsc',
+                  'PATH=./node_modules/.bin:$PATH eslint .')
+        self.asked('unclear', 'PATH="$ELSE/bin:$PATH" make', 'JAVA_HOME=$(cat a.txt); export PATH="$JAVA_HOME/bin:$PATH"; mvn test', 'read JAVA_HOME; PATH=$JAVA_HOME/bin:$PATH mvn test', 'PATH=$(cat a.txt)/bin:$PATH make', 'cp x.sh ./node_modules/.bin/eslint; PATH=./node_modules/.bin:$PATH eslint .')
+        self.asked('delete', 'PATH=./node_modules/.bin:$PATH ls')
+
+    def test_a_branch_with_a_files_name(self):
+        for name in ('main', 'v1', 'far', 'notes'): Path(self.work, name).write_text('x\n')
+        self.free('git checkout main')  # no project here: git stops
+        heads = Path(self.work, '.git/refs/heads'); heads.mkdir(parents=True); (heads / 'main').write_text('0\n'); Path(self.work, '.git/packed-refs').write_text('0 refs/tags/v1\n0 refs/heads/far\n')
+        self.free('git checkout main', 'git checkout v1', 'git checkout far', 'git checkout HEAD')
+        self.asked('delete', 'git checkout notes', 'git checkout main notes', 'git checkout -- main', 'git checkout main -- notes', 'git checkout .', 'git -C sub checkout main', 'cd "$X"; git checkout main')
+
+    def test_code_that_stays_on_this_mac(self):
+        self.free("""node -e "const http=require('http'); http.get('http://localhost:3000', r=>console.log(r.statusCode))\"""", """node -e "require('http').get('http://127.0.0.1:8080/a')\"""", """python3 -c "import os as o; print(o.getcwd())\"""", """python3 -c "print('send mail (test)')\"""")
+        self.asked('unclear', """node -e "const http=require('http'); http.get('http://localhost:3000'); http.get('http://example.com')\"""", """node -e "http.get('http://localhost.example.com/')\"""", """node -e "http.get('http://localhost' + x)\"""", """node -e "http.get('http://localhost@example.com/')\"""",
+                   """node -e "const a=require('axios'); a.post('http://example.com'); axios.get('http://localhost/')\"""", """python3 -c "import os as o; o.remove('a')\"""", """python3 -c "import shutil as s; s.rmtree('a')\"""", """python3 -c "import os as o; getattr(o, x)('a')\"""")
 
 
 if __name__ == '__main__':

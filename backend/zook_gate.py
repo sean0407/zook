@@ -201,6 +201,20 @@ def _file_url(arg):
     except ValueError: return arg
 
 
+def _curl_addresses(args):
+    """Every address curl is given: what is not an option or an option's value, and --url's value. With or without https://."""
+    out, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if a in ('--url',): out += args[i + 1:i + 2]; i += 2; continue
+        if a.startswith('--url='): out.append(a.split('=', 1)[1]); i += 1; continue
+        if a.startswith('-') and a != '-':
+            i += 2 if a in CURL_VALUED or (re.fullmatch(r'-[a-zA-Z]*[dFTHouAeXbcwxmrECUzDY]', a) and not a.startswith('--')) else 1
+            continue
+        out.append(a); i += 1
+    return out
+
+
 def _destination(url):
     """Where one send goes: the site only. A path or query may carry a token (a webhook's address often does), so neither is kept."""
     return _host(url)
@@ -262,10 +276,12 @@ def _inner(command):
 def _split(command):
     """(simple commands, whether the quoting could be read). A simple command is a list of words; redirections stay in it."""
     clear = True
-    command = re.sub(r'(^|[\s;&|(])\d+(?=[<>])', r'\1 ', command)  # the 2 of 2>/dev/null is which output, not a file: only when written right before it
+    command = re.sub(r'(^|[\s;&|(])\d+(?=[<>])', r'\1' if _AS_ONE[0] else r'\1 ', command)  # the 2 of 2>/dev/null is which output, not a file: only when written right before it
     quoted = '"$' in command and IN_QUOTES not in command
     if quoted: command = re.sub(r'(?<=")\$(?=\{?\w+\}?")', IN_QUOTES, command)  # "$NAME": one word, whatever it holds
     hidden = not set(command) & set('\\`') and "$'" not in command and '$(' not in command and not re.search('[\ue000-\ue0ff]', command)
+    plain = command
+    if '$' in command and set(command) & set("'\\"): command = _literal_dollars(command)
     if hidden:  # ; | & ( ) < > in quotes are text, not where a command ends ('|')
         out, quote = [], ''
         for c in command:
@@ -278,9 +294,9 @@ def _split(command):
         words = list(lex)
     except ValueError:  # unbalanced quotes: read it word by word, and ask
         clear = False
-        words = re.split(r'\s+|(?=[;&|()<>])|(?<=[;&|()<>])', command)
+        words = re.split(r'\s+|(?=[;&|()<>])|(?<=[;&|()<>])', command if hidden else plain)
     parts, current, piped, pipe, joins, mark = [], [], set(), False, [], ''
-    for w in _marks(words) + [';']:
+    for w in (words if _AS_ONE[0] else _marks(words)) + [';']:
         if not w: continue
         if set(w) <= set(';&|()<>') and not set(w) & set('<>'):
             if current: piped |= {len(parts)} if pipe else set(); parts.append(current); joins.append(mark); mark = ''
@@ -288,7 +304,7 @@ def _split(command):
             pipe, current = bool(re.search(r'(?<!\|)\|(?!\|)', w)) or pipe and not current, []  # |, |&, |( but not ||
         else:
             w = re.sub('[\ue000-\ue0ff]', lambda m: chr(ord(m.group()) - 0xE000), w) if hidden else w  # the text in quotes as it was
-            current.append(_Quoted(w.replace(IN_QUOTES, '$')) if quoted and IN_QUOTES in w else w)
+            current.append(_Literal(w.replace(IN_QUOTES, '$').replace(IN_SINGLE, '$')) if IN_SINGLE in w else _Quoted(w.replace(IN_QUOTES, '$')) if quoted and IN_QUOTES in w else w)
     _PIPED[0], _JOINS[0] = piped, joins + [mark]  # which simple commands read what the one before them writes (… | bash)
     return parts, clear
 
@@ -307,6 +323,28 @@ def _redirects(argv):
             continue
         words.append(w); i += 1
     return words, read, written
+
+
+def _strip(argv):
+    """The command itself, after VAR=value, wrappers like env/nohup/xargs and their options. sudo is kept: it is a boundary."""
+    argv = list(argv)
+    while argv:
+        word = argv[0]
+        if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*=.*', word): argv.pop(0); continue
+        if word == 'coproc' and len(argv) > 2 and re.fullmatch(r'\w+', argv[1]) and argv[2] in ('{', '('): del argv[:2]; continue  # bash: coproc NAME { … }
+        if word in SHELL_WORDS: argv.pop(0); continue
+        if word == 'repeat' or word == 'function': del argv[:2]; continue  # zsh: repeat N command; function name { … }
+        name = os.path.basename(word)
+        if name in WRAPPERS:
+            argv.pop(0)
+            while argv and (argv[0].startswith('-') or (name == 'timeout' and re.fullmatch(r'[\d.]+[smhd]?', argv[0]))):
+                option = argv.pop(0)
+                if name == 'env' and (option.split('=', 1)[0] == '--split-string' or re.fullmatch(r'-[^-]*S.*', option)): return ['$env -S']  # a command line in one word
+                valued = WRAPPER_VALUED.get(name, ())
+                if argv and _takes_next(option, valued): argv.pop(0)  # -tn 1: the first letter taking a value takes the rest, or the next word
+            continue
+        break
+    return argv
 
 
 def _remote(arg):
@@ -338,38 +376,49 @@ def command_boundaries(command, depth=0):
 def _command_boundaries(command, depth=0):
     if not isinstance(command, str): return []
     if depth > 4: return [_hit('unclear', '（指令包了太多層）')]
+    if _AS_ONE[0] or not MIXED.search(command): return _line_boundaries(command, depth)
+    was, text, _AS_ONE[0], _TEXT[0] = _AS_ONE[0], _TEXT[0], True, True  # true;>x command: main reads ;> as one word, which is the least that is asked
+    try: least = _line_boundaries(command, depth)
+    finally: _AS_ONE[0], _TEXT[0] = was, text
+    return _stricter(least, _line_boundaries(command, depth))
+
+
+def _line_boundaries(command, depth):
     found, given, command = [], command, re.sub(r'\\\r?\n', lambda m: m.group() if '#' in command[command.rfind('\n', 0, m.start()) + 1:m.start()] else '', command)  # a backslash at the end of a line joins it to the next (r\⏎m is rm)
     _LINES.append(command); _FOLDERS[0] = _FOLDERS[0] if depth else {}  # a cd here leads the searches inside it too; each line's folders read anew (#490)
     if not depth: _PATH_DIRS[0] = []
     parts, clear = _split(_without_inner(command)); piped = _PIPED[0]  # what runs inside $( … ) is read on its own below, and is counted once
     joins, own, text = _JOINS[0], _own_parts(command), _TEXT[0]
-    frame = _frame(parts, joins, own); _AT.append(frame)
+    frame = _frame(parts, joins, own, own is None and bool(re.search(r'(?<!<)<<(?!<)', command)))  # its text may not be told apart: where a cd in it leads is not known
+    _AT.append(frame)
     try:
         for inner in _inner(command): found += [_hit('unclear', '（括號沒有成對）')] if inner is None else command_boundaries(inner, depth + 1)
         if not clear: found.append(_hit('unclear', '（引號沒有成對）'))
         if _glob_runs(command): found.append(_hit('unclear', '（檔名的寫法會執行其他指令）'))
         for n, argv in enumerate(parts):
-            frame['at'] = n; _TEXT[0] = text or _is_text(argv, own)  # written to a file: the rules below that main has not are left out
-            words, read, written = _redirects(argv)
-            stripped = _strip(words); prog = os.path.basename(stripped[0]) if stripped else ''
-            script = prog in SHELLS and not any(re.fullmatch(r'-[a-z]*c[a-z]*', a) for a in stripped[1:]) and (any(re.fullmatch(r'-[a-z]*s[a-z]*', a) for a in stripped[1:]) or all(a.startswith('-') for a in stripped[1:]))
-            fed = [w for k, w in enumerate(words[:-1]) if words[k].startswith('<<')]  # bash <<< 'text', bash <<EOF: the program is in the line
-            before = [os.path.basename(w) for w in words[:len(words) - len(stripped)]]
-            handed = ('xargs' in before or 'parallel' in before) and (prog in SHELLS | {'eval', 'source', '.'})  # xargs bash -c: from the input
-            if 'parallel' in before: found += command_boundaries(' '.join(stripped[:next((k for k, w in enumerate(stripped) if w.startswith(':::')), len(stripped))]), depth + 1)  # its command is a shell line
-            if (script or (prog in INTERPRETERS or prog.startswith('python')) and all(a.startswith('-') or prog in ('deno', 'bun') and a == 'run' for a in stripped[1:])) and (read or n in piped) or script and '<<' in ''.join(argv) or handed:  # python <<PY: its code is read below
-                found += _script_lines(argv[argv.index('<<<') + 1], depth + 1) if script and '<<<' in argv and not handed and not read and n not in piped else [_hit('unclear', '（要執行的程式來自另一個指令的輸出）')]  # … | bash, bash < file
-            found += _redirect_hits(read, written, empty=_prints_nothing(stripped, read))
-            if not _TEXT[0]:
-                found += _emptied_by(parts, n, piped, argv, stripped, prog, stripped[1:]) + _settings(words, stripped, depth) + _shadowed(stripped, depth)
-                found += _launch_files(words, stripped) + (_handed(prog, stripped[1:], words, stripped, command, depth) if stripped else [])
-            listed = _listed(_arg_files(words), prog, words)  # xargs -a FILE, parallel --arg-file FILE or :::: FILE: read too
-            found += [_hit('secret', '讀取 ' + _names(listed))] if listed else []
-            found += _piped_names(parts, n, piped, words, read, stripped, command)  # … | xargs cat: names another command lists (#344)
-            one = _argv_boundaries(stripped, command, depth)
-            found += one + ([] if any(k == 'secret' for k, _ in found + one) else _piped_keys(parts, n, piped, words, stripped))
+            frame['at'] = n; _TEXT[0] = text or _is_text(argv, own)  # written to a file: the rules main has not are left out
+            hits = _both(_redirects(argv)[0], lambda stripped: _one(parts, n, piped, stripped, command, depth))
+            found += hits + (_more_lines(parts, n, piped, command, depth, found + hits) if not _TEXT[0] else [])
     finally: _LINES.pop(); _AT.pop(); _TEXT[0] = text
     return _unhidden(given, depth, found)  # what a quote in a here-document's text or a comment hid from this reading (#443, #444)
+
+
+def _one(parts, n, piped, stripped, command, depth):
+    """What one simple command of the line does, read with the words before its program taken off (stripped): main's rules, and what was added to them."""
+    argv, found = parts[n], []
+    words, read, written = _redirects(argv); prog = os.path.basename(stripped[0]) if stripped else ''
+    script = prog in SHELLS and not any(re.fullmatch(r'-[a-z]*c[a-z]*', a) for a in stripped[1:]) and (any(re.fullmatch(r'-[a-z]*s[a-z]*', a) for a in stripped[1:]) or all(a.startswith('-') for a in stripped[1:]))
+    fed = [w for k, w in enumerate(words[:-1]) if words[k].startswith('<<')]  # bash <<< 'text', bash <<EOF: the program is in the line
+    before = [os.path.basename(w) for w in words[:len(words) - len(stripped)]]
+    handed = ('xargs' in before or 'parallel' in before) and (prog in SHELLS | {'eval', 'source', '.'})  # xargs bash -c: from the input
+    if 'parallel' in before: found += command_boundaries(' '.join(stripped[:next((k for k, w in enumerate(stripped) if w.startswith(':::')), len(stripped))]), depth + 1)  # its command is a shell line
+    if (script or (prog in INTERPRETERS or prog.startswith('python')) and all(a.startswith('-') or prog in ('deno', 'bun') and a == 'run' for a in stripped[1:])) and (read or n in piped) or script and '<<' in ''.join(argv) or handed:  # python <<PY: its code is read below
+        found += _script_lines(argv[argv.index('<<<') + 1], depth + 1) if script and '<<<' in argv and not handed and not read and n not in piped else [_hit('unclear', '（要執行的程式來自另一個指令的輸出）')]  # … | bash, bash < file
+    found += _redirect_hits(read, written, empty=_prints_nothing(stripped, read))
+    listed = _listed(_arg_files(words), prog, words)  # xargs -a FILE, parallel --arg-file FILE or :::: FILE: read too
+    found += [_hit('secret', '讀取 ' + _names(listed))] if listed else []
+    found += _piped_names(parts, n, piped, words, read, stripped, command)  # … | xargs cat: names another command lists (#344)
+    return found + _argv_boundaries(stripped, command, depth)
 
 
 def _without_inner(command):
@@ -507,9 +556,10 @@ def _argv_boundaries(argv, whole, depth):
         if script is None and name in SHELLS and any(re.fullmatch(r'-[a-z]*c[a-z]*', a) for a in args): return [_hit('unclear', '（shell -c 沒有寫出要執行的內容）')]
         if script: return ([_hit('unclear', '（指令內容由外層填入變數或 $( … ) 的輸出，可能改變引號或多出指令）')] if _requoted(script) else []) + _script_lines(script, depth + 1)
     if name in INTERPRETERS or re.fullmatch(r'python3(\.\d+)?', name):
-        code = _inline_code(name, args)
-        if ('-' in args or not plain) and '<<' in whole and (code is None or _inline_code(name, _own_words(name, args)) is None): code = whole  # the program comes from a here-document
-        if code is not None and (CODE_HINTS.search(code) or re.match(r'\s*\$(?:ZOOKSUB|\{?[A-Za-z_]\w*\}?\s*$)', code)): found.append(_hit('unclear', '（%s 的程式碼可能刪檔、對外送出或讀取金鑰）' % _word(name)))
+        code, own = next((args[i + 1] for i, a in enumerate(args[:-1]) if a in INLINE_FLAGS), None), _inline_code(name, _own_words(name, args))
+        if (code is None or own is None) and ('-' in args or not plain) and '<<' in whole: code = '\n'.join(filter(None, (code, whole)))  # the program comes from a here-document
+        code = '\n'.join(x for x in (code, own if own != code else None) if x is not None) if code is not None or own is not None else None
+        if code is not None and (code_hints(code) or re.match(r'\s*\$(?:ZOOKSUB|\{?[A-Za-z_]\w*\}?\s*$)', own or '')): found.append(_hit('unclear', '（%s 的程式碼可能刪檔、對外送出或讀取金鑰）' % _word(name)))
         found += _code_places(code)
         if name == 'osascript' and re.search(r'\bdelete\b|\btrash\b|move .* to trash', ' '.join(args), re.I): found.append(_hit('delete', '（用 AppleScript）'))
         elif name == 'osascript' and re.search(r'\bmove\b', ' '.join(args), re.I) and re.search(r'zook-scratch', ' '.join(args), re.I):
@@ -521,7 +571,7 @@ def _argv_boundaries(argv, whole, depth):
         inner = _strip(rest[i:]) if name != 'su' else []
         program = os.path.basename(inner[0]) if inner and shutil.which(inner[0]) else ''  # a program's name, never a word that might be a password
         found.append(_hit('system', '用 %s 執行 %s' % (name, _word(program))))
-        if inner: found += _argv_boundaries(inner, whole, depth + 1)
+        if inner: found += _both(rest[i:], lambda w: _argv_boundaries(w, whole, depth + 1))
     if name in DELETE_COMMANDS: found.append(_hit('delete', _names(_placed(plain)) or '（%s）' % name))
     roots = _search_roots(name, args, whole, depth)
     if roots is not None:
@@ -539,7 +589,7 @@ def _argv_boundaries(argv, whole, depth):
                     sub = args[i + 1:]; sub = sub[:next((j for j, x in enumerate(sub) if x in (';', '+', '{}+')), len(sub))]
                     listed = _listed(_arg_files(sub), os.path.basename((_strip(sub) or [''])[0]), sub)  # -exec xargs -a FILE
                     found += [_hit('secret', '讀取 ' + _names(listed))] if listed else []
-                    if sub and os.path.basename(sub[0]) not in DELETE_COMMANDS: found += _argv_boundaries(_strip(sub), whole, depth + 1)
+                    if sub and os.path.basename(sub[0]) not in DELETE_COMMANDS: found += _both(sub, lambda w: _argv_boundaries(w, whole, depth + 1))
                     if not any(k == 'secret' for k, _ in found): found += _keys_hit(_found_keys(args[:i], rooted, sub))
     if name in ('mv', 'gmv') and plain and any('.Trash' in x or x.rstrip('/').endswith('/Trash') for x in [plain[-1]] + [y for t in [(_move_args(args) or ('', ''))[1]] if t for y in _placed([t])]):
         found.append(_hit('delete', '%s（移到垃圾桶）' % _names(_placed((_move_args(args) or (None, ''))[0] or plain[:-1]))))
@@ -561,11 +611,34 @@ def _argv_boundaries(argv, whole, depth):
             elif any(not held(x) for x in sources): found.append(_hit('delete', '%s（移到暫存區）' % _names([x for x in sources if not held(x)])))
     if name == 'git': found += _git(args, depth)
     if name == 'gh' and args: found += _gh(args)
-    if name == 'curl': found += _either(_curl, args, whole)
-    if name == 'wget': found += _either(_wget, args, whole)
-    if name in COPY_OUT: found += _either(_copies_out, args, name)
+    before = list(found)  # main's reading of a sending, then the closer one: the stricter of the two
+    if name == 'curl':
+        sends = False
+        for i, a in enumerate(args):
+            key = a.split('=', 1)[0]
+            if key in ('-X', '--request'):
+                method = (a.split('=', 1)[1] if '=' in a else args[i + 1] if i + 1 < len(args) else '').upper()
+                if method not in ('GET', 'HEAD', ''): sends = True
+            elif key in CURL_SEND or (re.fullmatch(r'-[a-zA-Z]*[dFTK][a-zA-Z]*', a) and not a.startswith('--')): sends = True
+        files = [a for i, a in enumerate(args) if i and args[i - 1] in ('-T', '--upload-file')]
+        files += [v[1:].split(';')[0] for i, a in enumerate(args) for v in [a.split('=', 1)[1] if a.startswith('--') and '=' in a and a.split('=', 1)[0] in CURL_SEND else args[i + 1] if a in CURL_SEND and i + 1 < len(args) else '']
+                  if '@' in v and v.split('=', 1)[-1].startswith('@') for v in [v.split('=', 1)[-1]]]
+        urls = _curl_addresses(args)
+        globbed = any(set(u) & set('{}[]') for u in urls)  # curl may turn it into many addresses (host or path); -g can be undone by a later option
+        if sends and any(a in ('-K', '--config') or a.startswith('--config=') or re.fullmatch(r'-[a-zA-Z]*K.*', a) and not a.startswith('--') for a in args):
+            found.append(('split', '這個 curl 指令從設定檔讀取要傳的內容和目的地，看不出會傳幾次、傳到哪裡'))
+        elif sends and globbed: found.append(('split', '這個 curl 的網址是一個樣式（例如 {a,b} 或 [1-3]），會展開成好幾個目的地'))
+        elif sends and (len(urls) > 1 or len(files) > 1 or '--next' in args or '-:' in args):  # several sends in one call: each must be shown on its own
+            found.append(('split', '一個 curl 指令裡有多次傳送（%d 個目的地、%d 個檔案）' % (len(urls), len(files))))
+        elif sends: found.append(_hit('send', '%s到 %s' % (('檔案 %s ' % _names(files)) if files else '', _destination(urls[0]) if urls else '網路')))
+    if name == 'wget' and any(a.startswith(WGET_SEND) for a in args): found.append(_hit('send', '到 %s' % (_url_hosts(args) or '網路')))
+    if name in COPY_OUT and (name in ('sftp', 'ftp') or any(_remote(a) for a in plain)):
+        local = [a for a in plain if not _remote(a)] if name in ('scp', 'rsync') else []
+        found.append(_hit('send', '%s到 %s' % (('檔案 %s ' % _names(local)) if local else '', '、'.join(dict.fromkeys(_host(a) for a in plain if _remote(a) or name in ('sftp', 'ftp'))) or '其他電腦')))
+    closer = {'curl': _curl, 'wget': _wget}.get(name) or (_copies_out if name in COPY_OUT else None)
+    if closer: found = before + _stricter(found[len(before):], _either(closer, args, name if name in COPY_OUT else whole))
     found += _more_acts(name, args, plain, whole, depth, found)
-    if name in CONNECT and plain: found.append(_hit('send', '連到 %s' % (_host((_filled(plain[:1]) or plain)[0]) or '其他電腦')))
+    if name in CONNECT and plain: found.append(_hit('send', '連到 %s' % (VARIED if '$' in (_filled(plain[:1]) or plain)[0] else _host((_filled(plain[:1]) or plain)[0]) or '其他電腦')))
     if name in MAIL_COMMANDS: found.append(_hit('send', '寄信給 %s' % ('、'.join(a for a in plain if re.fullmatch(r'[^@\s]+@[\w.-]+', a)) or '收件人')))
     if name == 'security': found.append(_hit('secret', '（鑰匙圈）security %s' % _word(plain[0] if plain else '')))
     if name in ('ssh-keygen', 'ssh-add'): found.append(_hit('secret', name))
@@ -601,7 +674,7 @@ def _argv_boundaries(argv, whole, depth):
     found += _more_hits(more, unpacked, found)  # and unpacking or patching in ~, ~/.config, ~/Library (#494)
     if any(_guard_path(t) for t in removed): found.append(_hit('guard', '刪除 ' + _names([t for t in removed if _guard_path(t)])))
     local = [_file_url(a) if a.lower().startswith('file://') else a for a in args]  # file:// is a file on this Mac, checked like one
-    if name == 'git' and (inside := _versions(args)): local = [a for a in local if not any(a.endswith(':' + v) for v in inside)] + [v if '/' in v else './' + v for v in inside]  # HEAD:.env
+    if name == 'git' and (inside := _versions(args)): local = [a for a in local if not any(a.endswith(':' + v) and _secret_any(v) for v in inside)] + [v if '/' in v else './' + v for v in inside]  # HEAD:.env
     web = set(_curl_addresses(args)) if name in ('curl', 'wget') else set()  # an address without https:// is still not a file here
     touched = [a for a in local if '://' not in a and a not in web and (a.startswith(('/', '~', '$HOME', '${HOME}', '.', '@')) or '/' in a or os.path.basename(a).startswith('.env'))]
     touched += [a.split('=', 1)[1] for a in args if a.startswith('--') and '=' in a]
@@ -613,7 +686,7 @@ def _argv_boundaries(argv, whole, depth):
         files = [a.split('=', 1)[1] if '=' in a else args[i + 1] if i + 1 < len(args) else '' for i, a in enumerate(opts) if a.split('=', 1)[0] in ('--file', '--exclude-from', '--include-from', '--ignore-file')]
         files += [v for v in (_short_value(args, i, valued, 'f') for i in range(len(opts))) if v]
         if any(map(_read_file, files)): found.append(_hit('secret', '讀取 ' + _names(map(_read_file, files))))
-    bare = (plain or ['.'] * (name in BARE_LISTS)) if roots is None and (_folders() != [_CWD[0]] or _secret_path(_CWD[0])) else []  # after a cd, a bare name may be in a folder of keys (not a search's words)
+    bare = (plain or ['.'] * (name in BARE_LISTS)) if (roots is None or name == 'rsync') and (_folders() != [_CWD[0]] or _secret_path(_CWD[0])) else []  # after a cd, a bare name may be in a folder of keys (not a search's words)
     bare += [a for i, a in enumerate(args) if ('$' in a or GLUED in a) and a[:1] != '-' and '://' not in a and not (i and args[i - 1] in ('-m', '--message', '-e', '--regexp', '-t', '--title', '-b', '--body', '-p', '--pattern', '-c', '--command', '-d', '--data', '-H', '--header', '-u', '--user')) and not greps]  # a file named by a variable (not an option's value)
     hits = [x for x in list(map(_secret_any, touched)) + [_secret_any(a, name not in ('echo', 'printf', 'test', '[', '[[', 'export', 'cd', 'pushd', 'chdir', 'ls')) for a in bare] if x]
     if extra := [h for h in hits if not any(k == 'secret' and _where(h) in {x.split(' ')[-1] for x in t.split('、')} for k, t in found)]: found.append(_hit('secret', _names(extra)))  # a key not on the card yet (cp ~/.ssh/a ~/.s?h/b)

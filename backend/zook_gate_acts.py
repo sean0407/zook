@@ -3,7 +3,7 @@
 to another computer, publishing and uploading, a command line handed to a program as text (trap, git rebase --exec …), and a file
 emptied by the very command that reads it."""
 
-VARIED = '（目的地由變數決定）'
+VARIED = '（目的地要執行時才知道）'
 
 
 # ---- git and gh
@@ -25,9 +25,8 @@ def _git(args, depth=0):
         a = args[i]
         if not a.startswith('-'): break
         if a == '-c' and i + 1 < len(args): found += _git_setting(args[i + 1])
-        elif a.startswith('-c') and len(a) > 2 and a[2] != '=': found += _git_setting(a[2:]); i += 1; continue
         if a in GIT_VALUED: i += 2; continue
-        if a in GIT_FLAGS or (a.split('=', 1)[0] in GIT_VALUED and '=' in a) or re.match(r'-C.', a): i += 1; continue
+        if a in GIT_FLAGS or (a.split('=', 1)[0] in GIT_VALUED and '=' in a): i += 1; continue
         return found + [_hit('unclear', '（git 的選項 %s 看不懂）' % _word(a.split('=', 1)[0].lstrip('-')))]
     if i >= len(args): return found
     sub, rest = args[i], args[i + 1:]
@@ -38,7 +37,7 @@ def _git(args, depth=0):
         return found + [_hit('send', 'git push 到 %s' % (where or '預設的遠端'))]
     if sub == 'send-email': return found + [_hit('send', 'git send-email')]
     if sub == 'credential' or sub.startswith('credential-'): return found + [_hit('secret', 'git ' + _word(sub))]
-    lost = _git_loses(sub, rest, plain) if sub == 'clean' or not _TEXT[0] else None
+    lost = _git_loses(sub, rest, plain, None if '-C' in args[:i] or any(a.startswith(('--git-dir', '--work-tree')) for a in args[:i]) else _here()) if sub == 'clean' or not _TEXT[0] else None
     if lost is not None: found.append(_hit('delete', lost))
     if sub == 'config' and len(plain) > 1:
         key, value = plain[-2:] if plain[0] in ('set',) else plain[:2]
@@ -46,9 +45,29 @@ def _git(args, depth=0):
     return found
 
 
-def _git_loses(sub, rest, plain):
+def _is_version(name, alone, where):
+    """git checkout NAME switches to it, though a file has that name too: a branch or tag here (then git switches or stops, and throws
+    nothing away), or the only word where there is no git project. where: the folder git runs in, None when not known."""
+    if where is None or re.search(r'\.\.|^[/~:.]', name): return False
+    if name in ('HEAD', '@', '-'): return True
+    top = os.path.realpath(where)
+    while not os.path.exists(os.path.join(top, '.git')):
+        if top == os.path.dirname(top): return alone
+        top = os.path.dirname(top)
+    at = os.path.join(top, '.git')
+    try:
+        if os.path.isfile(at):  # a worktree: its branches are in the main folder's
+            with open(at, encoding='utf-8') as f: at = os.path.join(top, f.read(4096).split(':', 1)[1].strip())
+            with open(os.path.join(at, 'commondir'), encoding='utf-8') as f: at = os.path.join(at, f.read(4096).strip())
+        if any(os.path.isfile(os.path.join(at, r, name)) for r in ('refs/heads', 'refs/tags', 'refs/remotes')): return True
+        with open(os.path.join(at, 'packed-refs'), encoding='utf-8', errors='replace') as f: return any(x.rstrip().endswith((' refs/heads/' + name, ' refs/tags/' + name, ' refs/remotes/' + name)) for x in f)
+    except (OSError, IndexError): return False
+
+
+def _git_loses(sub, rest, plain, where=None):
     """What a git command throws away that is not in any commit, or a branch or its history: said on the card; None when nothing is."""
     opts = _options(rest)
+    if sub == 'checkout' and '--' not in rest and plain and _is_version(plain[0], len(plain) == 1, where): plain = plain[1:]
     short = lambda letter: any(re.fullmatch(r'-\w*%s\w*' % letter, a) for a in opts)
     has = lambda *names: any(a.split('=', 1)[0] in names for a in opts)
     files = _names(_placed([a for a in (rest[rest.index('--') + 1:] if '--' in rest else plain)
@@ -77,7 +96,7 @@ def _gh(args):
     repo = next((args[i + 1] for i, a in enumerate(args[:-1]) if a in ('-R', '--repo')), '') or next((a.split('=', 1)[1] for a in args if a.startswith('--repo=')), '')
     where = (' 到 ' + _word(repo)) if _word(repo) else ''
     if not _TEXT[0] and (subs[:2] in GH_KEYS or subs[:2] == ['repo', 'deploy-key'] and subs[2:3] in (['add'], ['delete'])):  # who may sign in to the account or the repository
-        return [_hit('secret', '更改 GitHub 帳號或專案的登入金鑰（gh %s）%s' % (' '.join(subs[:3] if subs[0] == 'repo' else subs[:2]), where))]
+        return [_hit('secret', '更改 GitHub 帳號或專案的登入金鑰（gh %s）%s' % (' '.join(subs[:3] if subs[0] == 'repo' else subs[:2]), where))] + ([_hit('send', 'gh %s%s' % (' '.join(subs[:2]), where))] if any(a in GH_ACTIONS for a in subs[1:4]) else [])
     if subs[:1] == ['api']:
         if any(a.split('=', 1)[0] in ('--field', '--raw-field', '--input') or re.match(r'-[fF]', a) for a in args) or any(re.fullmatch(r'(-X|--method)=?(POST|PUT|PATCH|DELETE)?', a, re.I) for a in args):
             return [_hit('send', 'gh api %s' % _short(_word(subs[1]) if subs[1:2] else '', 50))]
@@ -105,7 +124,7 @@ def _curl(args, whole):
         return [('split', '這個 curl 的網址是一個樣式（例如 {a,b} 或 [1-3]），會展開成好幾個目的地')]
     if sends and (len(urls) > 1 or len(files) > 1 or '--next' in keys or '-:' in keys):  # several sends in one call: each must be shown on its own
         return [('split', '一個 curl 指令裡有多次傳送（%d 個目的地、%d 個檔案）' % (len(urls), len(files)))]
-    where = next(filter(None, map(_destination, urls)), VARIED if any('$' in u or GLUED in u for u in urls) else '')
+    where = next((w for w in map(_destination, urls) if w and '$' not in w), VARIED if any('$' in u or GLUED in u for u in urls) else '')
     if sends: return [_hit('send', '%s到 %s' % (('檔案 %s ' % _names(_placed(files))) if files else '', where or ('' if urls else '網路')))]
     if urls and all(_host(u) in LOOPBACK for u in urls) and not keys & {'-x', '--proxy', '--resolve', '--connect-to', '--socks5', '--socks5-hostname', '--preproxy'}: return []
     carried = [v for k, v in words if k in ('', '--url', '--url-query', '-H', '--header', '-A', '--user-agent', '-e', '--referer', '-b', '--cookie', '-u', '--user', '--oauth2-bearer', '-Q', '--quote') and v and _carries(v, whole)]
@@ -113,7 +132,7 @@ def _curl(args, whole):
 
 
 def _wget(args, whole):
-    if any(a.startswith(WGET_SEND) for a in args): return [_hit('send', '到 %s' % (_url_hosts(args) or '網路'))]
+    if any(a.startswith(WGET_SEND) for a in args): return [_hit('send', '到 %s' % (VARIED if '$' in _url_hosts(args) else _url_hosts(args) or '網路'))]
     values, addresses = _wget_words(args)
     told = addresses + values.get('U', []) + [a for i, a in enumerate(args) if re.match(r'--(?:header|user-agent|referer|user|password|http-user|http-password)\b', a) or i and args[i - 1] in ('--header', '--user-agent', '--referer', '--user', '--password')]
     if all(_host(u) in LOOPBACK for u in addresses) or not any(_carries(v, whole) for v in told): return []
@@ -179,7 +198,7 @@ def _handed(name, args, words, stripped, whole, depth):
             line = [rest[i + 1] for i, a in enumerate(rest[:-1]) if a in ('-x', '--exec') or a.endswith('-filter')] + [a.split('=', 1)[1] for a in rest if a.startswith('--exec=')] + [a[2:] for a in rest if re.match(r'-x.', a)]
     elif len(words) > len(stripped) and re.search(r'\s', stripped[0]) and '/' not in stripped[0].split()[0]: line = [' '.join(stripped)]  # watch 'x', npx -c 'x', flock f -c 'x'
     found = [h for x in line if x.strip() for h in command_boundaries(x, depth + 1)]
-    if argv and depth < 5: found += _argv_boundaries(_strip(argv), whole, depth + 1)
+    if argv and depth < 5: found += _both(argv, lambda w: _argv_boundaries(w, whole, depth + 1))
     code = ' '.join(args)
     if name in ('awk', 'gawk', 'mawk', 'nawk') and re.search(r'\bsystem\s*\(|\|\s*(?:getline|&?\s*")', code) or name in ('vim', 'vi', 'nvim', 'ex') and any(re.match(r'\+?:?\s*(?:silent\s*)?!', a) for a in args) \
             or name == 'sqlite3' and re.search(r'(?:^|\s)\.(?:shell|system)\b', code):
@@ -211,7 +230,7 @@ def _pipe_reads(parts, n, piped):
         while first in piped: first -= 1
         while last + 1 in piped: last += 1
         for part in parts[first:last + 1]:
-            words, given, _ = _redirects(part); words = _strip(words)
+            words, given, _ = _redirects(part); words = _start(words)
             if words and os.path.basename(words[0]) not in NOT_OPENED | {'touch', 'ls', 'find', 'stat', 'tee', 'cd'}: read += [w.split('=', 1)[-1] if w.startswith('--') else w for w in words[1:]]
             read += given
         held.update(dict.fromkeys(range(first, last + 1), {os.path.normpath(_expand(r)) for r in _filled([r for r in read if r])}))
@@ -230,7 +249,7 @@ def _emptied_by(parts, n, piped, argv, stripped, name, args):
         same = _pipe_reads(parts, n, piped)
         out = [t for t in over if any(os.path.normpath(_expand(x)) in same for x in _filled([t]))]
         words, given, _ = _redirects(parts[n - 1])
-        if tee and (n in piped and _prints_nothing(_strip(words), given) or '/dev/null' in _redirects(argv)[1]): out = plain
+        if tee and (n in piped and _prints_nothing(_start(words), given) or '/dev/null' in _redirects(argv)[1]): out = plain
     if name == 'sort' and '/dev/null' in plain: out += [v for i in range(len(args)) for v in [_short_value(args, i, set(), 'o')] if v]
     if name == 'dd' and 'if=/dev/null' in args: out += [a[3:] for a in args if a.startswith('of=')]
     if name == 'install' and plain[:1] == ['/dev/null']: out += plain[1:]
@@ -239,11 +258,20 @@ def _emptied_by(parts, n, piped, argv, stripped, name, args):
     return ([_hit('delete', '清空 %s 的內容' % _names(_placed(hits)))] if hits else []) + ([_hit('delete', _names(_placed(gone)))] if gone else [])
 
 
+def _more_lines(parts, n, piped, command, depth, found):
+    """What main does not look at, for the n-th simple command of a line: a file it empties, settings that choose what runs, a launcher's
+    own files, a command handed on as text, key files among what find lists."""
+    words = _redirects(parts[n])[0]; stripped = _start(words); name = os.path.basename(stripped[0]) if stripped else ''
+    out = _emptied_by(parts, n, piped, parts[n], stripped, name, stripped[1:]) + _settings(words, stripped, depth) + _shadowed(stripped, depth) + _launch_files(words, stripped, found)
+    out += _handed(name, stripped[1:], words, stripped, command, depth) if stripped else []
+    return out + ([] if any(k == 'secret' for k, _ in found + out) else _piped_keys(parts, n, piped, words, stripped))
+
+
 def _more_acts(name, args, plain, whole, depth, found):
     """What the programs above do, for one simple command."""
     if _TEXT[0]: return []
     out = _uploads(name, args, whole)
-    if _for_all(name, args) and (run := _launched(name, args, True)): out += _argv_boundaries(_strip(run), whole, depth + 1)
+    if _for_all(name, args) and (run := _launched(name, args, True)): out += _both(run, lambda w: _argv_boundaries(w, whole, depth + 1))
     if name in ('zstd', 'unzstd', 'xz') and '--rm' in args or name in ('7z', '7za', '7zz') and '-sdel' in args: out.append(_hit('delete', '（%s 壓縮後刪除原檔）' % name))
     if name == 'osascript' and APPLE_SEND.search(' '.join(args) + (whole if '<<' in whole else '')): out.append(_hit('send', '（用 AppleScript 寄信或傳訊息）'))
     if name == 'osascript' and '<<' in whole and not any(k == 'delete' for k, _ in found) and re.search(r'\bdelete\b|\bmove\b.*\bto trash\b', whole, re.I): out.append(_hit('delete', '（用 AppleScript）'))
@@ -260,7 +288,7 @@ def _command_paths(command):
     found = []
     for n, argv in enumerate(parts):
         words, read, written = _redirects(argv); given = words
-        words = _strip(words); name = os.path.basename(words[0]) if words else ''
+        words = _start(words); name = os.path.basename(words[0]) if words else ''
         if words and ('$' in words[0] or name in SHELLS | {'eval'}): return unread
         if name in INTERPRETERS or name.startswith('python'):  # its program is on the line, or comes in on its input
             files = [a for a in words[1:] if not a.startswith('-')]
