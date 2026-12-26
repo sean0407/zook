@@ -151,6 +151,7 @@ def foreign_redo(data, job):
     messages = [] if job.get('groupId') else next((m for key, _, m, _ in chat_conversations(data) if key == (job['botId'], job.get('chatId'))), [])
     if not before or [(m.get('id'), m.get('role')) for m in messages[-2:]] != [(job.get('askedId'), 'user'), (job['messageId'], 'assistant')]: return
     if messages[-1].get('status') not in ('running', 'failed') or len(set(ids)) != len(ids) or set(ids) & {m.get('id') for m in messages[:-2]}: return
+    if (before[0].get('role'), before[0].get('content')) != ('user', messages[-2].get('content')): return  # an edited question: what the user wrote last stays
     messages[-2:] = before
 
 

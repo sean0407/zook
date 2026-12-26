@@ -138,6 +138,11 @@ class Foreign(unittest.TestCase):
             if want: self.assertEqual(self.said(), want)
             self.assertNotIn('redoOf', self.store.data['jobs'][0]); self.assertEqual(self.resumed(), [])
 
+    def test_an_edited_question_stays_after_a_restore(self):
+        value = self.redo(); value['bots'][0]['messages'][-2]['content'] = '改過的提問'
+        self.restore(value); self.assertEqual([m['content'] for m in self.store.data['bots'][0]['messages'] if m['role'] == 'user'], ['改過的提問'])
+        self.assertEqual(self.store.data['bots'][0]['messages'][-1]['status'], 'failed'); self.assertEqual(self.resumed(), [])
+
     def test_the_answer_from_before_is_checked_like_any_message(self):
         value = self.redo(); value['jobs'][0]['redoOf'][0]['attachments'] = [dict(id=A, name='x/../../y.txt', size=1, kind='file'), dict(id='../z', name='z')]
         self.restore(value); self.assertEqual([(a['id'], a['name']) for a in self.store.data['bots'][0]['messages'][0]['attachments']], [(A, 'y.txt')])
