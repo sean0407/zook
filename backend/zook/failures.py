@@ -50,7 +50,7 @@ FAILURE_OF_REASON = dict({ERROR_REASONS[k]: v for k, v in FAILURE_OF_KIND.items(
 def failed_before(store, bot, job, tries):
     """Lock held. Kept on the job while its last model runs: what was wrong with each one before it. tries: (CLI, model, account, reason),
     the Bot's own model first. Only fixed reasons, never what a CLI said."""
-    job.pop('failedBefore', None)
+    job.pop('failedBefore', None); job.pop('quotaResetAt', None)  # each try notes its own time
     if not tries: return
     account = lambda p, a: a if a is not None else (bot_account(bot, p) or {}).get('id', '')
     p, m, a, why = tries[0]; a = account(p, a)
@@ -66,10 +66,8 @@ def failed_after(job, message):
     own = failure_info(dict(status='failed', error=message, errorKind=job.get('errorKind')))['kind']
     if own == 'other' and before['kind']:
         job.update(failureKind=before['kind'], failureCard=before['card'])
-        if before['kind'] == 'quota': job['quotaResetAt'] = job.get('quotaResetAt') or before['resetAt']
-    else:
-        job['failureKind'] = own
-        if job.get('errorKind') != 'quota': job.pop('quotaResetAt', None)  # it was about an earlier one
+        if before['kind'] == 'quota': job['quotaResetAt'] = before['resetAt']
+    else: job['failureKind'] = own
     return before['text'] + message
 
 

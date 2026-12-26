@@ -747,9 +747,9 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                         job.setdefault('toolCalls', []).extend(native_record(job, w) for w in parsed['web'][:max(80, len(acts))])  # who allowed it, and whether it worked
             if proc.returncode != 0 or parsed['isError']:
                 # What the CLI itself reported: its error field and its error output. For a CLI whose output Zook cannot take apart,
-                # the end of that output, but only when it gave no error output at all. The Bot's own words in a structured reply are never searched for error phrases.
+                # the end of that output, but only when its error output says nothing known (Gemini: is empty, its output is the reply). The Bot's own words in a structured reply are never searched for error phrases.
                 said = (stderr or b'').decode('utf-8', errors='replace')
-                reported = parsed['error'] + '\n' + said[-6000:] + ('' if kind in PLAN_KINDS or said.strip() else '\n' + output.decode('utf-8', errors='replace')[-3000:])
+                reported = parsed['error'] + '\n' + said[-6000:] + ('' if kind in PLAN_KINDS or said.strip() and (provider == 'gemini' or classify_error(said[-6000:]) != 'unknown') else '\n' + output.decode('utf-8', errors='replace')[-3000:])
                 if kind == 'antigravity' and antigravity_error(parsed['error'], said): raise RuntimeError(antigravity_error(parsed['error'], said))
                 if kind == 'cursor' and cursor_error(parsed['error'] + '\n' + said[-3000:]):
                     with store.lock: job['errorKind'] = 'quota' if '額度' in cursor_error(parsed['error'] + '\n' + said[-3000:]) else 'auth'

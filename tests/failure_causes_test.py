@@ -76,6 +76,21 @@ class CardTest(unittest.TestCase):
     def test_a_reported_kind_is_not_overruled_by_a_word_in_the_sentence(self):
         self.assertEqual(self.info('Codex 額度已用完；Grok 現在收到太多請求。', errorKind='rate')['kind'], 'busy')
 
+    def test_the_time_shown_belongs_to_the_model_on_the_card(self):
+        with tempfile.TemporaryDirectory() as d:
+            store = M.Store(Path(d)); bot = store.data['bots'][0]; other = '2099-01-01T00:00:00Z'
+            tries = [('codex', '', '', '額度已用完'), ('claude', '', '', '額度已用完')]
+            def after_both(message, **last):  # the backup before the last one was used up as well, and its own time was noted
+                job = dict(status='failed', quotaResetAt=other); M.failed_before(store, bot, job, tries); job.update(last)
+                job['error'] = M.failed_after(job, message); return M.failure_info(job)
+            unknown = M.ERROR_MESSAGES['unknown'] % 'Gemini'
+            self.assertNotIn('resetAt', after_both(unknown))  # not known for the first one: no time at all
+            store.data['quota'] = {'codex': dict(windows=[dict(label='每週', usedPercent=100, resetsAt=time.time() + 3600)], updatedAt=iso(10))}
+            self.assertEqual(after_both(unknown)['resetAt'], M.quota_reset_at(store, 'codex', ''))
+            used_up = M.ERROR_MESSAGES['quota'] % 'Cursor'
+            self.assertNotIn('resetAt', after_both(used_up, errorKind='quota'))  # the last one gave no time of its own
+            self.assertEqual(after_both(used_up, errorKind='quota', quotaResetAt='2098-01-01T00:00:00Z')['resetAt'], '2098-01-01T00:00:00Z')
+
 
 class PhoneTest(unittest.TestCase):
     def test_a_failed_reply_says_why_and_what_to_do(self):
@@ -89,6 +104,16 @@ class PhoneTest(unittest.TestCase):
                 self.assertEqual(bot['messages'][0]['content'], '')  # only what the phone is sent
             store.data['jobs'] = []
             self.assertEqual(M.mobile_bot(store, bot)['messages'][0]['content'], '')  # its record is gone: the App has its own sentence
+
+    def test_an_older_failed_reply_keeps_its_reason_and_next_step(self):
+        with tempfile.TemporaryDirectory() as d:
+            store = M.Store(Path(d)); bot = store.data['bots'][0]; busy = M.ERROR_MESSAGES['rate'] % 'Gemini'
+            before = ''.join('Claude（%s） 額度已用完；' % ('很長的帳號名稱' * 5) for _ in range(7))
+            old = dict(id='old', botId=bot['id'], messageId='m1', status='failed', createdAt=iso(60), error=before + busy, errorKind='rate', failureKind='busy', failureCard='gemini')
+            done = [dict(id='j%d' % n, botId=bot['id'], messageId='n%d' % n, status='completed', createdAt=iso(30)) for n in range(M.JOBS_FULL_PER_BOT)]
+            store.data['jobs'] = [old] + done; whole = M.failure_info(old), M.failure_for_phone('m1')
+            self.assertTrue(M.trim_jobs(store)); self.assertTrue(old['slim'])
+            self.assertEqual((M.failure_info(old), M.failure_for_phone('m1')), whole)
 
 
 class ModelLimitTest(unittest.TestCase):
@@ -181,6 +206,7 @@ if m == 'auth': fail('Error: Not logged in')
 if m == 'rate': fail('Error: Rate limit reached. Please try again in 1.2s.')
 if m == 'crash': fail('Segmentation fault', 139)
 if m == 'words': fail('Segmentation fault', 139, '條款寫著 usage limit 為每月 100 次，若顯示 not logged in 請重新整理')
+if m == 'stdout': fail('warning: an option is deprecated', 1, 'Error: Not logged in')
 if m == 'badkey': fail('ApiError: API_KEY_INVALID')
 if m == 'silent': print(json.dumps({'type': 'turn.completed', 'usage': {}})); sys.exit(0)
 if name == 'codex': print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'codex 回答'}}))
@@ -270,6 +296,15 @@ class ReplyTest(unittest.TestCase):
         self.mode(gemini='badkey')
         job = self.ask(bot=bot)
         self.assertEqual((job['errorKind'], job['failure']['kind'], job['failure']['retry']), ('auth', 'auth', False)); self.assertIn('API 金鑰', job['error'])
+
+    def test_a_custom_cli_may_say_why_in_its_ordinary_output(self):
+        cli = self.root / 'bin/mine'; cli.write_text(CLI, encoding='utf-8'); cli.chmod(0o755)
+        item = self.req('POST', '/api/accounts/custom', {'name': 'Mine', 'command': 'mine'})[1]
+        bot = self.req('POST', '/api/bots', {'name': 'M', 'provider': item['id']})[1]
+        self.mode(mine='stdout')
+        self.assertEqual(self.ask(bot=bot)['errorKind'], 'auth')  # a warning beside it says nothing
+        self.mode(mine='rate')
+        self.assertEqual(self.ask(bot=bot)['errorKind'], 'rate')
 
     def test_an_empty_answer_is_said_in_plain_words(self):
         self.mode(codex='silent')
