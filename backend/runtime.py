@@ -730,6 +730,7 @@ class RuntimeSession:
         for item in actions:
             if not isinstance(item, dict) or item.get('kind') not in self.GATE_KINDS or not isinstance(item.get('title'), str) or not item['title'].strip(): return False
             title = ' '.join(item['title'].split())
+            if isinstance(item.get('address'), str): title += '：' + self.redactor.address(item['address'])
             if len(title) > 200: return False  # cut short, the card would not show the whole target
             lines.append({'kind': item['kind'], 'title': title})
         title = lines[0]['title'] if len(lines) == 1 else '%s 等 %d 件事' % (lines[0]['title'], len(lines))

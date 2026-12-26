@@ -37,8 +37,8 @@ MAC_HAS_ALL = '…（完整內容請在 Mac 看）'
 def phone_details(arguments, most=12, limit=300):
     """What a card would do with what, a line for each: the phone has no details to open. The secrets are already taken out (runtime.py)."""
     def words(v, depth=0):
-        if isinstance(v, dict): return '，'.join('%s：%s' % (named(k), words(x, depth + 1)) for k, x in v.items()) if depth < 4 else '…'
-        if isinstance(v, list): return '、'.join(words(x, depth + 1) for x in v) if depth < 4 else '…'
+        if isinstance(v, dict): return '，'.join('%s：%s' % (named(k), words(x, depth + 1)) for k, x in v.items()) if depth < 4 else MAC_HAS_ALL
+        if isinstance(v, list): return '、'.join(words(x, depth + 1) for x in v) if depth < 4 else MAC_HAS_ALL
         return '' if v is None else {True: '是', False: '否'}[v] if isinstance(v, bool) else str(v)
     named = lambda k: DETAIL_NAMES.get(str(k).lower()) or re.sub(r'[_-]+', ' ', str(k))[:40]
     rows = [(named(k), visible(words(v))) for k, v in (arguments if isinstance(arguments, dict) else {}).items() if k not in ('skill_id', 'schedule_id') and v not in (None, '', [], {})]

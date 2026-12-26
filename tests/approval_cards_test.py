@@ -33,6 +33,15 @@ class PhoneCard(unittest.TestCase):
         self.assertIn('請在 Mac 看', text); self.assertLess(len(text), 1500)
         self.assertIn('請在 Mac 看', self.card(arguments={'k%d' % i: 'v' for i in range(60)}))
 
+    def test_what_is_too_deep_to_list_is_said(self):
+        self.assertIn('請在 Mac 看', self.card(arguments={'a': {'b': {'c': {'d': {'e': {'f': '內容'}}}}}})); self.assertIn('請在 Mac 看', self.card(arguments={'a': [[[[[['內容']]]]]]}))
+
+    def test_a_new_card_is_shown_from_its_first_line(self):
+        view = (ROOT / 'ios/ZookMobile/Views/ChatView.swift').read_text(encoding='utf-8')
+        self.assertIn('proxy.scrollTo("approval-" + card.id, anchor: .top)', view)
+        for line in view.splitlines():
+            if 'onChange(of: messages.last' in line: self.assertIn('if approvals.isEmpty', line)  # does not move a card that is being read
+
     def test_a_skill_program_shows_what_runs(self):
         self.assertIn('build.py', self.card(name='zook_run_skill_helper', category='danger', arguments={'skill_id': 's', 'argv': ['python3', 'build.py']}))
 

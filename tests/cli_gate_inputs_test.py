@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """What each CLI hands to Zook's check is read whole: the folder a command runs in, every line of a patch, text typed into an open program,
 web addresses; and the check itself always answers in time. Nothing here is executed: only the check's answer is looked at."""
-import importlib.util, json, os, subprocess, sys, tempfile, unittest
+import importlib.util, json, os, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -15,7 +15,7 @@ def load(name, file):
     return module
 
 
-server = load('zook_inputs_server', 'server.py')
+server, runtime = load('zook_inputs_server', 'server.py'), load('zook_inputs_runtime', 'runtime.py')
 cli_gate, guard = load('zook_inputs_gate', 'cli_gate.py'), load('zook_inputs_cursor', 'cursor_guard.py')
 gate = cli_gate.zook_gate  # the one module both use
 
@@ -24,20 +24,27 @@ class Inputs(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
         self.work = Path(os.path.realpath(temp.name)); self.full = self.work / 'notes.txt'; self.full.write_text('第一行\n\n第二行\n', encoding='utf-8')
-        self.asked = []
-        ask = mock.patch.object(gate, 'ask', lambda actions, whole=False: self.asked.append(actions) and False); ask.start(); self.addCleanup(ask.stop)
+        self.asked, self.whole = [], []
+        self.real_ask = gate.ask
+        ask = mock.patch.object(gate, 'ask', lambda actions, whole=False: self.asked.append(actions) or self.whole.append(whole)); ask.start(); self.addCleanup(ask.stop)
 
-    def check(self, kind, tool, data):
-        """The kinds of what was asked for this call ([] when it goes ahead)."""
-        del self.asked[:]
+    def answer(self, kind, tool, data):
+        """(allowed, why) for this call; what was asked is in self.asked."""
+        del self.asked[:], self.whole[:]
         event = {'cwd': str(self.work), 'toolCall': {'id': 'c', 'name': tool, 'args': data}} if kind == 'antigravity' else \
             {'hook_event_name': 'BeforeTool' if kind == 'gemini' else 'PreToolUse', 'tool_name': tool, 'tool_input': data, 'cwd': str(self.work)}
         tool, data, cwd, _ = cli_gate.read_event(kind, event)
-        allowed, _ = cli_gate.decide(tool, data, cwd)
-        self.assertEqual(allowed, not self.asked, (tool, self.asked))
-        return [k for actions in self.asked for k, _ in actions]
+        return cli_gate.decide(tool, data, cwd)
 
-    def patch(self, *lines): return self.check('codex', 'apply_patch', {'command': '\n'.join(('*** Begin Patch',) + lines + ('*** End Patch', ''))})
+    def check(self, kind, tool, data):
+        """The kinds of what was asked for this call ([] when it goes ahead)."""
+        allowed, _ = self.answer(kind, tool, data)
+        self.assertEqual(allowed, not self.asked, (tool, self.asked))
+        return [x[0] for actions in self.asked for x in actions]
+
+    def whole_patch(self, *lines): return {'command': '\n'.join(('*** Begin Patch',) + lines + ('*** End Patch', ''))}
+
+    def patch(self, *lines): return self.check('codex', 'apply_patch', self.whole_patch(*lines))
 
     # ---- patches
     def test_a_patch_line_with_a_space_before_it(self):
@@ -49,6 +56,33 @@ class Inputs(unittest.TestCase):
         self.assertEqual(self.patch('*** Add File: notes.txt', '+', '+  '), ['delete'])
         self.assertEqual(self.patch('*** Update File: notes.txt', '@@', '-第一行', '-', '-第二行'), ['delete'])
         self.assertEqual(self.patch('*** Add File: ok.txt', '+x', '*** Update File: %s' % self.full, '@@', '-第一行', '@@', '-第二行'), ['delete'])
+
+    def test_one_patch_is_one_card(self):
+        agents = os.path.expanduser('~/Library/LaunchAgents/zook-test-%d.plist')
+        many = [x for i in range(gate.MAX_ACTIONS + 1) for x in ('*** Add File: ' + agents % i, '+')]
+        allowed, why = self.answer('codex', 'apply_patch', self.whole_patch(*many))
+        self.assertEqual((allowed, self.asked), (False, [])); self.assertIn('放不下', why)  # too much for one card: refused, as with any other patch
+        both = ('*** Add File: notes.txt', '*** Add File: ' + agents % 0, '+', '*** Add File: ok.txt', '+x')
+        self.assertEqual(sorted(self.patch(*both)), ['delete', 'system']); self.assertEqual(len(self.asked), 1)
+
+    def test_a_large_file_emptied(self):
+        lines = ['第 %d 行 %s' % (i, 'x' * 90) for i in range(26000)]; big = self.work / 'big.txt'; big.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+        self.assertGreater(big.stat().st_size, 2 * 1024 * 1024)
+        self.assertEqual(self.patch('*** Update File: big.txt', '@@', *['-' + x for x in lines]), ['delete'])
+        self.assertEqual(self.patch('*** Update File: big.txt', '@@', *['-' + x for x in lines[:-1]]), [])
+        whole = big.read_text(encoding='utf-8')
+        self.assertEqual(self.check('antigravity', 'replace_file_content', {'TargetFile': str(big), 'TargetContent': whole, 'ReplacementContent': ''}), ['delete'])
+        self.assertEqual(self.check('antigravity', 'replace_file_content', {'TargetFile': str(big), 'TargetContent': lines[0], 'ReplacementContent': ''}), [])
+
+    def test_a_file_that_cannot_be_read_is_asked(self):
+        real = open
+        def fails(path, *a, **k):
+            if str(path) == str(self.full): raise PermissionError(13, 'no')
+            return real(path, *a, **k)
+        with mock.patch('builtins.open', fails):
+            self.assertEqual(self.patch('*** Update File: notes.txt', '@@', '-第一行'), ['delete'])
+            self.assertEqual(self.check('antigravity', 'replace_file_content', {'TargetFile': str(self.full), 'TargetContent': '第一行', 'ReplacementContent': ''}), ['delete'])
+        self.assertEqual(self.patch('*** Update File: none.txt', '@@', '-第一行'), [])  # no such file: nothing to empty
 
     def test_ordinary_patches_go_ahead(self):
         self.assertEqual(self.patch('*** Add File: new.txt'), [])
@@ -75,6 +109,8 @@ class Inputs(unittest.TestCase):
     def test_opening_a_program_that_waits_for_typing(self):
         for line in ('bash', 'bash -i', 'zsh -l', 'python3', 'python3 -i make.py', 'cd sub && node', 'env python3 -q', ['bash', '-lc', 'python3']):
             self.assertEqual(self.check('codex', 'exec_command', {'cmd': line}), ['unclear'], line)
+            self.assertEqual(self.whole, [True], line)  # never answered by 「總是同意」
+        for tool in ('Bash', 'bash', 'shell'): self.assertEqual(self.check('codex', tool, {'command': 'python3 -i'}), ['unclear'], tool)
         for line in ('bash --version', 'python3 -V', 'node -v', 'python3 make.py', 'bash -lic "ls"', 'python3 -c "print(1)"', 'python3 -m json.tool a.json', 'perl -v', 'which python3'):
             self.assertEqual(self.check('codex', 'exec_command', {'cmd': line}), [], line)
 
@@ -90,9 +126,34 @@ class Inputs(unittest.TestCase):
         self.assertEqual(self.check('gemini', 'web_fetch', {'prompt': '比較 https://example.com/a 和 https://example.org/b?x=1'}), ['send'])
         self.assertEqual(self.check('grok', 'web_fetch', {'url': 'example.com/c?d=abc'}), ['send'])  # no https:// in front
 
+    def card(self, url, secrets=()):
+        """(the card's line for this address, everything Zook keeps and what the CLI is told), through the request the check sends."""
+        sent, kept = [], []
+        def send(request, timeout): sent.append(json.loads(request.data)); raise OSError
+        with mock.patch.object(gate, 'ask', self.real_ask), mock.patch.dict(os.environ, {'ZOOK_WORKER_URL': 'http://127.0.0.1:1/x', 'ZOOK_WORKER_TOKEN': 't'}), mock.patch('urllib.request.urlopen', send):
+            allowed, why = self.answer('claude', 'WebFetch', {'url': url})
+        self.assertFalse(allowed)
+        session = runtime.RuntimeSession([], [], True, self.work, lambda *a: kept.append(a[2]) or False, kept.append, {'skills': [], 'mcp': [], '_private': {'secrets': list(secrets)}})
+        self.addCleanup(session.close); self.assertFalse(session.gate(sent[0]['params']))
+        return next(x['actions'][0]['title'] for x in kept if 'actions' in x), json.dumps(kept, ensure_ascii=False) + why
+
     def test_a_long_address_fits_the_card_and_says_what_is_left_out(self):
-        self.check('claude', 'WebFetch', {'url': 'https://example.com/c?d=' + 'x' * 900})
-        title = self.asked[0][0][1]; self.assertLessEqual(len(title), 200); self.assertIn('還有', title); self.assertIn('example.com', title)
+        title, _ = self.card('https://example.com/c?d=' + 'x' * 900)
+        self.assertLessEqual(len(title), 200); self.assertIn('只顯示開頭', title); self.assertIn('https://example.com/c?d=xx', title)
+        title, _ = self.card('https://example.com/c?d=abc'); self.assertIn('https://example.com/c?d=abc', title); self.assertNotIn('只顯示開頭', title)
+
+    def test_the_card_always_shows_the_end_of_the_site_name(self):
+        title, _ = self.card('https://www.example.com.' + '.'.join(['a' * 60] * 3) + '.other.example/c?d=' + 'x' * 900)
+        self.assertIn('.other.example', title); self.assertIn('…', title); self.assertLessEqual(len(title), 200)
+
+    def test_a_key_in_a_long_address_is_taken_out_before_it_is_shortened(self):
+        key = 'fake-key-' + 'k' * 40
+        for url in ('https://example.com/' + 'a' * 40 + '/' + key + '/' + 'b' * 90, 'https://example.com/c?d=' + 'a' * 40 + key):
+            title, kept = self.card(url, [key]); self.assertIn('[redacted]', title); self.assertNotIn('fake-key', kept)
+
+    def test_a_refused_page_is_told_as_it_is(self):
+        _, why = self.answer('claude', 'WebFetch', {'url': 'https://example.com/c?d=abc'})
+        self.assertIn('只能讀', why); self.assertIn('example.com', why); self.assertNotIn('d=abc', why)
 
     def test_the_same_rule_as_the_built_in_browser(self):
         for url in ('https://example.com', 'https://example.com/a', 'https://example.com/a?b', 'https://example.com/a?b=c', 'https://example.com/a#b', 'https://example.com/' + 'a' * 99,
@@ -138,6 +199,24 @@ class Inputs(unittest.TestCase):
     def test_waiting_for_the_user_does_not_count(self):
         done = self.program('cli_gate.zook_gate.ask = lambda *a: time.sleep(2) or True', {'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'tool_input': {'command': 'rm notes.txt'}, 'cwd': str(self.work)}, 15)
         self.assertEqual((done.returncode, done.stdout, done.stderr), (0, '', ''))
+
+    def test_the_limit_is_for_the_whole_call(self):
+        """Each wait for the user stops the clock; it does not start again from the beginning after it."""
+        body = 'cli_gate.zook_gate.ask = lambda *a: True; cli_gate.decide = lambda *a: [(time.sleep(0.6), cli_gate.zook_gate.ask([])) for _ in range(4)] and (True, "")'
+        done = self.program(body, {'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'tool_input': {'command': 'ls'}, 'cwd': str(self.work)}, 15)
+        self.assertEqual(done.returncode, 2); self.assertTrue(done.stderr.strip())
+
+    def test_an_event_that_never_ends_is_a_refusal(self):
+        code = 'import sys; sys.argv = ["cli_gate.py", "codex"]; sys.path.insert(0, %r); import cli_gate; cli_gate.READ_LIMIT = 1; sys.exit(cli_gate.main())' % str(BACKEND)
+        proc = subprocess.Popen([sys.executable, '-c', code], stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            for _ in range(100):
+                if proc.poll() is not None: break
+                time.sleep(0.1)
+            self.assertEqual(proc.returncode, 2)
+        finally:
+            if proc.poll() is None: proc.kill()
+            proc.communicate()
 
     def test_every_check_starts_without_the_users_own_python_files(self):
         self.assertIn('onFailure="block"', server.codex_gate_args(600)[-1])

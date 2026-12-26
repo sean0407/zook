@@ -36,6 +36,11 @@ class Redactor:
         text = re.sub(r'(?i)([?&][^=&#\s]*(?:token|password|secret|api[_-]?key|key|auth|sig|signature|credential)[^=&#\s]*=)[^&#\s]*', r'\1[redacted]', text)
         return text[:MAX_TEXT]
 
+    def address(self, url):
+        """A web address for one line of a card: the keys taken out first, then only its start when it is long."""
+        clean = ' '.join(self.text(url).split())
+        return clean if len(clean) <= 90 else '%s…（只顯示開頭，全長 %d 字）' % (clean[:80], len(url))
+
     def value(self, value, redact_keys=True):
         if isinstance(value, dict):
             return {str(k): ('[redacted]' if redact_keys and SECRET_KEY.search(str(k)) else self.value(v, redact_keys)) for k, v in value.items()}
