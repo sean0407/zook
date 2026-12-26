@@ -360,7 +360,7 @@ def _connected(name, args, plain):
     where, rest = _computer(name, args); fed = _fed(); there = ''
     if name == 'ssh' and rest: there = _on_it(' '.join(rest), where)
     f, n = _at()
-    text = f is not None and any(w.startswith('<<') for w in f['parts'][n])
+    text = f is not None and any(w.startswith('<<') for w in f['parts'][n]) and not fed.startswith('檔案')  # a file given with < is what is sent
     given = _given_text(f, n) if name == 'ssh' and _runs_input(rest) else ''
     if given: there, fed = _on_it(given, where), ''
     elif name == 'ssh' and text and _runs_input(rest): there, fed = '，在%s執行指令裡寫的內容' % ('那裡' if _this_mac(where) else '那台電腦'), ''
@@ -370,7 +370,7 @@ def _connected(name, args, plain):
 
 def _given_text(f, n):
     """The text written on the line that this command reads: after its <<<, or what echo or printf hands it; '' when it is not all there."""
-    if f is None: return ''
+    if f is None or _redirects(f['parts'][n])[1]: return ''  # < FILE: that is what it reads, not what is written on the line
     argv, words = f['parts'][n], []
     if '<<<' in argv: words = argv[argv.index('<<<') + 1:][:1]
     elif n and _piped_on(f, n - 1) and not any(w.startswith('<<') for w in argv):
@@ -379,13 +379,22 @@ def _given_text(f, n):
     return '' if any(map(_varied, words)) or any('%' in w for w in words) else ' '.join(words).replace('\\n', '\n').strip()
 
 
+VARIED_NAME = '（帳號由變數決定）'
+
+
 def _system_words(name, args, plain):
     """What a program that changes the Mac's settings is told to do: which disk, and what becomes of the schedules."""
     if name == 'crontab':
-        flags = {c for a in args if re.fullmatch(r'-[a-z]+', a) for c in a[1:]}
-        if 'r' in flags: return '刪除全部排程（crontab -r）'
-        if 'l' in flags: return '查看排程（crontab -l）'
-        if not 'e' in flags and args: return '換掉全部排程（crontab %s）' % (_word(plain[-1]) if plain else '-')
+        whose, given = _letter_values(args, 'u', ''), []
+        for i, a in enumerate(args):  # -u NAME, -uNAME and -lu NAME: the name is no option and no file
+            if not (i and re.fullmatch(r'-[a-tv-z]*u', args[i - 1])): given.append(re.sub(r'^(-[a-tv-z]*)u.*', r'\1', a))
+        flags = {c for a in given if re.fullmatch(r'-[a-z]+', a) for c in a[1:]}; files = [a for a in given if a and a[0] != '-']
+        of = (' %s 的' % (VARIED_NAME if _varied(whose[-1]) else _short(whose[-1], 40) or '（看不出帳號）')) if whose else ''
+        option = 'crontab ' + ('-u %s ' % (_word(whose[-1]) or '…') if whose else '')
+        if 'r' in flags: return '刪除%s全部排程（%s-r）' % (of, option)
+        if 'l' in flags: return '查看%s排程（%s-l）' % (of, option)
+        if 'e' in flags: return '編輯%s排程（%s-e）' % (of, option) if whose else 'crontab'
+        if args: return '換掉%s全部排程（%s%s）' % (of, option, _word(files[-1]) if files else '-')
     said = [_word(plain[0]) if plain else '']
     if name == 'diskutil':
         said += [w for w in map(_word, plain[1:2]) if plain[0].lower() in ('apfs', 'cs', 'corestorage', 'appleraid')]

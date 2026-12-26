@@ -31,8 +31,11 @@ MAX_TITLE = 200
 # ---- what counts as a boundary: the lists of programs, options and paths (zook_gate_words.py, next to this file)
 def _load(name):
     """A part of this check kept in its own file next to this one, read into this same namespace (as server.py does for Zook)."""
-    path = os.path.join(HERE, name)
-    with open(path, encoding='utf-8') as f: exec(compile(f.read(), path, 'exec'), globals())
+    path, held = os.path.join(HERE, name), globals().get('_PARTS')  # _PARTS: the text itself, already checked (gate.py, grok_gate_file)
+    if held is None:
+        with open(path, encoding='utf-8') as f: text = f.read()
+    else: text = held[name]
+    exec(compile(text, path, 'exec'), globals())
 
 
 _load('zook_gate_words.py')
