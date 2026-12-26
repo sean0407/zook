@@ -256,7 +256,7 @@ class Resuming:
             try: inventory = inventory_for(store)
             except Exception: inventory = None
             with store.lock: self._resume_all(inventory, bool(stop_count(self)))
-        finally: self.resuming = False
+        finally: self.resuming = False; self.resumed = True
 
     def _resume_all(self, inventory, stopped=False):
         store = self.store
@@ -314,8 +314,8 @@ class Resuming:
                                    effort=old.get('effort') or reply.get('effort') or 'standard', plan=bool(asked.get('plan') or old.get('plan')), long=bool(old.get('long')),
                                    origin=old.get('origin') or 'user', resume_of=old)
         except BaseException: old.pop('resumedBy', None); raise
-        old['resumedBy'] = job['id']
-        added = [m['content'] + date_check_note(m) for m in messages[place[3] + 1:-1] if m.get('interjected')][-10:]  # what the user added while it answered, kept for a later restart too
+        old['resumedBy'] = job['id']; schedule_run_moved(self.store, 'jobId', old['id'], job['id'])  # a schedule's history follows it
+        added = [m['content'] + date_check_note(m) for m in messages[place[3] + 1:-1] if m.get('interjected')]  # what the user added while it answered, kept for a later restart too
         if added: job['addedText'] = added
         return job
 

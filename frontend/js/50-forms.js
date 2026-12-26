@@ -28,21 +28,21 @@
       f.elements.model.value = e.target.value;
       if (f.id === 'bot-form') saveBotDraft(f);
     }
-    if (e.target.id === 'dir-search') {
+    if (e.target.id === 'dir-search' && !e.isComposing) {
       const pos = e.target.selectionStart;
       state.dirQuery = e.target.value;
       render(true);
       const x = $('#dir-search'); x.focus(); x.setSelectionRange(pos, pos);
       return;
     }
-    if (e.target.id === 'skill-search') {
+    if (e.target.id === 'skill-search' && !e.isComposing) {
       const pos = e.target.selectionStart;
       state.skillQuery = e.target.value;
       render(true);
       const x = $('#skill-search'); x.focus(); x.setSelectionRange(pos, pos);
       return;
     }
-    if (e.target.id === 'chat-search') {
+    if (e.target.id === 'chat-search' && !e.isComposing) {
       const value = e.target.value, bot = activeBot();
       const show = () => { chatsModal(bot, value); const box = $('#chat-search'); box.focus(); box.setSelectionRange(value.length, value.length); };
       show();
@@ -52,7 +52,7 @@
       }).catch(() => {});
       return;
     }
-    if (e.target.id === 'side-search') {
+    if (e.target.id === 'side-search' && !e.isComposing) {
       let pos = e.target.selectionStart;
       state.query = e.target.value;
       searchMessages();
@@ -194,7 +194,7 @@
     if (form.dataset.busy) return;  // the first press is still on its way
     const empty = form.id === 'chat-form' ? null : [...form.elements].find(x => x.required && !x.disabled && !String(x.value).trim());
     if (empty) { fieldError(empty); sayMissing(form); return; }  // also beside the button, which may be far from the field (#224)
-    if (form.id === 'group-form' && !groupFormNote(form)) { form.querySelector('[data-group-problem]')?.scrollIntoView({block: 'nearest'}); return; }
+    if (form.id === 'group-form' && !groupFormNote(form, true)) { form.querySelector('[data-group-problem]')?.scrollIntoView({block: 'start'}); return; }
     const button = form.id === 'chat-form' ? null : form.querySelector('button.primary:not([type=button])'), label = button?.textContent, was = button?.disabled;
     if (button) { form.dataset.busy = '1'; button.disabled = true; button.textContent = busyWord(label); }
     try {
@@ -302,7 +302,7 @@
         problem('');
         for (const line of (d.get('env') || '').split('\n').map(x => x.trim()).filter(Boolean)) {
           const at = line.indexOf('=');
-          if (at < 1) { problem('環境變數每行要寫成「名稱=值」，例如 API_KEY=abc。', 'env'); return; }
+          if (at < 1) { problem('環境變數每行要寫成「名稱=值」，例如 MODE=fast。', 'env'); return; }
           env[line.slice(0, at).trim()] = line.slice(at + 1).trim();
         }
         const secret = (transport === 'http' ? d.get('secretHttp') : d.get('secretStdio')).trim();
@@ -334,7 +334,10 @@
         state.accounts = await api('accounts'); render(true); pollAccounts();
       } else if (form.id === 'group-form') {
         const d = new FormData(form), id = form.dataset.id;
-        const result = await post(id ? 'groups/' + encodeURIComponent(id) : 'groups', {name: d.get('name').trim(), botIds: d.getAll('botIds'), hostId: d.get('hostId') || '', mode: d.get('mode') || 'free', turnLimit: Number(d.get('turnLimit')) || 4, checkMode: d.get('checkMode') || 'auto', checkerId: d.get('checkMode') === 'pick' ? d.get('checkerId') || '' : '', instructions: String(d.get('instructions') || ''), ...(id ? {} : {clientId: onceId(form)})}, id ? 'PATCH' : 'POST');
+        const data = {name: d.get('name').trim(), botIds: d.getAll('botIds'), hostId: d.get('hostId') || '', mode: d.get('mode') || 'free', turnLimit: Number(d.get('turnLimit')) || 4, checkMode: d.get('checkMode') || 'auto', checkerId: d.get('checkMode') === 'pick' ? d.get('checkerId') || '' : '', instructions: String(d.get('instructions') || ''), ...(id ? {base: form.groupBase} : {clientId: onceId(form)})};
+        let result;
+        try { result = await post(id ? 'groups/' + encodeURIComponent(id) : 'groups', data, id ? 'PATCH' : 'POST'); }
+        catch (error) { if (id && error.status === 409) { formNote(form, error.message, 'conflict'); refresh().catch(() => {}); return; } throw error; }  // stays open with what was typed; opened again, it shows the newest
         closeModal();
         state.groupId = result.id;
         state.page = 'chat';

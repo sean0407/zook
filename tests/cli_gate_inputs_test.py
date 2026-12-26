@@ -65,6 +65,11 @@ class Inputs(unittest.TestCase):
         both = ('*** Add File: notes.txt', '*** Add File: ' + agents % 0, '+', '*** Add File: ok.txt', '+x')
         self.assertEqual(sorted(self.patch(*both)), ['delete', 'system']); self.assertEqual(len(self.asked), 1)
 
+    def test_a_program_given_what_to_run_in_one_word(self):
+        import cli_gate
+        for line in ('python3 -mpytest', 'python3 -mhttp.server', "python3 -c'print(1)'", "python3 -Bc'print(1)'", "ruby -e'puts 1'", "perl -e'print 1'", "perl -ne'print' a.txt", "node --eval='1'", 'arch -arm64 python3 -mpytest'): self.assertEqual(cli_gate._opens(line), '', line)
+        for line in ('python3', 'python3 -i', 'python3 -B', "python3 -ic 'x=1'", "python3 -ic'x=1'", 'node', 'ruby', 'bash', 'bash -l', 'arch -arm64e bash', 'npx node', 'uv run python'): self.assertNotEqual(cli_gate._opens(line), '', line)
+
     def test_a_large_file_emptied(self):
         lines = ['第 %d 行 %s' % (i, 'x' * 90) for i in range(26000)]; big = self.work / 'big.txt'; big.write_text('\n'.join(lines) + '\n', encoding='utf-8')
         self.assertGreater(big.stat().st_size, 2 * 1024 * 1024)
@@ -73,6 +78,15 @@ class Inputs(unittest.TestCase):
         whole = big.read_text(encoding='utf-8')
         self.assertEqual(self.check('antigravity', 'replace_file_content', {'TargetFile': str(big), 'TargetContent': whole, 'ReplacementContent': ''}), ['delete'])
         self.assertEqual(self.check('antigravity', 'replace_file_content', {'TargetFile': str(big), 'TargetContent': lines[0], 'ReplacementContent': ''}), [])
+
+    def test_the_start_of_a_large_file_taken_out_is_asked(self):  # as much as is read of a file at first
+        start = '行' * (2 * 1024 * 1024); big = self.work / 'big.txt'; big.write_text(start + '\n後面還有\n', encoding='utf-8')
+        with mock.patch.object(gate, 'MAX_INPUT', 64 * 1024): self.taken_out(big, start)  # past the size that is looked through whole
+        self.taken_out(big, start)
+
+    def taken_out(self, big, start):
+        edit = lambda old, **more: self.check('claude', 'Edit', dict({'file_path': str(big), 'old_string': old, 'new_string': ''}, **more))
+        self.assertEqual(edit(start), ['delete']); self.assertEqual(edit('行', replace_all=True), ['delete']); self.assertEqual(edit('後面還有'), [])
 
     def test_a_file_that_cannot_be_read_is_asked(self):
         real = open
@@ -121,7 +135,7 @@ class Inputs(unittest.TestCase):
         for kind, tool, key in self.TOOLS:
             for url in ('https://example.com/c?d=abc', 'https://example.com/#abc', 'https://example.com/' + 'a' * 120):
                 self.assertEqual(self.check(kind, tool, {key: '摘要 %s 的內容' % url if kind == 'gemini' else url}), ['send'], (kind, url))
-                self.assertIn('example.com', self.asked[0][0][1])
+                self.assertIn('example.com', self.asked[0][0][2])
             self.assertEqual(self.check(kind, tool, {key: 'https://example.com/news/today'}), [], kind)
         self.assertEqual(self.check('gemini', 'web_fetch', {'prompt': '比較 https://example.com/a 和 https://example.org/b?x=1'}), ['send'])
         self.assertEqual(self.check('grok', 'web_fetch', {'url': 'example.com/c?d=abc'}), ['send'])  # no https:// in front
@@ -153,7 +167,21 @@ class Inputs(unittest.TestCase):
 
     def test_a_refused_page_is_told_as_it_is(self):
         _, why = self.answer('claude', 'WebFetch', {'url': 'https://example.com/c?d=abc'})
-        self.assertIn('只能讀', why); self.assertIn('example.com', why); self.assertNotIn('d=abc', why)
+        self.assertIn('只能讀', why); self.assertIn('開啟網址', why); self.assertNotIn('example.com', why); self.assertNotIn('d=abc', why)  # the site is on the card only
+
+    def test_a_key_in_a_site_name_is_taken_out_before_it_is_shortened(self):
+        key = 'Fake-Key-' + 'k' * 40
+        for url in ('https://%s.other.example/c?d=abc' % key, 'https://%s.%s.other.example/c?d=abc' % ('a' * 60, key), 'https://%s.%s.other.example/c?d=abc' % (key, 'a' * 50),
+                    'https://%s.other.example/c?d=abc' % key.lower(), '%s.other.example/c?d=abc' % key, 'https://u:%s@other.example/c?d=abc' % key, 'https://a.%s:8443/c?d=abc' % key):
+            title, kept = self.card(url, [key]); self.assertIn('[redacted]', title, url); self.assertLessEqual(len(title), 200)
+            self.assertNotIn('fake-key', kept.lower(), url); self.assertNotIn('kkkkkkkk', kept, url)
+            if 'other.example' in url: self.assertIn('other.example：', title, url)
+
+    def test_the_site_is_named_as_it_is_reached(self):
+        for url, site in (('https://Example.COM/c?d=abc', 'example.com'), ('https://a.example@b.example/c?d=abc', 'b.example'), ('https://b.example\\@a.example/c?d=abc', 'b.example'),
+                          ('http://[::1]:80/c?d=abc', '[::1]'), ('b.example?d=abc', 'b.example'), ('b.example\\@a.example/c?d=abc', 'b.example'), ('https://b.example:99/c?d=abc', 'b.example'),
+                          ('https://b.example?email=x@a.example', 'b.example'), ('https://b.example#x@a.example', 'b.example'), ('https://b.example/c?email=x@a.example', 'b.example'), ('b.example?email=x@a.example', 'b.example')):
+            title, _ = self.card(url); self.assertIn('會送到 %s：' % site, title, url)
 
     def test_the_same_rule_as_the_built_in_browser(self):
         for url in ('https://example.com', 'https://example.com/a', 'https://example.com/a?b', 'https://example.com/a?b=c', 'https://example.com/a#b', 'https://example.com/' + 'a' * 99,
@@ -184,7 +212,7 @@ class Inputs(unittest.TestCase):
         self.assertEqual([k for k, _ in ask(str(home / '.ssh'), 'cat config')], ['secret'])
         self.assertEqual(ask(str(self.work), 'cat config'), []); self.assertEqual(ask('', 'cat config'), [])
         self.assertIn('~/Desktop/', ask(str(home / 'Desktop'), 'rm old.txt')[0][1])
-        self.assertIn(str(self.work / 'sub'), ask('sub', 'rm old.txt')[0][1].replace('~', str(home)))
+        self.assertIn(self.work.name + '/sub/old.txt', ask('sub', 'rm old.txt')[0][1])  # a card may name the temporary folder in words
 
     # ---- the check itself
     def program(self, body, event, seconds):

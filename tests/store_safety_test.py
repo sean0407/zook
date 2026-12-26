@@ -87,6 +87,34 @@ class Files(Base):
             got = self.again().data; self.assertEqual(got['settings']['rules'], '備份裡的', (key, bad)); self.assertTrue(got['settings']['recovered']['backup'])
 
 
+    def test_every_field_read_at_the_start_is_looked_at_first(self):
+        self.store.data['settings']['rules'] = '備份裡的'; server.backup_write(self.store, 'manual', self.store.data); self.store.save(); good = json.loads(self.store.path.read_text(encoding='utf-8'))
+        one = lambda **more: dict(dict(id='j', botId='b', status='running', messageId='m'), **more)
+        for key, bad in (('bots', [dict(id='b', messages='x')]), ('bots', [dict(id='b', messages=0)]), ('bots', [dict(id='b', chatId='c', chats=[dict(id='c'), dict(id='d', messages=5)])]), ('bots', [dict(id='b', section=['x'])]), ('bots', [dict(id='b', enabledMcp=5)]),
+                         ('bots', [dict(id='b', enabledMcp=[{}])]), ('groups', [dict(id='g', messages={})]), ('groups', [dict(id='g', mode=['x'])]), ('jobs', [one(redoOf=5)]), ('jobs', [one(redoOf=['x'])])):
+            self.store.path.write_text(json.dumps(dict(good, **{key: bad})), encoding='utf-8')
+            got = self.again().data; self.assertEqual(got['settings']['rules'], '備份裡的', (key, bad)); self.assertTrue(got['settings'].get('recovered'), (key, bad))
+
+    def test_older_data_with_gaps_opens_with_everything_in_it(self):
+        talk = lambda *ids: [dict(id=i, role='user', content=i) for i in ids]
+        old = dict(settings=dict(rules='舊的'), bots=[dict(id='b1', name='甲', messages=None), dict(id='b2', name='乙', messages=talk('x') + [dict(role='user', content='沒有編號')]), dict(id='b3', name='丙', chatId='c', chats=[dict(id='c', messages=None), dict(id='d', messages=None)], messages=talk('y'))],
+                   groups=[dict(id='g%d' % n, name='群', botIds=['b1', 'b2'], messages=None if n else talk('z'), **more) for n, more in enumerate((dict(paused='x'), dict(paused=['x']), dict(paused=dict(steps=5)), dict(paused=None), {}, dict(paused=dict(steps=[], pending=[])),
+                           dict(taskRun=dict(id='r', status='running', tasks=['x'])), dict(taskRun=dict(status='running')), dict(taskRun=dict(id='r', status='running', tasks=[], gates=[3]))))],
+                   deletedBots=[dict(id='b9', name='舊', chats=5), dict(id='b8', name='舊', messages=None), 'x'])
+        self.store.path.write_text(json.dumps(old), encoding='utf-8')
+        for _ in range(2):  # and again in the form it is saved in
+            got = self.again().data; self.assertNotIn('recovered', got['settings']); self.assertEqual((got['settings']['rules'], got['jobs']), ('舊的', []))
+            self.assertEqual([[m['content'] for m in b['messages']] for b in sorted(got['bots'], key=lambda b: b['id'])], [[], ['x', '沒有編號'], ['y']]); self.assertTrue(all(isinstance(m['id'], str) for b in got['bots'] for m in b['messages']))
+            groups = {g['id']: g for g in got['groups']}; self.assertEqual([m['content'] for m in groups['g0']['messages']], ['z']); self.assertEqual([i for i, g in groups.items() if g.get('paused')], ['g5']); self.assertTrue(all(isinstance(g['messages'], list) for g in got['groups']))
+            self.assertEqual([b['id'] for b in got['deletedBots']], ['b8'])
+
+    def test_a_conversation_file_with_a_message_without_an_id_opens(self):
+        self.bot['messages'].append(dict(id='m', role='user', content='x')); self.store.save(); path = self.dir / 'chats' / self.bot['id'] / (self.bot['chatId'] + '.json')
+        kept = json.loads(path.read_text(encoding='utf-8')); kept['messages'] = [dict(role='user', content='a'), dict(id=['x'], role='user', content='b')]; path.write_text(json.dumps(kept), encoding='utf-8')
+        self.store.data['jobs'] = [dict(id='j', botId=self.bot['id'], messageId='none', status='running')]; self.store.save_main()
+        got = self.again().data['bots'][0]['messages']; self.assertEqual([m['content'] for m in got], ['a', 'b']); self.assertTrue(all(isinstance(m['id'], str) for m in got))
+
+
 class FailedAdd(Base):
     def test_a_team_that_cannot_be_saved_leaves_nothing(self):
         app = server.App.__new__(server.App); app.store = self.store; before = json.dumps(self.store.data, sort_keys=True)
@@ -112,6 +140,27 @@ class FailedAdd(Base):
         group = self.store.data['groups'][-1]; self.assertEqual((made['kickoffFailed'], group['status'], group['runId'], group['messages']), (True, 'idle', None, []))
         self.assertEqual(self.again().data['groups'][-1]['name'], '新團隊')
         self.assertIn('kickoffFailed', (SERVER.parents[1] / 'frontend/js/31-team.js').read_text(encoding='utf-8'))
+
+    def test_a_team_begins_only_once_it_is_on_disk(self):
+        role = lambda n: dict(name=n, jobTitle='職稱', persona='個性')
+        def make(team, names, main):
+            app = server.App.__new__(server.App); app.store = self.store; app.want_intro = lambda ident: None; ran = []
+            def run(app, group_id, run_id, *a):
+                saved = json.loads(self.store.path.read_text(encoding='utf-8')); ran.append(next(g['stored'] for g in saved['groups'] if g['id'] == group_id) == 1)
+            body = dict(goal='目標', team=team, roles=[role(n) for n in names], kickoff=True)
+            with mock.patch.object(server, 'clean_team_role', lambda raw, seen: dict(raw)), mock.patch.object(server, 'team_role_model', lambda *a: {}), mock.patch.object(server, 'team_instructions', lambda *a: 'x'), \
+                    mock.patch.object(server.App, 'run_group', run), mock.patch.object(server.ChatFiles, 'save_main', main):
+                with self.store.lock: made = app.create_team(body)
+                time.sleep(0.2)
+            return made, ran
+        real, saves = server.ChatFiles.save_main, []
+        def main(store):  # the conversation is written, the main file is not
+            saves.append(1)
+            if len(saves) > 1: raise FULL
+            return real(store)
+        made, ran = make('甲隊', ['甲一', '乙二', '丙三', '丁四'], main); self.assertEqual((made['kickoffFailed'], ran), (True, []))
+        group = next(g for g in self.again().data['groups'] if g['name'] == '甲隊'); self.assertEqual((group['messages'], group['status']), ([], 'idle'))
+        made, ran = make('乙隊', ['戊一', '己二', '庚三', '辛四'], real); self.assertEqual((made['kickoffFailed'], ran), (False, [True]))
 
     def test_a_skill_brought_in_twice_at_once_keeps_the_one_that_was_saved(self):
         source = self.dir.parent / 'from'; source.mkdir(); (source / 'SKILL.md').write_text('---\nname: Same\ndescription: d\n---\nx')
@@ -175,6 +224,24 @@ class Copies(Base):
         (work / 'closed.txt').write_text('x'); (work / 'closed.txt').chmod(0)
         server.backup_files_job(self.store, 'manual', 'zook-manual-20260101-000000.zip', json.dumps(server.sync_left_out(self.store.data)).encode(), ''); (work / 'closed.txt').chmod(0o600)
         self.assertEqual([n for n in names if n not in self.log()], []); self.assertIn('讀不到', self.store.backup_note); self.assertIn('closed.txt', self.store.backup_note)
+
+    def test_a_file_that_cannot_be_looked_at_is_named_too(self):
+        work = self.dir / 'workspaces' / 'b1'; (work / '鎖住的資料夾').mkdir(parents=True); (work / '鎖住的資料夾' / 'x.txt').write_text('x'); (work / 'fine.txt').write_text('x')
+        for n in range(12): (work / ('壞的%02d.txt' % n)).write_text('x')
+        (work / '剛刪掉.txt').write_text('x'); real = os.lstat
+        def look(path, *a, **k):
+            if '壞的' in str(path): raise FULL
+            if '剛刪掉' in str(path): raise FileNotFoundError(errno.ENOENT, 'x')
+            return real(path, *a, **k)
+        (work / '鎖住的資料夾').chmod(0)
+        try:
+            with mock.patch.object(server.os, 'lstat', look): server.backup_files_job(self.store, 'manual', 'zook-manual-20260101-000000.zip', json.dumps(server.sync_left_out(self.store.data)).encode(), '')
+        finally: (work / '鎖住的資料夾').chmod(0o700)
+        for name in ['鎖住的資料夾/'] + ['壞的%02d.txt' % n for n in range(12)]: self.assertIn(name, self.log())
+        self.assertNotIn('剛刪掉', self.log()); self.assertIn('有 13 個檔案讀不到', self.store.backup_note); self.assertIn('還有 3 個', self.store.backup_note)
+
+    def test_a_list_that_is_cut_short_says_how_many_more(self):
+        server.backup_names_log(self.store, '沒有放進：', ['f%d' % n for n in range(1003)]); self.assertIn('另有 3 個沒有列出', self.log())
 
     def test_a_restore_that_cannot_write_says_so_and_leaves_the_main_file(self):
         name = server.backup_write(self.store, 'manual', self.store.data); before = self.store.path.read_bytes()

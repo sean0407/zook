@@ -61,7 +61,7 @@ class SettingsPage(unittest.TestCase):
 
     def test_only_the_last_of_several_saves_counts(self):
         save = body('autoSave')
-        self.assertIn('if (seq !== autoSave.seq) return false;', save)  # a late answer neither restores an older value nor marks a row
+        self.assertIn('if (seq !== autoSave.seq) return \'late\';', save)  # a late answer neither restores an older value nor marks a row
         self.assertIn('state.savedFlash = {title,', save)
         for fn in ('saveModelSettings', 'saveRules'):
             self.assertIn('autoSave(', body(fn))
