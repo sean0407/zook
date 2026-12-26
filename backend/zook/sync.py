@@ -48,25 +48,32 @@ def sync_left_out(data):
 _marks = {}
 
 
+def _marks_ok(marks): return isinstance(marks, dict) and all(isinstance(marks.get(k), dict) for k in ('stamps', 'tombs')) and all(isinstance(v, list) and len(v) == 4 and isinstance(v[3], list) for v in marks['stamps'].values())
+
+
+def _marks_read(path):
+    """What is on disk. 'next' is there only when Zook ended in the middle of a round (sync_keep, sync_resume)."""
+    try: marks = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError): marks = None
+    if not _marks_ok(marks): return dict(stamps={}, tombs={})
+    if not _marks_ok(marks.get('next')): marks.pop('next', None)
+    return marks
+
+
 def sync_marks(store, reset=False):
     path = store.dir / 'sync-marks.json'
     if reset or str(path) not in _marks:
-        marks = {}
-        if not reset:
-            try: marks = json.loads(path.read_text(encoding='utf-8'))
-            except (OSError, ValueError): marks = {}
-        ok = isinstance(marks, dict) and all(isinstance(marks.get(k), dict) for k in ('stamps', 'tombs')) and all(isinstance(v, list) and len(v) == 4 and isinstance(v[3], list) for v in marks['stamps'].values())
-        _marks[str(path)] = marks if ok else dict(stamps={}, tombs={})
+        _marks[str(path)] = dict(stamps={}, tombs={}) if reset else _marks_read(path)
         if reset: sync_marks_save(store)
     return _marks[str(path)]
 
 
-def sync_marks_save(store):
+def sync_marks_save(store, marks=None):
     path = store.dir / 'sync-marks.json'
     fd, temp = tempfile.mkstemp(prefix='.sync-marks-', dir=str(store.dir))
     try:
         os.fchmod(fd, 0o600)
-        with os.fdopen(fd, 'w', encoding='utf-8') as f: json.dump(_marks[str(path)], f)
+        with os.fdopen(fd, 'w', encoding='utf-8') as f: json.dump(marks or _marks[str(path)], f)
         os.replace(temp, path)
     finally:
         if os.path.exists(temp): os.unlink(temp)
@@ -217,8 +224,9 @@ def sync_drop_bot(store, bot):
     store.data['bots'].remove(bot)
 
 
-def sync_put(store, key, value, gone=(), joining=False):
-    """Lock held. Write one accepted value into this Mac's data. Returns False when it cannot be applied yet."""
+def sync_put(store, key, value, gone=(), apart=False):
+    """Lock held. Write one accepted value into this Mac's data. Returns False when it cannot be applied yet.
+    apart: it was made without knowing this Mac's version (joining, or both changed at the same time)."""
     parts = key.split(':'); busy = _busy_bots(store)
     if parts[0] == 'bots':
         bot = store.find('bots', parts[1])
@@ -290,8 +298,8 @@ def sync_put(store, key, value, gone=(), joining=False):
     if key == 'settings:shared':
         settings = store.data['settings']
         settings['rules'] = value['rules']
-        used = {b.get('section') for b in store.data['bots'] if not b.get('pinned')}  # a section deleted there goes here too, unless a Bot here is in it
-        settings['sections'] = list(dict.fromkeys(value['sections'] + [s for s in settings.get('sections') or [] if joining or s in used]))
+        used = {b.get('section') for b in store.data['bots'] if not b.get('pinned')}  # a section deleted there goes here too, unless a Bot here is in it; one it never knew of was not deleted
+        settings['sections'] = list(dict.fromkeys(value['sections'] + [s for s in settings.get('sections') or [] if apart or s in used]))
         return True
     return False
 
@@ -343,6 +351,13 @@ def sync_read_others(folder, own):
     return out
 
 
+def sync_sent(folder, own):
+    """What this Mac last sent, as its own file in the folder has it: {key: digest}. A file that cannot be read has sent nothing."""
+    try:
+        with open(os.path.join(folder, 'zook-sync-%s.json' % own), encoding='utf-8') as f: return {k: e.get('h') for k, e in json.load(f)['items'].items()}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, MemoryError): return {}
+
+
 def _stamp_ok(entry): return isinstance(entry, dict) and isinstance(entry.get('t'), (int, float)) and not isinstance(entry.get('t'), bool) and 0 < entry['t'] < time.time() + 86400
 
 
@@ -364,13 +379,26 @@ def _too_new(entry): return isinstance(entry, dict) and isinstance(entry.get('t'
 def _owner(key): return 'bots:' + key.split(':')[1] if key.startswith(('bots:', 'chats:')) else ''  # the Bot an item goes with
 
 
+def sync_resume(marks, local, stays):
+    """Lock held. Zook ended in the middle of a round: what that round did reach the disk with keeps the version and time it had there,
+    never taken for a change made here just now. The rest is simply done again."""
+    then, stamps, tombs = marks.pop('next', None), marks['stamps'], marks['tombs']
+    if not then: return
+    for key, value in local.items():
+        if key in then['stamps'] and then['stamps'][key][0] == _digest(value): stamps[key] = then['stamps'][key]; tombs.pop(key, None)
+    for key in [k for k in stamps if k in then['tombs'] and k not in then['stamps'] and k not in local and not stays(k)]: stamps.pop(key); tombs[key] = then['tombs'][key]
+
+
 def sync_note(store, joining, skipped, now):
     """Lock held. Note what changed on this Mac since the last round, and when. Returns what it shares (sync_items)."""
     marks = sync_marks(store); stamps, tombs = marks['stamps'], marks['tombs']
     local = sync_items(store, skipped); busy = _busy_bots(store)
     waiting = lambda key: key.split(':')[0] in ('bots', 'chats') and key.split(':')[1] in busy
+    sync_resume(marks, local, lambda key: key in skipped or waiting(key))
     for key, value in local.items():
         digest, old = _digest(value), stamps.get(key)
+        if old and old[0] != digest and 'origin' in value and old[0] == _digest({k: v for k, v in value.items() if k != 'origin'}):
+            stamps[key] = [digest, old[1] and old[1] + 0.001, False, (old[3] + [old[0]])[-20:]]; continue  # a memory from before origin was sent: not a change made now, so a deletion elsewhere still wins
         if not old or old[0] != digest:
             # A new item on a Mac just updated (#426) counts as joining: the other Macs' list wins. Never earlier than the version it replaces, even if that one came from a Mac whose clock runs ahead.
             stamps[key] = [digest, 0 if joining or (not old and key == 'settings:fallbacks') else max(now, old[1] + 0.001 if old else 0), not joining, ((old[3] + [old[0]]) if old else [])[-20:]]; tombs.pop(key, None)
@@ -418,9 +446,11 @@ def sync_bring_back(store, kept, tombs, local, when):
 def sync_keep(store, state, folder, error='', undo=None):
     """Lock held. Save the data first and only then what is remembered of this round: a round cut short is done again, and nothing
     that is not on disk is ever taken for deleted here. Returns '' or why it could not; then nothing is sent, and the next round tries again.
+    Before the data, what will be remembered is put beside what was: a round that ends in between can be told from a change made here (sync_resume).
     undo: conversations taken in this round, as they were. One whose file cannot be written goes back to that, so its old file is never taken for a newer version."""
     stamps = sync_marks(store)['stamps']; store._sync_unsaved = True; state['lastError'] = error
     try:
+        was = _marks_read(store.dir / 'sync-marks.json'); sync_marks_save(store, dict(stamps=was['stamps'], tombs=was['tombs'], next=sync_marks(store)))
         store._chat_swept = -CHAT_SWEEP_EVERY; store.save_chats()  # another Mac's changes can be in any conversation: look at all of them now, also in the first minute (the clock starts at 0 with the program)
         failed = {rel for rel in store._chat_failed if not rel.startswith('group.')}
         for key, (bot, chat, messages, stamp, extra) in (undo or {}).items():
@@ -464,7 +494,7 @@ def sync_pass(app):
                 if changed: _sync_unwritten.add(folder)
                 failed = sync_keep(store, state, folder, str(exc)) if changed or store.__dict__.get('_sync_unsaved') or state.get('lastError') != str(exc) else ''
             return dict(on=True, error=failed or str(exc))
-        now, took, conflicts, undo = time.time(), 0, 0, {}
+        now, took, conflicts, undo, sent = time.time(), 0, 0, {}, None
         with store.lock:
             if sync_state(store) is not state or state.get('folder') != folder or state['deviceId'] != own: return dict(on=False)  # switched off, moved, joined again or put back from a backup meanwhile
             marks = sync_marks(store); stamps, tombs = marks['stamps'], marks['tombs']
@@ -485,6 +515,9 @@ def sync_pass(app):
                         if key != owner and owner in stamps and gone.get(owner) == when:  # deleted with its Bot, which is still here
                             if stamps[owner][1] >= when: stamps[key][1] = max(now, when + 0.002)  # changed here later, so it stays: with its conversations
                             continue
+                        if stamps[key][2] and key != owner:  # a Bot goes to 最近刪除 with all of it; anything else would be gone for good
+                            if sent is None: sent = sync_sent(folder, own)
+                            if sent.get(key) != stamps[key][0]: stamps[key][1] = max(now, when + 0.002); continue  # written here and not sent yet (the folder was away): nobody who deleted it had seen that, so it stays
                         if not sync_remove(store, key): continue
                         stamps.pop(key); took += 1
                         for k in [k for k in stamps if _owner(k) == key]: stamps.pop(k); tombs[k] = when  # what was written here since went to 最近刪除 with its Bot, at the same time
@@ -515,7 +548,9 @@ def sync_pass(app):
                         bot['chats'].append(dict(id=extra, title=((local[key]['title'] or '對話') + '（這台 Mac 的版本）')[:200], createdAt=NOW(), updatedAt=NOW(), messages=copy.deepcopy([m for m in chat_messages(bot, was['id']) if m.get('status') != 'running'])))
                         conflicts += 1
                     kept = next((b for b in store.data.get('deletedBots') or [] if 'bots:%s' % b.get('id') == key), None) if (key in tombs or key not in (state.get('replaced') or [])) and not store.find('bots', key.split(':')[1]) else None
-                    if sync_put(store, key, value, tombs, joining):
+                    apart = joining or bool(mine and mine[0] not in history)
+                    if apart and mine and key == 'settings:shared': history = (mine[3] + [mine[0]] + history)[-20:]  # the sections of both are kept: it grows from both
+                    if sync_put(store, key, value, tombs, apart):
                         if kept: sync_bring_back(store, kept, tombs, local, tombs.get(key, 0))
                         stamps[key] = [digest, entry['t'], False, history]; tombs.pop(key, None); took += 1
             # 管理員 is never given by a name from another Mac: only by the user here, or with this Mac's own Bot coming back (sync_put).
@@ -587,6 +622,7 @@ def sync_join(store, folder, replace):
             # This Mac's own Bots, knowledge and memories make way; nothing is reported as deleted to the others.
             for bot in list(store.data['bots']): sync_drop_bot(store, bot)
             store.data['knowledge'] = []; store.data['memories'] = []
+        else: state.pop('replaced', None)  # merged this time: what an earlier 取代 set aside counts again
         store.save()
     except OSError:  # #446: not saved, so not switched on either, and nothing made way
         state.clear(); state.update(kept)
