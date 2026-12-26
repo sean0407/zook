@@ -67,6 +67,20 @@ def redo_unfinished(store, replaces):
     return '\n\n（Zook 系統提示：這個要求上一次的回覆%s）' % said if CHECK_FIRST in said else ''
 
 
+def first_ask(messages, at):
+    """The message a reply answers, when what the user added while it was written comes after it."""
+    while at > 0 and messages[at].get('interjected') and messages[at - 1].get('role') == 'user': at -= 1
+    return at
+
+
+def redo_added(store, job, messages, removed):
+    """Lock held, right after a reply is started again: what the user added while the one before was written goes with it too."""
+    added = [m for m in removed[1:] if m.get('role') == 'user' and m.get('interjected') and m.get('content')]
+    if not added: return
+    messages[-1:-1] = added
+    job.update(added=[m['id'] for m in added], addedText=[m['content'] + date_check_note(m) for m in added][-10:]); store.save()
+
+
 def direct_reply(job): return bool(job.get('chatId')) and not job.get('groupId') and not job.get('internal')
 
 

@@ -126,7 +126,7 @@ class LiveCli:
         try: self.proc.stdin.close()
         except (OSError, ValueError): pass
         try:
-            if self.alive(): terminate_tree(self.proc)
+            if self.alive(): terminate_tree(self.proc, self.turn is not None)  # between messages: what it left running on purpose stays
         except OSError: pass  # it ended on its own just now
         if not wait: return
         try: self.proc.wait(timeout=wait)
@@ -284,6 +284,17 @@ def live_close(app, cli, wait=0):
     else: threading.Thread(target=cli.close, daemon=True).start()
 
 
+def live_sign_out(app, provider, account_id=''):
+    """This sign-in was changed or signed out: a kept CLI still holds the old one, so it is closed; one that is answering finishes
+    that reply and is not used again. A CLI taken up after a restart does not say whose it is: closed too."""
+    guard = app.__dict__.get('live_lock')
+    if not guard: return
+    with guard:
+        for cli in [c for c in app.lives.values() if getattr(c, 'ran', None) in (None, (provider, account_id))]:
+            if cli.turn is None: live_close(app, cli)
+            else: cli.spoil('登入已更換')
+
+
 def live_drop_bot(app, bot_id, job):
     """One agy per Bot. Every Antigravity run of a Bot starts in the same workspace and rewrites the same tool settings there, so
     a kept agy of another conversation, left idle next to a group turn, was seen with the group member stuck at 正在思考. Before
@@ -387,7 +398,7 @@ def live_turn(app, job, provider, kind, args, cwd, env, resume, prompt, on_outpu
             started = list(args) + (['--input-format', 'stream-json', '--replay-user-messages'] if kind == 'claude' else [])  # Antigravity's run already reads messages this way
             cli = LiveCli(key, started, cwd, dict(env, ZOOK_WORKER_URL='http://127.0.0.1:%d/api/worker/%s' % (app.server_address[1], ident), ZOOK_WORKER_TOKEN=token), mark, ident, token, kind, popen=lambda a, c, e: bg_popen(app, job, a, c, e, True, kind, live=True, name=ident))
             cli.gate = [env.get('ZOOK_GATE_MARK'), env.get('ZOOK_GATE_NONCE'), 0] if env.get('ZOOK_GATE_NONCE') else None  # its own word (gate.py)
-            lives[key] = cli; ids[ident] = cli
+            cli.ran = (provider, (job.get('ran') or ['', '', ''])[2] or ''); lives[key] = cli; ids[ident] = cli
         else: job['kept'] = True  # this reply did not have to start the CLI
         bg_note(store, job, cli.proc, True, cli.cost); store.save()  # where this reply's output starts, on disk before the CLI gets the message (background.py)
         return cli.begin(job['id'], prompt, MAX_CLI_OUTPUT, on_output)

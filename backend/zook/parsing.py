@@ -356,12 +356,12 @@ def bot_usage(store):
     return dict(bots=result, days=days, untracked=sum(1 for j in store.data['jobs'] if j.get('status') == 'completed' and not j.get('usage')))
 
 
-def signal_group(proc, sig):
+def signal_group(proc, sig, strays=True):
     """Send a signal to a CLI and everything it started. False when nothing is left to signal. macOS refuses (EPERM) a group whose
     leader has ended but is not yet collected; then each process still in the group is signalled by itself, and the leader too
     while it was not collected yet."""
     proc = getattr(getattr(proc, 'cli', None), 'proc', None) or proc  # a kept CLI's reply (live.py) stands for its process
-    if isinstance(proc, HostedProc): return proc.signal(sig)  # through its runner, never by a number that may be reused (background.py)
+    if isinstance(proc, HostedProc): return proc.signal(sig, strays)  # through its runner, never by a number that may be reused (background.py)
     try: os.killpg(proc.pid, sig); return True
     except ProcessLookupError: return False
     except OSError: pass
@@ -394,7 +394,7 @@ def group_alive(proc):
     except OSError: return bool(group_members(proc.pid))
 
 
-def kill_group(proc): signal_group(proc, signal.SIGKILL)
+def kill_group(proc): signal_group(proc, signal.SIGKILL, False)  # what left the group was noted when it was asked to end (terminate_tree)
 
 
 def kill_and_collect(proc):
@@ -407,9 +407,41 @@ def kill_and_collect(proc):
         except subprocess.TimeoutExpired: pass
 
 
-def terminate_tree(proc):
-    if not signal_group(proc, signal.SIGTERM): return
+def process_table():
+    """{pid: (parent, group, when it started)} of everything that runs."""
+    try: out = subprocess.run(['/bin/ps', '-A', '-o', 'pid=,ppid=,pgid=,lstart='], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError): return {}
+    rows = [line.split(None, 3) for line in out.splitlines()]
+    return {int(r[0]): (int(r[1]), int(r[2]), r[3].strip()) for r in rows if len(r) == 4 and all(x.isdigit() for x in r[:3])}
+
+
+def left_group(pid, group):
+    """{pid: when it started} of what a CLI started that left its process group (a command given a session of its own)."""
+    table, found, look = process_table(), {}, [pid]
+    while look:
+        parent = look.pop()
+        for child, (above, its_group, started) in table.items():
+            if above == parent and child not in found and child not in (pid, os.getpid()): found[child] = (its_group, started); look.append(child)
+    return {p: started for p, (its_group, started) in found.items() if its_group != group}
+
+
+def signal_left(left, sig):
+    """Only the very same processes: a number may be another program's by now."""
+    now = process_table() if left else {}
+    for pid, started in left.items():
+        if now.get(pid, (0, 0, ''))[2] != started: continue
+        try: os.kill(pid, sig)
+        except OSError: pass
+
+
+def terminate_tree(proc, strays=True):
+    """End a CLI and what it started. strays: also what left its process group, found by who started it before anything is stopped."""
+    inner = getattr(getattr(proc, 'cli', None), 'proc', None) or proc
+    left = left_group(inner.pid, inner.pid) if strays and isinstance(inner, subprocess.Popen) and inner.returncode is None else {}  # under a runner: runner.py
+    sent = signal_group(proc, signal.SIGTERM, strays); signal_left(left, signal.SIGTERM)
+    if not sent and not left: return
     # Kill the process group even if its leader exited; descendants may still run.
-    timer = threading.Timer(2.0, kill_and_collect, (proc,)); timer.daemon = True; timer.start()
+    def later(): signal_left(left, signal.SIGKILL); kill_and_collect(proc)
+    timer = threading.Timer(2.0, later); timer.daemon = True; timer.start()
 
 
