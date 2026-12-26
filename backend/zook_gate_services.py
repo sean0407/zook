@@ -122,7 +122,7 @@ def _sql_files(name, args, whole):
 SQL_TOO_LONG = '\ue3fe'  # a file too big to read: what it deletes is not known
 SQL_UNREAD = '\ue3fd'  # one Zook may not read, or that is no plain file
 SQL_IN_FILES = '\ue3fc'  # after it: the files that hold what deletes
-SQL_RIGHTS = re.compile(r'(?im)(?:^|;)[^\S\n]*(?:grant|revoke)\b[\w\s,()]{0,200}?\bon\b')  # GRANT TRUNCATE ON …: only who may
+SQL_RIGHTS = re.compile(r'(?im)(?:^|;)[^\S\n]*(?:grant|revoke)\b(?:[\w,()]|[^\S\n]|\n(?![^\S\n]*(?:grant|revoke)\b)){0,200}?\bon\b')  # GRANT TRUNCATE ON …: only who may
 # A comment, a text or a quoted name of a file of SQL; the opening mark alone when it is never closed. /*! … */: MySQL runs what is in it.
 SQL_PIECES = [re.compile(r"""%s(?:(?:(?!\*/)[\s\S])*\*/)?|'(?:(?:[^']|'')*')?|"(?:(?:[^"]|"")*")?|`(?:[^`]*`)?""" % own) for own in (r'--[^\n\r]*|(\$\w*\$)[\s\S]*?\1|\$\w*\$|/\*', r'--(?=\s|$)[^\n]*|#[^\n]*|/\*(?!M?!)')]  # psql, then MySQL: # is a comment, and -- only before a space; psql alone ends one at \r
 

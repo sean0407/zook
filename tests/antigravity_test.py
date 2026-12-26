@@ -167,7 +167,7 @@ class Units(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             store, _ = self.grants_store(d)
             (store.dir / 'workspaces/b2').mkdir(parents=True); os.symlink(str(store.dir / 'workspaces/b2'), str(store.dir / 'workspaces/b1'))
-            fake = types.SimpleNamespace(store=store, run_job=mock.Mock(), processes={})
+            fake = types.SimpleNamespace(store=store, run_job=mock.Mock(), processes={}, _save_later=store.save)
             fake._group_stage_failed = lambda *a: server.GroupRuns._group_stage_failed(fake, *a)
             for staged in (True, False):
                 job = dict(id='j%s' % staged, botId='b1', groupId='g1', messageId='m', status='running'); store.data['jobs'].append(job)
