@@ -81,6 +81,7 @@
     const file = isNew ? `<div class="know-part" data-part="file" hidden><div class="field">檔案<div class="watch-pick"><input type="file" name="file" accept="${KNOW_ACCEPT}" style="display:none" disabled><span class="watch-path know-file-name">尚未選擇</span><button type="button" class="secondary small-btn" data-know-pick>選擇檔案</button></div><small class="muted">支援 ${KNOW_TYPES}。每個檔案 ${KNOW_MB} MB 以內，知識庫最多 ${KNOW_FILES} 個檔案。上傳後 Zook 會讀出文字，卡片顯示「處理中」，完成後變成「Bot 可使用」。</small></div></div>` : '';
     modal(isNew ? '新增知識' : '編輯知識', `<form id="note-form"><div class="modal-body">${source}<label class="field">標題<input name="title" maxlength="300" required value="${esc(n.title || '')}"></label>${text}${file}<details class="advanced" ${n.botId ? 'open' : ''}><summary>進階</summary><div class="field">給誰用${dropdown('botId', n.botId || '', knowAudience())}</div></details></div><div class="modal-foot"><button type="button" class="secondary" data-action="close-modal">取消</button><button class="primary">儲存</button></div></form>`);
     const form = $('#note-form'); form.dataset.id = n.id || '';
+    if (n.id) form.base = {title: n.title || '', botId: n.botId || '', ...(fromFile ? {} : {content: n.content || ''})};  // sent with 儲存, so a change made elsewhere meanwhile is not overwritten
     const dup = form.elements.title.closest('.field');
     dup.insertAdjacentHTML('beforeend', '<small class="field-hint know-dup" hidden></small>');
     const sameName = () => {  // the title, or the file's name when the title is left empty
@@ -128,7 +129,9 @@
     const data = {title: String(d.get('title') || '').trim(), botId};
     if (form.elements.content && !form.elements.content.disabled) data.content = d.get('content');
     if (clientId) data.clientId = clientId;
-    await post(id ? 'knowledge/' + encodeURIComponent(id) : 'knowledge', data, id ? 'PATCH' : 'POST');
+    if (form.base) data.base = form.base;
+    try { await post(id ? 'knowledge/' + encodeURIComponent(id) : 'knowledge', data, id ? 'PATCH' : 'POST'); }
+    catch (err) { if (err.status === 409) refresh().catch(() => {}); throw err; }  // opened again, it shows the newest
     if (!id) knowDraftDrop();
     closeModal(); await refresh();
     toast('已儲存知識');

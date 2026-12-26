@@ -77,6 +77,7 @@ def custom_skill_edit(store, record_id, body):
     name, about, text = _skill_text(body)
     path = store.dir / 'skills' / record['folder'] / 'SKILL.md'
     with store.lock:
+        if edit_conflict(custom_skill_read(store, record_id), body, ('name', 'description', 'body')): raise RuntimeError(EDIT_ELSEWHERE)
         _skill_clash(store, name, record['id'])
         _skill_write(path, name, about, text)
         for x in store.data['skills']:
@@ -92,6 +93,7 @@ def custom_skill_route(store, method, rest, body):
         if len(rest) == 1 and method == 'GET': return 200, custom_skill_read(store, rest[0])
         if len(rest) == 1 and method == 'PATCH': return 200, custom_skill_edit(store, rest[0], body)
     except LookupError as exc: return 404, {'error': str(exc)}
+    except RuntimeError as exc: return 409, {'error': str(exc)}
     return 404, {'error': '找不到資源。'}
 
 
@@ -179,13 +181,15 @@ def connector_publish(store, record, written):
 def settings_patch(store, body):
     """設定 changed from the page. Under the lock with the change count, so a connector the user switches off while a test is
     finishing stays off: either the test sees the change, or the user's list is saved after it.
-    None: the backup list changed since the page drew it (another Mac, by sync); nothing is saved."""
+    Returns why nothing was saved ('' when it was): the backup list, or 自訂指示, changed since the page drew it (another Mac, by sync)."""
     with store.lock:
         base, st = body.pop('fallbacksBase', None), store.data['settings']  # #472②: the backup list as the page drew it, never stored
-        if isinstance(base, dict) and [base.get('fallbacks') or [], base.get('fallbackModels') or {}] != [st.get('fallbacks') or [], st.get('fallbackModels') or {}]: return None
+        if isinstance(base, dict) and [base.get('fallbacks') or [], base.get('fallbackModels') or {}] != [st.get('fallbacks') or [], st.get('fallbackModels') or {}]: return '備用模型已在別處改過（另一台 Mac 或另一個視窗），這次沒有存。已載入最新的清單，請再選一次。'
+        rules, now = body.pop('rulesBase', None), st.get('rules') or ''
+        if isinstance(rules, str) and rules != now and str(body.get('rules')).strip() != now: return '自訂指示已在別處改過（另一台 Mac 或另一個視窗），這次沒有存。'
         was = list(store.data['settings'].get('sharedMcp') or [])
         update(store.data['settings'], body, 'settings'); shared_touch(was, store.data['settings'].get('sharedMcp')); store.save()
-        return store.data['settings']
+        return ''
 
 
 def connector_rev(connector_id):

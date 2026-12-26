@@ -54,13 +54,37 @@
       if (seq !== autoSave.seq) return false;
       state.data.settings = out; state.savedFlash = {title, at: Date.now()}; setTimeout(showSavedFlash);
       return true;
-    } catch (err) { if (seq === autoSave.seq) toast(err.message); return false; }
+    } catch (err) { if (err.status === 409 && 'rulesBase' in change) return 'changed'; if (seq === autoSave.seq) toast(err.message); return false; }
   }
   async function saveRules(box) {
     clearTimeout(saveRules.timer);
-    const value = box.value;
+    const value = box.value, sent = saveRules.sent;
+    if (saveRules.asking) return;
     if (value.trim() === (state.data.settings.rules || '')) { state.rulesDraft = null; return; }
-    if (await autoSave('自訂指示', {rules: value}) && box.value === value) state.rulesDraft = null;
+    saveRules.sent = value.trim();
+    const done = await autoSave('自訂指示', {rules: value, rulesBase: state.rulesBase ?? (state.data.settings.rules || '')});
+    if (done === 'changed') return rulesElsewhere(sent);
+    if (!done) return;
+    state.rulesBase = state.data.settings.rules || '';
+    if (box.value === value) state.rulesDraft = null;
+  }
+  // 自訂指示 were changed elsewhere while they were typed here: the person says which to keep, and what was typed can still be brought back.
+  async function rulesElsewhere(sent) {
+    if (saveRules.asking) return;
+    saveRules.asking = true;
+    let mine = false;
+    try {
+      const now = (await api('state')).settings.rules || '';
+      state.data.settings.rules = state.rulesBase = now;
+      mine = now === sent || await ask({title: '自訂指示已在別處改過', lines: ['另一台 Mac 或另一個視窗剛改過，你這次打的還沒有存。', '別處的內容：' + (now.length > 200 ? now.slice(0, 200) + '…' : now || '（空白）')], ok: '改存我打的', keep: '用別處的內容', danger: false});  // now === sent: only an earlier save from here
+      if (!mine) {
+        const typed = $('#rules-form textarea')?.value ?? state.rulesDraft, box = $('#rules-form textarea');
+        state.rulesDraft = null; if (box) box.value = now;
+        toast('已改用別處的內容', 10000, {label: '改存我打的', run: () => { state.rulesDraft = typed; keepRulesDraft(); saveRules({value: typed}); }});
+      }
+    } catch (err) { toast(err.message); }
+    finally { saveRules.asking = false; }
+    if (mine) return saveRules($('#rules-form textarea') || {value: state.rulesDraft || ''});
   }
   const soon = (fn, ms) => { clearTimeout(soon.timer); soon.timer = setTimeout(fn, ms); };
   document.addEventListener('change', e => {
@@ -70,7 +94,7 @@
   });
   document.addEventListener('input', e => {
     if (e.target.name === 'modelCustom' && e.target.form?.id === 'settings-form') soon(() => saveModelSettings(e.target.form), 900);
-    if (e.target.name === 'rules' && e.target.closest('#rules-form')) { state.rulesDraft = e.target.value; clearTimeout(saveRules.timer); saveRules.timer = setTimeout(() => saveRules(e.target), 900); }
+    if (e.target.name === 'rules' && e.target.closest('#rules-form')) { if (state.rulesDraft == null) state.rulesBase = state.data.settings.rules || ''; state.rulesDraft = e.target.value; clearTimeout(saveRules.timer); saveRules.timer = setTimeout(() => saveRules(e.target), 900); }
   });
   document.addEventListener('focusout', e => { if (e.target.name === 'rules' && e.target.closest?.('#rules-form')) saveRules(e.target); });
   // Typing that has not been saved yet survives the page being drawn again.

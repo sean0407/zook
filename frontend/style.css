@@ -2054,6 +2054,8 @@ html.zoomed .modal { max-height:calc((100vh - 80px) / var(--zoom, 1)); }
 /* G49–G50 (#324 #309): what a new Bot still needs, the sample 人格, the way to 設定 → 模型 */
 .setting-copy .link { font-size: inherit; text-decoration: underline; }
 .form-need { flex: 1; min-width: 0; margin: 0; align-self: center; text-align: right; color: #c0392b; font-size: 13px; font-weight: 500; }
+.modal-foot:has(.form-need) { align-items: center; }
+@media (max-width: 640px) { .form-need { flex: 1 0 100%; order: -1; text-align: left; } }  /* a line of its own above the buttons */
 .char-count { display: block; margin-top: 4px; text-align: right; font-size: 11px; }
 .char-count.at-limit { color: #c0392b; font-weight: 500; }
 .char-count[hidden], .name-taken[hidden] { display: none; }

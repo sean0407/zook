@@ -769,9 +769,11 @@ class Handler(BaseHTTPRequestHandler):
                         return self.respond(200, page_group_messages(group, parse_qs(urlsplit(self.path).query), store))
                     if len(parts) == 4 and parts[3] == 'export' and self.command == 'GET': return self.respond(200, export_group(store.data, group))
                     if len(parts) == 3 and self.command == 'PATCH':
-                        candidate = copy.deepcopy(group); set_group_fields(store, candidate, self.body())
+                        body = self.body()
+                        if edit_conflict(group, body, GROUP_FORM_KEYS): return self.error(409, EDIT_ELSEWHERE)
+                        candidate = copy.deepcopy(group); set_group_fields(store, candidate, body)
                         added = candidate['messages'][len(group['messages']):]  # the discussion may still be running, so its messages stay as they are
-                        group.update({k: candidate[k] for k in ('name', 'botIds', 'hostId', 'mode', 'turnLimit', 'checkMode', 'checkerId', 'instructions') if k in candidate}); group['messages'].extend(added)
+                        group.update({k: candidate[k] for k in GROUP_FORM_KEYS if k in candidate}); group['messages'].extend(added)
                         store.save(); return self.respond(200, page_group(group))
                     if len(parts) == 3 and self.command == 'DELETE':
                         if group['status'] == 'running': return self.error(409, '群組討論進行中，請先停止。')
@@ -880,7 +882,7 @@ class Handler(BaseHTTPRequestHandler):
                     store.data['bots'].remove(bot); store.save(); return self.respond(200, {'ok': True})
                 if path == '/api/settings' and self.command == 'PATCH':
                     body = self.body()
-                    if settings_patch(store, body) is None: return self.error(409, '備用模型已在別處改過（另一台 Mac 或另一個視窗），這次沒有存。已載入最新的清單，請再選一次。')  # with the change count of a connector switched on or off (myskills.py)
+                    if (stale := settings_patch(store, body)): return self.error(409, stale)  # with the change count of a connector switched on or off (myskills.py)
                     if 'remote' in body: threading.Thread(target=self.server.sync_remote, daemon=True).start()
                     return self.respond(200, store.data['settings'])
                 if path == '/api/knowledge' or (len(parts) == 3 and parts[:2] == ['api', 'knowledge']): return knowledge_route(self, store, parts, path)  # 知識庫 (knowledge.py)

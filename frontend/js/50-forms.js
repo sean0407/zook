@@ -334,7 +334,10 @@
         state.accounts = await api('accounts'); render(true); pollAccounts();
       } else if (form.id === 'group-form') {
         const d = new FormData(form), id = form.dataset.id;
-        const result = await post(id ? 'groups/' + encodeURIComponent(id) : 'groups', {name: d.get('name').trim(), botIds: d.getAll('botIds'), hostId: d.get('hostId') || '', mode: d.get('mode') || 'free', turnLimit: Number(d.get('turnLimit')) || 4, checkMode: d.get('checkMode') || 'auto', checkerId: d.get('checkMode') === 'pick' ? d.get('checkerId') || '' : '', instructions: String(d.get('instructions') || ''), ...(id ? {} : {clientId: onceId(form)})}, id ? 'PATCH' : 'POST');
+        const data = {name: d.get('name').trim(), botIds: d.getAll('botIds'), hostId: d.get('hostId') || '', mode: d.get('mode') || 'free', turnLimit: Number(d.get('turnLimit')) || 4, checkMode: d.get('checkMode') || 'auto', checkerId: d.get('checkMode') === 'pick' ? d.get('checkerId') || '' : '', instructions: String(d.get('instructions') || ''), ...(id ? {base: form.groupBase} : {clientId: onceId(form)})};
+        let result;
+        try { result = await post(id ? 'groups/' + encodeURIComponent(id) : 'groups', data, id ? 'PATCH' : 'POST'); }
+        catch (error) { if (id && error.status === 409) { formNote(form, error.message, 'conflict'); refresh().catch(() => {}); return; } throw error; }  // stays open with what was typed; opened again, it shows the newest
         closeModal();
         state.groupId = result.id;
         state.page = 'chat';
