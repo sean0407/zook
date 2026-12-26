@@ -1011,7 +1011,7 @@ button {
 .modal { max-height: calc(100vh - 80px); display: flex; flex-direction: column; overflow: hidden; }
 .modal-head, .modal-foot { flex: none; }
 .modal > form { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-.modal-body { overflow-y: auto; }
+.modal-body { overflow-y: auto; overflow-wrap: break-word; }
 .advanced summary { cursor: pointer; color: var(--muted); padding: 6px 0 14px; font-size: 12px; }
 .shapes { display: grid; grid-template-columns: repeat(5, 38px); gap: 6px; }
 .swatches { display: grid; grid-template-columns: repeat(6, 24px); gap: 10px; }

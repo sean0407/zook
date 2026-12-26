@@ -182,27 +182,6 @@ def connector_copy_save(store, name, config, ident):
     return record, ident in shared
 
 
-def connectors_lock(store):
-    """Connectors saved by an earlier version, or put back from its backup: the keys in their settings go to the Keychain. One whose key
-    cannot be written stays as it is and is tried again at the next start."""
-    with store.lock:
-        before, now, made, gone = store.data['connectors'], [], [], []
-        for old in before:
-            record = copy.deepcopy(old)
-            try:
-                if connector_fits(record) and connector_hidden(record)[1]:
-                    made.append(connector_lock(record, connector_values(old)))
-                    if old.get('private'): gone.append(old['private'])
-                else: record = old
-            except Exception: record = old  # never keeps Zook from opening
-            now.append(record)
-        if not made: return
-        store.data['connectors'] = now
-        try: store.save()
-        except OSError: store.data['connectors'] = before; gone = made
-    for blob in gone: blob_delete(blob)
-
-
 def keys_settle(store):
     """At the start, before anything else uses the Keychain: what was being written there when Zook ended (oauth.py, key_note) and
     nothing uses is deleted. One that cannot be deleted now is tried again at the next start."""

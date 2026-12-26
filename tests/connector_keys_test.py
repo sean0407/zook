@@ -94,27 +94,67 @@ class ConnectorKeysTest(unittest.TestCase):
         kept = next(c for c in self.store.data['connectors'] if c['id'] == 'web'); self.assertEqual(kept['oauth']['url'], kept['url'])  # and still signed in
         with patch.object(m, 'oauth_token', lambda info, resource, lost: resource): self.assertEqual(m.oauth_access(self.store, kept), 'https://svc.example/mcp?api_key=' + URL)
 
-    def test_one_saved_by_an_older_version_is_moved_at_the_start(self):
+    def older(self):
+        """Connectors as an earlier version saved them, with their keys written out."""
         old = dict(id='old', name='Old', transport='stdio', command=self.command, url='', env={'API_KEY': ENV}, secretName='', secretId='', headers={}, moreSecrets={}, origin='')
         web = dict(old, id='web', name='Web', transport='http', command='', env={}, url='https://svc.example/mcp?api_key=' + URL)
         web['oauth'] = dict(secretId='a' * 32, url=web['url'], resource=web['url'], clientId='c', name='帳號 1')
-        plain = dict(old, id='plain', name='Plain', command='/usr/bin/true', env={})
-        self.store.data['connectors'] = [old, web, plain]; self.store.save()
-        with patch.object(m, 'secret_set', side_effect=RuntimeError('locked')): m.connectors_lock(self.store)
-        self.assertEqual(self.store.data['connectors'], [old, web, plain])  # as they were, for the next start
-        with patch.object(self.store, 'save', side_effect=OSError('full')): m.connectors_lock(self.store)
-        self.assertEqual((self.store.data['connectors'], list(self.keys.iterdir())), ([old, web, plain], []))
-        proc = subprocess.Popen([sys.executable, str(SERVER), '--port', '0', '--data-dir', str(self.root / 'data'), '--assets', self.temp.name], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=dict(os.environ))
-        try: self.assertTrue(json.loads(proc.stdout.readline())['port']); self.wait(lambda: 'FAKE' not in (self.root / 'data/swarmr.json').read_text(encoding='utf-8'))
-        finally: proc.terminate(); proc.wait(20); proc.stdout.close()
-        m._secret_cache.clear(); self.store.data['connectors'] = json.loads((self.root / 'data/swarmr.json').read_text(encoding='utf-8'))['connectors']
-        self.nowhere(); self.assertEqual((self.config('old')['args'][2], self.config('old')['env']['API_KEY'], self.config('web')['url']), (ARG, ENV, 'https://svc.example/mcp?api_key=' + URL))
-        kept = next(c for c in self.store.data['connectors'] if c['id'] == 'web'); self.assertEqual(kept['oauth']['url'], kept['url'])
-        self.assertEqual(self.store.data['connectors'][2], plain); files = sorted(self.keys.iterdir()); m.connectors_lock(self.store); self.assertEqual(sorted(self.keys.iterdir()), files)  # once
+        return [old, web]
 
-    def wait(self, ready):
-        end = time.time() + 20
-        while not ready(): self.assertLess(time.time(), end); time.sleep(0.05)
+    def kept(self): return {p.name: p.read_bytes() for p in self.keys.iterdir()}
+
+    def works(self):
+        self.assertEqual((self.config('old')['args'][2], self.config('old')['env']['API_KEY'], self.config('web')['url']), (ARG, ENV, 'https://svc.example/mcp?api_key=' + URL))
+
+    def test_a_new_version_changes_no_connector_and_no_key(self):
+        self.add(); odd = dict(self.older()[0], id='odd', name='Odd', command=['x'], env=['API_KEY=x'])
+        self.store.data['connectors'] += self.older() + [odd]; self.store.save(); saved, keys = json.loads(json.dumps(self.store.data['connectors'])), self.kept()
+        main = self.root / 'data/swarmr.json'; (self.root / 'data/keys-writing.json').unlink()  # an earlier version wrote none
+        for _ in range(2):
+            proc = subprocess.Popen([sys.executable, str(SERVER), '--port', '0', '--data-dir', str(self.root / 'data'), '--assets', self.temp.name], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=dict(os.environ))
+            try:
+                began = json.loads(proc.stdout.readline())
+                for path in ('/api/state?full=1', '/api/state'):
+                    conn = http.client.HTTPConnection('127.0.0.1', began['port'], timeout=60); conn.request('GET', path, headers={'Authorization': 'Bearer ' + began['token']})
+                    answer = conn.getresponse(); text = answer.read().decode(); conn.close(); self.assertEqual(answer.status, 200)
+                    for key in ALL: self.assertNotIn(key, text)
+            finally: proc.terminate(); proc.wait(20); proc.stdout.close()
+            self.assertEqual((json.loads(main.read_text(encoding='utf-8'))['connectors'], self.kept()), (saved, keys)); self.assertFalse((self.root / 'data/keys-writing.json').exists())
+        self.store.data['connectors'] = self.older(); self.works()
+
+    def restore(self, name=None):
+        code, out = self.req('POST', '/api/backups/%s/restore' % (name or m.backup_write(self.store, 'manual', self.store.data)), {}); self.assertEqual(code, 200, out); return out
+
+    def test_a_restore_on_this_mac_keeps_the_keys(self):
+        self.store.data['connectors'] = self.older(); self.store.save(); name = m.backup_write(self.store, 'manual', self.store.data)
+        self.assertNotIn('FAKE', json.dumps(m.backup_read(m.backup_path(self.store, name)))); out = self.restore(name)
+        self.assertEqual((self.store.data['connectors'], self.kept()), (self.older(), {})); self.works(); self.assertEqual((out['connectorKeys'], out['connectorsSkipped']), ([], []))
+        self.store.data['connectors'] = []; self.store.save(); out = self.restore(name)  # taken off since: they come back without their keys
+        self.assertEqual((out['connectorKeys'], self.kept()), (['Old', 'Web'], {})); self.assertTrue(self.shown('old')['needsKey'])
+
+    def test_a_copy_with_keys_in_it_is_put_back_as_it_is(self):
+        name = 'zook-manual-20200101-000000.json'; m.backup_home(self.store).joinpath(name).write_text(json.dumps(dict(json.loads(m.backup_pack(self.store.data)), connectors=self.older())), encoding='utf-8')
+        out = self.restore(name); self.works(); self.assertEqual((out['connectorKeys'], self.kept()), ([], {})); self.nowhere(data_file=False)
+
+    def test_a_restore_names_what_waits_for_a_key_and_what_was_left_out(self):
+        base = dict(name='', transport='stdio', command='/usr/bin/true', url='')
+        copy = dict(json.loads(m.backup_pack(self.store.data)), connectors=[dict(base, id='a', name='No command', command=''), dict(base, id='b', name='Fine'), dict(base, id='c'), dict(base, id='d', name='Named key', secretName='API_KEY', secretId='x' * 32),
+                                                                           dict(base, id='e', name='More', moreSecrets={'K': 'y' * 32}), dict(base, id='here', name='Here', command='')])
+        here = dict(self.older()[0], id='here', name='Here')
+        code, made = self.req('POST', '/api/backups/file', {'data': copy}); self.assertEqual(code, 201)  # a file from elsewhere, and one of this Mac's own
+        own = 'zook-manual-20200101-000000.json'; m.backup_home(self.store).joinpath(own).write_text(json.dumps(copy), encoding='utf-8')
+        for name in (made['name'], own):
+            self.store.data['connectors'] = [dict(here, moreSecrets=['x'])]; self.store.save(); out = self.restore(name)
+            self.assertEqual((out['connectorsSkipped'], out['connectorKeys']), (['No command', '沒有名稱的連接器'], ['Named key', 'More']))
+            self.assertEqual([c['id'] for c in self.store.data['connectors']], ['here', 'b', 'd', 'e']); self.assertNotIn('connectorsLeft', self.store.data)
+        for odd in ('x', [1, {'id': 1, 'name': 2}, {'id': 'z'}], {'a': 1}): self.assertNotIn('connectorsLeft', m.backup_check(dict(copy, connectors=[], connectorsLeft=odd)))
+
+    def test_a_data_file_that_cannot_be_read_names_them_too(self):
+        plain = dict(self.older()[0], id='plain', name='Plain', command='/usr/bin/true', env={})
+        self.store.data['connectors'] = self.older() + [plain]; self.store.save(); m.backup_write(self.store, 'manual', self.store.data); self.store.path.write_text('{"bots": [')
+        got = m.Store(self.root / 'data').data; note = got['settings']['recovered']
+        self.assertEqual((note['connectorKeys'], note['connectorsSkipped'], [c['id'] for c in got['connectors']], self.kept()), (['Old', 'Web'], [], ['old', 'web', 'plain'], {}))
+        page = (SERVER.parents[1] / 'frontend/js/39-upkeep.js').read_text(encoding='utf-8'); self.assertIn('connectorsTold(r)', page); self.assertIn('connectorsTold(done)', page)
 
     def during(self, step, change, body, ident):
         """An edit during which something else is saved, just before the step named."""

@@ -98,6 +98,7 @@ def backup_restore(app, name, stop=False):
     except (OSError, EOFError, UnicodeError, RecursionError, KeyError, _zipfile.BadZipFile): raise ValueError('這份備份無法讀取，資料沒有變動。')
     busy = backup_busy(store)
     if busy and not stop: raise Busy(backup_busy_text(busy))
+    left_out = data.pop('connectorsLeft', [])  # foreign.py
     foreign_skills(store, data, BACKUP_NAME.fullmatch(name).group(1))
     try: safety = backup_write(store, 'safety', store.data)
     except OSError: raise ValueError('磁碟寫不進去（可能空間不足），沒有還原，資料沒有變動。')
@@ -148,7 +149,6 @@ def backup_restore(app, name, stop=False):
     finally:
         if undo.exists(): undo.unlink()
     shutil.rmtree(str(aside), ignore_errors=True)
-    connectors_lock(store)  # a copy made by an earlier version may hold keys (connkeys.py)
     held_names = held_told(store, held, '還原備份後，這些 Bot 不是這台 Mac 現在允許的樣子')
     files = backup_is_files(path)
     if files:  # the files that are missing now are put back in the background; the user is told when it is done
@@ -156,7 +156,7 @@ def backup_restore(app, name, stop=False):
         threading.Thread(target=backup_files_restore, args=(store, path), daemon=True).start()
     else: knowledge_requeue(store)  # 處理中 in the copy: read again, or said to be missing (knowledge.py)
     # Older data must not be sent to the other Macs as if it were new, nor its gaps as deletions: syncing stops until it is switched on again.
-    return safety, halted, dict(restored=backup_counts(store.data), held=held_names, filesPending=files, stopped=stopped, skillsLost=lost)
+    return safety, halted, dict(restored=backup_counts(store.data), held=held_names, filesPending=files, stopped=stopped, skillsLost=lost, **connectors_told(store.data['connectors'], left_out))
 
 
 def sync_halt(store):
@@ -183,11 +183,11 @@ def recover_data(store):
         except (OSError, ValueError, UnicodeError, RecursionError, EOFError, KeyError, TypeError, _zipfile.BadZipFile): continue
         # Nothing on this Mac says what it allows now, and the copy may be from before something was taken back: every Bot is held in,
         # no connector or custom CLI is on, and phones pair again.
-        restore_keep_access(NOTHING_HERE(), store.data); store.data['remoteDevices'] = []
+        left_out = store.data.pop('connectorsLeft', []); restore_keep_access(NOTHING_HERE(), store.data); store.data['remoteDevices'] = []
         log_activity(store, 'backup', '資料檔無法讀取，改用備份 %s（損壞的檔案留存為 %s）' % (backup['name'], kept or '無法留存'), by='Zook')
         held_told(store, {}, '資料檔無法讀取、改用備份，這台 Mac 不確定之前允許什麼')
         store.data.setdefault('skills', []); lost = skills_without_files(store)
-        return dict(at=NOW(), backup=backup['name'], backupAt=backup['at'], kept=kept, skillsLost=lost)
+        return dict(at=NOW(), backup=backup['name'], backupAt=backup['at'], kept=kept, skillsLost=lost, **connectors_told(store.data['connectors'], left_out))
     log_activity(store, 'backup', '資料檔無法讀取，也沒有可用的備份，從全新狀態開始（損壞的檔案留存為 %s）' % (kept or '無法留存'), by='Zook')
     store.data = seeds()
     return dict(at=NOW(), backup='', backupAt='', kept=kept)

@@ -912,7 +912,7 @@ def main():
     def stop_server(signum, frame):
         threading.Thread(target=stop_serving, args=(app,), daemon=True).start()
     signal.signal(signal.SIGTERM, stop_server)
-    keys_settle(app.store); connectors_lock(app.store)  # connkeys.py
+    keys_settle(app.store)  # connkeys.py
     prep_leftovers(app.store); auto_migrate(app.store)  # before anything can reply: Bots left on 自動選擇 get a fixed model, old switches and unfingerprinted checks dropped (routing.py)
     threading.Thread(target=app.sync_remote, daemon=True).start()
     threading.Thread(target=app.schedule_loop, daemon=True).start()
