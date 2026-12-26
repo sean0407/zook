@@ -76,6 +76,28 @@ def _fd_words(args):
 PASSED_ON = FILTERS | {'grep', 'egrep', 'fgrep', 'rg', 'tee', 'gsed', 'gawk', 'xargs', 'tac', 'shuf'}
 
 
+# What hands on some of the lines it is given, each as it was: the letters of its options that keep it so, and of those that take a value
+KEEPS = {'grep': ('viEFGPwxazhsyU', 'em'), 'rg': ('viFPwxazsSN', 'em'), 'sort': ('runfdbMghVRzs', 'ktST'), 'uniq': ('udiz', 'fsw'), 'head': ('zq0123456789', 'n'), 'tail': ('zqr0123456789', 'n'), 'tee': ('ai', ''), 'tac': ('', ''), 'shuf': ('zr', 'n')}
+KEEPS.update(dict.fromkeys(('egrep', 'fgrep', 'ggrep'), KEEPS['grep']), ripgrep=KEEPS['rg'])
+
+
+def _kept(raw, words):
+    """The names of the files a command reads its lines from, [] for its input, when it only leaves some of the lines out (grep -v x, sort,
+    head -5); None when it may change them, put out others, or is not known here: then the names are not those listed before it."""
+    name, args = os.path.basename(words[0]) if words else '', words[1:]
+    if len(raw) > len(words) and any(os.path.basename(w) in ('xargs', 'parallel') for w in raw[:len(raw) - len(words)]):  # it is given the names as its own words
+        return [] if name in GREPS and any(re.fullmatch(r'-[a-zA-Z]*l[a-zA-Z]*|--files-with-matches', a) for a in args) else None
+    if name not in KEEPS: return None
+    plain, valued = KEEPS[name]
+    for a in _options(args):
+        if re.match(r'-[^-]', a) and not re.fullmatch('-[%s]*(?:[%s].*)?' % (plain or '-', valued or '-'), a): return None
+        if a.startswith('--') and a.split('=', 1)[0] not in ('--invert-match', '--ignore-case', '--extended-regexp', '--fixed-strings', '--regexp', '--unique', '--reverse', '--lines', '--append', '--line-buffered'): return None
+    files = _positional(args, {'-' + c for c in valued} | {'--regexp', '--lines'})
+    if name == 'tee': return []
+    if name in GREPS and not any(re.match(r'-[^-]*e|--regexp', a) for a in _options(args)): files = files[1:]
+    return files
+
+
 def _file_words(words):
     """The words of a command that name a file there now."""
     return [w for w in words[1:] if not w.startswith('-') and not _varied(w) and os.path.isfile(_abs(str((_placed([w]) or [w])[0])))]
@@ -85,38 +107,59 @@ def _lister(parts, last, joined):
     """What lists the names handed on by the pipe that ends at parts[last], in words."""
     k, fewer = last, ''
     while k >= 0:
-        words = _start(_redirects(parts[k])[0]); name = os.path.basename(words[0]) if words else ''
-        args = words[1:]; plain = [a for a in args if not a.startswith('-')]
-        if name in PASSED_ON and joined(k) and not _file_words(words): fewer = '（再篩選過）'; k -= 1; continue
-        if name == 'find': return _find_words(args) + fewer
+        raw, read, _ = _redirects(parts[k]); words = _start(raw); name = os.path.basename(words[0]) if words else ''
+        args = words[1:]; plain = [a for a in args if not a.startswith('-')]; kept = _kept(raw, words)
+        if joined(k) and kept == [] and not read and '<<<' not in parts[k]: fewer = '（再篩選過）'; k -= 1; continue
+        if joined(k) and len(raw) > len(words) and any(os.path.basename(w) in ('xargs', 'parallel') for w in raw[:len(raw) - len(words)]): break
+        if name == 'find':  # -printf, -exec basename {} …: what it prints is not what it finds
+            if any(a in ('-printf', '-ls') or a in ('-exec', '-execdir', '-ok', '-okdir') and os.path.basename(''.join(args[i + 1:i + 2])) not in GREPS | {'test', '['} for i, a in enumerate(args)): break
+            return _find_words(args) + fewer
         if name == 'ls': return ('ls 列出的 ' + _names(_placed(plain)) if plain else '目前資料夾裡 ls 列出的檔案') + fewer
         if name in ('cat', 'head', 'tail', 'sort', 'uniq') and _file_words(words): return '%s 裡列出的檔案' % _names(_placed(_file_words(words))) + fewer
         if name in ('echo', 'printf') and plain and not any(map(_varied, plain)) and not fewer and not any('%' in a or '\\' in a for a in plain): return _names(_placed([w for a in plain for w in a.split()]))
         if name == 'git' and _git_command(args) is not None: return 'git %s 列出的檔案' % _word(args[_git_command(args)]) + fewer
-        if name in ('fd', 'fdfind'): return _fd_words(args) + fewer
-        if name in GREPS: return '%s 在 %s 裡找到的檔案' % (name, _names(_placed(_search_roots(name, args)[0])) or '目前資料夾') + fewer
+        if name in ('fd', 'fdfind') and not any(a in ('-x', '-X', '--exec', '--exec-batch') for a in args): return _fd_words(args) + fewer
+        if name in GREPS and kept and len(kept) == 1 and _file_words(['', kept[0]]): return '%s 裡列出的檔案（再篩選過）' % _names(_placed(kept))
+        if name in GREPS and any(re.fullmatch(r'-[a-zA-Z]*[lL][a-zA-Z]*|--files(?:-with(?:out)?-match(?:es)?)?', a) for a in _options(args)): return '%s 在 %s 裡找到的檔案' % (name, _names(_placed(_search_roots(name, args)[0])) or '目前資料夾') + fewer
         break
     return UNSEEN
 
 
+def _name_marks(lead):
+    """The marks that stand for a listed name after these words: {} for find -exec, fd -x and parallel, and what xargs -I says."""
+    tools = [os.path.basename(w) for w in lead]
+    if 'find' in tools and any(a in ('-exec', '-execdir', '-ok', '-okdir') for a in lead) or tools[:1] in (['fd'], ['fdfind']): return ['{}']
+    tool = next((i for i, t in enumerate(tools) if t in ('xargs', 'parallel')), None)
+    if tool is None: return []
+    marks = [v for i in range(tool + 1, len(lead)) for v in [_short_value(lead, i, {'-L', '-n', '-P', '-R', '-S', '-s', '-E', '-d', '-a'}, 'IJ')] if v]
+    return marks + (['{}'] if tools[tool] == 'parallel' or any(re.match(r'-i$|--replace', a) for a in lead[tool:]) else [])
+
+
+def _outer_leads():
+    """The words of each command that starts the shell line being read, up to that shell: find -exec (sh -c 'rm {}'), parallel ('rm {}')."""
+    for f in _AT[:-1]:
+        raw = _redirects(f['parts'][f['at']])[0] if 0 <= f['at'] < len(f['parts']) else []
+        yield raw[:next((i for i, w in enumerate(raw) if os.path.basename(w) in SHELLS), len(raw))]
+
+
 def _handed_names(name):
-    """(what hands the program its file names, in words, '' when nothing does; the marks that stand for a name: {} and xargs -I's)."""
+    """(what hands the program its file names, in words, '' when nothing does; the marks that stand for a name; whether GNU parallel starts
+    it, whose ::: is a mark and no name)."""
     f, n = _at()
-    if f is None: return '', []
+    if f is None: return '', [], False
     raw, read, _ = _redirects(f['parts'][n])
     at = next((i for i, w in enumerate(raw) if os.path.basename(_program(w)) == name), 0); lead = raw[:at]
-    tools = [os.path.basename(w) for w in lead]
-    if 'find' in tools and any(a in ('-exec', '-execdir', '-ok', '-okdir') for a in lead): return _find_words(raw[tools.index('find') + 1:], name), ['{}']
-    if tools[:1] in (['fd'], ['fdfind']): return _fd_words(raw[1:]), ['{}']
+    tools, marks = [os.path.basename(w) for w in lead], _name_marks(lead)
+    if 'find' in tools and marks == ['{}'] and any(a in ('-exec', '-execdir', '-ok', '-okdir') for a in lead): return _find_words(raw[tools.index('find') + 1:], name), marks, False
+    if tools[:1] in (['fd'], ['fdfind']): return _fd_words(raw[1:]), marks, False
     tool = next((i for i, t in enumerate(tools) if t in ('xargs', 'parallel')), None)
-    if tool is None: return '', []
-    marks = [v for i in range(tool + 1, len(lead)) for v in [_short_value(lead, i, {'-L', '-n', '-P', '-R', '-S', '-s', '-E', '-d', '-a'}, 'IJ')] if v]
-    marks += ['{}'] if tools[tool] == 'parallel' or any(re.match(r'-i$|--replace', a) for a in lead[tool:]) else []
-    if any(w.startswith(':::') for w in raw): return '', marks
+    if tool is None: return '', [], False
+    parallel = tools[tool] == 'parallel'
+    if parallel and any(re.fullmatch(r'::::?\+?', w) for w in raw): return '', marks, True
     files = _arg_files(raw[tool:]) or [r for r in read if not re.fullmatch(r'/dev/(?:fd/\d+|stdin)|-', r)]
-    if files: return '%s 裡列出的檔案' % _names(_placed(files)), marks
+    if files: return '%s 裡列出的檔案' % _names(_placed(files)), marks, parallel
     piped = lambda k: k > 0 and _piped_on(f, k - 1)
-    return _lister(f['parts'], n - 1, piped) if piped(n) else UNSEEN, marks
+    return _lister(f['parts'], n - 1, piped) if piped(n) else UNSEEN, marks, parallel
 
 
 def _printed_names():
@@ -132,11 +175,11 @@ def _printed_names():
 def _targets(name, names):
     """The files named for the card: those written on the line, and what hands on the others."""
     if _TEXT[0] or _REMOTE[0]: return _names(_placed(names))
-    listed, marks = _handed_names(name)
-    names = [x for x in names if not x.startswith(':::')]
+    listed, marks, parallel = _handed_names(name); leads = list(_outer_leads()); outer = [m for lead in leads for m in _name_marks(lead)]
+    if parallel or any(os.path.basename(w) == 'parallel' for lead in leads for w in lead): names = [x for x in names if not re.fullmatch(r'::::?\+?', x)]
     if '$ZOOKSUB' in names and names.count('$ZOOKSUB') == 1 and (printed := _printed_names()) and printed != UNSEEN:
         names.remove('$ZOOKSUB'); listed = '、'.join(filter(None, (listed, printed)))
-    if any('{}' in x for x in names): marks = marks + ['{}']; listed = listed or UNSEEN  # sh -c 'rm {}': filled in by what starts it
+    if any(m in x for x in names for m in outer): marks = marks + outer; listed = listed or UNSEEN  # sh -c 'rm {}': filled in by what starts it
     made = [x for x in names if any(m in x for m in marks)]  # ~/x/{}: a name put together from what is listed
     under = [os.path.dirname(x) for x in made if os.path.dirname(x) and not any(m in os.path.dirname(x) for m in marks)]
     if under and listed: listed = '%s 裡的檔案，名稱來自：%s' % (_names(_placed(under)), listed)
@@ -230,11 +273,17 @@ def _remote_does(text, depth=0):
     return gone, runs, clear and not _varied(' '.join(w for p in parts for w in p[:1]))
 
 
-def _on_it(text):
+def _this_mac(where):
+    """The address is this Mac's own (localhost, its own name), though what answers there may still lead elsewhere (ssh -p 2222 localhost)."""
+    low, own = where.strip('[]').lower().rstrip('.'), os.uname().nodename.lower()
+    return low in LOOPBACK or low.endswith('.localhost') or bool(re.fullmatch(r'127(?:\.\d+){1,3}', low)) or low in (own, own.split('.')[0], own.split('.')[0] + '.local')
+
+
+def _on_it(text, where):
     """，在那台電腦… for the card: what a command line given to ssh does there."""
     gone, runs, clear = _remote_does(text)
     said = _few(gone, 2) + ('，' if gone and runs else '') + ('執行 ' + _few(runs) if runs else '')
-    return '，在那台電腦%s%s' % (said or '執行指令', '' if clear else '（有些內容看不出來）')
+    return '，在%s%s%s' % ('那裡' if _this_mac(where) else '那台電腦', said or '執行指令', '' if clear else '（有些內容看不出來）')
 
 
 def _fed():
@@ -292,10 +341,10 @@ def _connected(name, args, plain):
     before = '連到 %s' % (VARIED if '$' in (_filled(plain[:1]) or plain)[0] else _host((_filled(plain[:1]) or plain)[0]) or '其他電腦')
     if _TEXT[0]: return _hit('send', before)
     where, rest = _computer(name, args); fed = _fed(); there = ''
-    if name == 'ssh' and rest: there = _on_it(' '.join(rest))
+    if name == 'ssh' and rest: there = _on_it(' '.join(rest), where)
     f, n = _at()
     text = f is not None and any(w.startswith('<<') for w in f['parts'][n])
-    if name == 'ssh' and text and _runs_input(rest): there, fed = '，在那台電腦執行指令裡寫的內容', ''
+    if name == 'ssh' and text and _runs_input(rest): there, fed = '，在%s執行指令裡寫的內容' % ('那裡' if _this_mac(where) else '那台電腦'), ''
     own = args[:len(args) - len(rest)] if rest else args
     return _fit('send', '連到 %s%s%s%s' % (where, _through(name, own), there, '，送出' + (' ' if fed[:1] in '~/「' else '') + fed if fed else ''), before if where == '其他電腦' else '連到 ' + where)
 
@@ -311,7 +360,10 @@ def _said_there(name, args, found):
     if name != 'ssh' or _TEXT[0] or any(map(_varied, args)) or not any(k == 'secret' for k, _ in found): return found
     where, rest = _computer(name, args)
     if not rest: return found
-    here = [x for i in range(len(args) - len(rest)) for v in [_short_value(args, i, SSH_LETTERS - {'-i', '-F', '-E', '-S'}, 'iFES')] if v for x in [_secret_any(v)] if x]
+    own = range(len(args) - len(rest))  # ssh's own options: read or run on this Mac (-i KEY, -o ProxyCommand='…')
+    named = [v for i in own for v in [_short_value(args, i, {'-o'}, ''.join(c[1] for c in SSH_LETTERS - {'-o'}))] if v]
+    named += [w for i in own for v in [_short_value(args, i, SSH_LETTERS - {'-o'}, 'o')] if v for w in re.split(r'[\s;&|()<>\'"=]+', v) if w]
+    here = [x for v in named for x in [_secret_any(v, False)] if x]
     there = [w for w in re.split(r'[\s;&|()<>\'"]+', ' '.join(rest)) if w and ('/' in w or w.startswith('.')) and not _varied(w) and _secret_path(w)]
     said = '、'.join(filter(None, (_names(here), '%s 上的 %s' % (where, _few([mid(w, 60) for w in there])) if there else '')))
     return [_fit('secret', said, t[len(LABELS[k]) + 1:]) if k == 'secret' and said else (k, t) for k, t in found]
@@ -363,7 +415,7 @@ def _far_text(command, parts):
 
 def _far(hits, where):
     """What a command read there does, with the computer it is done on."""
-    there = '（在 %s 上，不是這台 Mac）' % where
+    there = '（在 %s 上，%s這台 Mac）' % (where, '可能就是' if _this_mac(where) else '不是')
     return [(k, t if k in ('unclear', 'split') or len(t + there) + 8 > MAX_TITLE else t + there) for k, t in hits]
 
 
@@ -456,23 +508,27 @@ PUSH_VALUED = {'-o', '--push-option', '--repo', '--receive-pack', '--exec'}
 
 
 def _pushed(rest):
-    """git push: which remote, and what is overwritten or deleted there."""
+    """git push: which remote, which branches, and what is overwritten or deleted there."""
     rest = _filled(rest); plain = _positional(rest, PUSH_VALUED)
-    to = plain[0] if plain else next((a.split('=', 1)[1] for a in rest if a.startswith('--repo=')), '')
-    where = VARIED if to and _varied(to) else (_host(to) if '://' in to or '@' in to else _word(to) or _host(to) or '（目的地看不出來）') if to else '預設的遠端'
-    where = where or '（目的地看不出來）'
+    given = next((v for i, a in enumerate(rest) for v in [a.split('=', 1)[1] if a.startswith('--repo=') else ''.join(rest[i + 1:i + 2]) if a == '--repo' else ''] if v), '')
+    called = lambda to: VARIED if _varied(to) else (_host(to) if '://' in to or '@' in to else _word(to) or _host(to)) or '（目的地看不出來）'
+    where = called(plain[0] if plain else given) if plain or given else '預設的遠端'
+    if plain and given and plain[0] != given: where += '（另外指定的 %s 不會用到）' % called(given)  # git push --repo origin main: main is where it goes
+    raw = [r for i, r in enumerate(plain[1:]) if r != 'tag' or i + 2 == len(plain)]  # git push origin tag v1
+    said = lambda r: '要執行時才知道的分支' if _varied(r) else '所有同名的分支' if r.lstrip('+') == ':' else '目前的分支' if r.lstrip('+') in ('HEAD', '@') else re.sub('^refs/heads/', '', _word(r.lstrip('+').split(':')[-1])) or '看不出名稱的分支'
+    named = lambda some: ('' if some[0][:1] in '要所目看' else ' ') + _few(some) if some else '的分支'
     short = {c for a in rest if re.fullmatch(r'-[a-zA-Z]+', a) for c in a[1:]}
-    refs = [VARIED.strip('（）') if _varied(r) else _word(r.lstrip('+').split(':')[-1]) or '看不出名稱的分支' for r in plain[1:]]
-    named = lambda some: ' ' + _few(some) if some else '的分支'
-    said = []
-    if '--mirror' in rest: said.append('整份覆蓋遠端（多出來的分支會被刪除）')
-    gone = refs if 'd' in short or '--delete' in rest else [r for r, raw in zip(refs, plain[1:]) if raw.startswith(':')]
-    if gone or 'd' in short or '--delete' in rest: said.append('刪除遠端' + named(gone))
-    forced = 'f' in short or any(a.split('=', 1)[0] in ('--force', '--force-with-lease') for a in rest)
-    over = [r for r, raw in zip(refs, plain[1:]) if r not in gone and (forced or raw.startswith('+'))]
-    if over or forced and not gone: said.append('強制覆蓋遠端' + named(over))
-    if '--prune' in rest: said.append('刪除遠端多出來的分支')
-    return _fit('send', 'git push 到 %s%s' % (where, '，' + '，'.join(said) if said else ''), 'git push 到 ' + where)
+    dropping, forced = 'd' in short or '--delete' in rest, 'f' in short or any(a.split('=', 1)[0] in ('--force', '--force-with-lease') for a in rest)
+    gone = [r for r in raw if dropping or r[:1] == ':' and r != ':']
+    over = [r for r in raw if r not in gone and (forced or r[:1] == '+')]
+    sent = [r for r in raw if r not in gone + over]
+    acts = [('推送', sent)] * bool(sent) + [('推送全部分支', None)] * ('--all' in rest or '--branches' in rest) + [('推送全部標籤', None)] * ('--tags' in rest)
+    if '--mirror' in rest: acts.append(('整份覆蓋遠端（多出來的分支會被刪除）', None))
+    if gone or dropping: acts.append(('刪除遠端', gone))
+    if over or forced and not gone: acts.append(('強制覆蓋遠端', over))
+    if '--prune' in rest: acts.append(('刪除遠端多出來的分支', None))
+    line = lambda name: 'git push 到 %s，%s' % (where, '，'.join(verb if some is None else verb + name(list(map(said, some))) for verb, some in acts) or '沒有寫明分支')
+    return _fit('send', line(named), line(lambda some: '的分支' if len(some) < 2 else ' %d 個分支' % len(some)))
 
 
 def _gh_deletes(args):

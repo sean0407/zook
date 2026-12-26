@@ -188,6 +188,9 @@ def _own_lines(command, outer, unsure, fed, depth):
     if other and len(glob) * (glob.count('(') + 1) <= GLOB_COST: other = _command_boundaries(glob, depth) + other  # more: 無法判讀 alone (quick)
     if fed and depth >= 4: more.append(_hit('unclear', '（指令包了太多層）')); fed = []
     far, held = _far_host(command) if fed else None, _REMOTE[0]  # ssh host bash -s <<EOF: run on that computer
+    if far and not re.search(r'''['"\\]''', re.search(HEREDOC, command).group()) and not any(re.search(r'\\[$`]', text) for text in fed):  # <<EOF: its $( … ) run on this Mac
+        here = _inner(command)
+        fed = [_without_inner(text) if all(x in here for x in _inner(text)) else text for text in fed]  # read there with the line itself
     _LINES.append(outer)
     try:
         for text in fed:

@@ -14,14 +14,31 @@ SERVICE_LOSES = {name: re.compile(r'(?i)(?:%s)(?: |$)' % words) for name, words 
     'firebase': r'(?:firestore:|database:)(?:delete|remove)', 'wrangler': r'(?:\S+ ){0,3}delete', 'rclone': r'delete|deletefile|purge|rmdirs?', 'mc': 'rm|rb', 's3cmd': 'del|rm|rb', 'netlify': r'sites:delete'}.items()}
 SERVICE_LOSES['podman'] = SERVICE_LOSES['docker']
 SQL_PROGRAMS = {'psql', 'mysql', 'mariadb'}
-SQL_LOSES = re.compile(r'(?i)\b(drop\s+(?:table|database|schema|view|index|materialized\s+view)|truncate(?:\s+table)?|delete\s+from)\s+(?:if\s+exists\s+)?["`]?([\w.]*)')
+SQL_LOSES = re.compile(r'(?i)\b(?:drop\s+(?:materialized\s+)?(table|database|schema|view|index)|(truncate)(?:\s+table)?|(delete)\s+from)\s+(?:if\s+exists\s+)?((?:[\w."`]+(?:\s*,\s*[\w."`]+)*)?)')
+SQL_SAID = {'table': '刪除資料表%s', 'database': '刪除資料庫%s', 'schema': '刪除整組資料表%s', 'view': '刪除檢視表%s', 'index': '刪除索引%s', 'truncate': '清空資料表%s', 'delete': '刪除資料表%s 裡的資料'}
 ONLY_SHOWS = ('--help', '--dry-run', '--dryrun')
+
+
+PLAIN_FLAGS = {'-r', '-R', '-y', '-q', '-v', '--recursive', '--force', '--yes', '--all', '--quiet', '--verbose', '--debug', '--purge'}  # take no value
+
+
+def _shown(args, pattern, match):
+    """The words of a service's command fit for a card. The word after an option not known here may be its value, a password too: left
+    out, but for the subcommand's own words."""
+    own = {w for w in match.group().split() if w.lower() in re.findall(r'[\w:-]+', pattern.pattern.lower())}
+    out, i, unsure = [], 0, False
+    while i < len(args):
+        a, valued = args[i], _takes_next(args[i], UPLOAD_VALUED | {'-n', '--namespace'})
+        if a.startswith('-') and a != '-': unsure = not valued and '=' not in a and a not in PLAIN_FLAGS; i += 2 if valued else 1; continue
+        if not unsure or a in own: out.append(a)
+        unsure = False; i += 1
+    return out
 
 
 def _service_words(args):
     """The subcommand and its words, then the options: so an option before the subcommand changes nothing."""
     plain = _positional(args, UPLOAD_VALUED | {'-n', '--namespace'})
-    return plain, ' '.join(plain + [a for a in args if a.startswith('-')])
+    return ' '.join(plain + [a for a in args if a.startswith('-')])
 
 
 def _service_loses(name, args, text=''):
@@ -29,11 +46,13 @@ def _service_loses(name, args, text=''):
     if name not in SERVICE_LOSES and name not in SQL_PROGRAMS and name != 'dropdb' or any(a.split('=', 1)[0] in ONLY_SHOWS for a in args): return ''
     if name == 'dropdb': return '刪除資料庫 %s' % ('、'.join(filter(None, map(_word, _positional(args, {'-h', '-p', '-U'})))))
     if name in SQL_PROGRAMS:
-        found = [' '.join(m.group(1).upper().split()) + ' ' + m.group(2) for m in SQL_LOSES.finditer(' '.join(args) + ' ' + text)]
-        return '刪除資料庫裡的資料（%s：%s）' % (name, _few([x.strip() for x in found], 2)) if found else ''
-    plain, said = _service_words(args)
-    if not SERVICE_LOSES[name].match(said): return ''
-    named = [_word(w) or ('://' in w and _host(w) or '') for w in plain[:5]]
+        named = lambda m: '、'.join(x for x in (mid(re.sub(r'["`\s]', '', w), 60) for w in m.group(4).split(',')) if x)
+        found = [SQL_SAID[(m.group(1) or m.group(2) or m.group(3)).lower()] % (' ' + named(m) if named(m) else '') for m in SQL_LOSES.finditer(' '.join(args) + ' ' + text)]
+        return '%s（%s）' % (mid(_few(found, 2), 150), name) if found else ''
+    found = SERVICE_LOSES[name].match(_service_words(args))
+    if not found: return ''
+    shown = found.group().split()[-1:] if name == 'redis-cli' else _shown(args, SERVICE_LOSES[name], found)  # redis-cli: any word before it may be the password
+    named = [_word(w) or ('://' in w and _host(w) or '') for w in shown[:5]]
     return '刪除服務上的資料（%s）' % mid(' '.join([name] + [w for w in named if w]), 90)
 
 
@@ -101,8 +120,8 @@ def _shows_keys(name, args):
         return [_hit('secret', '顯示環境變數 %s' % _few(shown))] if shown else []
     if name.startswith('docker-credential-') and args[:1] in (['get'], ['list']): return [_hit('secret', '顯示登入憑證（%s）' % _word(name))]
     if name not in SHOWS_KEYS or '--help' in args: return []
-    plain, said = _service_words(args)
-    return [_hit('secret', '顯示登入憑證或密碼（%s）' % ' '.join([name] + [w for w in map(_word, plain[:2]) if w]))] if SHOWS_KEYS[name].match(said) else []
+    found = SHOWS_KEYS[name].match(_service_words(args))
+    return [_hit('secret', '顯示登入憑證或密碼（%s）' % ' '.join([name] + [w for w in map(_word, _shown(args, SHOWS_KEYS[name], found)[:2]) if w]))] if found else []
 
 
 # ---- a CLI's own connectors, add-ons and hooks
@@ -200,10 +219,9 @@ def _scripts_changed(read, tool, data, home, asked):
     """A script the card was about is no longer what was read (it was written again while the card waited): then what was allowed is
     not what would run."""
     for place, was in (read or {}).items():
-        try:
-            with open(place, 'rb') as f: now = hashlib.sha256(f.read()).digest()
+        try: now = _script_bytes(place)
         except OSError: return True
-        if now != was: return True
+        if now is None or hashlib.sha256(now).digest() != was: return True
     if not read: return False
     again = _verdict(tool, data, home)
     return not {t for _, t in again[1]} <= {t for _, t in asked[1]} if again[0] == 'ask' else again[1][0] is False and not asked[2]

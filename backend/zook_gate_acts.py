@@ -161,8 +161,9 @@ def _uploads(name, args, whole):
     plain = _positional(args, UPLOAD_VALUED)
     said = ' '.join(plain)
     if any(a in ('--help', '-h', '--version', '--dry-run', '--dryrun') for a in args) or name == 'vercel' and '-v' in args: return []
-    if name in ('docker', 'podman') and '--push' in args or name in UPLOADERS and UPLOADERS[name].match(said) and _uploads_away(name, plain):
-        return [_hit('send', ' '.join([name] + [w for w in map(_word, plain[:2]) if w]))]
+    found = UPLOADERS[name].match(said) if name in UPLOADERS else None
+    if name in ('docker', 'podman') and '--push' in args or found and _uploads_away(name, plain):
+        return [_hit('send', ' '.join([name] + [w for w in map(_word, _shown(args, UPLOADERS[name], found)[:2] if found else plain[:2]) if w]))]
     if name == 'aws' and plain[:1] == ['s3'] and plain[1:2] in (['cp'], ['sync'], ['mv']) and plain[-1].startswith(('s3:', '$')): return [_hit('send', '到 %s' % (_host(plain[-1]) or 'aws s3'))]
     if name in HTTP_CLIENTS and '--offline' not in args and (any(re.fullmatch(r'(?i)post|put|patch|delete', a) for a in plain[:2]) or any(re.match(r'[\w.\[\]-]+(?::?=(?!=)|@)', a) for a in plain[1:])):
         return [_hit('send', '到 %s' % (_url_hosts([a for a in plain if not re.match(r'[\w.-]+:?[=@]', a)]) or '網路'))]

@@ -9,6 +9,14 @@ SHELL_VALUED = {'-o', '+o', '-O', '+O'}  # bash -o pipefail: an option's name, n
 SCRIPT_RUNNERS = {'cProfile', 'profile', 'pdb', 'trace', 'runpy'}  # python3 -m NAME x.py: runs the script named after it
 
 
+def _script_bytes(place):
+    """What is in a script file; None when it is too big to read. Only a plain file: a pipe could keep the check waiting."""
+    with os.fdopen(os.open(place, os.O_RDONLY | os.O_NONBLOCK), 'rb') as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode): raise OSError('not a plain file')
+        data = f.read(512 * 1024 + 1)
+    return data if len(data) <= 512 * 1024 else None
+
+
 def _script_file(name, word, args, whole, depth):
     """A script file the command runs (bash x.sh, source x.sh, python3 x.py, deno run x.ts, ./x.sh): what it does is in the file, not
     the line, so the file is read as the line would be. The script is the first word that is a file there (options, their values and
@@ -49,10 +57,9 @@ def _script_file(name, word, args, whole, depth):
             if any(os.path.lexists(p) and not os.path.isdir(p) for p in places): return [_hit('unclear', '（腳本 %s 讀不到）' % _word(path))]
             continue  # not a file: an option's value, a subcommand (deno run), or a script that is not there and fails
         for place in there:
-            try:
-                if os.path.getsize(place) > 512 * 1024: found.append(_hit('unclear', '（腳本 %s 太大，讀不完）' % _word(path))); continue
-                with open(place, 'rb') as f: data = f.read()
+            try: data = _script_bytes(place)
             except OSError: found.append(_hit('unclear', '（腳本 %s 讀不到）' % _word(path))); continue
+            if data is None: found.append(_hit('unclear', '（腳本 %s 太大，讀不完）' % _word(path))); continue
             if data.startswith(BINARY_MAGIC) and not shell and name not in INTERPRETERS: continue  # a built program: not readable as a script
             _script_read(place, data)  # looked at again once the user has allowed it
             text = data.decode('utf-8', 'replace')
