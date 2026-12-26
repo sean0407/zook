@@ -244,7 +244,7 @@ class NotDeletedTest(Case):
         away = self.root / 'away'; self.folder.rename(away); self.b.save(lambda d: self.b.bot('x')['chats'][1]['messages'].append(dict(id='s2', role='user', content='還沒送出'))); self.b.sync(); away.rename(self.folder)
         with mock.patch.object(self.b.m, '_busy_bots', return_value={'x'}): self.b.add('x', '先送這個'); self.b.save(lambda d: d['settings'].update(rules='改')); self.b.sync()
         stamp = self.b.m.sync_marks(self.b.store)['stamps']['chats:x:second']; self.assertEqual(stamp[2], self.b.m.SYNC_UNSENT)
-        self.b.sync(); self.assertIs(stamp[2], True); self.rounds(); self.assertIn(['二號', '還沒送出'], self.a.said('x'))
+        self.b.sync(); self.assertGreater(stamp[2], self.b.m.SYNC_UNSENT); self.rounds(); self.assertIn(['二號', '還沒送出'], self.a.said('x'))
 
     def test_a_deletion_takes_only_the_version_that_was_deleted(self):
         self.a.save(lambda d: d['knowledge'].append(dict(id='k1', title='地址', content='一', botId='', tags=[], createdAt='', updatedAt=''))); self.together('x')
@@ -266,7 +266,7 @@ class NotDeletedTest(Case):
         self.assertEqual([(m.item('knowledge', 'k1') or {}).get('content') for m in (self.a, self.b)], ['二', '二'])
 
     def test_this_macs_own_file_is_read_with_the_same_checks(self):
-        self.together('x'); own = self.b.store.data['sync']['deviceId']; sent = lambda: self.b.m.sync_sent(str(self.folder), own)
+        self.together('x'); own = self.b.store.data['sync']['deviceId']; sent = lambda: self.b.m.sync_sent(str(self.folder), own)[1]
         self.assertIn('bots:x', sent())
         with mock.patch.object(self.b.m, 'MAX_SYNC_FILE', 10): self.assertEqual(sent(), {})
         path = self.b.file(); path.rename(self.root / 'elsewhere.json'); path.symlink_to(self.root / 'elsewhere.json'); self.assertEqual(sent(), {})
@@ -441,6 +441,63 @@ class NewerWinsTest(Case):
         self.assertEqual(self.both(self.get), ('後改', '後改'))
         self.folder.rename(away); self.set(self.b, '只有 B 改'); self.b.sync(); away.rename(self.folder); self.rounds()
         self.assertEqual(self.both(self.get), ('只有 B 改',) * 2)
+
+    def offline(self, mac, change, how):
+        """A change made on this Mac, noted in a round that cannot send it: the folder is away, or cannot be written to. Then it can again."""
+        dump = json.dump
+        def no(value, f, **k):
+            if 'format' in value: raise OSError(errno.EROFS, 'read-only')
+            return dump(value, f, **k)
+        mac.save(change); away = self.root / 'away'
+        if how == 'away': self.folder.rename(away); self.assertTrue(mac.sync()['error']); away.rename(self.folder)
+        else:
+            with mock.patch.object(mac.m.json, 'dump', no): self.assertIn('寫不進', mac.sync()['error'])
+
+    def test_a_change_sent_late_is_no_newer_than_when_it_was_made(self):
+        self.a.save(lambda d: d['knowledge'].append(dict(id='k1', title='地址', content='一', botId='', tags=[], createdAt='', updatedAt=''))); self.together('x')
+        note = lambda mac, text: lambda d: (mac.item('knowledge', 'k1').update(content=text), mac.bot('x').update(instructions=text))
+        for how in ('read-only', 'away'):
+            for restart in (False, True):
+                with self.subTest(how=how, restart=restart):
+                    last = 'A 後改 %s %s' % (how, restart); self.offline(self.b, note(self.b, 'B 先改 %s %s' % (how, restart)), how); before = self.a.file().read_bytes()
+                    if restart: self.b.open()
+                    self.a.save(note(self.a, last)); self.a.sync(); after = self.a.file().read_bytes()
+                    self.a.file().write_bytes(before); self.b.sync(); self.a.file().write_bytes(after); self.rounds()
+                    self.assertEqual(self.both(lambda m: (m.item('knowledge', 'k1')['content'], self.get(m))), ((last,) * 2,) * 2)
+
+    def test_what_was_sent_late_and_then_seen_can_be_deleted(self):
+        for how in ('read-only', 'away'):
+            for restart in (False, True):
+                with self.subTest(how=how, restart=restart):
+                    x, k = 'x%s%d' % (how[0], restart), 'k%s%d' % (how[0], restart)
+                    self.a.save(lambda d: d['knowledge'].append(dict(id=k, title='地址', content='一', botId='', tags=[], createdAt='', updatedAt=''))); self.together(x)
+                    self.a.save(lambda d: self.a.bot(x)['chats'].append(dict(id='second', title='第二個', createdAt='', updatedAt='', messages=[dict(id='s1', role='user', content='二號')]))); self.rounds()
+                    self.offline(self.b, lambda d: (self.b.item('knowledge', k).update(content='二'), self.b.bot(x).update(instructions='改'), self.b.bot(x)['chats'][1]['messages'].append(dict(id='s2', role='user', content='晚送'))), how)
+                    if restart:  # Zook ends right after the file is written
+                        real, was = self.b.m.sync_marks_save, self.b.file().stat().st_mtime_ns
+                        def ended(*args):
+                            if self.b.file().stat().st_mtime_ns != was: raise KeyboardInterrupt
+                            real(*args)
+                        with mock.patch.object(self.b.m, 'sync_marks_save', ended), self.assertRaises(KeyboardInterrupt): self.b.sync()
+                        self.b.open()
+                    else: self.b.sync()
+                    self.a.sync(); self.assertEqual((self.a.item('knowledge', k)['content'], self.a.bot(x)['instructions'], self.a.said(x)[1]), ('二', '改', ['二號', '晚送']))
+                    self.a.save(lambda d: (d['knowledge'].remove(self.a.item('knowledge', k)), self.a.bot(x)['chats'].pop())); self.rounds()
+                    for mac in (self.a, self.b): self.assertEqual((mac.item('knowledge', k), mac.said(x)), (None, [['一', '二']]))
+                    self.a.drop(x); self.rounds(); self.assertEqual(self.both(lambda m: m.said(x)), (None, None))
+                    self.a.leave(); self.b.leave()
+
+    def test_a_bot_changed_while_the_folder_was_away_survives_a_deletion_that_arrives_later(self):
+        for how in ('read-only', 'away'):
+            for restart in (False, True):
+                with self.subTest(how=how, restart=restart):
+                    x = 'x%s%d' % (how[0], restart); self.together(x); self.offline(self.b, lambda d: self.b.bot(x).update(instructions='改'), how)
+                    before = self.a.file().read_bytes(); self.a.drop(x); self.a.sync(); after = self.a.file().read_bytes()
+                    self.a.file().write_bytes(before); self.b.sync()
+                    if restart: self.b.open()  # when it was first sent is still known
+                    self.a.file().write_bytes(after); self.b.sync(); self.rounds()
+                    self.assertEqual(self.both(lambda m: (m.said(x), (m.bot(x) or {}).get('instructions'))), (([['一', '二']], '改'),) * 2)
+                    self.a.leave(); self.b.leave()
 
     def test_joining_while_the_folder_is_away_still_deletes_nothing(self):
         self.together('x'); self.b.save(lambda d: d['bots'].remove(self.b.bot('x'))); self.b.sync(); self.a.leave()
