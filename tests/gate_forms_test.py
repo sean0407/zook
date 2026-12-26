@@ -2,7 +2,7 @@
 """One action written in different ways is asked the same way, and the card names what is really changed: options joined to their values,
 marks written together, settings and launchers before a command, variables, another folder, a program's own code. Each table has its
 plain neighbours, which are not asked. Nothing here is run: every line is only read (zook_gate.py)."""
-import json, os, sys, tempfile, time, unittest
+import json, os, sys, tempfile, time, unittest, unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, os.environ.get('GATE_BACKEND') or str(Path(__file__).resolve().parents[1] / 'backend'))
@@ -22,6 +22,8 @@ class Forms(unittest.TestCase):
             g._CWD[0], g.ask = was
             if path is not None: os.environ['CDPATH'] = path
         self.addCleanup(back)
+        held = {k: v for k, v in os.environ.items() if k not in g.TOOL_HOMES}  # what tools this Mac has decides nothing here
+        env = unittest.mock.patch.dict(os.environ, held, clear=True); env.start(); self.addCleanup(env.stop)
         self.cards = []
         g.ask = lambda actions, whole=False: self.cards.append(actions) or True
 
