@@ -38,7 +38,8 @@ class PhoneCard(unittest.TestCase):
 
     def test_a_new_card_is_shown_from_its_first_line(self):
         view = (ROOT / 'ios/ZookMobile/Views/ChatView.swift').read_text(encoding='utf-8')
-        self.assertIn('proxy.scrollTo("approval-" + card.id, anchor: .top)', view)
+        self.assertIn('proxy.scrollTo("approval-" + card, anchor: .top)', view)
+        self.assertIn('onChange(of: approvals.map(\\.id))', view); self.assertIn('now.first(where: { !before.contains($0) })', view)  # the one that is new, also when it takes another's place
         for line in view.splitlines():
             if 'onChange(of: messages.last' in line: self.assertIn('if approvals.isEmpty', line)  # does not move a card that is being read
 

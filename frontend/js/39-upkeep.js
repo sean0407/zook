@@ -192,6 +192,8 @@
   });
   const backupNames = list => list.slice(0, 5).map(n => `「${n}」`).join('、') + (list.length > 5 ? ` 等 ${list.length} 個` : '');
   const skillsLost = list => list?.length ? `<p>這些 Skill 沒有回來，因為檔案已經不在這台 Mac，備份也不含 Skill 的檔案：${esc(list.map(n => `「${n}」`).join('、'))}。</p>` : '';
+  const connectorsTold = r => (r.connectorKeys?.length ? `<p>這些連接器要重新貼上金鑰才能用（備份不含金鑰），請到「Skills 與連接器」編輯：${esc(r.connectorKeys.map(n => `「${n}」`).join('、'))}。</p>` : '')
+    + (r.connectorsSkipped?.length ? `<p>這些連接器沒有回來，因為備份裡的設定不完整，無法使用：${esc(r.connectorsSkipped.map(n => `「${n}」`).join('、'))}。</p>` : '');
   // 還原: say first what will be gone and who is busy; afterwards, what came back and what was held in (#50).
   async function backupRestore(name, again) {
     const p = await api('backups/' + encodeURIComponent(name) + '/preview');
@@ -222,7 +224,7 @@
     const body = [`<p>現在有 ${r.bots} 個 Bot、${r.groups} 個群組、${r.chats} 段對話。</p>`,
       halted ? `<p>還原前先停止了${esc(halted)}的回覆。</p>` : '',
       done.held?.length ? `<p>${esc(backupNames(done.held))}的權限先收窄為只限工作資料夾、先問。要放寬請在 Bot 的「編輯設定」改。</p>` : '',
-      skillsLost(done.skillsLost),
+      skillsLost(done.skillsLost), connectorsTold(done),
       done.filesPending ? '<p>正在補回備份裡不見的檔案，完成後會通知。</p>' : '',
       done.syncStopped ? '<p class="muted">多台 Mac 同步已停止。到設定重新開啟時，內容不同的項目會換成同步資料夾的版本，蓋掉剛還原的；想留著還原的內容，先不要開啟。</p>' : '',
       '<p class="muted">想回到還原前的樣子：在備份清單找「還原前」那一份，按「還原」。</p>'].join('');
@@ -249,7 +251,7 @@
     if (r.chatsOnly) return modal(chats ? '有對話無法讀取' : '有訊息沒有存到', `<div class="modal-body">${lost}</div>`, done);
     const kept = r.chatsKept ? '對話內容各自存在自己的檔案裡，沒有受影響；' : '';
     const what = r.backup ? `${kept}Bot 清單、設定、排程等已改用 ${esc(formatDate(r.backupAt))} 的備份，那之後對它們的變動沒有保留。` : r.chatsKept ? '找不到可用的備份，所以 Bot 清單與設定從全新的狀態開始。原本的對話檔案沒有刪除，留在 Zook 的資料夾裡。' : '找不到可用的備份，所以從全新的狀態開始。';
-    modal('資料檔無法讀取', `<div class="modal-body"><p>Zook 的資料檔損壞了。${what}</p>${r.adopted > 0 ? `<p class="muted">有 ${Number(r.adopted)} 個備份之後才開始的對話，已經放回原本的 Bot。</p>` : ''}${lost}${skillsLost(r.skillsLost)}${r.kept ? `<p class="muted">損壞的檔案沒有刪除，改名為 <code>${esc(r.kept)}</code>，留在 Zook 的資料夾裡。</p>` : ''}${r.backup ? '<p class="muted">多台 Mac 同步如果原本開著，已經先停止，確認資料後再到設定重新開啟。</p>' : ''}</div>`, done);
+    modal('資料檔無法讀取', `<div class="modal-body"><p>Zook 的資料檔損壞了。${what}</p>${r.adopted > 0 ? `<p class="muted">有 ${Number(r.adopted)} 個備份之後才開始的對話，已經放回原本的 Bot。</p>` : ''}${lost}${skillsLost(r.skillsLost)}${connectorsTold(r)}${r.kept ? `<p class="muted">損壞的檔案沒有刪除，改名為 <code>${esc(r.kept)}</code>，留在 Zook 的資料夾裡。</p>` : ''}${r.backup ? '<p class="muted">多台 Mac 同步如果原本開著，已經先停止，確認資料後再到設定重新開啟。</p>' : ''}</div>`, done);
   }
   document.addEventListener('click', async e => {
     if (!e.target.closest?.('[data-up="recovery-ok"]')) return;

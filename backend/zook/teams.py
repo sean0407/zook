@@ -352,9 +352,11 @@ class Teams:
             raise
         failed = False
         if body.get('kickoff') is True:
-            try: self.post_group_message(group, TEAM_KICKOFF); store.save()
-            except Exception:  # the team is saved and stays; its discussion, which waits for the lock held here, never begins
+            try: self.post_group_message(group, TEAM_KICKOFF, saved=True)
+            except Exception:  # the team is saved and stays; its discussion never began
                 failed = True; group['messages'].clear(); group.update(status='idle', runId=None, activeJobId=None)
+                try: store.save()  # the message may have reached its file, though the main file did not
+                except OSError: pass
         log_activity(store, 'bot', '建立團隊「%s」：%s' % (team, '、'.join(b['name'] for b in bots)))
         for b in bots: self.want_intro(b['id'])  # each new member's greeting, one at a time in the background
         return dict(group=group, bots=[dict(id=b['id'], name=b['name']) for b in bots], kickoffFailed=failed)

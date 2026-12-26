@@ -71,7 +71,7 @@ def round_pause_text(group, cap):
     budget = group.get('roundBudget') if isinstance(group.get('roundBudget'), dict) else {}
     rounds, people = budget.get('rounds') or GROUP_ROUNDS_DEFAULT, budget.get('responders') or 1
     who = '要回答的 %d 位成員各回 %d 次' % (people, rounds) if people > 1 else '要回答的成員回 %d 次' % rounds
-    return '這次詢問已達 %d 回合上限（%s，共 %d 次回覆；自動轉交和追問也算在內）。按「繼續」可以再進行 %d 回合。' % (rounds, who, cap, rounds)
+    return '這次詢問已達 %d 回合上限（%s，共 %d 次回覆；自動轉交和追問也算在內）。在 Mac 上按「繼續」可以再進行 %d 回合。' % (rounds, who, cap, rounds)
 
 
 # ---- 自動 (任務引擎): the 邊界 and the check every TASK_CHECK_EVERY rounds ----

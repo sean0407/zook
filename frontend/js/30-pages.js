@@ -117,7 +117,7 @@
     const reply = (b.messages || []).filter(m => m.role !== 'user').slice(-1)[0];
     const job = reply && Object.values(state.jobDetails).find(j => j.messageId === reply.id);
     const acted = (job?.toolCalls || []).some(c => c.status === 'completed' && !['read', 'external_read'].includes(c.category));
-    return !acted || ask({title: '重新回答？', lines: ['上一次回覆已經做過的動作（例如改了檔案、寄了信）不會復原，重新回答時可能再做一次。'], ok: '重新回答', danger: false});
+    return !acted && !mayRepeat(job) || ask({title: '重新回答？', lines: [`上一次回覆${acted ? '已經' : '可能已經'}做過的動作（例如改了檔案、寄了信）不會復原，重新回答時可能再做一次。`], ok: '重新回答', danger: false});
   }
   async function redo(b, body) {
     const sent = await post('chat/redo', {...body, botId: b.id});
@@ -306,6 +306,11 @@
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 30000)
   }
+  // An edited question whose reply failed or was stopped: the conversation is as it was before, the new words go back to the empty box.
+  function giveBack(j) {
+    const b = activeBot(), input = $('#chat-input');
+    if (j.redoText && input && !input.value.trim() && !state.groupId && b?.id === j.botId && b.chatId === j.chatId) { input.value = j.redoText; input.dispatchEvent(new Event('input', {bubbles: true})); }
+  }
   async function poll(jobId, botId) {
     state.pollers[jobId] = { botId };
     try {
@@ -324,6 +329,7 @@
       }
       delete state.pollers[jobId];
       await refresh();
+      if (j.status !== 'completed') giveBack(j);
       setTimeout(() => refresh().then(startPollers).catch(() => {}), 700);  // the next message in line starts right after this one ends
       if (j.status === 'completed') loadOutputs(botId, true);  // so new files show up, and their names in the reply open a preview
       if (j.status === 'failed') toast(j.error || '回覆失敗');

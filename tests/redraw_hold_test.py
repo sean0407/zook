@@ -169,13 +169,13 @@ class RedrawHold(unittest.TestCase):
         self.assertEqual(out, {'composing': 0, 'plain': 1})
 
     def test_half_composed_rules_are_not_saved(self):
-        code = "const calls = []; let saveRules = {timer: 0}, state = {}, soon = () => {}, clearTimeout = () => {}, setTimeout = (f, ms) => { calls.push(ms); return 1; }, fn;\n" \
+        code = "const calls = []; let saveRules = {timer: 0}, state = {data: {settings: {rules: '舊的'}}}, soon = () => {}, clearTimeout = () => {}, setTimeout = (f, ms) => { calls.push(ms); return 1; }, fn;\n" \
                "const document = {addEventListener: (t, f) => { fn = f; }};\n" + part(source('38c-settings.js'), "  document.addEventListener('input', e => {\n    if (e.target.name === 'modelCustom'", '\n  });\n') + \
-               "const box = v => ({name: 'rules', value: v, closest: () => ({})});\nfn({target: box('用ㄈㄢ'), isComposing: true}); const during = [state.rulesDraft, calls.length]; fn({target: box('用繁')});\nconsole.log(JSON.stringify([during, state.rulesDraft, calls.length]));"
+               "const box = v => ({name: 'rules', value: v, closest: () => ({})});\nfn({target: box('用ㄈㄢ'), isComposing: true}); const during = [state.rulesDraft, calls.length]; fn({target: box('用繁')});\nconsole.log(JSON.stringify([during, state.rulesDraft, calls.length, state.rulesBase]));"
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / 'h.js'; f.write_text(code, encoding='utf-8')
             out = subprocess.run([NODE, str(f)], capture_output=True, text=True, timeout=30)
-        self.assertEqual(out.returncode, 0, out.stderr); self.assertEqual(json.loads(out.stdout), [['用ㄈㄢ', 0], '用繁', 1])
+        self.assertEqual(out.returncode, 0, out.stderr); self.assertEqual(json.loads(out.stdout), [['用ㄈㄢ', 0], '用繁', 1, '舊的'])  # and what it was before typing began goes with it
 
     def test_a_cli_signed_out_redraws_the_conversation(self):
         line = next(l for l in source('30-pages.js').splitlines() if l.strip().startswith('const syncKey'))

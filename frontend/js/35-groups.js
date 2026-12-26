@@ -52,7 +52,7 @@
   // #379: 回合上限 and 驗收方式 are under 更多選項; the defaults are enough for most groups.
   function groupMoreRows(g, chosen) {
     const host = g.id ? groupHostId(g) : '', limit = g.turnLimit || 4;
-    return `<div class="setting-list in-form">${settingRow('回合上限', '要回答的成員都回一次算 1 回合；自動轉交、追問和插話後的回覆也算在內，到了就先停下，按「繼續」再做同樣的回合。「自動」不受這個上限，每 10 回合先問你要不要繼續', dropdown('turnLimit', String(limit), [4, 5, 8, 12, 16].map(n => ({id: String(n), name: n + ' 回合'}))))}${settingRow('驗收方式', '成員交件後要不要請另一位成員查核', dropdown('checkMode', checkModeOf(g), checkModeOptions(g)))}<div data-checker-field ${checkModeOf(g) === 'pick' ? '' : 'hidden'}>${checkerRow([...chosen], host, g.checkerId || '')}</div></div><p class="muted small" data-check-hint hidden></p>`;
+    return `<div class="setting-list in-form">${settingRow('回合上限', '要回答的成員都回一次算 1 回合；自動轉交、追問和插話後的回覆也算在內，到了就先停下，按「繼續」再做同樣的回合。「自動」不受這個上限，每 10 回合先問你要不要繼續', dropdown('turnLimit', String(limit), [4, 5, 8, 12, 16].map(n => ({id: String(n), name: n + ' 回合'}))))}${settingRow('驗收方式', '成員交件後要不要請另一位成員查核；只 @ 某位成員時不會查核', dropdown('checkMode', checkModeOf(g), checkModeOptions(g)))}<div data-checker-field ${checkModeOf(g) === 'pick' ? '' : 'hidden'}>${checkerRow([...chosen], host, g.checkerId || '')}</div></div><p class="muted small" data-check-hint hidden></p>`;
   }
   function syncGroupHost(form) {
     const ids = new FormData(form).getAll('botIds'), slot = form.querySelector('[data-host-field]'), now = form.elements.hostId.value;
@@ -109,6 +109,7 @@
 
   function groupRunBar(g) {
     if (g.status === 'running' || !g.paused) return '';
+    if (g.paused.why) return `<div class="group-bar"><span>討論先停在這裡，等主持人有空再往下做。</span><button type="button" class="secondary small-btn" data-action="group-discard">結束</button><button type="button" class="primary small-btn" data-action="group-continue">繼續</button></div>`;
     return `<div class="group-bar"><span>這次詢問已達 ${esc(String(g.turnLimit || 4))} 回合上限，討論還沒結束。按「繼續」再進行 ${esc(String(g.turnLimit || 4))} 回合。</span><button type="button" class="secondary small-btn" data-action="group-discard">結束</button><button type="button" class="primary small-btn" data-action="group-continue">繼續</button></div>`;
   }
 

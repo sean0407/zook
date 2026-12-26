@@ -256,7 +256,7 @@ class HostedProc:
             return json.loads(data or b'{}')
         finally: conn.close()
 
-    def signal(self, sig):
+    def signal(self, sig, strays=True):
         """Through the runner, which ends the CLI's whole group while the CLI is not collected yet (so its number is still its own).
         A runner that cannot be reached is asked to end it with SIGTERM, when it is still that runner (pid and start time). The
         CLI's own number is never signalled from here. Nothing once it ended."""
@@ -264,7 +264,7 @@ class HostedProc:
         if not self.load() and self.runner is not None:  # still starting, under this Zook: ended (its CLI never starts, or goes with it)
             try: self.runner.send_signal(signal.SIGKILL if sig == signal.SIGKILL else signal.SIGTERM); return True
             except OSError: return False
-        try: return bool(self.control({'action': 'signal', 'sig': int(sig)}).get('sent'))
+        try: return bool(self.control({'action': 'signal', 'sig': int(sig), 'strays': strays}).get('sent'))
         except (OSError, ValueError, http.client.HTTPException): return bg_kill_runner(self.folder, self.runner_pid, self.started, signal.SIGKILL if sig == signal.SIGKILL else signal.SIGTERM)
 
     def size(self):
