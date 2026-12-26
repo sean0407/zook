@@ -625,6 +625,7 @@ def _bg_sweep_in(app, store, base, base_fd, guard):
     with store.lock, guard:
         used = {(j.get('runner') or {}).get('dir') for j in store.data['jobs'] if j['status'] == 'running'} | {c.ident for c in (app.__dict__.get('lives') or {}).values()}
         for name in os.listdir(base_fd):
+            if WORKER_KEY.fullmatch(name): worker_left(app, base_fd, name); continue  # workerfile.py
             if name in used or not re.fullmatch(r'(live-)?[0-9a-f]{24,32}', name) or not _ours_at(base_fd, name): continue
             folder = base / name; info = bg_info(folder)
             if info and not (folder / 'exit').exists() and (pid_alive(info['runner']) and str(folder) in (process_started(info['runner'])[1] or '')): continue  # still running

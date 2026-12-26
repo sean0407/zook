@@ -16,7 +16,7 @@ after a restart from its own key in the Keychain, which never comes here). Whate
   once Zook is back. Any other broken connection is reported to the CLI as a failed call, never sent twice.
 - It ends the CLI when nothing has happened for too long or at the overall limit, as Zook itself would. A kept CLI (live) is only
   timed once Zook is gone: until then Zook decides.
-- When the CLI has ended and its last output is written, the file exit says how it ended, and this program leaves.
+- When the CLI has ended and its last output is written, the file with its tool token is removed, the file exit says how it ended, and this program leaves.
 """
 import hmac
 import http.client
@@ -102,6 +102,17 @@ class Run:
         fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, 'w') as f: json.dump(value, f)
         os.replace(str(tmp), str(self.folder / name))
+
+    def ended(self, how):
+        """The CLI is over (or never started): the file with its token goes, also while Zook is closed, then exit says how. Only a real
+        file that holds this very token is removed."""
+        path, token = self.cfg['env'].get('ZOOK_WORKER_FILE'), self.cfg.get('token')
+        if path and token:
+            try:
+                with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as f: same = f.read(4096) == token.encode()
+                if same: os.unlink(path)
+            except OSError: pass
+        self.write_json('exit', how)
 
     def stop(self, why):
         """End the CLI and everything it started."""
@@ -292,14 +303,14 @@ def main():
     run.group = anchor.pid
     if run.stopped:  # told to stop before the CLI started: it never starts
         with run.cond: run.reaped = True
-        anchor.kill(); anchor.wait(); run.write_json('exit', {'code': -15, 'stopped': run.stopped}); return
+        anchor.kill(); anchor.wait(); run.ended({'code': -15, 'stopped': run.stopped}); return
     try:
         run.proc = subprocess.Popen(cfg['args'], stdin=subprocess.PIPE if use_stdin else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                     preexec_fn=lambda: os.setpgid(0, anchor.pid), cwd=cfg['cwd'], env=env)
     except OSError as exc:
         with run.cond: run.reaped = True  # nothing signals the group from here on
         anchor.kill(); anchor.wait()
-        run.write_json('exit', {'code': 127, 'error': exc.__class__.__name__}); return
+        run.ended({'code': 127, 'error': exc.__class__.__name__}); return
     if run.stopped: run.stop(run.stopped)  # told to stop while it was starting
     run.write_json('info', {'v': VERSION, 'cli': run.proc.pid, 'runner': os.getpid(), 'port': port})
     pumps = [threading.Thread(target=run.pump, args=(run.proc.stdout, 'out', int(cfg.get('max_out') or 64 * 1024 * 1024)), daemon=True),
@@ -314,7 +325,7 @@ def main():
     except OSError: pass
     anchor.wait()
     for t in pumps: t.join(timeout=5)  # a helper it left behind may hold the output open: not waited for
-    run.write_json('exit', {'code': code, 'stopped': run.stopped})
+    run.ended({'code': code, 'stopped': run.stopped})
 
 
 if __name__ == '__main__':

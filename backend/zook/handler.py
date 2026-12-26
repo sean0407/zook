@@ -953,7 +953,7 @@ def main():
         for flow in list(app.logins.values()) + list(app.installs.values()): flow.cancel()
         for worker in workers:
             if worker: worker['session'].close()
-        bg_end(processes)  # background.py
+        bg_end(processes); worker_sweep(app)  # background.py, workerfile.py
         app.server_close()
 
 if __name__ == '__main__': main()

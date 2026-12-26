@@ -135,8 +135,10 @@ class BackgroundRunTest(unittest.TestCase):
 
     def test_a_reply_that_finished_while_closed_is_simply_done(self):
         self.send('SLOW 寫一份長報告'); pid = self.cli_pid()
+        run, = (self.root / 'data/runs').iterdir(); self.assertTrue((run / 'worker.key').exists())
         self.stop(); self.go()
         self.until(lambda: not self.alive(pid))
+        self.until(lambda: (run / 'exit').exists()); self.assertFalse((run / 'worker.key').exists())  # its token went with the CLI, before Zook is back
         self.start(); self.finished('背景完成'); self.assertEqual(len(self.runs()), 1)
 
     def test_a_crash_does_not_stop_the_reply(self):
@@ -287,6 +289,7 @@ class KeptCliTest(unittest.TestCase):
         self.until(lambda: self.job(first)['status'] == 'completed')
         starts = lambda: [json.loads(x) for x in (self.root / 'bin/starts.log').read_text().splitlines()]
         pid = starts()[0]['pid']; self.assertTrue(starts()[0]['live'])
+        key, = (self.root / 'data/runs').glob('live-*/worker.key')  # there for the next message as well
         (self.root / 'bin/slow.flag').write_text('2')
         second = self.req('POST', '/api/chat', {'botId': self.bot['id'], 'content': '再一次'})[1]['jobId']
         time.sleep(0.5); self.proc.terminate(); self.proc.wait(timeout=10); self.proc.stdout.close()
@@ -296,6 +299,7 @@ class KeptCliTest(unittest.TestCase):
         self.assertEqual((done['status'], done['content']), ('completed', 'reply 2 from %d' % pid))
         self.assertEqual(len(starts()), 1)  # the same CLI, never started again
         self.until(lambda: not self.alive(pid))  # and not kept after that answer
+        self.until(lambda: not key.exists())
         third = self.req('POST', '/api/chat', {'botId': self.bot['id'], 'content': '第三次'})[1]['jobId']
         self.assertEqual(self.until(lambda: (lambda j: j if j['status'] != 'running' else None)(self.job(third)))['status'], 'completed')
 
