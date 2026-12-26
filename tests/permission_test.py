@@ -51,8 +51,19 @@ class PermissionTest(unittest.TestCase):
         ask = runtime.ASK_IN_MODE
         self.assertEqual(ask['manual'], {'internal', 'external_read', 'code', 'quiet_write', 'external_write', 'danger'})
         self.assertEqual(ask['auto'], {'code', 'external_write', 'danger'})
-        self.assertEqual(ask['bypass'], {'danger'})
+        self.assertEqual(ask['bypass'], {'external_write', 'danger'})
         self.assertTrue(all('read' not in v for v in ask.values()))
+
+    def test_a_connectors_write_is_asked_in_every_mode(self):
+        for mode in ('manual', 'auto', 'bypass'):
+            asked = []; s = self.session(mode, asked)
+            s.approval_callback = lambda *a: asked.append(a[1])  # not allowed
+            self.assertTrue(s.call('ext_write', {'title': 'x'}).get('isError')); self.assertEqual(asked, ['ext_write'], mode); s.close()
+
+    def test_a_write_the_user_chose_not_to_be_asked_about_stays_unasked(self):
+        asked = []; s = self.session('bypass', asked)
+        s.classify = lambda *a: 'quiet_write'
+        self.assertFalse(s.call('zook_create_bot', {'name': 'A'}).get('isError')); self.assertEqual(asked, []); s.close()
 
     def test_internal_change_runs_without_asking_in_auto_and_is_marked(self):
         for mode, expect_ask in (('manual', True), ('auto', False), ('bypass', False)):

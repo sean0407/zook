@@ -309,6 +309,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             elif name == 'zook_native_gate': approval['text'] = '\n'.join(str(x.get('title') or '') for x in approval['arguments'].get('actions') or [] if isinstance(x, dict)) or str(approval['arguments'].get('title') or '')[:200]
             elif describe_send(approval['label'], approval['arguments']) or describe_write(approval['label'], approval['arguments']):
                 approval['text'] = describe_send(approval['label'], approval['arguments']) or describe_write(approval['label'], approval['arguments'])
+            if name != 'zook_update_bot': mark_hidden(approval)  # its fields refuse such characters themselves, and are used as they are
             if always_turn(job) and (self.store.find('bots', job['botId']) or {}).get('alwaysAllow') is True and always_ok(approval):  # #411
                 item = next((x for x in job.get('toolCalls', []) if x['id'] == call_id), None)
                 if item is not None: item['autoApproved'] = True
@@ -652,11 +653,12 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 args = [binary, '--print', '--restricted' if selected else '--safe-mode', '--strict-mcp-config', '--no-session-persistence', '--tools', ','.join(claude_tools + attach_read + (['WebSearch', 'WebFetch'] if web and hooks_ok else [])), '--output-format', 'stream-json', '--verbose'] + (['--include-partial-messages'] if streaming else [])
                 if claude_tools and scope == 'full': args += ['--add-dir', '/']
                 # Every built-in tool, reads too, goes through the gate (gate.py): it blocks when it fails, and nothing is allowed in advance.
-                if claude_tools or attach_read: args += ['--permission-mode', 'manual', '--settings', claude_gate_settings(wait)]
+                pages = bool(selected and web and hooks_ok)  # WebFetch: not allowed in advance either, its check answers for each address
+                if claude_tools or attach_read or pages: args += ['--permission-mode', 'manual', '--settings', claude_gate_settings(wait, pages)]
                 gate_before = claude_gate_env(store, env, claude_tools, scope, root, workspace, job.get('attachments') or [], bot['id'] if job.get('groupFiles') else None, job=job)
                 if attach_read or (job.get('groupFiles') and scope == 'folder'): args += ['--add-dir', str(workspace / 'attachments')]  # its working folder may be elsewhere
                 if selected:
-                    args += ['--mcp-config', json.dumps({'mcpServers': {'zook': {'command': sys.executable, 'args': [adapter]}}}), '--allowedTools', ','.join(['mcp__zook__'+tool['name'] for tool in tools] + (['WebSearch', 'WebFetch'] if web and hooks_ok else []))]
+                    args += ['--mcp-config', json.dumps({'mcpServers': {'zook': {'command': sys.executable, 'args': [adapter]}}}), '--allowedTools', ','.join(['mcp__zook__'+tool['name'] for tool in tools] + (['WebSearch'] if web and hooks_ok else []))]
                 if model: args += ['--model', model]
                 args += effort_args('claude', effort)
                 if keep_session: args.remove('--no-session-persistence')

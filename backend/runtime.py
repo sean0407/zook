@@ -4,7 +4,7 @@ Configuration snapshots contain credentials and MUST remain private. Only the
 skills/mcp catalog arrays may be returned to the UI.
 """
 import copy, glob, hashlib, importlib.util, json, os
-import queue, re, signal, subprocess, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, unicodedata, uuid
+import queue, re, shlex, signal, subprocess, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, unicodedata, uuid
 from pathlib import Path
 
 MAX_MESSAGE = 2 * 1024 * 1024
@@ -32,7 +32,6 @@ CLI_SETTING_FOLDERS = {'.claude', '.cursor', '.codex', '.grok', '.gemini', '.ant
 MAX_TOOLS = 512
 TIMEOUT = 30
 PROTOCOL = '2025-06-18'
-SECRET_KEY = re.compile(r'(?i)(token|password|secret|authorization|api[_-]?key|cookie|credential)')
 
 
 def _sibling(name):
@@ -42,6 +41,8 @@ def _sibling(name):
     return module
 
 
+_redactor = _sibling('redactor')
+Redactor, SECRET_KEY = _redactor.Redactor, _redactor.SECRET_KEY
 _discovery = _sibling('discovery')
 discover = _discovery.discover
 PLUGIN_SOURCES = _discovery.PLUGIN_SOURCES
@@ -54,41 +55,6 @@ _plugin_expand = _discovery._plugin_expand
 _inside = _discovery._inside
 _plugin_servers = _discovery._plugin_servers
 KEPT_WORDS = '核准卡已經放在使用者的對話裡，還沒有修改任何 Bot。使用者按「允許這次」後 Zook 會自己改好並在對話裡說明；請不要等待或再送一次，直接結束回覆，告訴使用者按卡片。'
-
-
-class Redactor:
-    def __init__(self, inventory):
-        self.secrets = set()
-        def gather(value, key=''):
-            if isinstance(value, dict):
-                for k, v in value.items():
-                    gather(v, k)
-            elif isinstance(value, list):
-                for v in value:
-                    gather(v, key)
-            elif isinstance(value, str) and (SECRET_KEY.search(key) or key in ('url', 'args')):
-                if len(value) >= 5:
-                    self.secrets.add(value)
-        gather(inventory.get('_private', {}).get('mcp', {}))
-        for key, value in os.environ.items():
-            if SECRET_KEY.search(key) and len(value) >= 5:
-                self.secrets.add(value)
-
-    def text(self, value):
-        text = str(value)
-        for secret in sorted(self.secrets, key=len, reverse=True):
-            text = text.replace(secret, '[redacted]')
-        # URL userinfo (user:pass@) and credential-like query parameters.
-        text = re.sub(r'(?i)(\b[a-z][a-z0-9+.-]*://)[^/\s@]+@', r'\1[redacted]@', text)
-        text = re.sub(r'(?i)([?&][^=&#\s]*(?:token|password|secret|api[_-]?key|key|auth|sig|signature|credential)[^=&#\s]*=)[^&#\s]*', r'\1[redacted]', text)
-        return text[:MAX_TEXT]
-
-    def value(self, value, redact_keys=True):
-        if isinstance(value, dict):
-            return {str(k): ('[redacted]' if redact_keys and SECRET_KEY.search(str(k)) else self.value(v, redact_keys)) for k, v in value.items()}
-        if isinstance(value, list):
-            return [self.value(v, redact_keys) for v in value]
-        return self.text(value) if isinstance(value, str) else value
 
 
 # An app opened from Finder does not get the shell's PATH, so connectors started with npx, uvx, node and
@@ -465,7 +431,7 @@ PERMISSION_MODES = ('manual', 'auto', 'bypass')
 # Which tool categories still need a person's approval in each mode.
 ASK_IN_MODE = {'manual': {'internal', 'external_read', 'code', 'quiet_write', 'external_write', 'danger'},  # quiet_write: a write the user chose not to be asked about (#409)
                'auto': {'code', 'external_write', 'danger'},
-               'bypass': {'danger'}}
+               'bypass': {'external_write', 'danger'}}  # a connector's write may post or upload: sent out, so asked whichever CLI the Bot uses
 # Delete, security and irreversible outbound actions always need approval.
 DANGER_WORDS = {'delete', 'remove', 'trash', 'destroy', 'drop', 'purge', 'wipe', 'erase', 'revoke', 'unshare', 'share', 'permission',
                 'permissions', 'acl', 'auth', 'oauth', 'token', 'secret', 'password', 'credential', 'credentials', 'key', 'keys', 'logout',
@@ -660,7 +626,7 @@ class RuntimeSession:
         if name == 'zook_run_skill_helper':
             argv = args.get('argv') or []
             if any(Path(str(a)).name in DANGER_COMMANDS for a in argv) or any(re.search(r'\brm\s+-|sudo\b', str(a)) for a in argv): return 'danger'
-            return 'code'
+            return 'danger' if self._helper_asks(args) else 'code'
         if self._secret(name, args): return 'danger'  # .env, keys, sign-ins: always asked
         if name == 'zook_workspace_write':
             try: target = self._path(self.workspace, str(args.get('path') or ''))
@@ -812,7 +778,7 @@ class RuntimeSession:
             if name in self.routes:
                 source = self.routes[name][0]
             elif name.startswith('zook_read_skill') or name == 'zook_run_skill_helper':
-                source = frozen.get('skill_id', ''); source = source if source in self.skills or source in self.docs else self.names.get(_key(source), source)  # a name, as listed (#420)
+                source = self._skill_id(frozen.get('skill_id', ''))
                 if source not in self.skills and not (source in self.docs and name == 'zook_read_skill'):  # #406: an old id (a resumed conversation, a Skill imported again) is not a permission problem
                     names = {s.get('id'): ' '.join(str(s.get('name') or '').split())[:80] for s in self.inventory.get('skills', []) if isinstance(s, dict)}
                     ids = [{'id': k, 'name': names.get(k) or k} for k in sorted(self.skills)]
@@ -915,7 +881,8 @@ class RuntimeSession:
             self._event(call_id, name, source, 'error', locals().get('frozen', {}), error=error)
             return dict(_content(error), isError=True)
 
-    def _run_helper(self, skill_id, args):
+    def _helper_argv(self, skill_id, args):
+        """(the argv as it runs, its folder): the script's full path in the Skill's own folder. Raises when it may not run."""
         argv = args['argv']
         if not argv or len(argv) > 32 or sum(len(x) for x in argv) > 16384:
             raise RuntimeError('Provide a helper argv containing 1–32 bounded strings.')
@@ -939,7 +906,21 @@ class RuntimeSession:
         if not script.is_file():
             raise RuntimeError('Selected Skill helper script is unavailable.')
         argv = list(argv); argv[script_index] = str(script)
-        cwd = self._path(self.workspace, args.get('cwd', '.'))
+        return argv, self._path(self.workspace, args.get('cwd', '.'))
+
+    def _helper_asks(self, args):
+        """Whether the helper, read as the command line it is, reaches a safety boundary: asked as the CLI's own command would be."""
+        try: argv, cwd = self._helper_argv(self._skill_id(args.get('skill_id', '')), args)
+        except (RuntimeError, KeyError, TypeError, ValueError): return False  # refused when it runs
+        try: return bool(_load_gate().boundaries('bash', {'command': shlex.join(argv)}, str(cwd)))  # its own copy: the reading keeps state
+        except Exception: return True  # cannot be read: asked
+
+    def _skill_id(self, given):
+        """The Skill a call names, by id or by its name as listed (#420)."""
+        return given if given in self.skills or given in self.docs else self.names.get(_key(given), given)
+
+    def _run_helper(self, skill_id, args):
+        argv, cwd = self._helper_argv(skill_id, args)
         process = subprocess.Popen(argv, cwd=str(cwd), env=_environment(), stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, start_new_session=True)
         # Drain continuously into a bounded buffer, kill overflowing/expired helpers.
