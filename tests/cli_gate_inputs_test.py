@@ -74,6 +74,15 @@ class Inputs(unittest.TestCase):
         self.assertEqual(self.check('antigravity', 'replace_file_content', {'TargetFile': str(big), 'TargetContent': whole, 'ReplacementContent': ''}), ['delete'])
         self.assertEqual(self.check('antigravity', 'replace_file_content', {'TargetFile': str(big), 'TargetContent': lines[0], 'ReplacementContent': ''}), [])
 
+    def test_the_start_of_a_large_file_taken_out_is_asked(self):  # as much as is read of a file at first
+        start = '行' * (2 * 1024 * 1024); big = self.work / 'big.txt'; big.write_text(start + '\n後面還有\n', encoding='utf-8')
+        with mock.patch.object(gate, 'MAX_INPUT', 64 * 1024): self.taken_out(big, start)  # past the size that is looked through whole
+        self.taken_out(big, start)
+
+    def taken_out(self, big, start):
+        edit = lambda old, **more: self.check('claude', 'Edit', dict({'file_path': str(big), 'old_string': old, 'new_string': ''}, **more))
+        self.assertEqual(edit(start), ['delete']); self.assertEqual(edit('行', replace_all=True), ['delete']); self.assertEqual(edit('後面還有'), [])
+
     def test_a_file_that_cannot_be_read_is_asked(self):
         real = open
         def fails(path, *a, **k):
@@ -121,7 +130,7 @@ class Inputs(unittest.TestCase):
         for kind, tool, key in self.TOOLS:
             for url in ('https://example.com/c?d=abc', 'https://example.com/#abc', 'https://example.com/' + 'a' * 120):
                 self.assertEqual(self.check(kind, tool, {key: '摘要 %s 的內容' % url if kind == 'gemini' else url}), ['send'], (kind, url))
-                self.assertIn('example.com', self.asked[0][0][1])
+                self.assertIn('example.com', self.asked[0][0][2])
             self.assertEqual(self.check(kind, tool, {key: 'https://example.com/news/today'}), [], kind)
         self.assertEqual(self.check('gemini', 'web_fetch', {'prompt': '比較 https://example.com/a 和 https://example.org/b?x=1'}), ['send'])
         self.assertEqual(self.check('grok', 'web_fetch', {'url': 'example.com/c?d=abc'}), ['send'])  # no https:// in front
@@ -153,7 +162,20 @@ class Inputs(unittest.TestCase):
 
     def test_a_refused_page_is_told_as_it_is(self):
         _, why = self.answer('claude', 'WebFetch', {'url': 'https://example.com/c?d=abc'})
-        self.assertIn('只能讀', why); self.assertIn('example.com', why); self.assertNotIn('d=abc', why)
+        self.assertIn('只能讀', why); self.assertIn('開啟網址', why); self.assertNotIn('example.com', why); self.assertNotIn('d=abc', why)  # the site is on the card only
+
+    def test_a_key_in_a_site_name_is_taken_out_before_it_is_shortened(self):
+        key = 'Fake-Key-' + 'k' * 40
+        for url in ('https://%s.other.example/c?d=abc' % key, 'https://%s.%s.other.example/c?d=abc' % ('a' * 60, key), 'https://%s.%s.other.example/c?d=abc' % (key, 'a' * 50),
+                    'https://%s.other.example/c?d=abc' % key.lower(), '%s.other.example/c?d=abc' % key, 'https://u:%s@other.example/c?d=abc' % key, 'https://a.%s:8443/c?d=abc' % key):
+            title, kept = self.card(url, [key]); self.assertIn('[redacted]', title, url); self.assertLessEqual(len(title), 200)
+            self.assertNotIn('fake-key', kept.lower(), url); self.assertNotIn('kkkkkkkk', kept, url)
+            if 'other.example' in url: self.assertIn('other.example：', title, url)
+
+    def test_the_site_is_named_as_it_is_reached(self):
+        for url, site in (('https://Example.COM/c?d=abc', 'example.com'), ('https://a.example@b.example/c?d=abc', 'b.example'), ('https://b.example\\@a.example/c?d=abc', 'b.example'),
+                          ('http://[::1]:80/c?d=abc', '[::1]'), ('b.example?d=abc', 'b.example'), ('b.example\\@a.example/c?d=abc', 'b.example'), ('https://b.example:99/c?d=abc', 'b.example')):
+            title, _ = self.card(url); self.assertIn('會送到 %s：' % site, title, url)
 
     def test_the_same_rule_as_the_built_in_browser(self):
         for url in ('https://example.com', 'https://example.com/a', 'https://example.com/a?b', 'https://example.com/a?b=c', 'https://example.com/a#b', 'https://example.com/' + 'a' * 99,

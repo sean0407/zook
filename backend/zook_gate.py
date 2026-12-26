@@ -717,11 +717,11 @@ def _emptied(path, data, tool):
     if tool in ('edit', 'strreplace', 'str_replace'):
         old, new = data.get('old_string', data.get('old_str')), data.get('new_string', data.get('new_str'))
         if not isinstance(old, str) or not isinstance(new, str) or new.strip(): return False
-        if size > 16 * MAX_INPUT: return data.get('replace_all') is True  # longer than any old_string; every place of it: not looked through, asked
+        every, past = data.get('replace_all') is True, size > 16 * MAX_INPUT  # past: longer than any old_string, so not looked through whole
         try:
-            with open(_expand(path), encoding='utf-8', errors='replace') as f: text = f.read()
+            with open(_expand(path), encoding='utf-8', errors='replace') as f: start = f.read(2 * 1024 * 1024); text = start if past else start + f.read()
         except OSError: return True  # there, but cannot be read: asked
-        return old.strip() == text.strip() or (data.get('replace_all') is True and not text.replace(old, '').strip())
+        return past and every or any(old.strip() == t.strip() or every and not t.replace(old, '').strip() for t in dict.fromkeys((start, text)))  # its start alone too
     return False
 
 

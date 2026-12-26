@@ -37,9 +37,16 @@ class Redactor:
         return text[:MAX_TEXT]
 
     def address(self, url):
-        """A web address for one line of a card: the keys taken out first, then only its start when it is long."""
-        clean = ' '.join(self.text(url).split())
-        return clean if len(clean) <= 90 else '%s…（只顯示開頭，全長 %d 字）' % (clean[:80], len(url))
+        """(the site a web address goes to, the address) for one line of a card: the keys taken out first, in capitals or not (a site's
+        name has none), then only the end of a long site's name, which says whose it is, and only the start of a long address."""
+        bare = '://' not in url
+        whole = re.sub(r'(://[^/?#\\]*)\\', r'\1/', 'https://' + url if bare else url, count=1)  # a \ ends the site's name, as a / does
+        clean = ' '.join(self.text(whole).split())
+        for secret in sorted(self.secrets, key=len, reverse=True): clean = re.sub(re.escape(secret), '[redacted]', clean, flags=re.I)
+        found = re.match(r'[^:/]*://(?:[^/?#]*@)?(\[[0-9A-Fa-f:.%]+\]|[^/?#:]*)', clean)
+        site = (found.group(1).lower() if found else '') or '這個網站'
+        clean = clean[len('https://'):] if bare else clean
+        return site if len(site) <= 70 else '…' + site[-69:], clean if len(clean) <= 90 else '%s…（只顯示開頭，全長 %d 字）' % (clean[:80], len(url))
 
     def value(self, value, redact_keys=True):
         if isinstance(value, dict):
