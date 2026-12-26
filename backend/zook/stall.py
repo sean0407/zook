@@ -70,6 +70,7 @@ def stall_switch(store, job, provider, account, model=''):
 
 def stall_finish(store, job):
     """Lock held. The reply is over: a stalled part that was not handed to a backup is said in the group, with why."""
+    again = '任務引擎會再試；連續三次沒完成才停下來等你決定。' if job.get('taskRole') == 'worker' else ''  # taskcheck.py task_failed_attempt
     now, waiting = job.pop('stallNow', None), job.pop('stallSwitch', None); job.pop('stallTakenUp', None)
     stall = now or waiting
     if not stall or job.get('status') != 'failed': return
@@ -78,9 +79,9 @@ def stall_finish(store, job):
     elif stall.get('acted'):
         _stall_note(store, job, '%%s 已經 %d 分鐘沒有任何動作，已停下這一份。它這次用過指令或可能已經對外做了一部分，換模型重做可能重複，所以沒有自動重做，請你決定要不要重做。' % stall['minutes'])
     elif waiting:  # handed on, but no backup got to start (each was unavailable or could not start)
-        _stall_note(store, job, '%%s 已經 %d 分鐘沒有任何動作，已停下這一份。備用模型都沒能接手，這一份沒有重做，請主持人或你接手。' % stall['minutes'])
+        _stall_note(store, job, '%%s 已經 %d 分鐘沒有任何動作，已停下這一份。備用模型都沒能接手，%s' % (stall['minutes'], again or '這一份沒有重做，請主持人或你接手。'))
     else:
-        _stall_note(store, job, '%%s 已經 %d 分鐘沒有任何動作，已停下這一份。沒有可用的備用模型，這一份沒有重做，請主持人或你接手。' % stall['minutes'])
+        _stall_note(store, job, '%%s 已經 %d 分鐘沒有任何動作，已停下這一份。沒有可用的備用模型，%s' % (stall['minutes'], again or '這一份沒有重做，請主持人或你接手。'))
 
 
 def quiet_why(kind, job, limit):

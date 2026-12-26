@@ -32,6 +32,7 @@ def _git(args, depth=0):
     sub, rest = args[i], args[i + 1:]
     plain = [a for a in rest if not a.startswith('-')]
     if sub == 'push' or sub in ('lfs', 'subtree', 'svn') and plain[:1] in (['push'], ['dcommit']) or sub == 'send-pack':
+        if sub == 'push' and not _TEXT[0]: return found + [_pushed(rest)]
         plain = plain[1:] if sub in ('lfs', 'svn') else [] if sub == 'subtree' else plain
         where = _host(plain[0]) if plain and ('://' in plain[0] or '@' in plain[0]) else _word(plain[0]) if plain else ''
         return found + [_hit('send', 'git push 到 %s' % (where or '預設的遠端'))]
@@ -99,11 +100,11 @@ def _gh(args):
         return [_hit('secret', '更改 GitHub 帳號或專案的登入金鑰（gh %s）%s' % (' '.join(subs[:3] if subs[0] == 'repo' else subs[:2]), where))] + ([_hit('send', 'gh %s%s' % (' '.join(subs[:2]), where))] if any(a in GH_ACTIONS for a in subs[1:4]) else [])
     if subs[:1] == ['api']:
         if any(a.split('=', 1)[0] in ('--field', '--raw-field', '--input') or re.match(r'-[fF]', a) for a in args) or any(re.fullmatch(r'(-X|--method)=?(POST|PUT|PATCH|DELETE)?', a, re.I) for a in args):
-            return [_hit('send', 'gh api %s' % _short(_word(subs[1]) if subs[1:2] else '', 50))]
+            return [_hit('send', 'gh api %s%s' % (_short(_word(subs[1]) if subs[1:2] else '', 50), _gh_deletes(args)))]
         return []
     if any(a in GH_ACTIONS for a in subs[1:4]) or subs[1:2] and subs[1] in GH_MORE and not _TEXT[0] and subs[0] not in ('search', 'alias', 'extension', 'browse'):
         if subs[1:2] == ['develop'] and any(a in ('-l', '--list') for a in args): return []
-        return [_hit('send', 'gh %s%s' % (' '.join(_word(a) for a in subs[:2] if _word(a)), where))]
+        return [_hit('send', 'gh %s%s%s' % (' '.join(_word(a) for a in subs[:2] if _word(a)), _gh_target(subs, args), where))]
     return []
 
 
@@ -125,7 +126,7 @@ def _curl(args, whole):
     if sends and (len(urls) > 1 or len(files) > 1 or '--next' in keys or '-:' in keys):  # several sends in one call: each must be shown on its own
         return [('split', '一個 curl 指令裡有多次傳送（%d 個目的地、%d 個檔案）' % (len(urls), len(files)))]
     where = next((w for w in map(_destination, urls) if w and '$' not in w), VARIED if any('$' in u or GLUED in u for u in urls) else '')
-    if sends: return [_hit('send', '%s到 %s' % (('檔案 %s ' % _names(_placed(files))) if files else '', where or ('' if urls else '網路')))]
+    if sends: return [_posted(words, files, where or ('' if urls else '網路'), whole)]
     if urls and all(_host(u) in LOOPBACK for u in urls) and not keys & {'-x', '--proxy', '--resolve', '--connect-to', '--socks5', '--socks5-hostname', '--preproxy'}: return []
     carried = [v for k, v in words if k in ('', '--url', '--url-query', '-H', '--header', '-A', '--user-agent', '-e', '--referer', '-b', '--cookie', '-u', '--user', '--oauth2-bearer', '-Q', '--quote') and v and _carries(v, whole)]
     return [_hit('send', '到 %s（網址或標頭帶入指令讀出的內容）' % (where or '網路'))] if carried else []
@@ -147,7 +148,8 @@ def _copies_out(args, name):
     if name not in ('sftp', 'ftp') and not any(map(away, plain)) and not unsure: return []
     local = [a for a in plain if not away(a) and a not in unsure] if name in ('scp', 'rsync') else []
     where = '、'.join(dict.fromkeys(_host(a) for a in plain if away(a) or name in ('sftp', 'ftp') and a not in unsure))
-    return [_hit('send', '%s到 %s' % (('檔案 %s ' % _names(_placed(local))) if local else '', where or (VARIED if unsure else '其他電腦')))]
+    said = '%s到 %s' % (('檔案 %s ' % _names(_placed(local))) if local else '', where or (VARIED if unsure else '其他電腦'))
+    return [_hit('send', said) if _TEXT[0] else _fit('send', _copied(args, name, unsure) or said, said)]
 
 
 APPLE_SEND = re.compile(r'''(?is)application\s*\(?\s*["'](?:Mail|Messages|Microsoft Outlook|Outlook|郵件|訊息|Slack|Telegram|WhatsApp|LINE|Spark|Airmail)["'].*?\bsend\b''')
@@ -159,8 +161,9 @@ def _uploads(name, args, whole):
     plain = _positional(args, UPLOAD_VALUED)
     said = ' '.join(plain)
     if any(a in ('--help', '-h', '--version', '--dry-run', '--dryrun') for a in args) or name == 'vercel' and '-v' in args: return []
-    if name in ('docker', 'podman') and '--push' in args or name in UPLOADERS and UPLOADERS[name].match(said) and _uploads_away(name, plain):
-        return [_hit('send', ' '.join([name] + [w for w in map(_word, plain[:2]) if w]))]
+    found = UPLOADERS[name].match(said) if name in UPLOADERS else None
+    if name in ('docker', 'podman') and '--push' in args or found and _uploads_away(name, plain):
+        return [_hit('send', ' '.join([name] + [w for w in map(_word, _shown(args, UPLOADERS[name], found)[:2] if found else plain[:2]) if w]))]
     if name == 'aws' and plain[:1] == ['s3'] and plain[1:2] in (['cp'], ['sync'], ['mv']) and plain[-1].startswith(('s3:', '$')): return [_hit('send', '到 %s' % (_host(plain[-1]) or 'aws s3'))]
     if name in HTTP_CLIENTS and '--offline' not in args and (any(re.fullmatch(r'(?i)post|put|patch|delete', a) for a in plain[:2]) or any(re.match(r'[\w.\[\]-]+(?::?=(?!=)|@)', a) for a in plain[1:])):
         return [_hit('send', '到 %s' % (_url_hosts([a for a in plain if not re.match(r'[\w.-]+:?[=@]', a)]) or '網路'))]
@@ -262,7 +265,7 @@ def _more_lines(parts, n, piped, command, depth, found):
     """What main does not look at, for the n-th simple command of a line: a file it empties, settings that choose what runs, a launcher's
     own files, a command handed on as text, key files among what find lists."""
     words = _redirects(parts[n])[0]; stripped = _start(words); name = os.path.basename(stripped[0]) if stripped else ''
-    out = _emptied_by(parts, n, piped, parts[n], stripped, name, stripped[1:]) + _settings(words, stripped, depth) + _shadowed(stripped, depth) + _launch_files(words, stripped, found)
+    out = _emptied_by(parts, n, piped, parts[n], stripped, name, stripped[1:]) + _settings(words, stripped, depth) + _shadowed(stripped, depth) + _launch_files(words, stripped, found) + _env_listed(words, stripped)
     out += _handed(name, stripped[1:], words, stripped, command, depth) if stripped else []
     return out + ([] if any(k == 'secret' for k, _ in found + out) else _piped_keys(parts, n, piped, words, stripped))
 
@@ -270,7 +273,7 @@ def _more_lines(parts, n, piped, command, depth, found):
 def _more_acts(name, args, plain, whole, depth, found):
     """What the programs above do, for one simple command."""
     if _TEXT[0]: return []
-    out = _uploads(name, args, whole)
+    out = _uploads(name, args, whole) + _service_acts(name, args, plain, whole)
     if _for_all(name, args) and (run := _launched(name, args, True)): out += _both(run, lambda w: _argv_boundaries(w, whole, depth + 1))
     if name in ('zstd', 'unzstd', 'xz') and '--rm' in args or name in ('7z', '7za', '7zz') and '-sdel' in args: out.append(_hit('delete', '（%s 壓縮後刪除原檔）' % name))
     if name == 'osascript' and APPLE_SEND.search(' '.join(args) + (whole if '<<' in whole else '')): out.append(_hit('send', '（用 AppleScript 寄信或傳訊息）'))

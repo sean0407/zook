@@ -159,6 +159,7 @@ def _short(text, most=60):
 def _where(path):
     """Where a file is, whole, for the card: in plain words (zook_gate_plain.py, #234); while decide() measures a card as before #234,
     the words of before."""
+    if _REMOTE[0]: return _far_name(path)  # on the other computer (ssh host <<EOF)
     return _where_plain(path) if _PLAIN[0] else _where_before(path)
 
 
@@ -174,7 +175,7 @@ def _where_before(path):
 
 
 def _names(paths):
-    if not _PLAIN[0]: return '、'.join(dict.fromkeys(_where(p) for p in paths if p))
+    if not _PLAIN[0] or _REMOTE[0]: return '、'.join(dict.fromkeys(_where(p) for p in paths if p))
     return '、'.join(_where(p) for p in dict.fromkeys(p for p in paths if p))  # one line per file named, even when two read alike
 
 
@@ -276,6 +277,7 @@ def _inner(command):
 def _split(command):
     """(simple commands, whether the quoting could be read). A simple command is a list of words; redirections stay in it."""
     clear = True
+    if _MARKED[0] == 'words': command = _mark_words(command)
     command = re.sub(r'(^|[\s;&|(])\d+(?=[<>])', r'\1' if _AS_ONE[0] else r'\1 ', command)  # the 2 of 2>/dev/null is which output, not a file: only when written right before it
     quoted = '"$' in command and IN_QUOTES not in command
     if quoted: command = re.sub(r'(?<=")\$(?=\{?\w+\}?")', IN_QUOTES, command)  # "$NAME": one word, whatever it holds
@@ -304,6 +306,7 @@ def _split(command):
             pipe, current = bool(re.search(r'(?<!\|)\|(?!\|)', w)) or pipe and not current, []  # |, |&, |( but not ||
         else:
             w = re.sub('[\ue000-\ue0ff]', lambda m: chr(ord(m.group()) - 0xE000), w) if hidden else w  # the text in quotes as it was
+            if _MARKED[0] == 'words': w = re.sub('[\ue200-\ue2ff]', lambda m: chr(ord(m.group()) - 0xE200), w)
             current.append(_Literal(w.replace(IN_QUOTES, '$').replace(IN_SINGLE, '$')) if IN_SINGLE in w else _Quoted(w.replace(IN_QUOTES, '$')) if quoted and IN_QUOTES in w else w)
     _PIPED[0], _JOINS[0] = piped, joins + [mark]  # which simple commands read what the one before them writes (… | bash)
     return parts, clear
@@ -376,6 +379,7 @@ def command_boundaries(command, depth=0):
 def _command_boundaries(command, depth=0):
     if not isinstance(command, str): return []
     if depth > 4: return [_hit('unclear', '（指令包了太多層）')]
+    if not _MARKED[0] and _ESCAPED.search(command): return _marks_as_words(command, depth)
     if _AS_ONE[0] or not MIXED.search(command): return _line_boundaries(command, depth)
     was, text, _AS_ONE[0], _TEXT[0] = _AS_ONE[0], _TEXT[0], True, True  # true;>x command: main reads ;> as one word, which is the least that is asked
     try: least = _line_boundaries(command, depth)
@@ -388,18 +392,20 @@ def _line_boundaries(command, depth):
     _LINES.append(command); _FOLDERS[0] = _FOLDERS[0] if depth else {}  # a cd here leads the searches inside it too; each line's folders read anew (#490)
     if not depth: _PATH_DIRS[0] = []
     parts, clear = _split(_without_inner(command)); piped = _PIPED[0]  # what runs inside $( … ) is read on its own below, and is counted once
-    joins, own, text = _JOINS[0], _own_parts(command), _TEXT[0]
+    joins, own, text, far = _JOINS[0], _own_parts(command), _TEXT[0], _REMOTE[0]
     frame = _frame(parts, joins, own, own is None and bool(re.search(r'(?<!<)<<(?!<)', command)))  # its text may not be told apart: where a cd in it leads is not known
     _AT.append(frame)
     try:
         for inner in _inner(command): found += [_hit('unclear', '（括號沒有成對）')] if inner is None else command_boundaries(inner, depth + 1)
         if not clear: found.append(_hit('unclear', '（引號沒有成對）'))
         if _glob_runs(command): found.append(_hit('unclear', '（檔名的寫法會執行其他指令）'))
+        there, lines = _far_text(command, parts)  # ssh host <<EOF: these lines run on that computer
         for n, argv in enumerate(parts):
-            frame['at'] = n; _TEXT[0] = text or _is_text(argv, own)  # written to a file: the rules main has not are left out
+            _REMOTE[0] = there if n in lines else far; frame['at'] = n; _TEXT[0] = text or _is_text(argv, own)  # written to a file: the rules main has not are left out
             hits = _both(_redirects(argv)[0], lambda stripped: _one(parts, n, piped, stripped, command, depth))
-            found += hits + (_more_lines(parts, n, piped, command, depth, found + hits) if not _TEXT[0] else [])
-    finally: _LINES.pop(); _AT.pop(); _TEXT[0] = text
+            hits += _more_lines(parts, n, piped, command, depth, found + hits) if not _TEXT[0] else []
+            found += _far(hits, there) if n in lines else hits
+    finally: _LINES.pop(); _AT.pop(); _TEXT[0] = text; _REMOTE[0] = far
     return _unhidden(given, depth, found)  # what a quote in a here-document's text or a comment hid from this reading (#443, #444)
 
 
@@ -573,15 +579,15 @@ def _argv_boundaries(argv, whole, depth):
         program = os.path.basename(inner[0]) if inner and shutil.which(inner[0]) else ''  # a program's name, never a word that might be a password
         found.append(_hit('system', '用 %s 執行 %s' % (name, _word(program))))
         if inner: found += _both(rest[i:], lambda w: _argv_boundaries(w, whole, depth + 1))
-    if name in DELETE_COMMANDS: found.append(_hit('delete', _names(_placed(plain)) or '（%s）' % name))
+    if name in DELETE_COMMANDS: found.append(_deleted(name, args, plain))
     roots = _search_roots(name, args, whole, depth)
     if roots is not None:
         starts, reads = roots
         if name == 'find' and ('-delete' in args or any(a in ('-exec', '-execdir', '-ok', '-okdir') and i + 1 < len(args) and os.path.basename(args[i + 1]) in DELETE_COMMANDS for i, a in enumerate(args))):
-            found.append(_hit('delete', '（find 在 %s 裡找到的檔案）' % (_names(_placed(starts)) or '目前資料夾')))
+            found.append(_fit('delete', '（%s）' % _find_words(args), '（find 在 %s 裡找到的檔案）' % (_names(_placed(starts)) or '目前資料夾')))
         rooted, unknown = _rooted(starts)  # a relative folder from wherever the line's cds led
         if any(_secret_path(s) for s in rooted + starts): found.append(_hit('secret', '讀取 ' + _names([s for s in rooted + starts if _secret_path(s)])))
-        if reads and not any(map(_secret_main, rooted + starts)) and any(_holds_any(s) for s in rooted): found.append(_hit('secret', '（搜尋 %s，範圍包含 ~/.ssh 等金鑰資料夾）' % _names([s for s in rooted if _holds_any(s)])))
+        if reads and not any(map(_secret_main, rooted + starts)) and any(_holds_any(s) for s in rooted): found.append(_hit('secret', '（搜尋 %s，範圍包含%s）' % (_names([s for s in rooted if _holds_any(s)]), _kept_in(rooted))))
         elif unknown and not any(map(_secret_main, rooted + starts)): found.append(_hit('secret', '（搜尋的資料夾要執行時才知道，可能包含 ~/.ssh 等金鑰資料夾）'))
         if reads and name in GREPS and not any(k == 'secret' for k, _ in found): found += _keys_hit(_search_keys(name, args, rooted))
         if name == 'find':
@@ -593,17 +599,17 @@ def _argv_boundaries(argv, whole, depth):
                     if sub and os.path.basename(sub[0]) not in DELETE_COMMANDS: found += _both(sub, lambda w: _argv_boundaries(w, whole, depth + 1))
                     if not any(k == 'secret' for k, _ in found): found += _keys_hit(_found_keys(args[:i], rooted, sub))
     if name in ('mv', 'gmv') and plain and any('.Trash' in x or x.rstrip('/').endswith('/Trash') for x in [plain[-1]] + [y for t in [(_move_args(args) or ('', ''))[1]] if t for y in _placed([t])]):
-        found.append(_hit('delete', '%s（移到垃圾桶）' % _names(_placed((_move_args(args) or (None, ''))[0] or plain[:-1]))))
+        found.append(_trashed(name, (_move_args(args) or (None, ''))[0] or plain[:-1]))
     if name == 'ln' and any(a.startswith('-') and 's' in a.lstrip('-') or a == '--symbolic' for a in args):
         if any('ZOOK_SCRATCH' in a or _in_scratch(_abs(a)) for a in plain):  # a link to a scratch folder: what is moved through it lands there
             found.append(_hit('delete', '（建立連到暫存區的連結）'))
     if name in ('mv', 'gmv', 'zmv'): moved = _move_args(args)
     elif name == 'git' and 'mv' in args: moved = _move_args([a for a in args[args.index('mv') + 1:] if a not in ('-k', '-n', '--dry-run')])
     else: moved = None
-    if name == 'rsync' and any(a.startswith('--remove-s') for a in args): found.append(_hit('delete', '（rsync 傳完後刪除原檔）'))
+    if name == 'rsync' and any(a.startswith('--remove-s') for a in args): found.append(_rsync_deletes(args, True))
     if name == 'zip' and any(a in ('-m', '--move') or re.fullmatch(r'-[a-zA-Z0-9]*m[a-zA-Z0-9]*', a) for a in args): found.append(_hit('delete', '（zip 壓縮後刪除原檔）'))
     if name in ('tar', 'gtar', 'gnutar', 'bsdtar') and any(a.startswith('--remove') for a in args): found.append(_hit('delete', '（tar 打包後刪除原檔）'))
-    if name == 'rsync' and any(re.match(r'--del(?:ete.*)?$', a) for a in args): found.append(_hit('delete', '（rsync 刪除目的地多出來的檔案）'))
+    if name == 'rsync' and any(re.match(r'--del(?:ete.*)?$', a) for a in args): found.append(_rsync_deletes(args))
     if moved is not None:  # into a scratch folder: zook_clean_scratch deletes its files without asking, so moving one there is a delete
         sources, dest = moved; folders = _line_folders(whole)
         held = lambda s: not set(s) & set('$`*?[]{}\\') and (folders is not None or os.path.isabs(_expand(s))) and all(_own_scratch(os.path.join(f, _expand(s))) for f in folders or ['/'])
@@ -639,8 +645,8 @@ def _argv_boundaries(argv, whole, depth):
     closer = {'curl': _curl, 'wget': _wget}.get(name) or (_copies_out if name in COPY_OUT else None)
     if closer: found = before + _stricter(found[len(before):], _either(closer, args, name if name in COPY_OUT else whole))
     found += _more_acts(name, args, plain, whole, depth, found)
-    if name in CONNECT and plain: found.append(_hit('send', '連到 %s' % (VARIED if '$' in (_filled(plain[:1]) or plain)[0] else _host((_filled(plain[:1]) or plain)[0]) or '其他電腦')))
-    if name in MAIL_COMMANDS: found.append(_hit('send', '寄信給 %s' % ('、'.join(a for a in plain if re.fullmatch(r'[^@\s]+@[\w.-]+', a)) or '收件人')))
+    if name in CONNECT and plain: found.append(_connected(name, args, plain))
+    if name in MAIL_COMMANDS: found.append(_mailed(name, args, plain))
     if name == 'security': found.append(_hit('secret', '（鑰匙圈）security %s' % _word(plain[0] if plain else '')))
     if name in ('ssh-keygen', 'ssh-add'): found.append(_hit('secret', name))
     packages = lambda items: ' '.join(w for w in map(_word, items) if w)[:80]
@@ -692,7 +698,7 @@ def _argv_boundaries(argv, whole, depth):
     hits = [x for x in list(map(_secret_any, touched)) + [_secret_any(a, name not in ('echo', 'printf', 'test', '[', '[[', 'export', 'cd', 'pushd', 'chdir', 'ls')) for a in bare] if x]
     if extra := [h for h in hits if not any(k == 'secret' and _where(h) in {x.split(' ')[-1] for x in t.split('、')} for k, t in found)]: found.append(_hit('secret', _names(extra)))  # a key not on the card yet (cp ~/.ssh/a ~/.s?h/b)
     found += _more_secret(more, unpacked, found)  # wget -P ~/.ssh … (#494): after every key line main finds
-    return found
+    return _said_there(name, args, found)
 
 
 def command_summary(command):
@@ -751,7 +757,7 @@ def boundaries(tool, data, home=''):
     secret = [p for p in paths if _secret_path(p)]
     if secret: found.append(_hit('secret', '%s %s' % ('讀取' if low in READ_TOOLS else '修改', _names(secret))))
     if low in ('grep', 'semanticsearch', 'codebasesearch', 'filesearch') and not any(_secret_main(_abs(p)) for p in _paths(data)) and any(_holds_any(p) for p in (paths or [_CWD[0]])):
-        found.append(_hit('secret', '（搜尋 %s，範圍包含 ~/.ssh 等金鑰資料夾）' % _names([p for p in (paths or [_CWD[0]]) if _holds_any(p)])))
+        found.append(_hit('secret', '（搜尋 %s，範圍包含%s）' % (_names([p for p in (paths or [_CWD[0]]) if _holds_any(p)]), _kept_in(paths or [_CWD[0]]))))
     if low == 'grep' and not found:
         _FOLDERS[0] = {}
         found += _keys_hit(_tool_keys(data, paths or [_CWD[0]], data.get('output_mode') in ('files_with_matches', 'count') or tool == 'Grep' and 'output_mode' not in data))
@@ -847,13 +853,15 @@ def decide(tool, data, home=''):
     each 「無法判讀」) is read again with each here-document's text as one action (#415), and asked on one card when it fits."""
     away = outside_roots(tool, data, home)
     if away: return False, held_refusal(away)
-    was, _HEREDOC[0], _SEEN[0], _HIDDEN[0] = _HEREDOC[0], False, {}, False
+    was, _HEREDOC[0], _SEEN[0], _HIDDEN[0], _SCRIPTS[0] = _HEREDOC[0], False, {}, False, {}
     try:
         said = _verdict(tool, data, home)
         if said[0] == 'full': said = _merged_card(tool, data, home) or said  # exactly one plain python3 - <<'PY' text, nothing else risky
-    finally: _HEREDOC[0], _SEEN[0] = was, None
+    finally: _HEREDOC[0], _SEEN[0], read, _SCRIPTS[0] = was, None, _SCRIPTS[0], None
     if said[0] != 'ask': return said[1]
-    if (ask(said[1], True) if said[2] or _HIDDEN[0] else ask(said[1])): return True, ''  # found only past a hiding quote: never 總是同意
+    if (ask(said[1], True) if said[2] or _HIDDEN[0] else ask(said[1])):
+        if _scripts_changed(read, tool, data, home, said): return False, '要執行的腳本在等使用者核准時被改過了，沒有執行。請再試一次。'
+        return True, ''  # found only past a hiding quote: never 總是同意
     return False, '使用者沒有允許：%s。不要改用其他方法做這件事，直接告訴使用者沒有做。' % '；'.join(t for _, t in said[1])
 
 
@@ -927,6 +935,8 @@ _load('zook_gate_google.py')  # the built-in Google tools' drafts and Sheet writ
 _load('zook_gate_paths.py')  # keys behind a wildcard or /System/Volumes/Data, files run by themselves (#436, #439, #441)
 _load('zook_gate_acts.py')  # git, gh, curl, uploads, a command handed on as text, a file emptied
 _load('zook_gate_keys.py')  # key files by a bare name, inside what is searched, in another version, in code
+_load('zook_gate_card.py')  # what a card names: which files, which computer, which way, what runs there
+_load('zook_gate_services.py')  # services and databases, tokens shown, a CLI's own settings, scripts looked at again
 
 if __name__ == '__main__':
     sys.exit(main())
