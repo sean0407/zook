@@ -33,49 +33,83 @@ def gmail_keep(store, address, password):
 # ---- Keys inside a connector's settings
 KEY_MARK = re.compile(r'【已存金鑰(\d{1,9})】')
 _KEY_NAME = re.compile(r'(?i)token|passw(?:or)?d|passphrase|pwd|secret|authorization|(?:api|access|private|auth)[_-]?key|credential|cookie|(?:^|[_.-])(?:key|pat|pass|auth|sig|signature)$')
-_KEY_NOT = re.compile(r'(?i)^-*(?:no|disable|enable|skip|use)[_-]|tokens$|tokens?[_-]?(?:limit|count|budget|type)$|[_-](?:file|path|dir|url|name|env|var|stdin|store|helper|mode|method|type)$')  # --no-auth, MAX_TOKENS, TOKEN_LIMIT, SECRET_NAME, --password-stdin
-_KEY_PLAIN = re.compile(r'(?i)true|false|yes|no|on|off|none|null|\$\{?\w+\}?|\{\w+\}')  # nor a name to be filled in: $TOKEN, {prompt}
+_KEY_NOT = re.compile(r'(?i)^-*(?:no|disable|enable|skip|use)[_-]|tokens$|tokens?[_-]?(?:limit|count|budget|type)$|[_-](?:file|path|dir|url|name|env|var|stdin|store|helper|mode|method|type|provider)$|tokeni[sz]er')  # --no-auth, MAX_TOKENS, TOKEN_LIMIT, SECRET_NAME, --password-stdin
+_REF = r'(?:\$\{?\w+\}?|\$\{(?:env|input):[\w-]+\}|\$\([^()\n]*\)|`[^`\n]*`)'  # filled in when it runs: $TOKEN, ${TOKEN}, $(cat file)
+_PLACES = 'Users|home|root|Volumes|Library|Applications|private|etc|var|opt|run|tmp|usr|srv|mnt|app|data|config|secrets?|keys?|certs?|workspace'
+_SCHEME = re.compile(r'(?i:bearer|basic|token|api-?key|digest)')
+_KEY_PLAIN = re.compile(r'(?i)true|false|yes|no|on|off|none|null|%s|\{\w+\}|(?:%s[ =])?%s(?:[:/@._-]?%s)*(?:/[\w./ -]*)?' % (_SCHEME.pattern, _SCHEME.pattern, _REF, _REF)
+                        + r'|(?-i:(?:~|\.\.?)/\S*|/(?:%s)(?:[/:].*)?)' % _PLACES)  # nor where a file is
+_SIGN_IN = re.compile(r'(?i)[a-z]{1,10}\d?(?:[-_][a-z]{1,10}\d?){0,3}')  # --auth oauth: how to sign in, not a key
 _OPTION = r'--(?:[a-z]+(?:-[a-z0-9]+)*)?(?:=\S*)?|-[a-z]+(?:-[a-z]+)*(?:=\S*)?|-[A-Za-z]'  # the next option, not the value of the one before
-_KEY_WORD = r'''(?:"[^"\n]*"|'[^'\n]*'|\\.|[^\s"'\\%s])+|["'][^\s"']+'''  # as a shell reads it, with its quotes
+_KEY_WORD = r'''(?:"[^"\n]*"|'[^'\n]*'|\$\([^()\n]*\)|\\.|[^\s;"'\\%s])+|["'][^\s"']+'''  # as a shell reads it, with its quotes
 _KEY_PARTS = (  # (before)(the key); a named group n must be the name of a key
     re.compile(r'(://[^/\s:@]*:)([^/\s@]+)(?=@)'),
     re.compile(r'((?P<n>[A-Za-z0-9_.-]+)\\?(?P<q>["\'])\s*:\s*\\?(?P=q)(?:(?:bearer|basic|token)\s+)?)((?:\\.|(?!(?P=q))[^\n])+)', re.I),  # "name": "value"
-    re.compile(r'((?P<n>[A-Za-z0-9_.-]+)\\?["\']?\s*:\s*(?:(?:bearer|basic|token)\s+)?)(?!//)([^\s"\'\\\[{][^"\'\n]*)', re.I),  # a header, to its end
-    re.compile(r'((?<![\w-])--?(?P<n>[A-Za-z0-9_.-]+)\s+)(?!(?:%s)(?:[\s"\';|&]|$))(%s)' % (_OPTION, _KEY_WORD % '')),  # --name value, in a command inside the command
+    re.compile(r'((?<![\w./@-])(?P<n>[A-Za-z0-9_.-]+)\\?["\']?\s*:\s*(?:(?:bearer|basic|token)\s+)?)(?!//)([^\s"\'\\\[{][^"\'\n]*)', re.I),  # a header, to its end; not image/name:latest
     re.compile(r'(\bbearer\s+)([A-Za-z0-9._~+/=-]{8,})', re.I),
-    re.compile(r'((?P<n>[A-Za-z0-9_.-]+)=)(%s)' % (_KEY_WORD % '&#')),  # NAME=value, --name=value, ?name=value
+    re.compile(r'((?<![A-Za-z0-9_.-])(?!--env=)(?P<n>[A-Za-z0-9_.-]+)=)(%s)' % (_KEY_WORD % '&#')),  # NAME=value, --name=value, ?name=value, --env=NAME=value
     re.compile(r'()((?<![A-Za-z0-9_-])(?:(?:sk|pk|rk|xai|ghp|gho|ghs|glpat|hf|xox[abprs])[-_][-_A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|AIza[-_A-Za-z0-9]{12,}|AKIA[0-9A-Z]{12,}|eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{4,}))'))
 
 
 def key_named(name): return bool(_KEY_NAME.search(name)) and not _KEY_NOT.search(name)
 
 
-def _key_plain(value): return any(_KEY_PLAIN.fullmatch(value.strip(ends)) for ends in ('"\'', '"\' ,}]'))
+def _key_plain(value, name=''):
+    """Whether a value that stands where a key would is an ordinary setting. The one place this is decided, for every kind of text."""
+    return bool(KEY_MARK.search(value)) or any(_KEY_PLAIN.fullmatch(value.strip(ends)) for ends in ('"\'', '"\' ,}]')) or bool(re.search(r'(?i)(?:^|[_.-])auth$', name) and _SIGN_IN.fullmatch(value.strip('"\'')))
 
 
 def _keys_out(text, put):
     """The text with each key in it given to put(key, its name or ''), which says what stands there instead."""
     def swap(found):
         name, value = found.groupdict().get('n'), found.group(found.re.groups)
-        return found.group(0) if (name is not None and not key_named(name)) or _key_plain(value) else found.group(1) + put(value, name or '')
+        return found.group(0) if (name is not None and not key_named(name)) or _key_plain(value, name or '') else found.group(1) + put(value, name or '')
     for part in _KEY_PARTS: text = part.sub(swap, text)
     return text
+
+
+def _words_out(words, put):
+    """The words of a command, with the keys in them swapped. None stands between two commands."""
+    out, flag, before = [], '', ''
+    for word in words:
+        if word is None: out.append(None); flag = before = ''; continue
+        whole = re.fullmatch(r'(-{0,2}([A-Za-z0-9_.-]+)=)(.+)', word, re.S)
+        if flag and not re.fullmatch(_OPTION, word) and not _key_plain(word, flag.rstrip(':')): new = put(word, flag.rstrip(':'))
+        elif re.fullmatch(r'-\w*c', before): new = _script_out(word, put)
+        elif whole and key_named(whole.group(2)):
+            name, value = whole.group(2), whole.group(3); new = whole.group(1) + (_keys_out(value, put) if _key_plain(value, name) else put(value, name))
+        else:
+            new = _keys_out(word, put)
+            if re.search(r'\s', new): new = _script_out(new, put)
+        if not (flag.endswith(':') and _SCHEME.fullmatch(word)):  # Authorization: Bearer VALUE, as three words
+            bare = word.strip('"\''); flag = bare if re.fullmatch(r'--?[A-Za-z0-9_.-]+|[A-Za-z0-9_.-]+:', bare) and key_named(bare.rstrip(':')) else ''
+        out.append(new); before = word
+    return out
+
+
+_SCRIPT = re.compile(r"""([;&|()<>\n]+)|(?:\$\([^()\n]*\)|`[^`\n]*`|"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^\s;&|()<>])+""", re.S)
+_QUOTED = re.compile(r"""(?s)"(?:\\.|[^"\\])*"|'[^']*'""")
+
+
+def _script_out(text, put):
+    """A command inside a command (sh -c '…'), read as a shell reads it: its words keep their quotes, and ; & | ( ) and a new line end one."""
+    pieces = list(_SCRIPT.finditer(text))
+    if len(pieces) == 1 and pieces[0].group(0) == text:  # one word: only what is inside its quotes can be a command again
+        return _QUOTED.sub(lambda q: q.group(0)[0] + _script_out(q.group(0)[1:-1], put) + q.group(0)[-1], _keys_out(text, put))
+    out, at = [], 0
+    for piece, new in zip(pieces, _words_out([None if p.group(1) else p.group(0) for p in pieces], put)):
+        out += [text[at:piece.start()], piece.group(0) if new is None else new]; at = piece.end()
+    return ''.join(out) + text[at:]
 
 
 def command_keys_out(command, put):
     """A command line with the keys in it swapped by put(): --api-key VALUE, --token=VALUE, NAME=VALUE, a header, an address."""
     try: words = shlex.split(command)
-    except ValueError: return _keys_out(command, put)
-    out, swaps, flag, before = [], [], '', ''
+    except ValueError: return _script_out(_keys_out(command, put), put)
+    swaps = []
     def note(value, name):
         mark = put(value, name); swaps.append((value, mark)); return mark
-    for word in words:
-        whole = re.fullmatch(r'(-{0,2}([A-Za-z0-9_.-]+)=)(.+)', word, re.S)
-        if flag and not re.fullmatch(_OPTION, word) and not _key_plain(word): new = note(word, flag)
-        elif whole and not re.fullmatch(r'-\w*c', before) and key_named(whole.group(2)) and not _key_plain(whole.group(3)): new = whole.group(1) + note(whole.group(3), whole.group(2))
-        else: new = _keys_out(word, note)
-        flag = word if re.fullmatch(r'--?[A-Za-z0-9_.-]+', word) and key_named(word) else ''
-        out.append(new); before = word
+    out = _words_out(words, note)
     if out == words: return command
     text = command  # as it was typed, when swapping there gives the same words; else written again
     for value, mark in sorted(swaps, key=lambda x: -len(x[0])): text = text.replace(value, mark)
@@ -100,7 +134,7 @@ def connector_hidden(record, known=()):
         return '【已存金鑰%s】' % number
     if out.get('command'): out['command'] = command_keys_out(out['command'], put)
     if out.get('url'): out['url'] = _keys_out(out['url'], put)
-    if env: out['env'] = {k: put(v) if key_named(k) and not _key_plain(v) else _keys_out(v, put) for k, v in env.items()}
+    if env: out['env'] = {k: put(v) if key_named(k) and not _key_plain(v, k) else _script_out(_keys_out(v, put), put) for k, v in env.items()}
     if found:
         for one in [out.get('oauth')] + list(out.get('otherAccounts') or []):  # a sign-in remembers the address it is for
             for key in ('url', 'resource'):
@@ -216,8 +250,7 @@ def custom_no_key(item, old):
     """A custom CLI is saved as it is typed, so a key is not taken there. What was already saved may stay as it is."""
     found = []
     def look(value, name):
-        kind = re.search(r'(?i)(?:^|[_.-])auth$', name) and not (re.search(r'\d', value) and len(value) >= 8)  # --auth oauth: how to sign in, not a key
-        if not kind and not re.match(r'["\']?(?:[/~.`]|\$\(|https?:)', value): found.append(value)
+        if not re.match(r'["\']?(?:[/~.`]|\$\(|https?:)', value): found.append(value)
         return value
     for key in CUSTOM_LINES:
         if item.get(key) != (old or {}).get(key): command_keys_out(item.get(key) or '', look)

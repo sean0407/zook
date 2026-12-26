@@ -21,6 +21,41 @@ ENV, ARG, URL, DB = 'FAKEenv 值 "1', 'FAKEarg-12345678', 'FAKEurl-12345678', 'F
 ALL = ('FAKEenv', 'FAKEarg', 'FAKEurl', 'FAKEdb')
 
 
+ORDINARY = [  # how connectors are commonly started: nothing here is a key
+    'npx -y @modelcontextprotocol/server-filesystem /Users/a/Documents /Users/a/secrets',
+    'npx -y @modelcontextprotocol/server-memory',
+    'npx -y @playwright/mcp@latest --headless --browser chrome',
+    'npx -y mcp-remote https://mcp.example.com/sse --header "Authorization: Bearer ${AUTH_TOKEN}"',
+    'npx -y mcp-remote https://mcp.example.com/mcp 3334 --transport http-only --header Authorization:${AUTH_HEADER}',
+    'npx -y @example/server --api-key $API_KEY --region us-east-1',
+    'npx -y @example/server --token="${TOKEN}" --log-level debug',
+    'npx -y @example/server --auth oauth2 --port 3000',
+    'npx -y @example/server --auth-type api-key --max-tokens 4096 --tokenizer gpt2',
+    'uvx mcp-server-git --repository /Users/a/code/token-service',
+    'uvx mcp-server-fetch --user-agent "Mozilla/5.0 (Macintosh)" --ignore-robots-txt',
+    'uvx --from git+https://github.com/a/b@v1.2 tool --auth azure-ad',
+    'uvx --python 3.12 mcp-server-sqlite --db-path ~/data/test.db',
+    'uvx awslabs.core-mcp-server@latest --credential-provider env',
+    'docker run -i --rm -e GITHUB_PERSONAL_ACCESS_TOKEN ghcr.io/github/github-mcp-server',
+    'docker run -i --rm -e API_KEY=$API_KEY -e LOG_LEVEL=info mcp/server:latest',
+    'docker run -i --rm -e "API_KEY=${API_KEY}" -e AUTH=oauth ghcr.io/a/secret-server:latest',
+    'docker run -i --rm --env-file /Users/a/.env -v /Users/a/secrets:/secrets:ro mcp/server',
+    'docker run -i --rm -e GOOGLE_APPLICATION_CREDENTIALS=/app/creds.json -p 8080:8080 mcp/gcp',
+    'docker run --rm -i --network host mcp/postgres postgresql://user:$PGPASSWORD@localhost:5432/db',
+    'node /Users/a/mcp/build/index.js --stdio',
+    'node --max-old-space-size=4096 server.js --auth none --key ./certs/server.key',
+    'node "/Users/a/my server/index.js" --config ~/.config/mcp.json',
+    'env NODE_ENV=production TOKEN=$TOKEN node dist/index.js',
+    'python3 -m mcp_server --auth basic --password-stdin',
+    'python3 /Users/a/server.py --token-file ~/.token --verbose',
+    "python3 -c 'from server import main; main()'",
+    'sh -c \'cd /Users/a/mcp && API_KEY="$API_KEY" node index.js 2>&1 | tee log.txt\'',
+    'bash -lc \'(server --auth sso --password ${PW}) || server --token "$(cat ~/.token)" & wait\'',
+    'bash -c \'export TOKEN=$(cat /run/secrets/token); exec server --header "X-Api-Key: $TOKEN"\'',
+    'bash -c "docker run -i -e \\"TOKEN=$TOKEN\\" mcp/server; echo done"',
+    'bash -c "server --api-key $KEY\nserver --secret \'${SECRET}\'"']
+
+
 class ConnectorKeysTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(); self.root = Path(self.temp.name); self.keys = self.root / 'keys'; self.keys.mkdir(); (self.root / 'home').mkdir()
@@ -149,6 +184,17 @@ class ConnectorKeysTest(unittest.TestCase):
             self.assertEqual([c['id'] for c in self.store.data['connectors']], ['here', 'b', 'd', 'e']); self.assertNotIn('connectorsLeft', self.store.data)
         for odd in ('x', [1, {'id': 1, 'name': 2}, {'id': 'z'}], {'a': 1}): self.assertNotIn('connectorsLeft', m.backup_check(dict(copy, connectors=[], connectorsLeft=odd)))
 
+    def test_ordinary_settings_come_back_whole_where_the_connector_is_gone(self):
+        kept = ["sh -c 'server --auth oauth'", """sh -c 'server --token "$TOKEN"; echo done'"""] + ORDINARY
+        for n, command in enumerate(kept):
+            with patch.object(m, 'connector_first_test', lambda *a, **k: (False, {})): self.assertEqual(self.req('POST', '/api/connectors', dict(name='Kept %d' % n, transport='stdio', command=command, env={'AUTH': 'oauth', 'API_KEY': '${API_KEY}'}))[0], 201, command)
+        self.assertEqual(self.kept(), {})  # nothing in them is a key
+        with patch.object(m, 'connector_first_test', lambda *a, **k: (False, {})): code, made = self.req('POST', '/api/connectors', dict(name='Key', transport='stdio', command="sh -c 'server --auth oauth --token \"%s\"; echo done'" % ARG))
+        self.assertEqual(code, 201); self.assertEqual(self.config(made['id'][5:])['args'][1], 'server --auth oauth --token "%s"; echo done' % ARG); self.assertTrue(self.kept()); self.nowhere()
+        name = m.backup_write(self.store, 'manual', self.store.data); self.store.data['connectors'] = []; self.store.save(); out = self.restore(name)
+        self.assertEqual([c['command'] for c in self.store.data['connectors']][:-1], kept); self.assertEqual({json.dumps(c['env']) for c in self.store.data['connectors'][:-1]}, {json.dumps({'AUTH': 'oauth', 'API_KEY': '${API_KEY}'})})
+        self.assertEqual(out['connectorKeys'], ['Key'])
+
     def test_a_data_file_that_cannot_be_read_names_them_too(self):
         plain = dict(self.older()[0], id='plain', name='Plain', command='/usr/bin/true', env={})
         self.store.data['connectors'] = self.older() + [plain]; self.store.save(); m.backup_write(self.store, 'manual', self.store.data); self.store.path.write_text('{"bots": [')
@@ -260,6 +306,17 @@ class FindingKeysTest(unittest.TestCase):
                               ("sh -c 'API_KEY=\"ab cd\" server'", ['"ab cd"']), ("sh -c 'server --token -Ab12345678 --verbose'", ['-Ab12345678']),
                               ('sh -c "server --api-key abc\\"d e\\"f"', ['abc"d e"f'])): self.check(command, *keys)
         for command in ("sh -c 'server --api-key \"$KEY\" --port 1'", "sh -c 'server --auth --token --port 3000'"): self.check(command)
+
+    def test_common_commands_stay_as_they_are(self):
+        self.assertGreaterEqual(len(ORDINARY), 30)
+        for command in ORDINARY + ["sh -c 'server --auth oauth'", """sh -c 'server --token "$TOKEN"; echo done'"""]: self.check(command)
+
+    def test_a_key_beside_what_a_shell_reads(self):
+        for command, keys in (("sh -c 'server --token abcd1234; echo done'", ['abcd1234']), ("sh -c 'a --auth oauth && b --api-key abcd1234|tee x'", ['abcd1234']), ("sh -c '(API_KEY=abcd1234 server)'", ['abcd1234']),
+                              ("sh -c 'server --token abcd1234\nother'", ['abcd1234']), ("sh -c 'server --header \"X-Api-Key: ab cd\"; echo'", ['ab cd']), ("sh -c 'server --token \"ab;cd\"&'", ['"ab;cd"']),
+                              ("ssh host 'server --token abcd1234; echo done'", ['abcd1234']), ('sh -c "bash -c \'server --token abcd1234\'"', ['abcd1234']), ("sh -c 'x --cmd=\"server --token abcd1234\"'", ['abcd1234']),
+                              ("sh -c 'echo Authorization: Bearer abcd1234 | x'", ['abcd1234']), ("sh -c 'server \"--token\" abcd1234'", ['abcd1234']), ('docker run --env=API_KEY=abcd1234 --env=MODE=fast x', ['abcd1234']), ('npx pkg --auth user:pw', ['user:pw']), ('npx pkg --auth 9f8e7d6c5b4a', ['9f8e7d6c5b4a']), ('npx pkg --auth abcdefghijklmnopqrst', ['abcdefghijklmnopqrst']), ('npx pkg --token oauth', ['oauth']),
+                              ('npx pkg --token ab;cd', ['ab;cd']), ('npx pkg --token /aB3xK9+zz==', ['/aB3xK9+zz==']), ('npx pkg "Server=x;Password=ab12;Database=y"', ['ab12']), ('npx pkg --token "${T:-abcd1234}"', ['${T:-abcd1234}'])): self.check(command, *keys)
 
     def test_a_key_that_starts_like_an_option(self):
         self.check('npx pkg --token -Ab12345678 --port 3000', '-Ab12345678'); self.check('npx pkg --token --9fA_xyz', '--9fA_xyz')
