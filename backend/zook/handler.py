@@ -519,10 +519,10 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as exc: return self.error(400, str(exc))
                 record['origin'] = ident
                 with store.lock:
-                    store.data['connectors'].append(record)
                     st = store.data['settings']; shared = st.get('sharedMcp') or []; was_on = ident in shared
                     st['sharedMcp'] = [x for x in shared if x != ident]
-                    store.save()
+                    try: store.add('connectors', record)
+                    except Exception: st['sharedMcp'] = shared; raise
                 on, test = connector_first_test(store, 'zook:' + record['id'], was_on)
                 return self.respond(201, dict(id='zook:' + record['id'], name=record['name'], on=on, test=test))
             if path == '/api/connector-catalog' and self.command == 'GET' and not self.device: return self.respond(200, catalog_view(store))

@@ -77,6 +77,17 @@ class Files(Base):
             got = self.again().data; self.assertEqual(got['settings']['rules'], '備份裡的', (key, bad)); self.assertTrue(got['settings']['recovered']['backup'])
 
 
+class FailedAdd(Base):
+    def test_a_team_that_cannot_be_saved_leaves_nothing(self):
+        app = server.App.__new__(server.App); app.store = self.store; before = json.dumps(self.store.data, sort_keys=True)
+        role = lambda n: dict(name=n, jobTitle='職稱', persona='個性')
+        body = dict(goal='目標', team='新團隊', roles=[role('甲一'), role('乙二'), role('丙三'), role('丁四')])
+        with mock.patch.object(server, 'clean_team_role', lambda raw, seen: dict(raw)), mock.patch.object(server, 'team_role_model', lambda *a: {}), mock.patch.object(server, 'team_instructions', lambda *a: 'x'), mock.patch.object(server.Store, 'save', side_effect=FULL):
+            with self.assertRaises(OSError): app.create_team(body)
+        after = json.loads(json.dumps(self.store.data)); after['settings'].pop('sections', None); want = json.loads(before); want['settings'].pop('sections', None)
+        self.assertEqual((after['bots'], after['groups']), (want['bots'], want['groups'])); self.assertNotIn('新團隊', self.store.data['settings'].get('sections') or [])
+
+
 class Copies(Base):
     def test_a_restore_that_cannot_write_says_so_and_leaves_the_main_file(self):
         name = server.backup_write(self.store, 'manual', self.store.data); before = self.store.path.read_bytes()
