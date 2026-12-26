@@ -653,6 +653,11 @@ class Forms(unittest.TestCase):
         put('said.sql', "INSERT INTO t VALUES ('DROP TABLE users');\n"); self.says('delete', ('psql -f said.sql app', '可能會刪除資料（'))
         put('move.sql', '-- DROP TABLE users;\nDO $$ BEGIN /* DROP TABLE users; */ PERFORM 1; END $$;\nCREATE FUNCTION f() RETURNS int AS $f$ SELECT 1 -- DROP TABLE users\n $f$ LANGUAGE sql;\n'); self.free('psql -f move.sql app')
         put('move.sql', '-- DROP TABLE users;\nDO $$ BEGIN PERFORM 1; END $$; DROP TABLE old_ones;\n'); self.says('delete', ('psql -f move.sql app', '刪除資料表 old_ones（')); self.assertNotIn('users', self.titles('delete', 'psql -f move.sql app'))
+        put('n.sql', 'DROP TABLE old_users;\n'); line = "echo 'DROP TABLE staging;' > n.sql; psql -f n.sql app"
+        self.says('delete', (line, '刪除資料表 staging，檔案裡可能還有其他刪除')); self.assertNotIn('old_users', self.titles('delete', line))
+        put('rows.sql', "COPY t (a) FROM stdin;\nit's DROP TABLE users;\n\\.\nDROP TABLE old_ones;\n"); self.says('delete', ('psql -f rows.sql app', '刪除資料表 old_ones')); self.assertNotIn('users', self.titles('delete', 'psql -f rows.sql app'))
+        for text in ('copy a from stdin;\n' * 25000, 'copy ' * 100000, ''.join('$a%d$ ' % i for i in range(3000)) + ''.join('$a%d$ ' % i for i in range(2999, -1, -1)), '/* ' * 170000, "'" * 499999):
+            put('large.sql', text + '\nDROP TABLE users;\n'); began = time.time(); self.asked('delete', 'psql -f large.sql app'); self.assertLess(time.time() - began, 3, text[:20])
         put('two.sql', "INSERT INTO t VALUES ('please drop table', 'made-up-pw');\n"); self.assertNotIn('made-up', str(self.card('psql -f two.sql app')))
         for text in ("DO $$ BEGIN DROP TABLE users; END $$;\n", "SELECT 'it\\'s'; -- '\nDROP TABLE users;\n", "SELECT 'open;\nDROP TABLE users;\n", '/* a /* b */ DROP TABLE users; */\n', '/* open\nDROP TABLE users;\n'):
             put('odd.sql', text); self.says('delete', ('psql -f odd.sql app', '可能會刪除資料（')); self.assertNotIn('users', self.titles('delete', 'psql -f odd.sql app'))

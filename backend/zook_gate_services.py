@@ -52,10 +52,11 @@ def _service_loses(name, args, text=''):
         named = lambda m: '、'.join(mid(' '.join(re.sub(r'["`]', '', w).split()), 60) for w in re.findall(SQL_NAME, m.group(4)))
         said = lambda t: [SQL_SAID[(m.group(1) or m.group(2) or m.group(3)).lower()] % (' ' + named(m) if named(m) else '（看不出名稱）') for m in SQL_LOSES.finditer(t)]
         sure, _, maybe = text.partition(SQL_MAYBE); found = said(' '.join(args) + ' ' + sure)
-        if not found and SQL_LOSES.search(maybe): return '可能會刪除資料（%s 要執行的檔案裡有刪除的語句，看不出會不會執行、會刪掉什麼）' % name  # no name that is not sure
+        more = SQL_LOSES.search(maybe)  # not sure to run: said, and never by name
+        if more and not found: return '可能會刪除資料（%s 要執行的檔案裡有刪除的語句，看不出會不會執行、會刪掉什麼）' % name
         if not found and SQL_TOO_LONG in text: return '（%s 要執行的檔案太大，讀不完，可能會刪除資料）' % name
         if not found and SQL_UNREAD in text: return '（%s 要執行的檔案讀不到，可能會刪除資料）' % name
-        return '%s（%s）' % (mid(_few(found, 2), 150), name) if found else ''
+        return '%s%s（%s）' % (mid(_few(found, 2), 130), '，檔案裡可能還有其他刪除' if more else '', name) if found else ''
     found = SERVICE_LOSES[name].match(_service_words(args))
     if not found: return ''
     shown = found.group().split()[-1:] if name == 'redis-cli' else _shown(args, SERVICE_LOSES[name], found)  # redis-cli: any word before it may be the password
@@ -72,18 +73,20 @@ def _sql_given(whole):
     return ' '.join(before[1:]) if before[:1] in (['echo'], ['printf']) else ''
 
 
-def _sql_runs(name, text):
+def _sql_runs(name, text, depth=0):
     """(what a file of SQL runs, what it only may run): without its comments; words inside a text ('…', which EXECUTE may run) only may.
     So may what is between $$ and $$. A file whose quotes cannot be told apart for sure (a backslash, a quote left open): all of it."""
-    if re.search(r"""\\['"]""", text): return '', text
     texts, out, at = [], [], 0; my = name != 'psql'
+    head, end, rest = text.rpartition('\n\\.')  # rows of COPY … FROM stdin, up to a line \. : no statements
+    if end and not my: text = SQL_ROWS.sub(lambda m: texts.append(m.group(2)) or m.group(1), head + end) + rest
+    if depth > 2 or re.search(r"""\\['"]""", text): return '', '\n'.join([text] + texts)
     for m in SQL_PIECES[my].finditer(text):
         piece = m.group()
-        if piece in ("'", '"', '`', '/*') or piece[0] == '$' and not m.group(1) or piece[:2] == '/*' and '/*' in piece[2:]: return '', text
+        if piece in ("'", '"', '`', '/*') or piece[0] == '$' and not m.group(1) or piece[:2] == '/*' and '/*' in piece[2:]: return '', '\n'.join([text] + texts)
         if piece[0] == '`' or piece[0] == '"' and not my: continue  # a name
         out += [text[at:m.start()], ' ']; at = m.end()
         if piece[0] in '\'"': texts.append(piece[1:-1])
-        if piece[0] == '$': texts += _sql_runs(name, piece[len(m.group(1)):-len(m.group(1))])
+        if piece[0] == '$': texts += _sql_runs(name, piece[len(m.group(1)):-len(m.group(1))], depth + 1)
     return ''.join(out) + text[at:], ' ;\n'.join(texts)
 
 
@@ -104,8 +107,8 @@ def _sql_files(name, args, whole):
     if name == 'psql': files += _letter_values(args, 'f', 'cdhpULvPRTFo') + [a.split('=', 1)[1] if '=' in a else ''.join(args[i + 1:i + 2]) for i, a in enumerate(args) if a.split('=', 1)[0] == '--file']
     text = maybe = ''
     for one in _filled(files):
-        if _writes(one): text += '\n' + whole
         places, known = _sql_places(one)
+        if _writes(one): text += '\n' + whole; known = False  # what is in it now may be gone before it runs
         for place in places:
             try: data = _script_bytes(_abs(place))
             except (FileNotFoundError, NotADirectoryError): continue  # no such file: nothing runs
@@ -124,6 +127,7 @@ SQL_TOO_LONG = '\ue3fe'  # a file too big to read: what it deletes is not known
 SQL_UNREAD = '\ue3fd'  # one Zook may not read, or that is no plain file
 SQL_MAYBE = '\ue3fc'  # what comes after it only may run
 # A comment, a text or a quoted name of a file of SQL; the opening mark alone when it is never closed. /*! … */: MySQL runs what is in it.
+SQL_ROWS = re.compile(r'(?im)^([ \t]*copy\b[^;]{0,2000}?\bfrom\s+stdin\b[^;]{0,300};[^\n]*\n)([\s\S]*?^\\\.)')
 SQL_PIECES = [re.compile(r"""%s|/\*(?!M?!)(?:(?:(?!\*/)[\s\S])*\*/)?|'(?:(?:[^']|'')*')?|"(?:(?:[^"]|"")*")?|`(?:[^`]*`)?""" % own) for own in (r'--[^\n]*|(\$\w*\$)[\s\S]*?\1|\$\w*\$', r'--(?=\s|$)[^\n]*|#[^\n]*')]  # psql, then MySQL: # is a comment, and -- only before a space
 
 
