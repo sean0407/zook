@@ -633,12 +633,12 @@ def _argv_boundaries(argv, whole, depth):
         files += [v[1:].split(';')[0] for i, a in enumerate(args) for v in [a.split('=', 1)[1] if a.startswith('--') and '=' in a and a.split('=', 1)[0] in CURL_SEND else args[i + 1] if a in CURL_SEND and i + 1 < len(args) else '']
                   if '@' in v and v.split('=', 1)[-1].startswith('@') for v in [v.split('=', 1)[-1]]]
         urls = _curl_addresses(args)
-        globbed = any(set(re.sub(r'\$\{\w+[^}]*\}', '', u)) & set('{}[]') for u in urls)  # curl may turn it into many addresses (host or path); -g can be undone by a later option
+        globbed = any(set(u) & set('{}[]') for u in urls)  # curl may turn it into many addresses (host or path); -g can be undone by a later option
         if sends and any(a in ('-K', '--config') or a.startswith('--config=') or re.fullmatch(r'-[a-zA-Z]*K.*', a) and not a.startswith('--') for a in args):
             found.append(('split', '這個 curl 指令從設定檔讀取要傳的內容和目的地，看不出會傳幾次、傳到哪裡'))
-        elif sends and globbed: found.append(('split', '這個 curl 的網址是一個樣式（例如 {a,b} 或 [1-3]），會展開成好幾個目的地'))
+        elif sends and globbed: found.append(('split', _pattern_said(urls)))
         elif sends and (len(urls) > 1 or len(files) > 1 or '--next' in args or '-:' in args):  # several sends in one call: each must be shown on its own
-            found.append(('split', '一個 curl 指令裡有多次傳送（%d 個目的地、%d 個檔案）' % (len(urls), len(files))))
+            found.append(('split', _many_said(args, urls, files)))
         elif sends: found.append(_hit('send', '%s到 %s' % (('檔案 %s ' % _names(files)) if files else '', _destination(urls[0]) if urls else '網路')))
     if name == 'wget' and any(a.startswith(WGET_SEND) for a in args): found.append(_hit('send', '到 %s' % (_url_hosts(args) or '網路')))
     if name in COPY_OUT and (name in ('sftp', 'ftp') or any(_remote(a) for a in plain)):

@@ -368,6 +368,12 @@ class Forms(unittest.TestCase):
                    """node -e "const a=require('axios'); a.post('http://example.com'); axios.get('http://localhost/')\"""", """python3 -c "import os as o; o.remove('a')\"""", """python3 -c "import shutil as s; s.rmtree('a')\"""", """python3 -c "import os as o; getattr(o, x)('a')\"""")
 
     # ---- what the card names
+    def refused(self, says, *lines):
+        """Refused with no card, and why."""
+        for line in lines:
+            with self.subTest(line=line), unittest.mock.patch.object(g, 'ask', side_effect=AssertionError('a card')):
+                allowed, why = g.decide('Bash', {'command': line}, self.work); self.assertFalse(allowed, line); self.assertIn(says, why)
+
     def says(self, kind, *pairs):
         for line, words in pairs: self.asked(kind, line, says=words)
 
@@ -600,10 +606,10 @@ class Forms(unittest.TestCase):
         self.free('gh api -i repos/a/b', 'gh api repos/a/b -iq .name', 'gh api repos/a/b -iXGET', 'gh api -i repos/a/b --jq .name')
 
     def test_an_address_only_known_later(self):
-        self.says('send', ('wget --post-file=a.txt $URL', '目的地要執行時才知道'), ('wget --post-data=x=1 "$URL"', '目的地要執行時才知道'), ('curl -F file=@a.txt ${URL}', '目的地要執行時才知道'), ('curl -F file=@a.txt "${URL}/x"', '目的地要執行時才知道'),
-                  ('U=https://example.com; curl -F file=@a.txt "${U}/x"', 'example.com'), ('wget --post-file=a.txt https://example.com', 'example.com'))
-        for line in ('curl -F file=@a.txt https://example.com/{a,b}', 'curl -F file=@a.txt "${URL}/{a,b}"'):
-            with self.subTest(line=line): self.assertFalse(g.decide('Bash', {'command': line}, self.work)[0])
+        self.says('send', ('wget --post-file=a.txt $URL', '目的地要執行時才知道'), ('wget --post-data=x=1 "$URL"', '目的地要執行時才知道'),
+                  ('wget --post-file=a.txt https://example.com', 'example.com'))
+        self.refused('會展開成好幾個目的地', 'curl -F file=@a.txt https://example.com/{a,b}', 'curl -F file=@a.txt "${URL}/{a,b}"')
+        self.refused('用了 ${…} 變數', 'curl -F file=@a.txt ${URL}', 'curl -F file=@a.txt "${URL}"', 'curl -F file=@a.txt "${URL}/x"', 'U=https://example.com; curl -F file=@a.txt "${U}/x"')
 
     def test_what_a_file_of_a_database_loses(self):
         Path(self.work, 'gone.sql').write_text('DROP TABLE users;\n'); Path(self.work, 'more.sql').write_text('INSERT INTO t VALUES (1);\n'); Path(self.work, 'big.sql').write_text('-- x\n' * 200000)
@@ -617,9 +623,10 @@ class Forms(unittest.TestCase):
         self.assertNotIn('刪除', str(self.card("echo 'rm -rf /srv/x' | ssh me@host.example 'cat > note.txt'")))
         self.asked('send', 'echo "$X" | ssh me@host.example bash', 'ssh me@host.example bash <<< "$X"', says='host.example')
 
-    def test_another_kind_of_proxy_is_named(self):
+    def test_another_kind_of_proxy_is_refused(self):
         for key in ('--socks4', '--socks4a', '--socks5', '--socks5-hostname', '--preproxy'):
-            self.says('send', ('curl %s p.example:1080 -d a=1 https://example.com' % key, '到 example.com（經過 p.example）'), ('curl %s p.example:1080 -F file=@a.txt https://example.com' % key, '/a.txt'))
+            self.refused('用 %s 經過代理主機' % key, 'curl %s p.example:1080 -d a=1 https://example.com' % key, 'curl %s p.example:1080 -F file=@a.txt https://example.com' % key)
+        self.refused('有多次傳送', 'curl --socks5 p.example:1080 -d a=1 https://example.com https://example.org')
         self.free('curl -s --socks5 p.example:1080 https://example.com')
 
     def test_a_script_changed_into_something_else_while_the_card_waits(self):

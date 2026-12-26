@@ -87,8 +87,7 @@ def code_hints(code):
 CURL_VALUED = CURL_SEND | {'--url-query', '--aws-sigv4', '--proxy-header', '-H', '--header', '-o', '--output', '-u', '--user', '-A', '--user-agent', '-e', '--referer', '-X', '--request', '-b', '--cookie',
                            '-c', '--cookie-jar', '-w', '--write-out', '-x', '--proxy', '-m', '--max-time', '--connect-timeout', '-r', '--range', '-E', '--cert',
                            '--key', '--cacert', '-U', '--proxy-user', '--retry', '--limit-rate', '-z', '--time-cond', '--resolve', '--connect-to', '-D',
-                           '--dump-header', '-C', '--continue-at', '-Y', '-y', '--speed-limit', '--speed-time', '--max-redirs', '--interface', '--oauth2-bearer',
-                           '--socks4', '--socks4a', '--socks5', '--socks5-hostname', '--preproxy'}
+                           '--dump-header', '-C', '--continue-at', '-Y', '-y', '--speed-limit', '--speed-time', '--max-redirs', '--interface', '--oauth2-bearer'}
 
 CURL_LETTERS = set('dFTKXHouAebcwxmrEUzDCYyPQt')  # curl's short options that take a value: the rest of the word, or the next one
 # Programs that only start another one: their own options taking a value, and how many words (a file, a folder) come before the command;

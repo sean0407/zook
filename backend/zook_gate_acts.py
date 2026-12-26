@@ -112,6 +112,19 @@ def _gh(args):
 LOOPBACK = {'localhost', '127.0.0.1', '0.0.0.0', '::1'}
 
 
+def _pattern_said(urls):
+    """Why a curl that sends to an address with {} or [] in it is refused: a ${NAME} is no pattern, but where it goes is not known either."""
+    if not any(set(re.sub(r'\$\{\w+[^}]*\}', '', u)) & set('{}[]') for u in urls): return '這個 curl 的網址用了 ${…} 變數，看不出會傳到哪裡'
+    return '這個 curl 的網址是一個樣式（例如 {a,b} 或 [1-3]），會展開成好幾個目的地'
+
+
+def _many_said(args, urls, files):
+    """Why a curl that seems to send several times is refused; the host after one of these options is a proxy, not a second address."""
+    proxy = next((a for a in args if a in ('--socks4', '--socks4a', '--socks5', '--socks5-hostname', '--preproxy')), '')
+    if proxy and len(urls) == 2 and len(files) < 2 and not {'--next', '-:'} & set(args): return '這個 curl 用 %s 經過代理主機，Zook 分不清哪一個是代理、哪一個是目的地' % proxy
+    return '一個 curl 指令裡有多次傳送（%d 個目的地、%d 個檔案）' % (len(urls), len(files))
+
+
 def _curl(args, whole):
     """What a curl command sends, and where to; one that only fetches, but puts what a command printed or a variable not known here into
     its address or a header, sends that too."""
@@ -121,10 +134,10 @@ def _curl(args, whole):
     sends = sends or any(k == '--url-query' and re.match(r'[^=@]*@', v or '') or k in ('-H', '--header') and (v or '')[:1] == '@' for k, v in words)
     urls, files = [v for k, v in words if k in ('', '--url')], _curl_files(words)
     if sends and keys & {'-K', '--config'}: return [('split', '這個 curl 指令從設定檔讀取要傳的內容和目的地，看不出會傳幾次、傳到哪裡')]
-    if sends and any(set(re.sub(r'\$\{\w+[^}]*\}', '', u)) & set('{}[]') for u in urls):  # curl may turn it into many addresses (host or path); -g can be undone by a later option
-        return [('split', '這個 curl 的網址是一個樣式（例如 {a,b} 或 [1-3]），會展開成好幾個目的地')]
+    if sends and any(set(u) & set('{}[]') for u in urls):  # curl may turn it into many addresses (host or path); -g can be undone by a later option
+        return [('split', _pattern_said(urls))]
     if sends and (len(urls) > 1 or len(files) > 1 or '--next' in keys or '-:' in keys):  # several sends in one call: each must be shown on its own
-        return [('split', '一個 curl 指令裡有多次傳送（%d 個目的地、%d 個檔案）' % (len(urls), len(files)))]
+        return [('split', _many_said(args, urls, files))]
     where = next((w for w in map(_destination, urls) if w and '$' not in w), VARIED if any('$' in u or GLUED in u for u in urls) else '')
     if sends: return [_posted(words, files, where or ('' if urls else '網路'), whole)]
     if urls and all(_host(u) in LOOPBACK for u in urls) and not keys & {'-x', '--proxy', '--resolve', '--connect-to', '--socks5', '--socks5-hostname', '--preproxy'}: return []
