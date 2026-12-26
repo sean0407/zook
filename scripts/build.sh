@@ -15,6 +15,7 @@ SWIFT_MAIN="$(mktemp -d)"; cp "$PROJECT_ROOT/native/Zook.swift" "$SWIFT_MAIN/mai
 /bin/rm -rf "$APP/Contents/Resources/backend" "$APP/Contents/Resources/frontend"
 /usr/bin/ditto "$PROJECT_ROOT/backend" "$APP/Contents/Resources/backend"
 /usr/bin/ditto "$PROJECT_ROOT/frontend" "$APP/Contents/Resources/frontend"
+cp "$PROJECT_ROOT/LICENSE" "$APP/Contents/Resources/LICENSE"
 /usr/bin/find "$APP/Contents/Resources" -name __pycache__ -type d -exec rm -rf {} +
 ICONSET="$PROJECT_ROOT/build/Zook.iconset"
 mkdir -p "$ICONSET"

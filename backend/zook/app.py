@@ -85,7 +85,9 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             remote = self.store.data['settings'].get('remote') or {}
             running = self.remote_proc is not None and self.remote_proc.poll() is None
             online = set(self.remote_status.get('online') or []) if running else set()
-            devices = [dict(id=d['id'], name=d['name'], createdAt=d.get('createdAt'), lastSeenAt=d.get('lastSeenAt'), online=d['id'] in online)
+            reset = remote_reset_at(self.store.dir)
+            devices = [dict(id=d['id'], name=d['name'], createdAt=d.get('createdAt'), lastSeenAt=d.get('lastSeenAt'), online=d['id'] in online,
+                            stale=paired_before(d, reset))
                        for d in self.store.data.get('remoteDevices', [])]
             pairing = self.pairing if self.pairing and self.pairing['expiresAt'] > time.time() else None
             return dict(enabled=bool(remote.get('enabled')), relayUrl=remote.get('relayUrl', ''), available=remote_tool().is_file(),
@@ -96,7 +98,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
         """A one-time QR code for adding a device. It carries this Mac's public key and a secret that expires in five minutes."""
         with self.store.lock:
             remote = self.store.data['settings'].get('remote') or {}
-            if not remote.get('enabled') or not remote.get('relayUrl'): raise RuntimeError('請先開啟遠端連線並填好中繼伺服器。')
+            if not remote.get('enabled') or not remote.get('relayUrl'): raise RuntimeError('請先打開「手機連線」並填好中繼伺服器。')
             if len(self.store.data.get('remoteDevices', [])) >= MAX_REMOTE_DEVICES: raise RuntimeError('已配對的裝置太多，請先撤銷不用的裝置。')
             relay = remote['relayUrl']
         tool = remote_tool()
@@ -105,11 +107,8 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             secret = secrets.token_urlsafe(24)
             payload = base64.urlsafe_b64encode(json.dumps(dict(v=1, relay=relay, room=info['room'], hostKey=info['publicKey'], secret=secret)).encode()).decode().rstrip('=')
             url = 'zook://pair?d=' + payload
-            fd, png = tempfile.mkstemp(suffix='.png'); os.close(fd)
-            try:
-                subprocess.run([str(tool), 'qr', url, png], timeout=15, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                image = pathlib.Path(png).read_bytes()
-            finally: os.unlink(png)
+            # The link goes down a pipe, as the bridge token does: any program of this user could read it among the arguments.
+            image = subprocess.run([str(tool), 'qr'], input=url.encode(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15, check=True).stdout
         except (subprocess.SubprocessError, OSError, ValueError, KeyError): raise RuntimeError('無法產生配對用的 QR code。')
         with self.store.lock:
             self.pairing = dict(secret=secret, expiresAt=time.time() + PAIRING_SECONDS, lookups=0)

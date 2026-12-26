@@ -79,7 +79,7 @@
       const relayUrl = (document.querySelector('[data-remote-relay]')?.value || '').trim(), enabled = !!document.querySelector('[data-remote-enabled]')?.checked;
       try {
         state.data.settings = await post('settings', {remote: {enabled, relayUrl}}, 'PATCH');
-        toast(enabled ? '遠端連線已開啟' : e.target.dataset.remoteRelay !== undefined ? '已儲存中繼伺服器' : '遠端連線已關閉');
+        toast(enabled ? '手機連線已開啟' : e.target.dataset.remoteRelay !== undefined ? '已儲存中繼伺服器' : '手機連線已關閉');
         setTimeout(() => loadRemote(true), 1500);
       } catch (err) { toast(err.message); }
       await loadRemote(true);

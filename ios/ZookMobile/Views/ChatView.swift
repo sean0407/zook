@@ -5,6 +5,7 @@ import SwiftUI
 struct ChatView: View {
     enum Kind { case bot, group }
     let kind: Kind, id: String, title: String
+    @ObservedObject var kept: ChatDraft
     @EnvironmentObject var model: AppModel
     @State private var messages: [ChatMessage] = []
     @State private var approvals: [Approval] = []
@@ -13,9 +14,6 @@ struct ChatView: View {
     @State private var running = false
     @State private var activeJob: String?
     @State private var speaking: [String] = []
-    @State private var draft = ""
-    @State private var sending = false
-    @State private var sendId = UUID().uuidString  // stays the same while one message is being retried
     @State private var deciding: Set<String> = []
     @State private var problem: String?
     @State private var showActivity = false
@@ -23,13 +21,17 @@ struct ChatView: View {
     @State private var chats: [ChatSummary] = []
     @State private var shownOn: String?  // the Mac what is on the screen came from
     @State private var openChat: String?  // which of its conversations that Mac has open, as shown
-    @State private var heard: Set<String> = []  // messages the Mac has said 收到 to: kept until it is known how they went
     @State private var picks: [String: String] = [:]  // an option still not known to have gone in keeps its id
-    @State private var photos: [Data] = []
     @State private var picked: [PhotosPickerItem] = []
     @State private var showCamera = false
     @FocusState private var typing: Bool
     static let photoLimit = 4
+
+    private var draft: String { get { kept.text } nonmutating set { kept.text = newValue } }
+    private var photos: [Data] { get { kept.photos } nonmutating set { kept.photos = newValue } }
+    private var sending: Bool { get { kept.sending } nonmutating set { kept.sending = newValue } }
+    private var sendId: String { get { kept.sendId } nonmutating set { kept.sendId = newValue } }
+    private var heard: Set<String> { get { kept.heard } nonmutating set { kept.heard = newValue } }
 
     /// The Mac that handles this conversation: the first one in 「Mac 優先順序」 that is on and has it (#414).
     private var api: ZookAPI? { model.api(for: id) }
@@ -122,7 +124,7 @@ struct ChatView: View {
                     PhotosPicker(selection: $picked, maxSelectionCount: max(1, ChatView.photoLimit - photos.count), matching: .images) { Label("從相簿選", systemImage: "photo.on.rectangle") }
                 } label: { Image(systemName: "plus.circle").font(.system(size: 28)) }.accessibilityLabel("附上照片").disabled(photos.count >= ChatView.photoLimit)
             }
-            TextField(kind == .group ? "傳送訊息給群組，用 @ 指定 Bot" : "傳送訊息給 \(title)", text: $draft, axis: .vertical)
+            TextField(kind == .group ? "傳送訊息給群組，用 @ 指定 Bot" : "傳送訊息給 \(title)", text: $kept.text, axis: .vertical)
                 .lineLimit(1...5).focused($typing)
                 .padding(.horizontal, 14).padding(.vertical, 9)
                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20))

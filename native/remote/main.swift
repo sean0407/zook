@@ -1,7 +1,7 @@
 // zook-remote: the Mac side of Zook's remote access, plus a command-line "device" used to test it.
 //
 //   zook-remote info --state-dir DIR                     create (once) and print this Mac's room id and public key
-//   zook-remote qr TEXT OUT.png                          draw a QR code
+//   zook-remote qr                                       draw a QR code of the text on standard input; the PNG goes to standard output
 //   zook-remote host --state-dir DIR --relay URL --backend URL      (the bridge token on standard input with --token-stdin)
 //   zook-remote device-pair --state FILE --payload zook://pair?d=... --name NAME
 //   zook-remote device-request --state FILE --method GET --path /api/state [--body JSON] [--timeout 20]
@@ -34,10 +34,12 @@ func readJSON(_ path: String) -> [String: Any]? {
     return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
 }
 
+/// Written beside the file and then put in its place, so a write that is cut off never leaves half a file.
 func writePrivateJSON(_ object: [String: Any], to path: String) {
-    let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
-    FileManager.default.createFile(atPath: path, contents: data, attributes: [.posixPermissions: 0o600])
-    try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+    let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), part = path + ".part-" + randomHex(4)
+    guard FileManager.default.createFile(atPath: part, contents: data, attributes: [.posixPermissions: 0o600]), rename(part, path) == 0 else {
+        unlink(part); fail("cannot write " + path)
+    }
 }
 
 /// This Mac's identity for remote access: its key pair, the room it uses on the relay, and the key that proves the room is its own.
@@ -47,6 +49,9 @@ struct HostIdentity {
         let path = stateDir + "/remote-host.json"
         if let saved = readJSON(path), let priv = saved["privateKey"] as? String, let room = saved["room"] as? String, let roomKey = saved["roomKey"] as? String,
            let keys = try? RemoteKeys(privateB64: priv) { return HostIdentity(keys: keys, room: room, roomKey: roomKey) }
+        // There but not readable is not the same as not made yet: it is kept under another name, and 設定 says that the phones
+        // paired before must be paired again (remote_reset_at in mobile.py reads the time in the name).
+        if FileManager.default.fileExists(atPath: path), rename(path, "\(stateDir)/remote-host.damaged-\(Int(Date().timeIntervalSince1970)).json") != 0 { fail("cannot set the damaged identity aside") }
         let fresh = HostIdentity(keys: RemoteKeys(), room: randomHex(16), roomKey: randomHex(32))
         writePrivateJSON(["privateKey": fresh.keys.privateB64, "room": fresh.room, "roomKey": fresh.roomKey], to: path)
         return fresh
@@ -128,7 +133,8 @@ func relayURL(_ base: String, room: String, role: String) -> URL {
 // MARK: - Mac side
 
 final class Host {
-    struct Connection { var session: RemoteSession?; var device: String?; var pairingPublic: String?; var pairingSecret: String? }
+    struct Connection { var session: RemoteSession?; var device: String?; var pairingPublic: String?; var pairingSecret: String?; var greeted = false }
+    static let greetingSeconds = 15.0  // the relay has a limited number of places: a connection that says nothing gives its place back
     let identity: HostIdentity, relay: String, backend: String, token: String
     var socket: Socket?
     var connections: [String: Connection] = [:]
@@ -198,7 +204,10 @@ final class Host {
     func handle(_ text: String) {
         guard let message = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any], let conn = message["c"] as? String else { return }
         if let event = message["event"] as? String {
-            if event == "open" { connections[conn] = Connection() } else if event == "close" { connections[conn] = nil }
+            if event == "open" {
+                connections[conn] = Connection()
+                queue.asyncAfter(deadline: .now() + Host.greetingSeconds) { [weak self] in if self?.connections[conn]?.greeted == false { self?.drop(conn) } }
+            } else if event == "close" { connections[conn] = nil }
             return
         }
         guard let frame = message["d"] as? String else { return }
@@ -214,12 +223,13 @@ final class Host {
     func hello(_ conn: String, _ frame: String) {
         guard connections[conn]?.session == nil, let hello = parseHello(frame), let deviceNonce = Data(base64Encoded: hello["nonce"] as? String ?? ""),
               deviceNonce.count == 16 else { return drop(conn) }
+        connections[conn]?.greeted = true
         let hostNonce = randomBytes(16)
         let finish: (String, String, String?) -> Void = { [weak self] device, publicKey, secret in
-            guard let self = self, self.connections[conn] != nil,
-                  let session = try? RemoteSession(mine: self.identity.keys.privateKey, theirPublicB64: publicKey, deviceNonce: deviceNonce, hostNonce: hostNonce, pairingSecret: secret, isHost: true)
-            else { self?.drop(conn); return }
-            self.connections[conn] = Connection(session: session, device: device, pairingPublic: secret == nil ? nil : publicKey, pairingSecret: secret)
+            guard let self = self, let waiting = self.connections[conn], waiting.session == nil else { return }  // gone, or answered already
+            guard let session = try? RemoteSession(mine: self.identity.keys.privateKey, theirPublicB64: publicKey, deviceNonce: deviceNonce, hostNonce: hostNonce, pairingSecret: secret, isHost: true)
+            else { self.drop(conn); return }
+            self.connections[conn] = Connection(session: session, device: device, pairingPublic: secret == nil ? nil : publicKey, pairingSecret: secret, greeted: true)
             self.socket?.send(["c": conn, "d": helloFrame(["v": 1, "nonce": hostNonce.base64EncodedString()])])
         }
         if (hello["pairing"] as? Bool) == true, let publicKey = hello["pub"] as? String {
@@ -229,12 +239,23 @@ final class Host {
                 finish(RemoteKeys.deviceId(publicB64: publicKey), publicKey, secret)
             }
         } else if let device = hello["device"] as? String {
-            call("GET", "/api/remote/bridge/devices") { [weak self] status, data in
-                let devices = (self?.json(data)["list"] as? [[String: Any]]) ?? []
-                guard status == 200, let entry = devices.first(where: { $0["id"] as? String == device }), let publicKey = entry["publicKey"] as? String else { self?.drop(conn); return }
-                finish(device, publicKey, nil)
-            }
+            identify(conn, device) { publicKey in finish(device, publicKey, nil) }
         } else { drop(conn) }
+    }
+
+    /// Finds a paired device's key. Only Zook's own answer that it does not know the device closes the connection: the phone takes
+    /// that as revoked and deletes its pairing. While Zook does not answer, the phone waits and it is asked again; if Zook is
+    /// gone for good this program ends soon (`report`), and the relay tells the phone that the Mac is off.
+    func identify(_ conn: String, _ device: String, found: @escaping (String) -> Void) {
+        call("GET", "/api/remote/bridge/devices") { [weak self] status, data in
+            guard let self = self, self.connections[conn] != nil else { return }
+            guard status == 200, let devices = self.json(data)["list"] as? [[String: Any]] else {
+                queue.asyncAfter(deadline: .now() + 2) { [weak self] in if self?.connections[conn] != nil { self?.identify(conn, device, found: found) } }
+                return
+            }
+            guard let publicKey = devices.first(where: { $0["id"] as? String == device })?["publicKey"] as? String else { return self.drop(conn) }
+            found(publicKey)
+        }
     }
 
     func serve(_ conn: String, _ request: [String: Any]) {
@@ -340,12 +361,14 @@ case "info":
     printJSON(["room": identity.room, "publicKey": identity.keys.publicB64])
 
 case "qr":
-    guard arguments.count >= 3, let filter = CIFilter(name: "CIQRCodeGenerator") else { fail("usage: zook-remote qr TEXT OUT.png") }
-    filter.setValue(Data(arguments[1].utf8), forKey: "inputMessage"); filter.setValue("M", forKey: "inputCorrectionLevel")
+    // The text holds a one-time secret, so it never appears among the arguments (any program can list those).
+    let text = FileHandle.standardInput.readDataToEndOfFile()
+    guard !text.isEmpty, let filter = CIFilter(name: "CIQRCodeGenerator") else { fail("usage: zook-remote qr < TEXT > OUT.png") }
+    filter.setValue(text, forKey: "inputMessage"); filter.setValue("M", forKey: "inputCorrectionLevel")
     guard let image = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 8, y: 8)) else { fail("cannot draw QR code") }
     let rep = NSBitmapImageRep(ciImage: image)
     guard let png = rep.representation(using: .png, properties: [:]) else { fail("cannot encode QR code") }
-    do { try png.write(to: URL(fileURLWithPath: arguments[2]), options: .atomic) } catch { fail("cannot write QR code") }
+    FileHandle.standardOutput.write(png)
 
 case "host":
     guard let dir = option("--state-dir"), let relay = option("--relay"), let backend = option("--backend"),

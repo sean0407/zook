@@ -64,6 +64,31 @@ class BackendRulesTest(unittest.TestCase):
         codes = [self.req('GET', '/api/remote/bridge/pairing', token='bridge-token')[0] for _ in range(12)]
         self.assertEqual(codes[:10], [200] * 10); self.assertEqual(codes[10:], [404, 404])
 
+    def test_pairing_link_is_not_among_the_arguments(self):
+        tool, log = Path(self.temp.name) / 'fake-remote', Path(self.temp.name) / 'args'
+        tool.write_text('#!/usr/bin/python3\nimport json, sys\nopen(%r, "a").write(json.dumps(sys.argv[1:]) + "\\n")\n'
+                        'if sys.argv[1] == "info": print(json.dumps(dict(room="r" * 32, publicKey="key")))\n'
+                        'elif sys.argv[1] == "qr": sys.stdout.write("PNG:" + sys.stdin.read())\n' % str(log))
+        tool.chmod(0o755)
+        old = os.environ.get('ZOOK_REMOTE_TOOL'); os.environ['ZOOK_REMOTE_TOOL'] = str(tool)
+        try:
+            self.store.data['settings']['remote'] = dict(enabled=True, relayUrl='ws://127.0.0.1:1')
+            made = self.app.start_pairing()
+        finally:
+            if old is None: del os.environ['ZOOK_REMOTE_TOOL']
+            else: os.environ['ZOOK_REMOTE_TOOL'] = old
+        self.assertEqual(base64.b64decode(made['qr'].split(',')[1]).decode(), 'PNG:' + made['url'])
+        self.assertEqual([json.loads(line)[0] for line in log.read_text().splitlines()], ['info', 'qr'])
+        self.assertNotIn('zook://', log.read_text()); self.assertNotIn(self.app.pairing['secret'], log.read_text())
+
+    def test_phones_paired_before_a_new_identity_are_marked(self):
+        self.pair()
+        self.assertIs(self.req('GET', '/api/remote')[1]['devices'][0]['stale'], False)
+        (Path(self.temp.name) / ('remote-host.damaged-%d.json' % (time.time() + 5))).write_text('{')
+        self.assertIs(self.req('GET', '/api/remote')[1]['devices'][0]['stale'], True)
+        self.store.data['remoteDevices'][0]['createdAt'] = self.ago(-1)  # paired again since
+        self.assertIs(self.req('GET', '/api/remote')[1]['devices'][0]['stale'], False)
+
     def test_device_can_do_daily_things_only(self):
         self.pair()
         bot = self.store.data['bots'][0]['id']

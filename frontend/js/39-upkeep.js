@@ -110,7 +110,7 @@
   });
 
   // Voice input: the Mac app listens and sends the words back; they are added to what is already typed.
-  const VOICE_ERRORS = {mic: '沒有麥克風權限。請到「系統設定 → 隱私權與安全性 → 麥克風」打開 Zook。', speech: '沒有語音辨識權限。請到「系統設定 → 隱私權與安全性 → 語音辨識」打開 Zook。', unavailable: '這台 Mac 目前無法辨識這個語言。'};
+  const VOICE_ERRORS = {interrupted: '語音辨識中斷，請再試一次。', mic: '沒有麥克風權限。請到「系統設定 → 隱私權與安全性 → 麥克風」打開 Zook。', speech: '沒有語音辨識權限。請到「系統設定 → 隱私權與安全性 → 語音辨識」打開 Zook。', unavailable: '這台 Mac 目前無法辨識這個語言。'};
   function toggleVoice() {
     const bridge = window.webkit?.messageHandlers?.zookVoice;
     if (!bridge) { toast('語音輸入要在 Zook App 裡使用'); return; }

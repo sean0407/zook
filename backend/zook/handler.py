@@ -322,8 +322,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, {'path': str(pathlib.Path(chosen).resolve()) if chosen and pathlib.Path(chosen).is_dir() else ''})
             if self.command == 'POST' and path == '/api/mobile/bots':
                 body = self.body()
-                with store.lock: bot = mobile_create_bot(store, body)
-                return self.respond(201, dict(id=bot['id'], name=bot['name']))
+                with store.lock:
+                    again = create_seen(self, 'bots', body); bot = again or mobile_create_bot(store, body)
+                    return self.respond(200 if again else 201, dict(id=bot['id'], name=bot['name'], duplicate=bool(again)))  # sent again: made once (#63)
             if path == '/api/mobile/schedules' and self.command == 'GET':
                 with store.lock: return self.respond(200, mobile_schedules(store))
             if len(parts) == 4 and parts[:3] == ['api', 'mobile', 'schedules'] and self.command == 'POST':

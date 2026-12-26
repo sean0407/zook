@@ -129,7 +129,7 @@
     if (state.page === 'settings' && !document.querySelector('.modal [data-pairing]') && document.activeElement?.dataset?.remoteRelay === undefined && !document.querySelector('.dd.open')) render(true);
   }
   function pairingModal(p) {
-    modal('配對新裝置', `<div class="modal-body pairing" data-pairing><p class="muted">在 iPhone 的 Zook App 選「配對 Mac」，掃描這個 QR code。</p><img class="pairing-qr" src="${esc(p.qr)}" alt="配對用的 QR code"><p class="muted small">5 分鐘內有效，只能用一次。不要傳給別人。</p></div><div class="modal-foot"><button type="button" class="secondary" data-action="remote-pair-cancel">取消配對</button><button type="button" class="primary" data-action="close-modal">完成</button></div>`);
+    modal('配對新手機', `<div class="modal-body pairing" data-pairing><p class="muted">在 iPhone 的 Zook App 按「掃描 QR code」，對準下面的圖。</p><img class="pairing-qr" src="${esc(p.qr)}" alt="配對用的 QR code"><p class="muted small">5 分鐘內有效，只能用一次。不要傳給別人。</p></div><div class="modal-foot"><button type="button" class="secondary" data-action="remote-pair-cancel">取消配對</button><button type="button" class="primary" data-action="close-modal">完成</button></div>`);
     const before = (state.remote?.devices || []).length, started = Date.now();
     const timer = setInterval(async () => {
       if (!document.querySelector('.modal [data-pairing]')) { clearInterval(timer); loadRemote(true); return; }
