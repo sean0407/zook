@@ -31,7 +31,7 @@
   }
   function activityFilters(a) {
     const all = name => [{id: '', name}];
-    const pick = (label, key, attr, options) => `<div class="act-filter"><span>${label}</span>${dropdown(key, state[key] || '', options, attr)}</div>`;
+    const pick = (label, key, attr, options) => `<div class="act-filter"><span>${label}</span>${dropdown(key, state[key] || '', options, attr, label)}</div>`;
     return `<div class="act-filters">${pick('Bot', 'activityBot', 'data-activity-bot', all('全部 Bot').concat(a.bots || []))}${pick('群組', 'activityGroup', 'data-activity-group', all('全部群組').concat(a.groups || []))}${pick('結果', 'activityResult', 'data-activity-result', all('全部').concat(a.results || []))}${pick('日期', 'activityRange', 'data-activity-range', all('全部日期').concat(a.ranges || []))}</div><input id="act-search" class="act-search" type="search" placeholder="搜尋紀錄：Bot、做了什麼、模型、原因" aria-label="搜尋紀錄" autocomplete="off" maxlength="100" value="${esc(state.activityQ || '')}">`;
   }
   function activityPage() {

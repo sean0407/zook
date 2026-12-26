@@ -16,7 +16,7 @@
     selects.forEach(sel => {
       const options = [...sel.options].map(o => ({id: o.value, name: o.textContent, group: o.parentElement?.tagName === 'OPTGROUP' ? o.parentElement.label : ''}));
       const box = document.createElement('div');
-      box.innerHTML = dropdown(sel.name + 'Menu', sel.value, options, `data-mirror-of="${esc(sel.name)}"`);
+      box.innerHTML = dropdown(sel.name + 'Menu', sel.value, options, `data-mirror-of="${esc(sel.name)}"`, sel.getAttribute('aria-label') || '');
       const dd = box.firstElementChild, old = sel.parentElement.querySelector(':scope > .dd[data-mirror]'), focused = old?.contains(document.activeElement);
       dd.dataset.mirror = ''; dd.querySelector('.dd-btn').disabled = sel.disabled;
       if (old?.classList.contains('open')) {  // the list arrived while it is open: new choices in place, the menu stays open

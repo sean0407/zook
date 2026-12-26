@@ -2,11 +2,12 @@
   // reply's bubble is repainted; the rest of the page is left alone.
   if (!state.partials) state.partials = {};
   const streams = {};
-  const partialFor = m => m.status === 'running' ? (state.partials[m.id] || '') : '';
+  const shownPart = text => String(text || '').replace(/(^|\n)#{1,6}[ \t]*$/, '$1');  // a heading whose words have not come yet
+  const partialFor = m => m.status === 'running' ? shownPart(state.partials[m.id]) : '';
   const streamingOn = () => state.data?.settings?.streamReplies !== false;
 
   function paintPartial(messageId) {
-    const bubble = document.querySelector(`.message[data-mid="${CSS.escape(messageId)}"] .bubble`), text = state.partials[messageId];
+    const bubble = document.querySelector(`.message[data-mid="${CSS.escape(messageId)}"] .bubble`), text = shownPart(state.partials[messageId]);
     if (!bubble || !text) return;
     const box = $('#conversation'), follow = !box || box.scrollHeight - box.scrollTop - box.clientHeight < 120;  // only follow while the reader is at the end
     bubble.className = 'bubble md streaming';

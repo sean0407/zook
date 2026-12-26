@@ -194,7 +194,7 @@
     if (form.dataset.busy) return;  // the first press is still on its way
     const empty = form.id === 'chat-form' ? null : [...form.elements].find(x => x.required && !x.disabled && !String(x.value).trim());
     if (empty) { fieldError(empty); sayMissing(form); return; }  // also beside the button, which may be far from the field (#224)
-    if (form.id === 'group-form' && !groupFormNote(form)) { form.querySelector('[data-group-problem]')?.scrollIntoView({block: 'nearest'}); return; }
+    if (form.id === 'group-form' && !groupFormNote(form, true)) { form.querySelector('[data-group-problem]')?.scrollIntoView({block: 'start'}); return; }
     const button = form.id === 'chat-form' ? null : form.querySelector('button.primary:not([type=button])'), label = button?.textContent, was = button?.disabled;
     if (button) { form.dataset.busy = '1'; button.disabled = true; button.textContent = busyWord(label); }
     try {
