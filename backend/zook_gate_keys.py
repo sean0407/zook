@@ -62,12 +62,33 @@ NOT_READ = NOT_OPENED | {'ls', 'stat', 'file', 'wc', 'du', 'cd', 'pushd', 'chdir
                          'killall', 'pgrep', 'ps', 'npm', 'pnpm', 'yarn', 'pip', 'pip3', 'brew', 'say', 'osascript', 'alias', 'read', 'set', 'seq', 'sleep', 'curl', 'wget', 'gh', 'git', 'find', 'chmod', 'chown', '[[', 'trap', 'expr', 'let', 'zip', 'unzip', 'for', 'select'}
 
 
+TAKES_PATTERN = re.compile(r'--?\w*(?:exclude|ignore|include|pattern|glob|filter|name)')  # rsync --exclude '*.pem': no file is named
+
+
+def _wild_keys(name, word):
+    """The key files a word with wildcards names (cat *.key, cat {a,server.key}); for a command that prints or copies files also those
+    that are there now (cat serv*)."""
+    if ('/' in word or word.startswith('.') or _folders() != [_CWD[0]]) and _secret_any(word): return []  # named already
+    out = []
+    for w in _braces(word)[:20]:
+        folder, base = os.path.split(w)
+        if not set(w) & set('*?['): out += [w] if CREDENTIAL_NAMES.match(base) and not SAMPLE_KEY.search(base) else []; continue
+        if not folder and CREDENTIAL_NAMES.match(base): out.append(w); continue
+        if name not in PRINTERS | {'cp', 'ditto', 'rsync'} or set(folder) & set('*?[$`') or not set(base) & set('*?['): continue
+        for at in _folders() or []:
+            try: names = sorted(os.listdir(os.path.join(at, _expand(folder)) if folder else at))
+            except OSError: continue
+            out += [os.path.normpath(os.path.join(at, _expand(folder), n)) for n in names if CREDENTIAL_NAMES.match(n) and not SAMPLE_KEY.search(n) and _component_match(n, base, _dots())]
+    return [p for i, p in enumerate(dict.fromkeys(out)) if not i or sum(len(_abs(x)) for x in out[:i + 1]) < 130]  # a card with room
+
+
 def _bare_keys(name, args):
     """The words of a command that reads, copies or encodes files that name a key file in the folder it runs in (cat server.key)."""
     if _TEXT[0] or name in NOT_READ or name in DELETE_COMMANDS or name in ('make', 'just', 'docker', 'kubectl'): return []
     out = []
     for i, a in enumerate(args):
         w = a.split('=', 1)[1] if a.startswith('--') and '=' in a else a
+        if set(w) & set('*?[{') and not set(w) & set(' $`\n') and not a.startswith('-') and '://' not in w and name != 'case' and not (i and TAKES_PATTERN.match(args[i - 1])) and _own(a): out += _wild_keys(name, w)
         if a.startswith('-') and w is a or set(w) & set('/$*?[{ ') or i and args[i - 1] in ('-m', '--message', '-e', '--regexp', '-t', '--title', '--arg', '--argjson', '-n'): continue
         if not w.lower().startswith('.env') and CREDENTIAL_NAMES.match(w.lstrip('@')) and _own(a): out.append(w.lstrip('@'))
     return list(dict.fromkeys(out))
@@ -85,6 +106,7 @@ NOT_WALKED = {'.git', 'node_modules', '.venv', 'venv', 'site-packages', '__pycac
 SAMPLE_KEY = re.compile(r'(?i)\.(?:example|sample|template|dist|defaults?|test)$|\.pub$')
 WALKED_MOST = 20000
 PRINTERS = {'cat', 'head', 'tail', 'less', 'more', 'bat', 'strings', 'base64', 'xxd', 'hexdump', 'od', 'nl', 'tac', 'awk', 'gawk', 'sed', 'gsed', 'jq'}
+NO_PATTERN = '\ue3ff'  # stands for the empty pattern of grep '' FILE, which is in every line (_split)
 GREPS = {'grep', 'egrep', 'fgrep', 'ggrep', 'rg', 'ripgrep', 'ugrep', 'ag', 'ack', 'pt'}
 
 
@@ -118,7 +140,7 @@ def _slow(pattern, lines):
 def _says(path, patterns, fixed, any_case, basic, inverted, many=False):
     """The search's pattern is in the key file, so what it prints holds a line of it; also when the pattern cannot be read here, or may
     run over several lines (many)."""
-    if inverted or not patterns: return True
+    if inverted or not patterns or NO_PATTERN in patterns: return True
     try:
         with open(path, 'rb') as f: lines = f.read(1 << 20).decode('utf-8', 'replace').split('\n')
     except OSError: return True
@@ -142,7 +164,7 @@ def _braces(text, depth=0):
     return [y for v in m.group(1).split(',') for y in _braces(text[:m.start()] + v + text[m.end():], depth + 1)] if m and depth < 4 else [text]
 
 
-def _search_keys(name, args, folders):
+def _search_keys(name, args, folders, more=()):
     """The key files a recursive search prints lines of: under these folders, let through by its own globs, with the pattern in them."""
     opts = _options(args); flags = {c for a in opts if re.fullmatch(r'-[A-Za-z.]+', a) for c in a[1:]}
     rg = name in ('rg', 'ripgrep'); own = name in ('rg', 'ripgrep', 'ag', 'ack', 'pt')
@@ -153,6 +175,7 @@ def _search_keys(name, args, folders):
     if own and kinds and not set(kinds) & {'json', 'all'}: return []
     take = [g for g in globs if not g.startswith('!')]; leave = [g[1:] for g in globs if g.startswith('!')] + spaced('--exclude', '--exclude-dir')
     patterns = spaced('-e', '--regexp') + [v for i in range(len(opts)) for v in [_short_value(args, i, valued - {'-e'}, 'e')] if v and args[i] != '-e'] or _positional(args, valued)[:1]
+    patterns = list(more) or patterns
     hidden = not own or any(a in ('--hidden', '-.', '--no-ignore-dot') for a in opts) or sum(a.count('u') for a in opts if re.fullmatch(r'-[a-zA-Z]*u[a-zA-Z]*', a)) >= (2 if rg else 1)
     all_files = not rg or any(a.startswith('--no-ignore') for a in opts) or 'u' in flags
     out = []
@@ -164,6 +187,28 @@ def _search_keys(name, args, folders):
             if not hidden and any(s.startswith('.') for s in steps) or take and not _glob_takes(base, take) or any(_glob_takes(s, leave) for s in steps) or any(_glob_takes(s, ignored) for s in steps): continue
             if _says(k, patterns, 'F' in flags or name == 'fgrep', 'i' in flags or 'S' in flags, name in ('grep', 'ggrep') and 'E' not in flags and 'P' not in flags, 'v' in flags or '--invert-match' in opts, many=bool(flags & {'U', 'z'} or any(a.startswith(('--multiline', '--null-data')) for a in opts))): out.append(k)
     return list(dict.fromkeys(out))
+
+
+def _every_line_keys(name, args):
+    """The key files grep '' FILE or grep -f PATTERNS FILE prints: main's rules are asked without these patterns, so this only adds."""
+    if _TEXT[0]: return []
+    valued = RG_VALUED if name in ('rg', 'ripgrep') else UGREP_VALUED if name == 'ugrep' else GREP_ONLY_VALUED; opts = _options(args)
+    files = [v for i in range(len(opts)) for v in [_short_value(args, i, valued - {'-f'}, 'f')] if v] + [a.split('=', 1)[1] if '=' in a else ''.join(args[i + 1:i + 2]) for i, a in enumerate(opts) if a.split('=', 1)[0] == '--file']
+    if NO_PATTERN not in args and not files: return []
+    held = []
+    for f in files:
+        try: data = _script_bytes(_abs((_resolved(f) or [f])[0]))
+        except FileNotFoundError:
+            if not _writes(f): continue  # the search fails
+            data = None
+        except OSError: data = None
+        held += [x or NO_PATTERN for x in data.decode('utf-8', 'replace').rstrip('\n').split('\n')] if data is not None else [NO_PATTERN]
+    if NO_PATTERN in args or len(held) > 200: held = [NO_PATTERN]
+    if not held: return []
+    rooted = _once(_rooted(_search_roots(name, args)[0])[0])
+    flags = {c for a in opts if re.fullmatch(r'-[A-Za-z]+', a) for c in a[1:]}
+    if flags & {'l', 'L', 'c', 'q'} - ({'L'} if name not in ('grep', 'egrep', 'fgrep', 'ggrep', 'ugrep') else set()): return []
+    return [r for r in rooted if os.path.isfile(r) and CREDENTIAL_NAMES.match(os.path.basename(r)) and not SAMPLE_KEY.search(r)] or (_search_keys(name, args, rooted, held) if _search_roots(name, args)[1] else [])
 
 
 def _ignored(folder):

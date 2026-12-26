@@ -66,9 +66,17 @@ def _find_words(args, name=''):
     return 'find 在 %s 裡找到的%s%s' % (where, noun if said else '全部' + noun, '：' + '、'.join(said) if said else '')
 
 
+def _fd_runs(args):
+    """(where fd's -x, -X, --exec or --exec-batch is among its words, also as -Hx, -xrm or --exec=rm; the command it runs)."""
+    for i, a in enumerate(args):
+        joined = re.match(r'(?:-[^-deEtSjcoCxX]*[xX]|--exec(?:-batch)?(?:=|$))(.*)$', a)
+        if joined: return i, [joined.group(1)] * bool(joined.group(1)) + list(args[i + 1:])
+    return len(args), []
+
+
 def _fd_words(args):
     """What fd finds: where it looks (its first word is the pattern)."""
-    args = args[:next((i for i, a in enumerate(args) if a in ('-x', '-X', '--exec', '--exec-batch')), len(args))]
+    args = args[:_fd_runs(args)[0]]
     where = _positional(args, {'-e', '--extension', '-t', '--type', '-E', '--exclude', '-d', '--max-depth', '-g', '-S', '--size'})[1:]
     return 'fd 在 %s 裡找到的檔案' % _names(_placed(where or ['.']))
 
@@ -118,7 +126,7 @@ def _lister(parts, last, joined):
         if name in ('cat', 'head', 'tail', 'sort', 'uniq') and _file_words(words): return '%s 裡列出的檔案' % _names(_placed(_file_words(words))) + fewer
         if name in ('echo', 'printf') and plain and not any(map(_varied, plain)) and not fewer and not any('%' in a or '\\' in a for a in plain): return _names(_placed([w for a in plain for w in a.split()]))
         if name == 'git' and _git_command(args) is not None: return 'git %s 列出的檔案' % _word(args[_git_command(args)]) + fewer
-        if name in ('fd', 'fdfind') and not any(a in ('-x', '-X', '--exec', '--exec-batch') for a in args): return _fd_words(args) + fewer
+        if name in ('fd', 'fdfind') and not _fd_runs(args)[1]: return _fd_words(args) + fewer
         if name in GREPS and kept and len(kept) == 1 and _file_words(['', kept[0]]): return '%s 裡列出的檔案（再篩選過）' % _names(_placed(kept))
         if name in GREPS and any(re.fullmatch(r'-[a-zA-Z]*[lL][a-zA-Z]*|--files(?:-with(?:out)?-match(?:es)?)?', a) for a in _options(args)): return '%s 在 %s 裡找到的檔案' % (name, _names(_placed(_search_roots(name, args)[0])) or '目前資料夾') + fewer
         break
@@ -353,9 +361,36 @@ def _connected(name, args, plain):
     if name == 'ssh' and rest: there = _on_it(' '.join(rest), where)
     f, n = _at()
     text = f is not None and any(w.startswith('<<') for w in f['parts'][n])
-    if name == 'ssh' and text and _runs_input(rest): there, fed = '，在%s執行指令裡寫的內容' % ('那裡' if _this_mac(where) else '那台電腦'), ''
+    given = _given_text(f, n) if name == 'ssh' and _runs_input(rest) else ''
+    if given: there, fed = _on_it(given, where), ''
+    elif name == 'ssh' and text and _runs_input(rest): there, fed = '，在%s執行指令裡寫的內容' % ('那裡' if _this_mac(where) else '那台電腦'), ''
     own = args[:len(args) - len(rest)] if rest else args
     return _fit('send', '連到 %s%s%s%s' % (where, _through(name, own), there, '，送出' + (' ' if fed[:1] in '~/「' else '') + fed if fed else ''), before if where == '其他電腦' else '連到 ' + where)
+
+
+def _given_text(f, n):
+    """The text written on the line that this command reads: after its <<<, or what echo or printf hands it; '' when it is not all there."""
+    if f is None: return ''
+    argv, words = f['parts'][n], []
+    if '<<<' in argv: words = argv[argv.index('<<<') + 1:][:1]
+    elif n and _piped_on(f, n - 1) and not any(w.startswith('<<') for w in argv):
+        before = _start(_redirects(f['parts'][n - 1])[0])
+        if before[:1] in (['echo'], ['printf']): words = [w for w in before[1:] if not re.fullmatch(r'-[neE]+', w)]
+    return '' if any(map(_varied, words)) or any('%' in w for w in words) else ' '.join(words).replace('\\n', '\n').strip()
+
+
+def _system_words(name, args, plain):
+    """What a program that changes the Mac's settings is told to do: which disk, and what becomes of the schedules."""
+    if name == 'crontab':
+        flags = {c for a in args if re.fullmatch(r'-[a-z]+', a) for c in a[1:]}
+        if 'r' in flags: return '刪除全部排程（crontab -r）'
+        if 'l' in flags: return '查看排程（crontab -l）'
+        if not 'e' in flags and args: return '換掉全部排程（crontab %s）' % (_word(plain[-1]) if plain else '-')
+    said = [_word(plain[0]) if plain else '']
+    if name == 'diskutil':
+        said += [w for w in map(_word, plain[1:2]) if plain[0].lower() in ('apfs', 'cs', 'corestorage', 'appleraid')]
+        said += [w for w in plain[1:] if _word(w) and w not in said and re.match(r'(?:/dev/)?r?disk\d|/Volumes/', w)]
+    return ' '.join([name] + said)
 
 
 def _runs_input(rest):
