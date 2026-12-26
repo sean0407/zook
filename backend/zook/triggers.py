@@ -281,8 +281,19 @@ def trigger_own_files(store, run, folder, names, files):
         at = next((i for i, m in enumerate(messages) if m['id'] == run.get('messageId')), len(messages))
         ids = {m['id'] for m in messages[at + 1:] if m.get('role') == 'assistant'}; jobs = [j for j in store.data['jobs'] if j.get('messageId') in ids]
     else: jobs = [j for j in [store.find('jobs', run.get('jobId'))] if j]
-    text = '\n'.join(str(j.get('content') or '') + '\n' + json.dumps([c.get('arguments') for c in j.get('toolCalls') or []] + list(j.get('wrote') or []), ensure_ascii=False, default=str) for j in jobs)
-    return [n for n in names if n in text]
+    said = '\n'.join(str(j.get('content') or '') + '\n' + json.dumps([c.get('arguments') for c in j.get('toolCalls') or []] + list(j.get('wrote') or []), ensure_ascii=False, default=str) for j in jobs)
+    said = _claim_key(re.sub(r'\\.', ' ', said))  # a line break or tab written out in what a tool was asked
+    return [n for n in names if _names_file(said, n, files)]
+
+
+def _names_file(said, name, files):
+    """Whether these words name this very file: not the end of a longer name (「image1.png」, 「新版報告.md」 or another file there is not
+    「1.png」 or 「報告.md」), nor the start of one (「a.md.bak」). Right after a Chinese word such as 「存成」 it is the file."""
+    key = _claim_key(name)
+    for other in sorted((_claim_key(x) for x in files), key=len, reverse=True):
+        if len(other) > len(key) and key in other: said = said.replace(other, '/')
+    end = r'(?![a-z0-9_-]|\.[a-z0-9])' if '.' in key else r'(?![\w.-])'
+    return bool(re.search(r'(?:(?<![\w.-])|(?<=[成為到了檔案名叫在是有和與及把將個份出存好]))' + re.escape(key) + end, said))
 
 
 # ---- Quiet schedules: a run that found nothing new says so in three words, and then no notification is shown.

@@ -24,7 +24,7 @@ def task_failed_attempt(task, why, job=None):
     task['feedback'] = str(why or '')[:600]
     if job and task_acted_outward(job):
         task['status'] = 'stuck'; task['note'] = task_outward_note(job) + '自動重試可能重複，停下來等你決定。'
-    elif job and job.get('usedTools') and task.get('changes') != 'none' and not any(str(c.get('name') or '').startswith(('native_', 'web_')) for c in job.get('toolCalls') or []):  # its CLI ended before it could say which
+    elif job and job.get('status') != 'completed' and job.get('usedTools') and task.get('changes') != 'none' and not any(str(c.get('name') or '').startswith(('native_', 'web_')) for c in job.get('toolCalls') or []):  # its CLI ended before it could say which
         task['status'] = 'stuck'; task['note'] = TASK_COMMAND_NOTE + '自動重試可能重複，停下來等你決定。'
     elif task['failures'] < TASK_FAILS: task['status'] = 'ready'
     else: task['status'] = 'stuck'; task['note'] = '連續 %d 次沒有完成，停下來等你決定。' % TASK_FAILS

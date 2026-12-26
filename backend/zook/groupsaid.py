@@ -101,7 +101,7 @@ def group_outcome(store, group, run_id, ended, hosted, engine=False):
         if not mine or said[mine[-1]] not in replies or (others and mine[-1] < others[0]): return 'failed', '主持人沒有完成收尾。', ''
         if lost and not others: return 'failed', '成員都沒有交出成果：%s。' % lost_text, ''
         last = said[mine[-1]]['content']
-        if host_asks_first(last): return 'failed', GROUP_ASKS_FIRST, ''
+        if not others and host_asks_first(last): return 'failed', GROUP_ASKS_FIRST, ''
     else: last = replies[-1]['content']
     return 'done', '沒有全部做完：%s。' % lost_text if lost else '', last
 

@@ -185,6 +185,17 @@ class HowItEnded(Base):
         self.run_it(item); run = self.settled(item)
         self.assertEqual(run['status'], 'done'); self.assertIn('甲', run['reason'])
 
+    def test_a_closing_that_leaves_a_decision_is_done(self):
+        self.g['mode'] = 'split'; item = self.schedule(); words = '初稿都交了。待你決定：等你確認後再開始製作正式版。'
+        self.said = lambda bot, prompt: words if '你負責彙整' in prompt else '內容'
+        self.run_it(item); run = self.settled(item)
+        self.assertEqual((run['status'], run['reason'] if 'reason' in run else '', run['summary']), ('done', '', words))
+
+    def test_a_host_that_asks_before_anyone_starts_is_not_done(self):
+        self.g['mode'] = 'split'; item = self.schedule(); self.said = lambda bot, prompt: '【先問你】要做哪一季？'
+        self.run_it(item); run = self.settled(item)
+        self.assertEqual((run['status'], run['reason']), ('failed', m.GROUP_ASKS_FIRST)); self.assertEqual({b for b, _ in self.prompts}, {'h'})
+
     def test_stopped_is_a_failure(self):
         self.g['mode'] = 'split'; item = self.schedule(); gate = threading.Event(); self.addCleanup(gate.set)
         self.said = lambda bot, prompt: '分工如下' if '你負責分工' in prompt else gate.wait(10) and '晚了'
@@ -274,6 +285,13 @@ class TasksAndWords(Base):
         task = dict(changes='none'); m.task_failed_attempt(task, '中斷', dict(toolCalls=[], usedTools=True)); self.assertEqual(task['status'], 'ready')
         task = dict(changes='files'); m.task_failed_attempt(task, '中斷', dict(toolCalls=[], mayHaveActed=True)); self.assertEqual(task['status'], 'ready')  # its report tool is no such use
 
+    def test_finished_work_that_is_sent_back_is_done_again(self):
+        for calls in ([], [dict(name='zook_task_done', category='internal', status='completed')]):
+            task = dict(changes='files'); m.task_failed_attempt(task, '驗收沒有通過', dict(status='completed', toolCalls=calls, usedTools=True))
+            self.assertEqual((task['status'], task['feedback']), ('ready', '驗收沒有通過')); self.assertNotIn('note', task)
+        for status in ('failed', 'cancelled'):
+            task = dict(changes='files'); m.task_failed_attempt(task, '中斷', dict(status=status, toolCalls=[], usedTools=True)); self.assertEqual(task['status'], 'stuck')
+
     def test_a_stalled_task_says_it_is_tried_again(self):
         for role, words in (('worker', '任務引擎會再試'), ('', '請主持人或你接手')):
             self.g['messages'].clear(); m.stall_finish(self.store, dict(id='j', groupId='g1', botId='a', status='failed', taskRole=role, stallNow=dict(minutes=5)))
@@ -283,6 +301,12 @@ class TasksAndWords(Base):
         named = lambda text: m.named_checker(dict(name='小明', persona=text))
         for text in ('請不要讓我在任何情況下負責查核', '我沒有義務替大家負責查核', '我不是負責查核的'): self.assertFalse(named(text), text)
         for text in ('負責查核成果', '不只負責查核', '特別仔細地負責查核', '不寫程式，負責查核'): self.assertTrue(named(text), text)
+
+    def test_a_refusal_of_something_else_leaves_a_checker(self):
+        named = lambda text: m.named_checker(dict(name='小明', persona=text))
+        for text in ('不改動原稿的情況下負責查核', '不做設計只負責查核', '不負責設計只負責查核', '不要讓我改稿，只負責查核', '不要讓我改稿只負責查核', '我是不做設計的查核員', '在沒有原稿時負責查核', '負責不改原稿的查核'):
+            self.assertTrue(named(text), text)
+        for text in ('不需要負責查核', '目前不用你負責查核', '你不是專門負責查核', '主要不做查核', '別叫我負責查核', '沒有責任負責驗收'): self.assertFalse(named(text), text)
 
     def test_a_checker_that_cannot_be_held_to_reading_is_refused(self):
         with self.store.lock: self.store.data['bots'][1]['provider'] = 'custom'

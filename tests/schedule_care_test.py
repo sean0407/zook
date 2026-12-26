@@ -130,6 +130,19 @@ class Folder(Base):
         self.finish('已存成 整理結果.md'); self.look(2)
         self.assertEqual(len(self.sent), 2); self.assertIn('使用者又放的.txt', self.sent[1]); self.assertNotIn('整理結果.md', self.sent[1].split('新檔案：')[1]); self.assertIn('整理結果.md', item['watchSeen'])
 
+    def test_only_the_whole_name_of_a_file_is_the_runs_own(self):
+        run = dict(jobId='j', at='2026-01-01T00:00:00+00:00', finishedAt='2026-01-01T01:00:00+00:00'); at = m.datetime.datetime.fromisoformat(run['at']).timestamp() + 60
+        def own(names, content='', calls=(), wrote=()):
+            self.store.data['jobs'] = [dict(id='j', content=content, toolCalls=[dict(arguments=x) for x in calls], wrote=list(wrote))]
+            return m.trigger_own_files(self.store, run, str(self.box), names, {n: (1, 1, at) for n in names})
+        for name, text in (('1.png', '做好 image1.png'), ('1.png', '做好 a-1.png'), ('報告.md', '已更新新版報告.md'), ('a.md', '另存 a.md.bak'), ('a.md', '寫好 a.mdx'), ('報告', '報告已完成')):
+            self.assertEqual(own([name], text), [], text)
+        for name, text in (('1.png', '做好 1.png。'), ('報告.md', '已存成報告.md，請看'), ('報告.md', '「報告.md」'), ('報告.md', '- `out/報告.md`'), ('A b.txt', '存好 A b.txt')):
+            self.assertEqual(own([name], text), [name], text)
+        self.assertEqual(own(['成果1.png', '1.png'], '存成成果1.png'), ['成果1.png'])  # the longer name is the one meant
+        self.assertEqual(own(['a.md'], calls=[dict(command='cd out\na.md')]), ['a.md'])
+        self.assertEqual(own(['a.md', 'b.md'], wrote=[str(self.box / 'a.md')]), ['a.md'])
+
     def test_one_that_keeps_starting_itself_is_turned_off(self):
         item = self.watch(); self.put('0.txt')
         for n in range(1, 30):
