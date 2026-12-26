@@ -174,7 +174,8 @@ class Inputs(unittest.TestCase):
 
     def test_the_site_is_named_as_it_is_reached(self):
         for url, site in (('https://Example.COM/c?d=abc', 'example.com'), ('https://a.example@b.example/c?d=abc', 'b.example'), ('https://b.example\\@a.example/c?d=abc', 'b.example'),
-                          ('http://[::1]:80/c?d=abc', '[::1]'), ('b.example?d=abc', 'b.example'), ('b.example\\@a.example/c?d=abc', 'b.example'), ('https://b.example:99/c?d=abc', 'b.example')):
+                          ('http://[::1]:80/c?d=abc', '[::1]'), ('b.example?d=abc', 'b.example'), ('b.example\\@a.example/c?d=abc', 'b.example'), ('https://b.example:99/c?d=abc', 'b.example'),
+                          ('https://b.example?email=x@a.example', 'b.example'), ('https://b.example#x@a.example', 'b.example'), ('https://b.example/c?email=x@a.example', 'b.example'), ('b.example?email=x@a.example', 'b.example')):
             title, _ = self.card(url); self.assertIn('會送到 %s：' % site, title, url)
 
     def test_the_same_rule_as_the_built_in_browser(self):
