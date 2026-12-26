@@ -449,8 +449,9 @@ def command_boundary(command, depth=0):
 def _redirect_hits(read, written, empty=False):
     out = []
     if any(map(_secret_any, read + written)): out.append(_hit('secret', _names(map(_secret_any, read + written))))
-    written = [x for t in written for x in _resolved(t) or _as_before(t) or [t]]  # a relative file, from wherever the line's cds led
-    if empty and any(_nonempty(t) for t in written): out.append(_hit('delete', '清空 %s 的內容' % _names([os.path.normpath(_abs(t)) for t in written if _nonempty(t)])))  # a.txt and /…/a.txt: one
+    places = {t: _resolved(t) or _as_before(t) or [t] for t in written}  # a relative file, from wherever the line's cds led
+    full = _placed([t for t in written if empty and any(map(_nonempty, places[t]))]); written = [x for t in written for x in places[t]]
+    if full: out.append(_hit('delete', '清空 %s 的內容' % _names([t if isinstance(t, _Unplaced) or set(t) & set('$`') else os.path.normpath(_abs(t)) for t in full])))  # a.txt and /…/a.txt: one
     wire = [t.split('/')[3] for t in written + read if re.match(r'/dev/(?:tcp|udp)/[^/]+/', t)]  # bash's own network files
     if wire: out.append(_hit('send', '連到 %s' % '、'.join(dict.fromkeys(wire))))
     if any(_guard_path(t) for t in written): out.append(_hit('guard', '寫入 ' + _names([t for t in written if _guard_path(t)])))

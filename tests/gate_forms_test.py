@@ -313,6 +313,10 @@ class Forms(unittest.TestCase):
         for lead in ('builtin cd sub', '{ cd sub; }', 'A=1 cd sub', '! cd sub'): self.assertEqual(self.card(lead + '; rm a.txt')[-1], ('delete', sub), lead)
         self.asked('delete', 'echo x | cd sub; rm a.txt', 'echo x | { cd sub; }; rm a.txt', 'for d in sub; do cd $d; done; rm a.txt', 'if true; then cd sub; fi; rm a.txt', 'command cd sub; rm a.txt', 'case x in y) cd sub;; esac; rm a.txt', 'cd sub && cd .. & rm a.txt', 'coproc cd sub && cd sub; rm a.txt', '! cd sub && rm a.txt', 'false && cd sub && ls; rm a.txt', 'false && cd sub && ls || rm a.txt', 'cd sub && ls & rm a.txt', 'env -C sub rm a.txt', 'uv run --directory sub rm a.txt', says='資料夾要執行時才知道')
 
+    def test_a_file_emptied_after_a_cd(self):
+        for line in ('cd sub; > a.txt', 'cd sub && : > a.txt', 'cd sub;>a.txt', 'cd sub; truncate -s 0 a.txt'): self.assertEqual(self.card(line), [('delete', '刪除檔案 清空 %s 的內容' % g._names([self.work + '/sub/a.txt']))], line)
+        self.asked('delete', 'env cd sub; > a.txt', says=g._names([self.work + '/a.txt'])); self.asked('delete', 'cd "$X"; > a.txt', says='要執行時才知道')
+
     def test_a_search_over_several_lines(self):
         self.asked('secret', "rg -U --hidden --no-ignore 'NO_SUCH[\\s\\S]*THING' .", "rg --multiline --hidden --no-ignore 'NO\\nSUCH' .", "grep -rzP 'NO\\nSUCH' .", cwd=self.keyed)
         self.free("rg --hidden --no-ignore 'NO.SUCH' .", 'grep -rn nothing-like-it .', cwd=self.keyed)
