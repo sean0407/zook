@@ -39,7 +39,8 @@ _PLACES = 'Users|home|root|Volumes|Library|Applications|private|etc|var|opt|run|
 _SCHEME = re.compile(r'(?i:bearer|basic|token|api-?key|digest)')
 _KEY_PLAIN = re.compile(r'(?i)true|false|yes|no|on|off|none|null|%s|\{\w+\}|(?:%s[ =])?%s(?:[:/@._-]?%s)*(?:/[\w./ -]*)?' % (_SCHEME.pattern, _SCHEME.pattern, _REF, _REF)
                         + r'|(?-i:(?:~|\.\.?)/\S*|/(?:%s)(?:[/:].*)?)' % _PLACES)  # nor where a file is
-_SIGN_IN = re.compile(r'(?i)[a-z]{1,10}\d?(?:[-_][a-z]{1,10}\d?){0,3}')  # --auth oauth: how to sign in, not a key
+_SIGN_PART = r'(?:[a-z]{1,10}|authorization|authenticat(?:ion|ed)|credentials|certificate|interactive|impersonation|integrated|passwordless|unauthenticated)\d?'  # the long words sign-in modes are made of
+_SIGN_IN = re.compile(r'(?i)(?:urn:ietf:params:oauth:[\w:-]+|%s(?:[-_]%s){0,5})' % (_SIGN_PART, _SIGN_PART))  # --auth oauth: how to sign in, not a key
 _OPTION = r'--(?:[a-z]+(?:-[a-z0-9]+)*)?(?:=\S*)?|-[a-z]+(?:-[a-z]+)*(?:=\S*)?|-[A-Za-z]'  # the next option, not the value of the one before
 _KEY_WORD = r'''(?:"[^"\n]*"|'[^'\n]*'|\$\([^()\n]*\)|\\.|[^\s;"'\\%s])+|["'][^\s"']+'''  # as a shell reads it, with its quotes
 _KEY_PARTS = (  # (before)(the key); a named group n must be the name of a key
