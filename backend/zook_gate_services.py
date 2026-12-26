@@ -51,12 +51,11 @@ def _service_loses(name, args, text=''):
     if name in SQL_PROGRAMS:
         named = lambda m: '、'.join(mid(' '.join(re.sub(r'["`]', '', w).split()), 60) for w in re.findall(SQL_NAME, m.group(4)))
         said = lambda t: [SQL_SAID[(m.group(1) or m.group(2) or m.group(3)).lower()] % (' ' + named(m) if named(m) else '（看不出名稱）') for m in SQL_LOSES.finditer(t)]
-        sure, _, maybe = text.partition(SQL_MAYBE); found = said(' '.join(args) + ' ' + sure)
-        more = SQL_LOSES.search(maybe)  # not sure to run: said, and never by name
-        if more and not found: return '可能會刪除資料（%s 要執行的檔案裡有刪除的語句，看不出會不會執行、會刪掉什麼）' % name
-        if not found and SQL_TOO_LONG in text: return '（%s 要執行的檔案太大，讀不完，可能會刪除資料）' % name
-        if not found and SQL_UNREAD in text: return '（%s 要執行的檔案讀不到，可能會刪除資料）' % name
-        return '%s%s（%s）' % (mid(_few(found, 2), 130), '，檔案裡可能還有其他刪除' if more else '', name) if found else ''
+        text, _, files = text.partition(SQL_IN_FILES); found = said(' '.join(args) + ' ' + text)
+        inside = '執行檔案 %s，裡面寫有刪除資料的語句' % mid(_few(files.split('\n'), 2), 90) if files else ''
+        if found or inside: return '%s（%s）' % ('；'.join(filter(None, [mid(_few(found, 2), 130), inside])), name)
+        if SQL_TOO_LONG in text: return '（%s 要執行的檔案太大，讀不完，可能會刪除資料）' % name
+        return '（%s 要執行的檔案讀不到，可能會刪除資料）' % name if SQL_UNREAD in text else ''
     found = SERVICE_LOSES[name].match(_service_words(args))
     if not found: return ''
     shown = found.group().split()[-1:] if name == 'redis-cli' else _shown(args, SERVICE_LOSES[name], found)  # redis-cli: any word before it may be the password
@@ -74,61 +73,53 @@ def _sql_given(whole):
 
 
 def _sql_runs(name, text, depth=0):
-    """(what a file of SQL runs, what it only may run): without its comments; words inside a text ('…', which EXECUTE may run) only may.
-    So may what is between $$ and $$. A file whose quotes cannot be told apart for sure (a backslash, a quote left open): all of it."""
-    texts, out, at = [], [], 0; my = name != 'psql'
-    head, end, rest = text.rpartition('\n\\.')  # rows of COPY … FROM stdin, up to a line \. : no statements
-    if end and not my: text = SQL_ROWS.sub(lambda m: texts.append(m.group(2)) or m.group(1), head + end) + rest
-    if depth > 2 or re.search(r"""\\['"]""", text): return '', '\n'.join([text] + texts)
-    for m in SQL_PIECES[my].finditer(text):
+    """The text of a file of SQL without its comments; all of it when its quotes cannot be told apart for sure (a backslash, one left open)."""
+    out, at = [], 0
+    if depth > 2 or re.search(r"""\\['"]""", text): return text
+    for m in SQL_PIECES[name != 'psql'].finditer(text):
         piece = m.group()
-        if piece in ("'", '"', '`', '/*') or piece[0] == '$' and not m.group(1) or piece[:2] == '/*' and '/*' in piece[2:]: return '', '\n'.join([text] + texts)
-        if piece[0] == '`' or piece[0] == '"' and not my: continue  # a name
-        out += [text[at:m.start()], ' ']; at = m.end()
-        if piece[0] in '\'"': texts.append(piece[1:-1])
-        if piece[0] == '$': texts += _sql_runs(name, piece[len(m.group(1)):-len(m.group(1))], depth + 1)
-    return ''.join(out) + text[at:], ' ;\n'.join(texts)
+        if piece in ("'", '"', '`', '/*') or piece[0] == '$' and not m.group(1) or piece[:2] == '/*' and '/*' in piece[2:]: return text
+        if piece[0] == '$': tag = m.group(1); out += [text[at:m.start()], tag, _sql_runs(name, piece[len(tag):-len(tag)], depth + 1), tag]; at = m.end()  # a DO block, a function
+        elif piece[0] not in '\'"`': out += [text[at:m.start()], ' ']; at = m.end()
+    return ''.join(out) + text[at:]
 
 
 def _sql_places(word):
-    """(where the file is, whether that is known): in the folder the command runs in when the line's cds tell it."""
+    """Where the file may be: in the folder the command runs in when the line's cds tell it, in each it may run in when not."""
     here, p = _here(), _expand(word)
-    if os.path.isabs(p) or set(p) & set('$`{') or GLUED in p or here is None:
-        every = _resolved(word); found = list(dict.fromkeys(map(_abs, every or [word]))); return found, bool(every) and len([x for x in found if os.path.exists(x)]) < 2 or os.path.isabs(p) and not set(p) & set('$`{*?[')
-    p = os.path.join(here, p); return [p] + (glob.glob(p) if set(p) & set('*?[') else []), True
+    if os.path.isabs(p) or set(p) & set('$`{') or GLUED in p or here is None: return _resolved(word) or [word]
+    p = os.path.join(here, p); return [p] + (glob.glob(p) if set(p) & set('*?[') else [])
 
 
 def _sql_files(name, args, whole):
-    """What is in the files the program runs: psql -f FILE, or any of them given FILE on its input. A file this line writes: the line too."""
+    """The files the program runs (psql -f FILE, or any of them given FILE on its input) that hold what deletes, by name after SQL_IN_FILES:
+    never what is in them, which may be written again first, or not run at all. A file this line writes: the line is read too."""
     f, n = _at()
     files = list(_redirects(f['parts'][n])[1]) if f is not None else []
     before = _start(_redirects(f['parts'][n - 1])[0]) if f is not None and n and _piped_on(f, n - 1) else []
     if before[:1] == ['cat']: files += [w for w in before[1:] if not w.startswith('-')]
     if name == 'psql': files += _letter_values(args, 'f', 'cdhpULvPRTFo') + [a.split('=', 1)[1] if '=' in a else ''.join(args[i + 1:i + 2]) for i, a in enumerate(args) if a.split('=', 1)[0] == '--file']
-    text = maybe = ''
+    text, named = '', []
     for one in _filled(files):
-        places, known = _sql_places(one)
-        if _writes(one): text += '\n' + whole; known = False  # what is in it now may be gone before it runs
-        for place in places:
+        inside = whole if _writes(one) else ''
+        for place in _sql_places(one):
             try: data = _script_bytes(_abs(place))
             except (FileNotFoundError, NotADirectoryError): continue  # no such file: nothing runs
             except OSError:
                 if not str(place).startswith('/dev/'): text += '\n' + SQL_UNREAD  # there, but what it deletes is not known
                 continue
             if data is None: text += '\n' + SQL_TOO_LONG; continue
-            _script_read(_abs(place), data); runs, may = _sql_runs(name, data.decode('utf-8', 'replace'))
-            if known: text += '\n' + runs
-            else: may = runs + '\n' + may
-            maybe += '\n' + may
-    return text + SQL_MAYBE + maybe
+            _script_read(_abs(place), data); inside += '\n;' + _sql_runs(name, data.decode('utf-8', 'replace'))
+        if SQL_LOSES.search(SQL_RIGHTS.sub(' ', inside)): named.append(_word(one) or '（看不出檔名）')
+    return text + (SQL_IN_FILES + '\n'.join(named) if named else '')
 
 
 SQL_TOO_LONG = '\ue3fe'  # a file too big to read: what it deletes is not known
 SQL_UNREAD = '\ue3fd'  # one Zook may not read, or that is no plain file
-SQL_MAYBE = '\ue3fc'  # what comes after it only may run
+SQL_IN_FILES = '\ue3fc'  # after it: the files that hold what deletes
+SQL_RIGHTS = re.compile(r'(?i)(?:^|;)\s*(?:grant|revoke)\b[^;]*')  # GRANT TRUNCATE ON …: only who may
 # A comment, a text or a quoted name of a file of SQL; the opening mark alone when it is never closed. /*! … */: MySQL runs what is in it.
-SQL_ROWS = re.compile(r'(?im)^([ \t]*copy\b[^;]{0,2000}?\bfrom\s+stdin\b[^;]{0,300};[^\n]*\n)([\s\S]*?^\\\.)')
-SQL_PIECES = [re.compile(r"""%s|/\*(?!M?!)(?:(?:(?!\*/)[\s\S])*\*/)?|'(?:(?:[^']|'')*')?|"(?:(?:[^"]|"")*")?|`(?:[^`]*`)?""" % own) for own in (r'--[^\n]*|(\$\w*\$)[\s\S]*?\1|\$\w*\$', r'--(?=\s|$)[^\n]*|#[^\n]*')]  # psql, then MySQL: # is a comment, and -- only before a space
+SQL_PIECES = [re.compile(r"""%s(?:(?:(?!\*/)[\s\S])*\*/)?|'(?:(?:[^']|'')*')?|"(?:(?:[^"]|"")*")?|`(?:[^`]*`)?""" % own) for own in (r'--[^\n]*|(\$\w*\$)[\s\S]*?\1|\$\w*\$|/\*', r'--(?=\s|$)[^\n]*|#[^\n]*|/\*(?!M?!)')]  # psql, then MySQL: # is a comment, and -- only before a space
 
 
 # ---- sign-in tokens and passwords shown
