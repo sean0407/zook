@@ -41,8 +41,8 @@ def carries_data(url):
 
 
 def _web_actions(data):
-    """The card's lines for a web tool's call: the site each address that carries data goes to, and that address as it is (Zook takes the
-    keys out of it, then shortens it: Redactor.address). An address is a field of its own (url, Url), with or without https://, or is
+    """The card's lines for a web tool's call: each address that carries data, as it is (Zook takes the keys out of it, then names its site
+    and shortens it: Redactor.address), never in the line's own words, which the CLI is told too. An address is a field of its own (url, Url), with or without https://, or is
     written among other words (Gemini's prompt)."""
     found = []
     def look(key, value):
@@ -50,13 +50,7 @@ def _web_actions(data):
         elif isinstance(value, list): [look(key, v) for v in value]
         elif isinstance(value, str): found.extend([value.strip()] if 'url' in key.lower() and value.strip() else WEB_ADDRESS.findall(value))
     look('', data)
-    lines = []
-    for url in dict.fromkeys(u for u in found if carries_data(u)):
-        try: host = urllib.parse.urlsplit((url if '://' in url else 'https://' + url).replace('\\', '/')).hostname or ''
-        except ValueError: host = ''
-        site = host if len(host) <= 70 else '…' + host[-69:]  # its end says whose site it is
-        lines.append(zook_gate._hit('send', '開啟網址，網址裡的內容會送到 %s' % (site or '這個網站')) + (url,))
-    return lines
+    return [zook_gate._hit('send', '開啟網址，網址裡的內容會送到') + (u,) for u in dict.fromkeys(found) if carries_data(u)]
 
 
 def _patch_takes(text):
@@ -270,7 +264,7 @@ def decide(tool, data, cwd):
 def _asked(actions):
     """(allowed, why) from the user's answer on one card, never 「總是同意」's; nothing to ask is allowed."""
     if not actions or zook_gate.ask(actions, True): return True, ''
-    return False, '沒有獲准（使用者沒有允許，或這一則只能讀）：%s。' % '；'.join(a[1] for a in actions)
+    return False, '沒有獲准（使用者沒有允許，或這一則只能讀）：%s。' % '；'.join(dict.fromkeys(a[1] + '那個網站' * (len(a) > 2) for a in actions))
 
 
 def _too_long(*_):
