@@ -441,9 +441,12 @@ class Heredoc(unittest.TestCase):
             with unittest.mock.patch.object(g, 'ask', return_value=True) as asked:
                 g.decide('Bash', {'command': line})
             if asked.called: self.assertIn(kind, [k for k, _ in asked.call_args[0][0]], code)
-        import time  # 3: linear
-        for line in ("python3 - <<'PY'\nx = '" + '/' * 50000 + "\nPY", "python3 - <<'PY'\nx = '" + 'a/' * 25000 + "\nPY", "python3 - <<'PY'\nx =" + ' ' * 50000 + "1\nPY", "python3 - <<'PY'" + ';' * 50000 + "\nx=1\nPY", "python3 - <<'PY'" + "<<'A'" * 5000 + "\nx=1\nPY"):
-            t = time.process_time(); g.command_boundaries(line); self.assertLess(time.process_time() - t, 2, line[:30])
+        import time  # 3: linear, on a slow machine too: twice as long takes about twice the time
+        def spent(line): t = time.process_time(); g.command_boundaries(line); return time.process_time() - t
+        for start, pad, end in (("python3 - <<'PY'\nx = '", '/' * 25000, "\nPY"), ("python3 - <<'PY'\nx = '", 'a/' * 12500, "\nPY"), ("python3 - <<'PY'\nx =", ' ' * 25000, "1\nPY"),
+                                ("python3 - <<'PY'", ';' * 25000, "\nx=1\nPY"), ("python3 - <<'PY'", "<<'A'" * 2500, "\nx=1\nPY")):
+            half, whole = min(spent(start + pad + end) for _ in range(3)), min(spent(start + pad * 2 + end) for _ in range(3))
+            self.assertLess(whole, max(3 * half, 0.5), start + pad[:10]); self.assertLess(whole, 6, start + pad[:10])
         for code in ("import os\np = os.path.expandvars('$A1')\nopen(p).read()", "import os\nopen(os.environ['A1'] + '$B2').read()"):  # the $ may be a variable after all: as main
             self.assertIn('secret', kinds("python3 - <<'PY'\n%s\nPY" % code), code)
         self.assertEqual(g.command_boundaries("python3 - <<'PY'\nx = '1~12'\ny = '=$B2'\nPY\nls -la"), [('secret', g.LIKE_FORMULA)])  # 4: a ~ inside a word is no home folder
