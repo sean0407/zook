@@ -403,7 +403,7 @@ def sync_rejoin(store, folder, local, others, now):
 
 
 def sync_bring_back(store, kept, tombs, local, when):
-    """Lock held. A Bot deleted here is back, because another Mac changed it later. The conversations deleted together with it
+    """Lock held. A Bot deleted here is back, because another Mac still has it (not after 取代: there only what the folder has counts). The conversations deleted together with it
     (at that same time, or never shared) come back from 最近刪除 too; one that was deleted by itself does not."""
     kept = copy.deepcopy(kept); ensure_chats(kept); bot, stamps = store.find('bots', kept['id']), sync_marks(store)['stamps']
     for chat in kept['chats']:
@@ -412,7 +412,7 @@ def sync_bring_back(store, kept, tombs, local, when):
         bot['chats'].append(chat)
     if bot['chats'] and not bot.get('chatId'): bot['chatId'], bot['messages'] = bot['chats'][-1]['id'], bot['chats'][-1].pop('messages', None) or []
     for key, value in sync_items(store).items():
-        if key.startswith('chats:%s:' % bot['id']): local[key] = value; stamps[key] = [_digest(value), when + 0.001, True, []]; tombs.pop(key, None)
+        if key.startswith('chats:%s:' % bot['id']): local[key] = value; stamps[key] = [_digest(value), when and when + 0.001, True, []]; tombs.pop(key, None)
 
 
 def sync_keep(store, state, folder, error='', undo=None):
@@ -421,7 +421,7 @@ def sync_keep(store, state, folder, error='', undo=None):
     undo: conversations taken in this round, as they were. One whose file cannot be written goes back to that, so its old file is never taken for a newer version."""
     stamps = sync_marks(store)['stamps']; store._sync_unsaved = True; state['lastError'] = error
     try:
-        store._chat_swept = 0; store.save_chats()  # another Mac's changes can be in any conversation: look at all of them now
+        store._chat_swept = -CHAT_SWEEP_EVERY; store.save_chats()  # another Mac's changes can be in any conversation: look at all of them now, also in the first minute (the clock starts at 0 with the program)
         failed = {rel for rel in store._chat_failed if not rel.startswith('group.')}
         for key, (bot, chat, messages, stamp, extra) in (undo or {}).items():
             if '%s/%s.json' % (_chat_name(bot['id']), _chat_name(chat['id'])) not in failed: continue
@@ -487,6 +487,7 @@ def sync_pass(app):
                             continue
                         if not sync_remove(store, key): continue
                         stamps.pop(key); took += 1
+                        for k in [k for k in stamps if _owner(k) == key]: stamps.pop(k); tombs[k] = when  # what was written here since went to 最近刪除 with its Bot, at the same time
                     tombs[key] = max(tombs.get(key, 0), when)
                 for key in sorted((k for k in items if isinstance(k, str) and len(k) <= 200), key=lambda k: (not k.startswith('bots:'), k)):  # Bots before their conversations
                     entry = items[key]
@@ -513,9 +514,9 @@ def sync_pass(app):
                         extra = ID(); undo[key] = undo[key][:4] + (extra,)
                         bot['chats'].append(dict(id=extra, title=((local[key]['title'] or '對話') + '（這台 Mac 的版本）')[:200], createdAt=NOW(), updatedAt=NOW(), messages=copy.deepcopy([m for m in chat_messages(bot, was['id']) if m.get('status') != 'running'])))
                         conflicts += 1
-                    kept = next((b for b in store.data.get('deletedBots') or [] if 'bots:%s' % b.get('id') == key), None) if key in tombs and not store.find('bots', key.split(':')[1]) else None
+                    kept = next((b for b in store.data.get('deletedBots') or [] if 'bots:%s' % b.get('id') == key), None) if (key in tombs or key not in (state.get('replaced') or [])) and not store.find('bots', key.split(':')[1]) else None
                     if sync_put(store, key, value, tombs, joining):
-                        if kept: sync_bring_back(store, kept, tombs, local, tombs[key])
+                        if kept: sync_bring_back(store, kept, tombs, local, tombs.get(key, 0))
                         stamps[key] = [digest, entry['t'], False, history]; tombs.pop(key, None); took += 1
             # 管理員 is never given by a name from another Mac: only by the user here, or with this Mac's own Bot coming back (sync_put).
             # 3. This Mac's file: everything it has, with when each item last changed.
@@ -582,7 +583,7 @@ def sync_join(store, folder, replace):
         sync_last_keep(store, state)
         state.update(folder=folder, home=str(store.dir), lastError='', lastAt='')
         if replace:
-            store.data.pop('syncLast', None)
+            store.data.pop('syncLast', None); state['replaced'] = ['bots:' + b['id'] for b in store.data['bots']]
             # This Mac's own Bots, knowledge and memories make way; nothing is reported as deleted to the others.
             for bot in list(store.data['bots']): sync_drop_bot(store, bot)
             store.data['knowledge'] = []; store.data['memories'] = []

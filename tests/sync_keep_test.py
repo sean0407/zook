@@ -116,6 +116,12 @@ class SavedFirstTest(Case):
         self.b.sync(); self.b.open()
         self.assertTrue(self.b.item('memories', 'm2'))  # the round saved it before remembering it
 
+    def test_a_conversation_of_the_same_length_is_saved_right_after_zook_starts(self):
+        self.together('x')
+        with mock.patch.object(self.a.clock, 'monotonic', lambda: 5.0, create=True):  # macOS counts from when the program started
+            self.a.store._chat_swept = 0; self.b.save(lambda d: self.b.bot('x')['messages'][1].update(content='改寫過')); self.rounds()
+        self.a.open(); self.assertEqual(self.a.said('x'), [['一', '改寫過']])
+
     def test_a_conversation_file_that_cannot_be_written(self):
         for restart in (True, False):
             with self.subTest(restart=restart):
@@ -172,6 +178,20 @@ class DeletedBotTest(Case):
         self.a.add('x', 'A 刪除前才寫的'); self.a.drop('x'); self.a.sync()
         self.b.save(lambda d: self.b.bot('x').update(pinned=True)); self.b.add('x', 'B 寫的'); self.rounds(3)
         for mac in (self.a, self.b): self.assertEqual(sorted(mac.said('x')), sorted([['一', '二', 'A 刪除前才寫的'], ['一', '二', 'B 寫的']]))
+
+    def test_what_was_written_here_before_the_deletion_arrived_comes_back_with_the_bot(self):
+        self.together('x'); c = self.mac('c'); c.join('replace'); c.sync()
+        self.b.drop('x'); self.b.sync(); self.a.add('x', '還沒同步'); self.a.sync(); self.a.sync(); self.assertIsNone(self.a.said('x'))
+        c.save(lambda d: c.bot('x').update(pinned=True)); c.sync(); self.rounds(3)
+        self.assertIn(['一', '二', '還沒同步'], self.a.said('x'))
+
+    def test_joining_again_after_deleting_the_bot_here(self):
+        self.together('x'); self.a.leave(); self.a.add('x', '停止後寫的'); self.a.drop('x'); self.a.join(); self.rounds(3)
+        for mac in (self.a, self.b): self.assertIn(['一', '二', '停止後寫的'], mac.said('x'))  # the Bot is back from the folder: so is what was only here
+        self.a.leave(); self.b.leave(); self.a.add('x', '全部停止後寫的'); self.a.drop('x'); self.a.join(); self.a.sync(); self.b.join(); self.rounds(3)
+        self.assertIn('全部停止後寫的', str(self.a.said('x')))  # the same when the others join after this Mac
+        self.a.add('x', '只在 A'); self.a.join('replace'); self.rounds(3)
+        self.assertNotIn('只在 A', str(self.a.said('x')))  # 取代 takes only what the folder has
 
     def test_an_older_zook_that_emptied_it_gets_the_conversations_back(self):
         self.together('x'); self.a.drop('x'); self.a.sync()
