@@ -413,9 +413,9 @@ def codex_account(path, account=None):
 
 class LoginFlow:
     """Runs the provider CLI's own interactive login; Zook never sees credentials."""
-    def __init__(self, provider, args, account=None, failure='登入沒有完成。請重試，或在終端機執行登入指令查看詳細訊息。', kind=''):
+    def __init__(self, provider, args, account=None, failure='登入沒有完成。請重試，或在終端機執行登入指令查看詳細訊息。', kind='', done=None):
         self.provider, self.lines, self.state, self.error = provider, [], 'running', ''
-        self.failure, self.kind = failure, kind  # kind: 'install' or 'update' for an install flow (#424: what the toast says)
+        self.failure, self.kind, self.done = failure, kind, done  # done: called once it succeeded, before that is said; kind: 'install' or 'update' for an install flow (#424: what the toast says)
         self.started = time.time(); self.lock = threading.Lock()
         self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                      env=provider_env(provider, account), start_new_session=True)
@@ -433,6 +433,7 @@ class LoginFlow:
         except subprocess.TimeoutExpired:
             terminate_tree(self.proc); code = None
         self.reader.join(timeout=5)  # the last lines (who signed in) must be read before the result is announced
+        if code == 0 and self.done and self.state == 'running': self.done()
         with self.lock:
             if self.state != 'running': return
             if code == 0: self.state = 'succeeded'

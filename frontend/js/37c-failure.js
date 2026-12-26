@@ -1,7 +1,7 @@
   // #238: a failed reply says what kind of failure it was, whether simply trying again helps, what to do next, and offers buttons that
   // only start what already exists (answer again, another model, the usage page, a new chat, the Bot's settings, macOS's privacy page).
   const FAILURE_BUTTONS = {
-    retry: () => 'data-action="redo-again"', 'redo-model': () => 'data-action="redo-model"', usage: (a, j) => `data-action="usage-card" data-id="${esc((j.ran || [])[0] ? j.ran[0] + (j.ran[2] ? '::' + j.ran[2] : '') : '')}"`,
+    retry: () => 'data-action="redo-again"', 'redo-model': () => 'data-action="redo-model"', usage: (a, j) => `data-action="usage-card" data-id="${esc(a.id || ((j.ran || [])[0] ? j.ran[0] + (j.ran[2] ? '::' + j.ran[2] : '') : ''))}"`,
     connector: a => `data-action="connector-go" data-name="${esc(a.name || '')}"`, 'connector-off': a => `data-action="connector-off-retry" data-name="${esc(a.name || '')}"`,
     'new-chat': () => 'data-action="new-chat"', 'edit-bot': () => 'data-action="edit-bot"', settings: a => `data-action="open-privacy" data-pane="${esc(a.pane || '')}"`,
   };

@@ -119,9 +119,9 @@ def _window_open(window, snap, now):
 BACKUP_MIN_LEFT = 20  # a backup with less left than this is used only when every backup is that low
 
 
-def backup_low(store, provider, account_id=''):
+def backup_low(store, provider, account_id='', model=''):
     """True when less than BACKUP_MIN_LEFT% is left in a limit that has not reset yet (quota_low, the shared reading, #323)."""
-    return quota_low(store, provider, account_id, BACKUP_MIN_LEFT)
+    return quota_low(store, provider, account_id, BACKUP_MIN_LEFT, model)
 
 
 def backups_with_room(store, bot, backups):
@@ -129,14 +129,14 @@ def backups_with_room(store, bot, backups):
     def low(x):
         own = None if x[2] is not None else bot_account(bot, x[0])
         account = x[2] or (own or {}).get('id') or ''
-        return backup_low(store, x[0], account)
+        return backup_low(store, x[0], account, x[1])
     marks = [low(x) for x in backups]
     return [x for x, m in zip(backups, marks) if not m] + [x for x, m in zip(backups, marks) if m]
 
 
-def auto_quota_low(store, provider, account_id=''):
+def auto_quota_low(store, provider, account_id='', model=''):
     """True when less than AUTO_MIN_LEFT% is left in a limit that has not reset yet (quota_low, the shared reading, #323)."""
-    return quota_low(store, provider, account_id, AUTO_MIN_LEFT)
+    return quota_low(store, provider, account_id, AUTO_MIN_LEFT, model)
 
 
 def match_choices(store, task):

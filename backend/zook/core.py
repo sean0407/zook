@@ -837,6 +837,7 @@ def call_state(call, job_running):
 def mobile_message(m, names):
     out = dict(id=m['id'], role=m['role'], content=m.get('content') or '', status=m.get('status') or 'completed', createdAt=m.get('createdAt'))
     if out['status'] == 'running' and not out['content']: out['content'] = partial_of_message(m['id'])  # what it has written so far
+    if out['status'] == 'failed' and not out['content']: out['content'] = failure_for_phone(m['id'])  # why, and what to do (failures.py)
     if m.get('botId'): out['botId'] = m['botId']; out['botName'] = names.get(m['botId'], '已刪除的 Bot')
     for key in ('note', 'author'):
         if m.get(key): out[key] = m[key]
@@ -925,7 +926,7 @@ def mobile_bot(store, bot):
     active = next((j['id'] for j in direct if j.get('status') == 'running'), None)
     return dict(bot=dict(id=bot['id'], name=bot['name'], jobTitle=bot.get('jobTitle') or '', color=bot.get('color'), shape=bot.get('shape'), model=bot_model_text(store, bot)),
                 messages=[mobile_message(m, names) for m in (bot.get('messages') or [])[-80:]]
-                         + [dict(id=e['id'], role='user', content=e['content'], status='queued', createdAt=e.get('createdAt'), note='排隊中，Bot 回覆完就會送出') for e in bot.get('queue') or [] if e.get('chatId') == bot.get('chatId')],
+                         + [dict(id=e['id'], role='user', content=e['content'], status='queued', createdAt=e.get('createdAt'), note=queue_note(store, bot)) for e in bot.get('queue') or [] if e.get('chatId') == bot.get('chatId')],
                 running=bool(active), activeJobId=active,
                 chats=[dict(id=c['id'], title=c.get('title') or '新對話', updatedAt=c.get('updatedAt'), open=c['id'] == bot.get('chatId')) for c in sorted(ensure_chats(bot), key=lambda c: c.get('updatedAt') or '', reverse=True)][:50],
                 approvals=mobile_approvals(store, direct, names), activity=mobile_activity(own, names, groups, False), openChatId=bot.get('chatId'),  # #190: even past the 50 listed
