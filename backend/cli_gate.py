@@ -305,6 +305,7 @@ def main():
         tool, data, cwd, ident = read_event(kind, event)
         zook_gate._TOOL_USE[0] = ident
         allowed, why = decide(tool, data, cwd)
+        if allowed and kind == 'gemini' and tool.lower() not in zook_gate.READ_TOOLS: zook_gate._mark('did')  # more than reading: not to be done again
         if not allowed: why += ' 請不要改用其他方法繞過，直接告訴使用者。'
         out = answer(kind, allowed, why)
         if out is not None: print(json.dumps(out, ensure_ascii=False))

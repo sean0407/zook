@@ -725,7 +725,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 with store.lock: job['resumeGone'] = True
             if kind == 'claude' and 'ZOOK_GATE_MARK' in env: claude_gate_after(store, env, getattr(kept, 'gate', None) or gate_before, any(w.get('_ref') for w in parsed.get('web') or []))
             checked = cli_gate and cli_gate_after(store, kind, getattr(kept, 'gate', None) or gate_before, cli_used_tools(kind, output.decode('utf-8', errors='replace')) or any(str(w.get('name') or '').startswith('native_') for w in parsed.get('web') or []))
-            if native and (native_acted(kind, output.decode('utf-8', errors='replace')) or checked and provider == 'gemini'):
+            if native and (native_acted(kind, output.decode('utf-8', errors='replace')) or checked == 'did'):
                 with store.lock: job['mayHaveActed'] = True  # these CLIs do not always report what their tools did when they fail
             parsed['web'] = (parsed.get('web') or []) + feature_events(kind, output.decode('utf-8', errors='replace'), features, cli_cwd, started_at)
             with store.lock:  # for a group turn: shown with the member's work, never sent with every refresh; a later try replaces it

@@ -150,12 +150,13 @@ def claude_gate_env(store, env, tools, scope, root, workspace, files=(), group_b
 
 def gate_ran(gate):
     """gate is [mark file, this CLI's word, how much of the file was read before]: only new lines with this CLI's own word prove its
-    hook checked a tool since (the start of a CLI alone proves nothing)."""
+    hook checked a tool since (the start of a CLI alone proves nothing). 'did' when Gemini's hook let more than reading through."""
     try:
         with open(gate[0], 'rb') as f: f.seek(gate[2]); new = f.read(1 << 20)
     except OSError: new = b''
     gate[2] += len(new)
-    return (gate[1] + ':tool').encode() in new.split(b'\n')
+    seen = new.split(b'\n')
+    return 'did' if (gate[1] + ':did').encode() in seen else (gate[1] + ':tool').encode() in seen
 
 
 def claude_gate_after(store, env, gate, used_tools):
@@ -242,7 +243,7 @@ def gemini_gate_worker(app, job_id, bot, workspace, inventory, env):
 
 def cli_gate_after(store, kind, gate, used_tools):
     """After a reply of one of CLI_GATE_KINDS: a built-in tool that ran without the hook's mark was not checked. Said in the activity record.
-    Returns whether the hook checked a tool, the only sign of one from a CLI whose output does not show them (Gemini)."""
+    Returns what gate_ran saw, the only sign of a tool from a CLI whose output does not show them (Gemini)."""
     ran = gate_ran(gate)
     if ran or not used_tools: return ran
     name = {'codex': 'Codex', 'grok': 'Grok', 'antigravity': 'Antigravity'}.get(kind, kind)
