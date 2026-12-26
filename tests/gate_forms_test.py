@@ -257,7 +257,7 @@ class Forms(unittest.TestCase):
 
     # ---- held to folders
     def test_the_program_a_launcher_starts_is_a_place_too(self):
-        for line in ('lockf lockfile /outside/tool', 'lockf -k lockfile /outside/tool a', 'env A=1 lockf lockfile /outside/tool'): self.assertIn('/outside/tool', g._command_paths(line), line)
+        for line in ('lockf lockfile /outside/tool', 'lockf -k lockfile /outside/tool a', 'env A=1 lockf lockfile /outside/tool', 'arch -arch arm64 /outside/tool', 'gtimeout 5 /outside/tool', 'gtimeout -k 2 5 /outside/tool a'): self.assertIn('/outside/tool', g._command_paths(line), line)
 
     def test_a_line_whose_program_is_on_it_is_not_held(self):
         unread = lambda line: any('無法判讀' in p for p in g._command_paths(line))
