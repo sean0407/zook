@@ -23,9 +23,9 @@ NODE_INSTALLERS = {'npm', 'pnpm', 'yarn', 'bun'}
 SECRET_DIRS = [os.path.join(h, p) for h in HOMES for p in ('.ssh', '.aws', '.config/gh', '.gnupg', 'Library/Keychains', '.docker', '.kube', '.netrc', '.config/gcloud', '.git-credentials', '.npmrc', '.pypirc')] + ['/Library/Keychains']
 # The sign-ins of the CLIs Zook runs (providers.py) and Zook's own extra accounts: reading them is reading a password.
 CREDENTIALS = [os.path.join(h, p) for h in HOMES for p in ('.codex/auth.json', '.gemini/oauth_creds.json', '.gemini/google_accounts.json', '.claude/.credentials.json',
-                                               '.grok', '.config/cursor', '.cursor/cli-config.json', '.cursor/auth.json', '.config/anthropic', '.antigravity/auth')]
-CREDENTIAL_NAMES = re.compile(r'(?i)^(?:\.env(?:\..*)?|\.netrc|\.npmrc|\.pypirc|\.git-credentials|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|.*\.(?:pem|p12|pfx|key|keychain|keychain-db)|'
-                              r'credentials(?:\.json)?|\.credentials\.json|oauth_creds\.json|auth\.json|client_secret.*\.json|service[-_]account.*\.json)$')
+                                               '.grok', '.config/cursor', '.cursor/cli-config.json', '.cursor/auth.json', '.config/anthropic', '.antigravity/auth', 'Library/Cookies')]
+CREDENTIAL_NAMES = re.compile(r'(?i)^(?:\.env(?:\..*)?|\.netrc|\.pgpass|\.npmrc|\.pypirc|\.git-credentials|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|.*\.(?:pem|p12|pfx|key|keychain|keychain-db)|'
+                              r'credentials(?:\.json|\.toml)?|rclone\.conf|cookies\.binarycookies|login data(?: for account)?|\.credentials\.json|oauth_creds\.json|auth\.json|client_secret.*\.json|service[-_]account.*\.json)$')
 SYSTEM_DIRS = ('/System', '/Library', '/usr', '/bin', '/sbin', '/etc', '/private', '/Applications', '/opt', '/var') + tuple(os.path.join(h, 'Library/LaunchAgents') for h in HOMES)
 TEMP_DIRS = ['/tmp', '/private/tmp', '/var/folders', '/private/var/folders']
 # The folders a CLI loads hooks, settings, Skills and plugins from, wherever they are (the home folder or a Bot's workspace).
@@ -71,16 +71,34 @@ CODE_HINTS = re.compile(r'\b(?:os\.(?:remove|unlink|rmdir|removedirs|system|pope
 _LOSES = r'(?:remove|unlink|rmdir|removedirs|renames?|replace|move|rmtree|system|popen|exec\w*|spawn\w*)'
 CODE_MORE = re.compile(r'\b(?:rmtree|from\s+(?:os|posix|shutil)\s+import\b[^\n;]*(?:\b%s\b|\*)|(?:os|posix|shutil)\s+as\s+(?P<short>\w+)\b(?=[\s\S]*(?:\b(?P=short)\.%s\b|getattr\s*\(\s*(?P=short)\b))|import\s+posix\b|__import__|'  # the same, brought in under its own name
                        r'io\.popen|passthru\s*\(|proc_open|popen\s*\(|system\s*[\'"]|qx\s*[{(/])|%%x[{(\[]' % (_LOSES, _LOSES), re.I)
-CODE_NET = re.compile(r'\b(?:https?\.(?:request|get)\s*\(|axios|nodemailer|net(?:[\'\"]\s*\))?\.(?:connect|createConnection|Socket)|tls(?:[\'\"]\s*\))?\.connect|dgram|WebSocket|sendBeacon|aiohttp|boto3?|pycurl|open_connection|create_connection|HTTPS?Connection|imaplib|poplib|telnetlib|xmlrpc|asyncssh|pysftp|'
+CODE_NET = re.compile(r'\b(?:https?(?:[\'\"]\s*\)+)?\.(?:request|get)\s*\(|axios|nodemailer|net(?:[\'\"]\s*\))?\.(?:connect|createConnection|Socket)|tls(?:[\'\"]\s*\))?\.connect|dgram|WebSocket|sendBeacon|aiohttp|boto3?|pycurl|open_connection|create_connection|HTTPS?Connection|imaplib|poplib|telnetlib|xmlrpc|asyncssh|pysftp|'
                       r'googleapiclient|google\.cloud|open-uri|URI\.open|HTTP::Tiny|IO::Socket|TCPSocket|Faraday|HTTParty|RestClient|mail\s*\(\s*[\'"$]|curl_(?:exec|init)|fsockopen|stream_socket_client|file_get_contents\s*\(\s*[\'"](?:https?|ftp))|\.request\s*\(', re.I)  # network and mail
-CODE_LOCAL = re.compile(r'(?:\bhttps?\.(?:get|request)|\baxios(?:\.\w+)?|\bWebSocket|\bHTTPConnection|\bcreate_connection|\bURI\.open|\bfile_get_contents)\s*\(\s*\(?\s*([\'"`])(?:(?:https?|wss?)://)?(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:/[^\'"`$\n]*)?\1\s*[,)]', re.I)  # a page on this Mac
+CODE_LOCAL = re.compile(r'(?:\bhttps?(?:[\'"]\s*\)+)?\.(?:get|request)|\baxios(?:\.\w+)?|\bWebSocket|\bHTTPConnection|\bcreate_connection|\bURI\.open|\bfile_get_contents)\s*\(\s*\(?\s*([\'"`])(?:(?:https?|wss?)://)?(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:/[^\'"`$\n]*)?\1\s*[,)]', re.I)  # a page on this Mac
+
+
+GET_ONLY = re.compile(r'\bmethod[\'"]?\s*:\s*([\'"`])(?:GET|HEAD)\1', re.I)
+NODE_REST = re.compile(r'\s*(?:(?:async\s+)?(?:function\b|\([^()]*\)\s*=>|\w+\s*=>)|\{(?:[^{}\[]|\{[^{}\[]*\})*\})')  # after the address: what is done with the answer, or settings in full
+NODE_WRITES = re.compile(r'(?<!process\.stdout)(?<!process\.stderr)\.write\s*\(|\.end\s*\(\s*[^)\s]|\.pipe\s*\((?!\s*(?:process\.std|fs\.createWriteStream))|\bpipeline\s*\(|[\'"](?:write|end|pipe)[\'"]')
+
+
+def _only_reads(found, code):
+    """A call to a page on this Mac that CODE_LOCAL found is no sending: for Node's http and axios, only when it surely just reads
+    (GET or HEAD, with nothing written to it); one that cannot be told is asked."""
+    call = re.match(r'(axios|https?)(?:([\'"])\s*\)+)?(?:\.(\w+))?\s*\(', found.group(), re.I)
+    if not call: return True  # Python, Ruby, PHP
+    kind, brought, verb = call.group(1).lower(), call.group(2), (call.group(3) or '').lower()
+    rest = code[found.end():]
+    if found.group().endswith(',') and (not NODE_REST.match(rest) or '...' in NODE_REST.match(rest).group()): return False
+    if re.search(r'\bmethod\b', GET_ONLY.sub(' ', code), re.I): return False
+    if kind == 'axios': return verb in ('', 'get', 'head') and not re.search(r'\bdata[\'"]?\s*:', rest)
+    return verb == 'get' or not brought and not NODE_WRITES.search(code)
 
 
 def code_hints(code):
     """The program's text may delete, send out or reach keys: main's words for it, and more ways to write the same (a page on this Mac is no sending)."""
     if CODE_HINTS.search(code) or CODE_MORE.search(code): return True
     if not CODE_NET.search(code): return False
-    left, here = CODE_LOCAL.subn(' ', code)
+    left = CODE_LOCAL.sub(lambda m: ' ' if _only_reads(m, code) else m.group(), code); here = left != code
     return bool(CODE_NET.search(re.sub(r'\baxios\s*=\s*require\(\s*[\'"]axios[\'"]\s*\)|\bimport\s+(?:axios\s+from\s+[\'"]axios[\'"]|WebSocket\s+from\s+[\'"]ws[\'"])', ' ', left) if here else left))
 
 
@@ -116,7 +134,7 @@ UPLOADERS = {name: re.compile(r'(?:%s)(?: |$)' % words) for name, words in {
     'vercel': r'$|deploy|promote|redeploy|rollback|\S*[./]\S*', 'netlify': 'deploy', 'ntl': 'deploy', 'wrangler': r'(?:pages )?(?:deploy|publish)|r2 object put|secret put|kv key put',
     'firebase': 'deploy|hosting:.*deploy', 'fly': 'deploy|launch', 'flyctl': 'deploy|launch', 'heroku': 'container:push|container:release', 'railway': 'up|deploy',
     'supabase': r'functions deploy|db push|secrets set|storage cp|config push', 'eas': 'submit|update|build', 'expo': 'publish', 'fastlane': r'(?:\w+ )?(?:deliver|pilot|supply|upload\S*|release|beta|deploy)', 'surge': '.*', 'gh-pages': '.*', 'cdk': 'deploy', 'sam': 'deploy', 'serverless': 'deploy', 'sls': 'deploy',
-    'himalaya': r'(?:.* )?(?:send|reply|forward|write)', 'gam': r'(?:.* )?send\S*', 'croc': 'send', 'wormhole': 'send|tx'}.items()}
+    'himalaya': r'(?:.* )?(?:send|reply|forward|write)', 'gam': r'(?:.* )?send\S*', 'croc': 'send', 'wormhole': 'send|tx', 'smtplib': '.*'}.items()}
 UPLOAD_VALUED = {'--filter', '--prefix', '-w', '--workspace', '-C', '--cwd', '--dir', '--profile', '--region', '--project', '--config', '--context', '--host', '--token', '--account', '--scope', '--team', '--endpoint-url', '--registry', '-f', '--file'}
 HTTP_CLIENTS = {'http', 'https', 'xh', 'xhs', 'curlie'}  # HTTPie and its kin: POST, or name=value and @file in the words
 # What decides what a program's name runs, or what runs beside it, when the line sets it (NAME=value command, export NAME=value).

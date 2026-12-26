@@ -50,7 +50,7 @@ def prepare_cursor_folder(workspace, adapter, tools, wait=660):
     python = GROK_PYTHON if os.path.exists(GROK_PYTHON) else sys.executable
     guard = str(pathlib.Path(adapter).with_name('cursor_guard.py'))
     hooks = {'version': 1, 'hooks': {'preToolUse': [{'command': '%s -s %s' % (shlex.quote(python), shlex.quote(guard)), 'failClosed': True, 'timeout': int(wait) + 60}]}}
-    servers = {'zook': {'command': python, 'args': [adapter], 'env': {k: '${env:%s}' % k for k in ('ZOOK_WORKER_URL', 'ZOOK_WORKER_TOKEN', 'ZOOK_TOOL_WAIT')}}} if tools else {}
+    servers = {'zook': {'command': python, 'args': [adapter], 'env': {k: '${env:%s}' % k for k in ('ZOOK_WORKER_URL', 'ZOOK_WORKER_FILE', 'ZOOK_TOOL_WAIT')}}} if tools else {}
     if folder.is_symlink(): raise RuntimeError('Bot 工作資料夾裡的 .cursor 被換成了連結，為了安全，Cursor 這次不執行。')
     for name, value in (('hooks.json', hooks), ('mcp.json', {'mcpServers': servers})):
         target, temp = folder / name, folder / ('.%s.zook-new' % name)
@@ -83,7 +83,7 @@ def cursor_error(text):
     low = str(text or '').lower()
     if 'not logged in' in low or 'not authenticated' in low or 'authentication required' in low or 'please log in' in low or 'run `agent login`' in low:
         return 'Cursor 還沒登入，請到「各模型使用量」按登入。'
-    if 'usage limit' in low or 'rate limit' in low or 'quota' in low or 'out of requests' in low:
+    if classify_error(low) == 'quota' or 'out of requests' in low:
         return 'Cursor 這個帳號的額度用完了，請換一個模型或改用其他 CLI。'
     return ''
 

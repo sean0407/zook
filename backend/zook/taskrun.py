@@ -27,10 +27,11 @@ class TaskRuns:
                     store.save()
                 else:
                     starter = next((m for m in reversed(group['messages']) if m.get('role') == 'user' and not m.get('interjected')), {})  # 插話 is never the goal
-                    origin = 'schedule' if starter.get('author') == '排程' else 'bot' if starter.get('author') else 'user'
+                    origin = group_origin(starter); undecided = task_undecided(group)
                     run = task_new_run(starter.get('content'), host, origin); run['groupRunId'] = run_id; run['goalId'] = starter.get('id')
                     early = group.pop('interjectUnseen', None); group.pop('interjectNext', None); group.pop('interjectAll', None)  # 插話 while it got ready: the host hears it
                     if early: run['userAdded'] = [early]
+                    if undecided: group['messages'].append(dict(id=ID(), role='system', content='上一個任務還有 %d 項工作沒有決定，開始新任務後不能再重試或接受；做到哪裡看上面的紀錄。' % undecided, createdAt=NOW()))
                     group['taskRun'] = run
                     group['messages'].append(dict(id=ID(), role='system', taskBoard=run['id'], content=task_board_text(store, run), createdAt=NOW()))
                     store.save()
@@ -72,7 +73,7 @@ class TaskRuns:
                     left = task_user_added(group, run) if group.get('runId') == run_id else []  # a stop by the user has already cleared the run
                     if left: group.setdefault('interjectQueued', []).extend(m['id'] for m in left)  # 插話 that came as the run ended: answered right after it
                     run.pop('userAdded', None)
-                    task_board_update(store, group); store.save()
+                    task_board_update(store, group); self._save_later()
             if self.__dict__.get('task_events', {}).get(group_id) is event: self.task_events.pop(group_id, None)
 
     def _task_thread(self, target, *args):
@@ -87,14 +88,14 @@ class TaskRuns:
                         run['hostMissed'] = run.get('hostMissed', 0) + 1
                         task_converge_missed(run)  # it was summing up: tried again, not left waiting
                         if group: group['messages'].append(dict(id=ID(), role='system', content='主持人這一輪出錯了：%s' % str(exc)[:150], createdAt=NOW()))
-                        self.store.save()
+                        self._save_later()
                 elif len(args) == 3:
                     with self.store.lock:
                         group = self.store.find('groups', args[0]); run = (group or {}).get('taskRun') or {}
                         for t in run.get('tasks') or []:
                             if t['id'] == args[2] and t['status'] in ('running', 'verifying'): t['status'] = 'stuck'; t['note'] = 'Zook 內部錯誤：%s' % str(exc)[:150]
                         if run.get('tasks'): task_handoff_orphans(run)
-                        self.store.save()
+                        self._save_later()
                 self.task_poke(args[0])
         th = threading.Thread(target=guarded, daemon=True); th.start()
         return th
@@ -297,7 +298,7 @@ class TaskRuns:
                 if turn is None: task_failed_attempt(task, attempt['summary'])
                 store.save(); self.task_poke(group_id); return
             attempt.update(jobId=turn['job']['id'], state='running')
-            store.save()
+            self._save_later()  # the turn is made: it runs, whatever the disk says
         self._group_job(group_id, turn)
         with store.lock:
             task.pop('resumed', None)  # told once (resume.py)

@@ -16,7 +16,7 @@ after a restart from its own key in the Keychain, which never comes here). Whate
   once Zook is back. Any other broken connection is reported to the CLI as a failed call, never sent twice.
 - It ends the CLI when nothing has happened for too long or at the overall limit, as Zook itself would. A kept CLI (live) is only
   timed once Zook is gone: until then Zook decides.
-- When the CLI has ended and its last output is written, the file exit says how it ended, and this program leaves.
+- When the CLI has ended and its last output is written, the file with its tool token is removed, the file exit says how it ended, and this program leaves.
 """
 import hmac
 import http.client
@@ -87,6 +87,14 @@ def worker_url(url):
             and not where.query and not where.fragment and bool(re.fullmatch(r'/api/worker/[A-Za-z0-9_-]{1,80}', where.path)))
 
 
+def process_table():
+    """{pid: (parent, group, when it started)} of everything that runs (as in zook/parsing.py, which this program cannot load)."""
+    try: out = subprocess.run(['/bin/ps', '-A', '-o', 'pid=,ppid=,pgid=,lstart='], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError): return {}
+    rows = [line.split(None, 3) for line in out.splitlines()]
+    return {int(r[0]): (int(r[1]), int(r[2]), r[3].strip()) for r in rows if len(r) == 4 and all(x.isdigit() for x in r[:3])}
+
+
 class Run:
     def __init__(self, cfg):
         self.cfg = cfg; self.folder = pathlib.Path(cfg['dir'])
@@ -96,6 +104,7 @@ class Run:
         self.pending, self.last, self.stopped, self.proc, self.gone_at = 0, time.monotonic(), '', None, None
         self.out_size = 0; self.limit_at = time.monotonic() + float(cfg.get('limit') or 3600)
         self.fresh, self.reaped, self.group = Fresh(), False, None  # group: the CLI's process group, held by a placeholder (main)
+        self.left, self.earlier = {}, {}  # what the CLI started that left that group: pid -> when it started; earlier: before the message it has now
 
     def write_json(self, name, value):
         tmp = self.folder / ('.' + name + '.tmp')
@@ -103,13 +112,25 @@ class Run:
         with os.fdopen(fd, 'w') as f: json.dump(value, f)
         os.replace(str(tmp), str(self.folder / name))
 
-    def stop(self, why):
-        """End the CLI and everything it started."""
+    def ended(self, how):
+        """The CLI is over (or never started): the file with its token goes, also while Zook is closed, then exit says how. Only a real
+        file that holds this very token is removed."""
+        path, token = self.cfg['env'].get('ZOOK_WORKER_FILE'), self.cfg.get('token')
+        if path and token:
+            try:
+                with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as f: same = f.read(4096) == token.encode()
+                if same: os.unlink(path)
+            except OSError: pass
+        self.write_json('exit', how)
+
+    def stop(self, why, strays=True):
+        """End the CLI and everything it started, also what left its group (strays)."""
         with self.cond:
             if not self.stopped: self.stopped = why
-        self.kill(signal.SIGTERM)
+        if strays: self.left.update(self.find_left())
+        self.kill(signal.SIGTERM); self.kill_left(signal.SIGTERM)
         def later():
-            time.sleep(3); self.kill(signal.SIGKILL)
+            time.sleep(3); self.kill(signal.SIGKILL); self.kill_left(signal.SIGKILL)
         threading.Thread(target=later, daemon=True).start()
 
     def alive(self): return bool(self.proc) and self.proc.poll() is None
@@ -121,6 +142,25 @@ class Run:
             if self.reaped or not self.group: return False
             try: os.killpg(self.group, sig); return True
             except OSError: return False
+
+    def find_left(self):
+        """Noted before anything is stopped: once its parent is gone, nothing shows who started a process. What an earlier reply of a
+        kept CLI left running is left out, with everything it started."""
+        if not self.alive(): return {}
+        table, found, look = process_table(), {}, [self.proc.pid]
+        while look:
+            parent = look.pop()
+            for pid, (above, group, started) in table.items():
+                if above == parent and pid not in found and pid != os.getpid() and self.earlier.get(pid) != started: found[pid] = (group, started); look.append(pid)
+        return {pid: started for pid, (group, started) in found.items() if group != self.group}
+
+    def kill_left(self, sig):
+        """Only the very same processes: a number may be another program's by now."""
+        now = process_table() if self.left else {}
+        for pid, started in list(self.left.items()):
+            if now.get(pid, (0, 0, ''))[2] != started: continue
+            try: os.kill(pid, sig)
+            except OSError: pass
 
     # Calls from the CLI ------------------------------------------------------------------------------------------------
     def forward(self, body, box, arrived):
@@ -172,8 +212,10 @@ class Run:
             return 200, {'ok': True}
         if action == 'stop' or (action == 'signal' and value.get('sig') in (signal.SIGTERM, signal.SIGKILL)):
             running = self.alive()
-            self.stop('stopped')  # the whole group, ended for sure (SIGKILL after a moment), and recorded as stopped
+            self.stop('stopped', value.get('strays') is not False)  # the whole group, ended for sure (SIGKILL after a moment), and recorded as stopped
             return 200, {'ok': True, 'sent': running}
+        if action == 'turn':  # a kept CLI gets its next message: what it left running so far is not this reply's
+            self.earlier.update(self.find_left()); return 200, {'ok': True}
         if action == 'status': return 200, {'pending': self.pending, 'version': VERSION}
         return 400, {}
 
@@ -292,14 +334,14 @@ def main():
     run.group = anchor.pid
     if run.stopped:  # told to stop before the CLI started: it never starts
         with run.cond: run.reaped = True
-        anchor.kill(); anchor.wait(); run.write_json('exit', {'code': -15, 'stopped': run.stopped}); return
+        anchor.kill(); anchor.wait(); run.ended({'code': -15, 'stopped': run.stopped}); return
     try:
         run.proc = subprocess.Popen(cfg['args'], stdin=subprocess.PIPE if use_stdin else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                     preexec_fn=lambda: os.setpgid(0, anchor.pid), cwd=cfg['cwd'], env=env)
     except OSError as exc:
         with run.cond: run.reaped = True  # nothing signals the group from here on
         anchor.kill(); anchor.wait()
-        run.write_json('exit', {'code': 127, 'error': exc.__class__.__name__}); return
+        run.ended({'code': 127, 'error': exc.__class__.__name__}); return
     if run.stopped: run.stop(run.stopped)  # told to stop while it was starting
     run.write_json('info', {'v': VERSION, 'cli': run.proc.pid, 'runner': os.getpid(), 'port': port})
     pumps = [threading.Thread(target=run.pump, args=(run.proc.stdout, 'out', int(cfg.get('max_out') or 64 * 1024 * 1024)), daemon=True),
@@ -308,13 +350,13 @@ def main():
     if use_stdin: threading.Thread(target=run.feed, args=(b'',), daemon=True).start()
     threading.Thread(target=run.watch, daemon=True).start()
     code = run.proc.wait()
-    if run.stopped: run.kill(signal.SIGKILL)  # what it started goes with it, as Zook would have ended it
+    if run.stopped: run.kill(signal.SIGKILL); run.kill_left(signal.SIGKILL)  # what it started goes with it, as Zook would have ended it
     with run.cond: run.reaped = True  # from here on nothing signals the group: the placeholder may be collected below
     try: anchor.kill()
     except OSError: pass
     anchor.wait()
     for t in pumps: t.join(timeout=5)  # a helper it left behind may hold the output open: not waited for
-    run.write_json('exit', {'code': code, 'stopped': run.stopped})
+    run.ended({'code': code, 'stopped': run.stopped})
 
 
 if __name__ == '__main__':

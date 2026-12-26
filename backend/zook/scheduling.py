@@ -1,4 +1,8 @@
 # Schedules: sending each one when its time comes, and keeping its history. Loaded by backend/server.py into one shared namespace.
+SINCE_AHEAD = datetime.timedelta(hours=2)  # a last run later than this from now was written while the clock was wrong
+
+
+class WaitsForUser(Busy): pass  # not busy: something there is still the user's to decide
 
 
 class Scheduling:
@@ -13,7 +17,9 @@ class Scheduling:
                     item['on'] = False
                     raise RuntimeError('群組已刪除，排程「%s」已暫停。' % schedule_title(item))
                 if group['status'] == 'running': raise Busy('群組正在討論，等討論結束再執行。')
-                run['runId'] = self.post_group_message(group, item['content'] + extra, author='排程')
+                open_tasks = task_undecided(group)
+                if open_tasks: raise WaitsForUser('群組裡還有 %d 項工作等你決定，決定後才會執行這個排程。' % open_tasks)
+                run['runId'] = self.post_group_message(group, item['content'] + extra, author='排程', origin='trigger' if extra else 'schedule')
                 run['messageId'] = next(m['id'] for m in reversed(group['messages']) if m['role'] == 'user')
             else:
                 bot = self.store.find('bots', item.get('botId'))
@@ -40,13 +46,12 @@ class Scheduling:
                 if run.get('kind') == 'group':
                     group = store.find('groups', run.get('targetId'))
                     if group and group.get('runId') == run.get('runId'): continue  # still discussing
-                    messages = (group or {}).get('messages') or []
-                    after = next((i for i, m in enumerate(messages) if m['id'] == run.get('messageId')), len(messages))
-                    replies = [m for m in messages[after + 1:] if m['role'] == 'assistant' and m.get('status') == 'completed' and m.get('content')]
-                    outcome = ('done', '', replies[-1]['content']) if replies else ('failed', '群組沒有產生回覆。', '')
+                    if not run.get('ended') and self._still_resuming((group or {}).get('taskRun')): continue
+                    ended = run.pop('ended', None)
+                    outcome = tuple(ended if isinstance(ended, (list, tuple)) and len(ended) == 3 and all(isinstance(x, str) for x in ended) else ('failed', 'Zook 關閉或重新啟動時討論還沒做完。' if group else '群組已刪除。', ''))  # groupsaid.py group_outcome
                 else:
                     job = store.find('jobs', run.get('jobId'))
-                    if job and job['status'] == 'running': continue
+                    if job and (job['status'] == 'running' or not job.get('resumedBy') and self._still_resuming(job)): continue
                     if job and job['status'] == 'completed': outcome = ('done', '', job.get('content') or '')
                     elif job and job['status'] == 'cancelled': outcome = ('failed', '回覆被停止了。', '')
                     else: outcome = ('failed', (job or {}).get('error') or '找不到這次的回覆。', '')
@@ -58,13 +63,29 @@ class Scheduling:
                 self.notify_run(run, first_sentence(outcome[2]) or '已完成。' if outcome[0] == 'done' else '失敗：' + outcome[1])
                 store.save()
 
+    def _still_resuming(self, thing):
+        """Cut off by a restart, and Zook has not looked yet whether it goes on by itself (resume.py)."""
+        return isinstance(thing, dict) and bool(thing.get('interrupted')) and not thing.get('resumeSeen') and not self.__dict__.get('resumed')
+
+    def schedule_broken(self, item):
+        """Lock held. One schedule whose saved settings cannot be read is turned off and said; the others go on."""
+        why = '這個排程的設定不完整，已先關閉。請打開它重新設定後再啟用。'
+        item.update(on=False, lastAt=NOW(), lastStatus='failed', lastError=why); item.pop('held', None)
+        if not isinstance(item.get('runs'), list): item.pop('runs', None)
+        run = schedule_add_run(item, dict(kind='group' if item.get('groupId') else 'bot', targetId=item.get('groupId') or item.get('botId'), status='failed', reason=why))
+        self.notify_run(run, '失敗：' + why); self.store.save()
+
     def run_schedules(self, now=None):
         """Send every schedule whose time has come. Runs a few times a minute while Zook is open."""
         now = now or datetime.datetime.now(); store = self.store
         def waiting():
             for item in store.data['schedules']:
-                due = item.get('on') and (item.get('trigger') or 'time') == 'time' and schedule_last_due(item, now)
-                if due and due.isoformat() > item.get('since', ''): yield item, due
+                if not item.get('on') or (item.get('trigger') or 'time') != 'time': continue
+                try:
+                    if item.get('since', '') > (now + SINCE_AHEAD).isoformat(): item['since'] = now.isoformat()  # the clock was ahead when it was written
+                    due = schedule_last_due(item, now); late = bool(due) and due.isoformat() > item.get('since', '')
+                except (KeyError, TypeError, ValueError, AttributeError): self.schedule_broken(item); continue
+                if late: yield item, due
         with store.lock:
             self.settle_schedule_runs()
             if not list(waiting()): return
@@ -80,10 +101,11 @@ class Scheduling:
                 if late > 86400 or (late > 180 and not item.get('catchUp', True) and not item.get('held')): missed = '到時間時 Zook 沒有開著。'
                 else:
                     try: problem = self.run_schedule(item, inventory)
-                    except Busy:
+                    except Busy as exc:
                         item['held'] = True  # the Bot or group is busy with something else: try again shortly
-                        if late > 6 * 3600: missed = '一直在忙，這次沒有執行。'
+                        if late > 6 * 3600: missed = '群組裡的工作一直等你決定，這次沒有執行。' if isinstance(exc, WaitsForUser) else '一直在忙，這次沒有執行。'
                         else: continue
+                    except (KeyError, TypeError, AttributeError): self.schedule_broken(item); continue
                 if missed:
                     run = schedule_add_run(item, dict(kind='group' if item.get('groupId') else 'bot', targetId=item.get('groupId') or item.get('botId'), status='missed', reason=missed))
                     self.notify_run(run, '錯過：' + missed)
@@ -95,7 +117,7 @@ class Scheduling:
         wait = float(os.environ.get('ZOOK_SCHEDULE_TICK') or 15)
         while True:
             time.sleep(wait)
-            for step in (self.run_schedules, self.run_triggers, self.sync_tick, lambda: live_tidy(self), lambda: bg_sweep(self), lambda: usage_detect_tick(self), lambda: backup_tick(self)):  # 自動偵測使用量: usagewatch.py
+            for step in (lambda: save_again(self.store), self.run_schedules, self.run_triggers, self.sync_tick, lambda: live_tidy(self), lambda: bg_sweep(self), lambda: usage_detect_tick(self), lambda: backup_tick(self), lambda: remote_keep(self)):  # 自動偵測使用量: usagewatch.py
                 try: step()
                 except Exception: pass
             try:

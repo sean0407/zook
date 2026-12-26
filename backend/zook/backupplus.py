@@ -170,7 +170,8 @@ def backup_due(store):
     """Lock held. Whether an automatic copy is due now, as the settings say."""
     cfg = backup_settings(store)
     if not cfg['auto'] or store.__dict__.get('_backup_big_day') == datetime.date.today(): return False  # too big to make: looked at again tomorrow
-    newest = max((backup_stamp(x['name']) for x in backup_list(store) if x['kind'] == 'auto'), default='')
+    ahead = (datetime.datetime.now() + datetime.timedelta(days=1)).strftime('%Y%m%d-%H%M%S')  # made while the clock was wrong: it says nothing about now
+    newest = max((s for s in (backup_stamp(x['name']) for x in backup_list(store) if x['kind'] == 'auto') if s <= ahead), default='')
     if not newest: return True
     try: then = datetime.datetime.strptime(newest, '%Y%m%d-%H%M%S')
     except ValueError: return True

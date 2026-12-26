@@ -32,10 +32,10 @@ elif kind == 'grok':
 else:
     cwd = os.getcwd(); path = os.path.join(cwd, '.agents/hooks.json')
     command = json.load(open(path))['zook-gate']['PreToolUse'][0]['hooks'][0]['command'] if os.path.exists(path) else None
-def hook(line):
+def hook(line, read=None):
     if not command: return 'nohook'
     if kind == 'antigravity': event = {'hookEventName': 'PreToolUse', 'cwd': os.getcwd(), 'toolCall': {'id': 'c1', 'name': 'run_command', 'args': {'CommandLine': line, 'Cwd': os.getcwd()}}}
-    elif kind == 'gemini': event = {'hook_event_name': 'BeforeTool', 'tool_name': 'run_shell_command', 'tool_input': {'command': line}, 'cwd': os.getcwd(), 'session_id': 's'}
+    elif kind == 'gemini': event = {'hook_event_name': 'BeforeTool', 'tool_name': 'read_file' if read else 'run_shell_command', 'tool_input': {'file_path': read} if read else {'command': line}, 'cwd': os.getcwd(), 'session_id': 's'}
     else: event = {'hook_event_name': 'PreToolUse', 'tool_name': 'Bash' if kind == 'codex' else 'run_terminal_command', 'tool_input': {'command': line}, 'cwd': os.getcwd(), 'tool_use_id': 't1'}
     done = subprocess.run(command, shell=True, input=json.dumps(event), capture_output=True, text=True, cwd=os.path.dirname(path) if kind == 'antigravity' else None)
     if kind == 'gemini': return 'deny' if done.stdout.strip() and json.loads(done.stdout).get('decision') == 'deny' else 'allow'
@@ -48,8 +48,9 @@ if 'DELETE' in prompt:
     d = hook('rm ~/Desktop/old.xlsx')
     if d == 'allow': os.remove(os.path.join(desk, 'old.xlsx'))
     said.append('rm=' + d)
-said.append('ls=' + hook('ls -la'))
+said.append('read=' + hook('', os.path.join(desk, 'old.xlsx')) if 'READS' in prompt else 'ls=' + hook('ls -la'))
 text = ' '.join(said)
+if 'STOPS' in prompt and kind == 'gemini': sys.stderr.write('You have hit your usage limit.'); sys.exit(1)
 if kind == 'gemini': print(text)
 elif kind == 'codex':
     print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': text}})); print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 1, 'output_tokens': 1}}))
@@ -214,6 +215,16 @@ class Wiring(unittest.TestCase):
             if job['status'] != 'running': return job
             time.sleep(0.1)
         self.fail('no reply')
+
+    def test_no_backup_after_a_tool_was_checked_in_a_cli_that_does_not_show_its_tools(self):
+        self.req('PATCH', '/api/settings', {'addedProviders': ['codex', 'gemini'], 'fallbacks': ['codex']})
+        bot = self.req('POST', '/api/bots', {'name': 'G', 'provider': 'gemini'})[1]
+        job = self.ask(bot, 'STOPS'); self.assertEqual(job['status'], 'failed', job.get('content')); self.assertIn('沒有換備用模型', job['error'])
+
+    def test_a_backup_is_tried_when_that_cli_only_read_files(self):
+        self.req('PATCH', '/api/settings', {'addedProviders': ['codex', 'gemini'], 'fallbacks': ['codex']}); self.old.write_text('old')
+        bot = self.req('POST', '/api/bots', {'name': 'G', 'provider': 'gemini'})[1]
+        job = self.ask(bot, 'READS STOPS'); self.assertIn('備用的 Codex', job['error']); self.assertNotIn('沒有換備用模型', job['error'])  # its turn came; the fake one has no subscription
 
     def test_each_cli_asks_before_deleting(self):
         self.req('PATCH', '/api/settings', {'addedProviders': ['codex', 'claude', 'grok', 'antigravity', 'gemini']})

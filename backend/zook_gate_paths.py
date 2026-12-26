@@ -78,12 +78,12 @@ def _secret_firm(path):
 
 def _holds_any(path):
     """_holds_secrets, and the same under /System/Volumes/Data (#441). Only where holding keys is asked, never where it lets through."""
-    return _holds_secrets(path) or any(map(_holds_secrets, _firm_forms(path)))
+    return _holds_secrets(path) or any(map(_holds_secrets, _firm_forms(path))) or _holds_browser(path)
 
 
 def _secret_new(path):
     """A key named by a wildcard or under /System/Volumes/Data: what main did not see (#439, #441)."""
-    return not _MAIN[0] and (_secret_glob(path) or _secret_firm(path))
+    return not _MAIN[0] and (_secret_glob(path) or _secret_firm(path) or _browser_key(path))
 
 
 def _secret_main(path):

@@ -47,7 +47,7 @@ class SideScrollTest(unittest.TestCase):
         src = (JS / '20-models.js').read_text(encoding='utf-8')
         body = src[src.index('function render(keepScroll'):]
         body = body[:body.index('\n  }\n')]
-        keep, draw = body.find('sideScrollKeep()'), body.find('app.innerHTML')
+        keep, draw = body.find('sideScrollKeep()'), body.find('drawPage(')
         self.assertTrue(0 <= keep < draw, 'render must note the sidebar place before drawing')
         self.assertRegex(body[draw:], r'\bkeepSide\(\)')
 
