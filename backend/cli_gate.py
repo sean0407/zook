@@ -41,8 +41,8 @@ def carries_data(url):
 
 
 def _web_actions(data):
-    """The card's lines for a web tool's call: the site each address that carries data goes to, and that address as it is (Zook takes the
-    keys out of it, then shortens it: Redactor.address). An address is a field of its own (url, Url), with or without https://, or is
+    """The card's lines for a web tool's call: each address that carries data, as it is (Zook takes the keys out of it, then names its site
+    and shortens it: Redactor.address), never in the line's own words, which the CLI is told too. An address is a field of its own (url, Url), with or without https://, or is
     written among other words (Gemini's prompt)."""
     found = []
     def look(key, value):
@@ -50,13 +50,7 @@ def _web_actions(data):
         elif isinstance(value, list): [look(key, v) for v in value]
         elif isinstance(value, str): found.extend([value.strip()] if 'url' in key.lower() and value.strip() else WEB_ADDRESS.findall(value))
     look('', data)
-    lines = []
-    for url in dict.fromkeys(u for u in found if carries_data(u)):
-        try: host = urllib.parse.urlsplit((url if '://' in url else 'https://' + url).replace('\\', '/')).hostname or ''
-        except ValueError: host = ''
-        site = host if len(host) <= 70 else '…' + host[-69:]  # its end says whose site it is
-        lines.append(zook_gate._hit('send', '開啟網址，網址裡的內容會送到 %s' % (site or '這個網站')) + (url,))
-    return lines
+    return [zook_gate._hit('send', '開啟網址，網址裡的內容會送到') + (u,) for u in dict.fromkeys(found) if carries_data(u)]
 
 
 def _patch_takes(text):
@@ -91,13 +85,15 @@ def _opens(command):
     """The program this command leaves open for text typed later (bash, python3 -i x.py), which Codex may not show to any check; or ''."""
     parts, _ = zook_gate._split(zook_gate._without_inner(command)); piped = zook_gate._PIPED[0]
     for n, argv in enumerate(parts):
-        words, read, _ = zook_gate._redirects(argv); words = zook_gate._strip(words)
+        words, read, _ = zook_gate._redirects(argv); words = zook_gate._start(words)
         prog, args = os.path.basename(words[0]) if words else '', words[1:]
         shell, python = prog in zook_gate.SHELLS, bool(re.fullmatch(r'python[23]?(\.\d+)?', prog))
         if not (shell or python or prog in zook_gate.INTERPRETERS) or n in piped or read or any(a.startswith('<<') for a in argv): continue
         if any(a in INFO_ONLY or a == '-v' and not shell and not python for a in args): continue
         if not shell and prog not in ('perl', 'ruby') and any(a in ('-i', '--interactive') for a in args): return prog
+        if python and any(re.match(r'-[bBdEIOPqRsSuvx]*i', a) for a in zook_gate._own_words(prog, args)): return prog  # -ic CODE: stays open after it
         if any(re.fullmatch(r'-[a-zA-Z]*c[a-zA-Z]*', a) if shell else a in zook_gate.INLINE_FLAGS for a in args): continue  # given what to run
+        if not shell and (zook_gate._inline_code(prog, args) is not None or python and zook_gate._letter_values(args, 'm', 'WXcQ')): continue  # written together: -mpytest, -c'…'
         if all(a.startswith('-') for a in args): return prog
     return ''
 
@@ -270,7 +266,7 @@ def decide(tool, data, cwd):
 def _asked(actions):
     """(allowed, why) from the user's answer on one card, never 「總是同意」's; nothing to ask is allowed."""
     if not actions or zook_gate.ask(actions, True): return True, ''
-    return False, '沒有獲准（使用者沒有允許，或這一則只能讀）：%s。' % '；'.join(a[1] for a in actions)
+    return False, '沒有獲准（使用者沒有允許，或這一則只能讀）：%s。' % '；'.join(dict.fromkeys(a[1] + '那個網站' * (len(a) > 2) for a in actions))
 
 
 def _too_long(*_):

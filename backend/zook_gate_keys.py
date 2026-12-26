@@ -13,7 +13,7 @@ CODE_WRITES = re.compile(r'''\bwrite|\bappend|\bcopy|\bmove|\brename|\bsymlink|\
 def _code_places(code):
     """The keys, and the files run by themselves that it may write, named in a program's text: in a quoted word, or in words joined one
     after another (os.path.join(home, '.config', 'gh')). Only words that look like such a place are looked at."""
-    if not isinstance(code, str): return []
+    if not isinstance(code, str) or _TEXT[0]: return []
     words, run, last = [], [], None
     for m in LITERAL.finditer(code):
         word = m.group(1)[1:-1].replace('\\/', '/')
@@ -64,7 +64,7 @@ NOT_READ = NOT_OPENED | {'ls', 'stat', 'file', 'wc', 'du', 'cd', 'pushd', 'chdir
 
 def _bare_keys(name, args):
     """The words of a command that reads, copies or encodes files that name a key file in the folder it runs in (cat server.key)."""
-    if name in NOT_READ or name in DELETE_COMMANDS or name in ('make', 'just', 'docker', 'kubectl'): return []
+    if _TEXT[0] or name in NOT_READ or name in DELETE_COMMANDS or name in ('make', 'just', 'docker', 'kubectl'): return []
     out = []
     for i, a in enumerate(args):
         w = a.split('=', 1)[1] if a.startswith('--') and '=' in a else a
@@ -115,14 +115,15 @@ def _slow(pattern, lines):
     return _FOLDERS[0]['steps'] > MOST_STEPS
 
 
-def _says(path, patterns, fixed, any_case, basic, inverted):
-    """The search's pattern is in the key file, so what it prints holds a line of it; also when the pattern cannot be read here."""
+def _says(path, patterns, fixed, any_case, basic, inverted, many=False):
+    """The search's pattern is in the key file, so what it prints holds a line of it; also when the pattern cannot be read here, or may
+    run over several lines (many)."""
     if inverted or not patterns: return True
     try:
         with open(path, 'rb') as f: lines = f.read(1 << 20).decode('utf-8', 'replace').split('\n')
     except OSError: return True
     for p in patterns:
-        if set(p) & set('`\n') or '$ZOOKSUB' in p or GLUED in p or re.search(r'\$[A-Za-z_{]', p): return True
+        if set(p) & set('`\n') or many and set(p) & set('\\[.(') or '$ZOOKSUB' in p or GLUED in p or re.search(r'\$[A-Za-z_{]', p): return True
         if basic: p = re.sub(r'\\([|(){}+?])|([|(){}+?])', lambda m: m.group(1) or '\\' + m.group(2), p)
         p = re.sub(r'\[:(\w+):\]', lambda m: {'alpha': 'a-zA-Z', 'digit': '0-9', 'alnum': 'a-zA-Z0-9', 'space': r'\s', 'upper': 'A-Z', 'lower': 'a-z'}.get(m.group(1), r'\S'), p)
         if not fixed and _slow(p, lines): return True
@@ -161,7 +162,7 @@ def _search_keys(name, args, folders):
         for k in _keys_under(folder):
             steps = os.path.relpath(k, folder).split(os.sep); base = steps[-1]
             if not hidden and any(s.startswith('.') for s in steps) or take and not _glob_takes(base, take) or any(_glob_takes(s, leave) for s in steps) or any(_glob_takes(s, ignored) for s in steps): continue
-            if _says(k, patterns, 'F' in flags or name == 'fgrep', 'i' in flags or 'S' in flags, name in ('grep', 'ggrep') and 'E' not in flags and 'P' not in flags, 'v' in flags or '--invert-match' in opts): out.append(k)
+            if _says(k, patterns, 'F' in flags or name == 'fgrep', 'i' in flags or 'S' in flags, name in ('grep', 'ggrep') and 'E' not in flags and 'P' not in flags, 'v' in flags or '--invert-match' in opts, many=bool(flags & {'U', 'z'} or any(a.startswith(('--multiline', '--null-data')) for a in opts))): out.append(k)
     return list(dict.fromkeys(out))
 
 
@@ -173,7 +174,7 @@ def _ignored(folder):
 
 def _found_keys(args, folders, sub):
     """The key files find hands to a command that prints what is in them (find . -type f -exec cat {} +, … | xargs grep KEY)."""
-    words = _strip(sub); name = os.path.basename(words[0]) if words else ''
+    words = _start(sub); name = os.path.basename(words[0]) if words else ''
     if name not in PRINTERS | GREPS or name in ('sed', 'gsed') and any(re.match(r'-\w*i|--in-place', a) for a in words[1:]): return []
     takes, leaves, most, skip = [], [], 99, False
     for i, a in enumerate(args[:-1]):
@@ -189,7 +190,7 @@ def _found_keys(args, folders, sub):
             if len(steps) > most or takes and not hit(takes) or hit(leaves): continue
             if name in GREPS:
                 flags = {c for a in words[1:] if re.fullmatch(r'-[A-Za-z]+', a) for c in a[1:]}
-                if flags & set('lLcq') or not _says(k, _positional(words[1:], GREP_ONLY_VALUED)[:1], 'F' in flags, 'i' in flags, 'E' not in flags, 'v' in flags): continue
+                if flags & set('lLcq') or not _says(k, _positional(words[1:], GREP_ONLY_VALUED)[:1], 'F' in flags, 'i' in flags, 'E' not in flags, 'v' in flags, many=bool(flags & {'U', 'z'} or any(a.startswith(('--multiline', '--null-data')) for a in words))): continue
             out.append(k)
     return list(dict.fromkeys(out))
 
@@ -203,8 +204,8 @@ def _piped_keys(parts, n, piped, words, stripped):
     if n not in piped or _redirects(parts[n])[1] or not any(os.path.basename(w) == 'xargs' for w in words[:len(words) - len(stripped)]): return []
     k = n
     while k in piped: k -= 1
-    first = _strip(_redirects(parts[k])[0])
-    if first[:1] != ['find'] or any(os.path.basename((_strip(_redirects(p)[0]) or [''])[0]) in GREPS for p in parts[k + 1:n]): return []
+    first = _start(_redirects(parts[k])[0])
+    if first[:1] != ['find'] or any(os.path.basename((_start(_redirects(p)[0]) or [''])[0]) in GREPS for p in parts[k + 1:n]): return []
     return _keys_hit(_found_keys(first[1:], _rooted(_search_roots('find', first[1:])[0])[0], stripped))
 
 
@@ -226,5 +227,5 @@ def _tool_keys(data, paths, listing):
         for k in _keys_under(folder) if os.path.isdir(folder) else []:
             base = os.path.basename(k)
             if take and not _glob_takes(base, take) or _glob_takes(base, leave): continue
-            if named and _glob_takes(base, named) or _says(k, [said] if said else [], False, data.get('-i') is True or data.get('case_insensitive') is True, False, False): out.append(k)
+            if named and _glob_takes(base, named) or _says(k, [said] if said else [], False, data.get('-i') is True or data.get('case_insensitive') is True, False, False, bool(data.get('multiline'))): out.append(k)
     return list(dict.fromkeys(out))

@@ -120,6 +120,31 @@ class LiveTest(unittest.TestCase):
         self.assertEqual([bool(j.get('kept')) for j in (one, two, three)], [False, True, True])
         self.assertEqual(one['usage']['input'], 5)  # each reply still has its own usage figures
 
+    def test_a_changed_sign_in_is_not_answered_by_the_old_cli(self):
+        self.ask(); self.ask(); self.assertEqual(len(self.starts()), 1)
+        self.assertEqual(self.req('POST', '/api/accounts/claude/logout', {})[0], 200)
+        self.ask(); self.assertEqual(len(self.starts()), 2)
+        self.assertEqual(self.req('POST', '/api/accounts/claude/login', {})[0], 202)
+        self.assertTrue(wait_for(lambda: '"succeeded"' in json.dumps(self.req('GET', '/api/accounts')[1])))
+        self.ask(); self.assertEqual(len(self.starts()), 3)
+        (self.root / 'bin/slow.flag').write_text('2'); got = len((self.root / 'bin/got.log').read_text())
+        job = self.req('POST', '/api/chat', {'botId': self.bot['id'], 'content': 'hi'})[1]['jobId']
+        self.assertTrue(wait_for(lambda: len((self.root / 'bin/got.log').read_text()) > got)); self.req('POST', '/api/accounts/claude/logout', {}); (self.root / 'bin/slow.flag').unlink()
+        self.assertTrue(wait_for(lambda: self.req('GET', '/api/jobs/' + job)[1]['status'] == 'completed'))  # the reply being written is not cut off
+        self.assertEqual(len(self.starts()), 3); self.ask(); self.assertEqual(len(self.starts()), 4)
+
+    def test_answering_again_takes_what_was_added_meanwhile_too(self):
+        self.ask(); (self.root / 'bin/slow.flag').write_text('2'); got = len((self.root / 'bin/got.log').read_text())
+        job = self.req('POST', '/api/chat', {'botId': self.bot['id'], 'content': '寫一份週報'})[1]['jobId']
+        self.assertTrue(wait_for(lambda: len((self.root / 'bin/got.log').read_text()) > got))
+        self.assertTrue(self.req('POST', '/api/chat', {'botId': self.bot['id'], 'content': '改成表格'})[1].get('interjected')); (self.root / 'bin/slow.flag').unlink()
+        self.assertTrue(wait_for(lambda: self.req('GET', '/api/jobs/' + job)[1]['status'] == 'completed'))
+        job = self.req('POST', '/api/chat/redo', {'botId': self.bot['id'], 'mode': 'again'})[1]['jobId']
+        self.assertTrue(wait_for(lambda: self.req('GET', '/api/jobs/' + job)[1]['status'] == 'completed'))
+        self.assertEqual(self.req('GET', '/api/jobs/' + job)[1].get('addedText'), ['改成表格'])
+        said = next(b for b in self.req('GET', '/api/state')[1]['bots'] if b['id'] == self.bot['id'])['messages'][-3:]
+        self.assertEqual([(m['role'], m['content'], bool(m.get('interjected'))) for m in said[:2]], [('user', '寫一份週報', False), ('user', '改成表格', True)]); self.assertEqual(said[2]['role'], 'assistant')
+
     def test_switch_off_starts_it_for_every_message(self):
         self.assertEqual(self.req('PATCH', '/api/settings', {'keepCli': 'no'})[0], 400)
         self.assertEqual(self.req('PATCH', '/api/settings', {'keepCli': False})[0], 200)
