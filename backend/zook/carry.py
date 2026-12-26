@@ -47,6 +47,12 @@ def may_have_acted(job):
     return 'toolWatch' in job and job['toolWatch'] is not True and job.get('toolsOn') is not False  # a CLI Zook cannot watch
 
 
+def may_repeat(job):
+    """For the window: whether answering again may do something twice that its record does not show, so the user is asked first."""
+    if job.get('status') == 'running': return False
+    return bool(job.get('mayHaveActed')) if job.get('status') == 'completed' else may_have_acted(job)
+
+
 def unfinished_words(message, jobs):
     """What the next model has to know about a reply that did not finish: that it did not, and what it had already done."""
     if message.get('role') != 'assistant' or message.get('status') not in UNFINISHED: return ''
@@ -78,20 +84,21 @@ def redo_added(store, job, messages, removed):
     added = [m for m in removed[1:] if m.get('role') == 'user' and m.get('interjected') and m.get('content')]
     if not added: return
     messages[-1:-1] = added
-    job.update(added=[m['id'] for m in added], addedText=[m['content'] + date_check_note(m) for m in added][-10:]); store.save()
+    job['addedText'] = [m['content'] + date_check_note(m) for m in added]; store.save()  # part of its prompt, so not 'added' (sent to a CLI at work)
 
 
 def direct_reply(job): return bool(job.get('chatId')) and not job.get('groupId') and not job.get('internal')
 
 
 def whole_reply(parsed):
-    """(content, whether it may be unfinished): what the CLI said last, with a long text it said before its last action in front of
-    it; when it ended without a word, what it said before that."""
+    """(content, whether it may be unfinished): what the CLI said last, after every long text it said before an action, in order;
+    when it ended without a word after its last action, what it said before that."""
     last = parsed['content']; earlier = [x.strip() for x in parsed.get('earlier') or [] if x.strip()]
-    long = max(earlier, key=len, default='')
-    if len(long) < LONG_WORDS: long = ''
-    if not last: return long or (earlier[-1] if earlier else ''), bool(parsed.get('open') or earlier and not long)
-    return (long + '\n\n' + last if len(long) > len(last) and long not in last else last), bool(parsed.get('open'))
+    end, parts = last or (earlier[-1] if earlier else ''), []
+    for text in [x for x in earlier if len(x) >= LONG_WORDS]:
+        if text in end or any(text in x for x in parts): continue  # said again in full: once
+        parts = [x for x in parts if x not in text] + [text]
+    return '\n\n'.join(parts + [end]), bool(parsed.get('open') or earlier and not last)
 
 
 def reply_notes(app, job, message, unfinished):

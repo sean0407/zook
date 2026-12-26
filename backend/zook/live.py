@@ -97,7 +97,8 @@ class LiveCli:
         while True:
             item = self.writes.get()
             if item is None: return
-            data, turn = item
+            data, turn, first = item
+            if first: note_earlier(self.proc)  # parsing.py
             try: self.proc.stdin.write(data); self.proc.stdin.flush()
             except (OSError, ValueError): turn.done.set(); return
 
@@ -107,13 +108,13 @@ class LiveCli:
         del self.err[:]; self.turns += 1; self.used = time.monotonic()
         if not self.reading:  # only now: whatever it prints at startup belongs to this first message
             self.reading = True; threading.Thread(target=self._read, daemon=True).start()
-        self.send(live_line(self.kind, prompt), turn)
+        self.send(live_line(self.kind, prompt), turn, self.turns > 1)
         return turn
 
-    def send(self, data, turn):
+    def send(self, data, turn, first=False):
         expect = getattr(self.proc.stdin, 'expect', None)
         if expect: expect()  # not written yet: Zook closing waits for it (background.py bg_starting)
-        self.writes.put((data, turn))
+        self.writes.put((data, turn, first))
 
     def end(self, turn):
         with self.lock:

@@ -429,19 +429,20 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             if job.get('compact') and not compacted: compacted = True; prompt = self.compact_chat(job_id, prompt, (p, m), run_bot, inventory)  # two long replies in a row: start this one from a summary
             with store.lock:
                 before = len(store.find('jobs', job_id).get('toolCalls') or [])
+                # Whether this model's tries so far may have changed something: asked anew before each automatic retry and before a backup.
+                acted = lambda job, before=before: job.get('mayHaveActed') or (not job.get('stallNow') and any(c.get('category') not in ('read', 'external_read') for c in (job.get('toolCalls') or [])[before:]))  # a stall: #60's rule (stall.py)
                 # a backup's reply carries its note from the moment it shows as done, not a moment later (store.finish_message)
                 store.find('jobs', job_id)['fallbackNote'] = '這次改用 %s（%s %s）' % (backup_name(p, a or '', m), auto_choice_name(first[0], first[2] if first[2] is not None else (bot_account(bot, first[0]) or {}).get('id', '')), why or '無法回覆') if (p, a) != (first[0], first[2]) else None
             self._run_attempt(job_id, prompt, p, m, run_bot, inventory, final)
             if self.__dict__.get('no_starts'): return  # Zook is closing: no other model is tried, the reply is left as it is now
             with store.lock:
                 job = store.find('jobs', job_id) or {}
-                acted = any(c.get('category') not in ('read', 'external_read') for c in (job.get('toolCalls') or [])[before:])
-                retry = job.get('status') == 'running' and job.get('resumed') and job.get('resumeGone') and not acted
+                retry = job.get('status') == 'running' and job.get('resumed') and job.get('resumeGone') and not acted(job)
                 if retry: job.update(noResume=True, resumeLost=True, resumed=False, resumeGone=False); self.attempt_errors.pop(job_id, None)
             if retry and billing_still_ok(store, job_id, run_bot, p, a, guard): self._run_attempt(job_id, prompt, p, m, run_bot, inventory, final)  # the CLI could not continue: the saved conversation
             with store.lock:
                 job = store.find('jobs', job_id) or {}
-                tidy = job.get('status') == 'running' and job.get('errorKind') == 'context' and not job.get('compactTried') and not acted and not job.get('mayHaveActed') and can_compact(store, job)
+                tidy = job.get('status') == 'running' and job.get('errorKind') == 'context' and not job.get('compactTried') and not acted(job) and can_compact(store, job)
                 if tidy: job.update(compactTried=True); job.pop('errorKind', None); self.attempt_errors.pop(job_id, None)
             if tidy and billing_still_ok(store, job_id, run_bot, p, a, guard):  # too long: the earlier part becomes a summary, and this reply is tried once more
                 prompt = self.compact_chat(job_id, prompt, (p, m), run_bot, inventory)
@@ -462,8 +463,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 reason = fallback_why(error, job.pop('errorKind', None))  # this try's own kind; the next try starts without it
                 if (p, a) == (first[0], first[2]): why = reason
                 job.setdefault('attempts', []).append(dict(provider=p, reason=reason))  # only a fixed reason: what a CLI said may hold an account name or more
-                acted = job.get('mayHaveActed') or (not job.get('stallNow') and any(c.get('category') not in ('read', 'external_read') for c in (job.get('toolCalls') or [])[before:]))  # a stall: #60's rule (stall.py)
-                if acted:  # It already changed something; repeating the work on another model could do it twice.
+                if acted(job):  # It already changed something; repeating the work on another model could do it twice.
                     fail_reply(store, job, (error or 'CLI 執行失敗。') + ('' if final else NO_BACKUP)); return
                 if job.get('stallNow'): job['stallSwitch'] = job.pop('stallNow')  # said in the group when the backup starts
 

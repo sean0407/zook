@@ -13,7 +13,7 @@
   }
   // The card for a failed reply, or '' when the reply has no kind yet (an older Zook, or a reply that did not fail). Buttons only on
   // the last reply of a Bot's conversation while nothing runs: that is the reply 重試 and 換模型 act on. What it had written stays above the card.
-  const mayRepeat = job => !!job && (!!job.mayHaveActed || (job.status !== 'completed' && !!job.usedTools));  // what it did cannot be told: answering again may do it twice
+  const mayRepeat = job => !!job?.mayRepeat;  // what it did cannot be told: answering again may do it twice (carry.py)
   function failureCard(m, withButtons) {
     if (m.status !== 'failed') return '';
     const job = failureJob(m), f = job?.failure;

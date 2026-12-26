@@ -149,7 +149,7 @@ const ask = o => { asked = o.lines[0]; return false; }, activeBot = () => bot, $
 %s
 (async () => {
   const out = [];
-  for (const job of [{}, {usedTools: true}, {mayHaveActed: true}, {toolCalls: [{status: 'completed', category: 'code'}]}, {status: 'completed', usedTools: true}]) {
+  for (const job of [{}, {mayRepeat: true}, {status: 'cancelled', mayRepeat: true}, {toolCalls: [{status: 'completed', category: 'code'}]}, {status: 'completed'}]) {
     state.jobDetails.j = {messageId: 'r', status: 'failed', failure, ...job}; asked = '';
     out.push([await redoAllowed(bot), asked, failureCard(bot.messages[0], false)]);
   }

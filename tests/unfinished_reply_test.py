@@ -72,6 +72,13 @@ class ReadingTest(unittest.TestCase):
     def test_an_ending_without_words_uses_what_came_before(self):
         parsed = M.parse_cli_output('grok', lines(grok_says('答案是 42。'), grok_uses('write'), GROK_END))
         self.assertEqual(M.whole_reply(parsed), ('答案是 42。', True))
+        parsed = M.parse_cli_output('grok', lines(grok_says(LONG), grok_uses('write'), GROK_END))
+        self.assertEqual(M.whole_reply(parsed), (LONG, True))
+
+    def test_every_long_part_is_kept_in_order(self):
+        first, second, end = ('%s：' % name + name * 300 for name in '甲乙丙')
+        parsed = M.parse_cli_output('grok', lines(grok_says(first), grok_uses('write'), grok_says('再看一下。'), grok_uses('write'), grok_says(second), grok_uses('write'), grok_says(first), grok_uses('write'), grok_says(end * 2), GROK_END))
+        self.assertEqual(M.whole_reply(parsed), ('\n\n'.join((first, second, end * 2)), False))
 
     def test_output_that_stops_midway_is_not_a_whole_reply(self):
         parsed = M.parse_cli_output('grok', lines(grok_says('報告前半段，'), grok_says('後面還有')))
@@ -104,6 +111,22 @@ class ReadingTest(unittest.TestCase):
         self.assertFalse(M.native_acted('codex', lines({'type': 'item.started', 'item': {'type': 'mcp_tool_call', 'server': 'zook'}})))
 
 
+class AgainTest(unittest.TestCase):
+    """Answering again."""
+    def test_everything_added_meanwhile_goes_with_it(self):
+        added = [dict(id='a%d' % i, role='user', interjected=True, content='補充 %d' % i) for i in range(12)]
+        store = type('S', (), {'save': lambda self: None})(); job, messages = {}, [dict(id='u', role='user', content='寫'), dict(id='r', role='assistant', content='')]
+        M.redo_added(store, job, messages, [dict(id='u0', role='user', content='寫')] + added)
+        self.assertEqual(job['addedText'], ['補充 %d' % i for i in range(12)]); self.assertEqual(len(messages), 14)
+        self.assertNotIn('added', job)  # nothing was sent to a CLI at work, so nothing can have gone unread
+
+    def test_the_window_is_told_when_to_ask_first(self):
+        base = dict(id='j', status='failed', toolCalls=[], toolWatch=True, toolsOn=True)
+        for more, ask in (({}, False), (dict(usedTools=True), True), (dict(mayHaveActed=True), True), (dict(toolWatch=False), True), (dict(toolWatch=False, toolsOn=False), False), (dict(status='cancelled', toolWatch=False), True),
+                          (dict(status='completed', usedTools=True), False), (dict(status='running', usedTools=True), False), (dict(toolCalls=[dict(name='x', category='external_write', status='running')]), True)):
+            self.assertEqual(bool(M.job_view(dict(base, **more)).get('mayRepeat')), ask, more)
+
+
 class ContextTest(unittest.TestCase):
     """The saved conversation as a CLI that starts fresh is given it."""
     def test_long_messages_are_given_whole(self):
@@ -131,8 +154,8 @@ class ContextTest(unittest.TestCase):
         self.assertIn('指示結尾', M.identity_block(bot))
         store = type('S', (), {})(); store.data = dict(memories=[dict(id='m%02d' % i, content='記' * 1500 + '記憶結尾%02d' % i) for i in range(20)])
         text = M.memory_block(store, bot)
-        self.assertIn('記憶結尾19', text); self.assertIn('記憶結尾14', text); self.assertNotIn('記憶結尾00', text)
-        self.assertIn('後面省略', text); self.assertEqual(text.count('- [m'), 20); self.assertLess(len(text), 21000)
+        for i in range(20): self.assertIn('記憶結尾%02d' % i, text)  # what does not fit keeps its end too
+        self.assertIn('中間省略', text); self.assertEqual(text.count('- [m'), 20); self.assertLess(len(text), 21000)
 
     def test_a_prompt_on_the_command_line_has_no_null_character(self):
         args, _ = M.P.command_args(M.P.spec({}, 'gemini'), '/x/p.txt', '前\x00後', '', binary='/x/gemini')
@@ -195,6 +218,13 @@ class ReplyTest(unittest.TestCase):
         message, job = self.ask(bot, '改檔案')
         self.assertEqual((message['status'], self.prompts('claude')), ('failed', [])); self.assertIn('額度', job['error']); self.assertIn('沒有換備用模型', job['error'])
         self.assertEqual(job['failure']['kind'], 'quota')  # the added words do not change what kind of failure it is
+
+    def test_a_command_that_only_started_is_not_run_again_when_the_conversation_is_gone(self):
+        bot = self.bot('codex'); begun = {'type': 'thread.started', 'thread_id': 'th-1'}
+        self.plan('codex', dict(out=[begun, codex_says('好'), CODEX_DONE]), dict(out=[codex_runs('started')], err='no rollout found for thread id th-1', code=1), dict(out=[codex_says('又做一次'), CODEX_DONE]))
+        self.ask(bot, '你好'); message, job = self.ask(bot, '改檔案')
+        self.assertTrue(job.get('resumeGone')); self.assertEqual((message['status'], len(self.prompts('codex')), self.prompts('claude')), ('failed', 2, []))
+        state = next(j for j in self.req('GET', '/api/state')[1]['jobs'] if j['id'] == job['id']); self.assertTrue(state['mayRepeat'] and job['mayRepeat'])
 
     def test_after_only_looking_the_backup_answers(self):
         bot = self.bot('grok'); self.plan('grok', dict(out=[grok_uses('read_file')], err=QUOTA, code=1))

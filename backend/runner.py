@@ -104,7 +104,7 @@ class Run:
         self.pending, self.last, self.stopped, self.proc, self.gone_at = 0, time.monotonic(), '', None, None
         self.out_size = 0; self.limit_at = time.monotonic() + float(cfg.get('limit') or 3600)
         self.fresh, self.reaped, self.group = Fresh(), False, None  # group: the CLI's process group, held by a placeholder (main)
-        self.left = {}  # what the CLI started that left that group: pid -> when it started
+        self.left, self.earlier = {}, {}  # what the CLI started that left that group: pid -> when it started; earlier: before the message it has now
 
     def write_json(self, name, value):
         tmp = self.folder / ('.' + name + '.tmp')
@@ -116,7 +116,7 @@ class Run:
         """End the CLI and everything it started, also what left its group (strays)."""
         with self.cond:
             if not self.stopped: self.stopped = why
-        if strays: self.find_left()
+        if strays: self.left.update(self.find_left())
         self.kill(signal.SIGTERM); self.kill_left(signal.SIGTERM)
         def later():
             time.sleep(3); self.kill(signal.SIGKILL); self.kill_left(signal.SIGKILL)
@@ -133,14 +133,15 @@ class Run:
             except OSError: return False
 
     def find_left(self):
-        """Noted before anything is stopped: once its parent is gone, nothing shows who started a process."""
-        if not self.alive(): return
+        """Noted before anything is stopped: once its parent is gone, nothing shows who started a process. What an earlier reply of a
+        kept CLI left running is left out, with everything it started."""
+        if not self.alive(): return {}
         table, found, look = process_table(), {}, [self.proc.pid]
         while look:
             parent = look.pop()
             for pid, (above, group, started) in table.items():
-                if above == parent and pid not in found and pid != os.getpid(): found[pid] = (group, started); look.append(pid)
-        self.left.update({pid: started for pid, (group, started) in found.items() if group != self.group})
+                if above == parent and pid not in found and pid != os.getpid() and self.earlier.get(pid) != started: found[pid] = (group, started); look.append(pid)
+        return {pid: started for pid, (group, started) in found.items() if group != self.group}
 
     def kill_left(self, sig):
         """Only the very same processes: a number may be another program's by now."""
@@ -202,6 +203,8 @@ class Run:
             running = self.alive()
             self.stop('stopped', value.get('strays') is not False)  # the whole group, ended for sure (SIGKILL after a moment), and recorded as stopped
             return 200, {'ok': True, 'sent': running}
+        if action == 'turn':  # a kept CLI gets its next message: what it left running so far is not this reply's
+            self.earlier.update(self.find_left()); return 200, {'ok': True}
         if action == 'status': return 200, {'pending': self.pending, 'version': VERSION}
         return 400, {}
 

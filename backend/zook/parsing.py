@@ -415,13 +415,14 @@ def process_table():
     return {int(r[0]): (int(r[1]), int(r[2]), r[3].strip()) for r in rows if len(r) == 4 and all(x.isdigit() for x in r[:3])}
 
 
-def left_group(pid, group):
-    """{pid: when it started} of what a CLI started that left its process group (a command given a session of its own)."""
+def left_group(pid, group, earlier=None):
+    """{pid: when it started} of what a CLI started that left its process group (a command given a session of its own). earlier:
+    what an earlier reply of a kept CLI left running, which is left out with everything it started."""
     table, found, look = process_table(), {}, [pid]
     while look:
         parent = look.pop()
         for child, (above, its_group, started) in table.items():
-            if above == parent and child not in found and child not in (pid, os.getpid()): found[child] = (its_group, started); look.append(child)
+            if above == parent and child not in found and child not in (pid, os.getpid()) and (earlier or {}).get(child) != started: found[child] = (its_group, started); look.append(child)
     return {p: started for p, (its_group, started) in found.items() if its_group != group}
 
 
@@ -434,10 +435,19 @@ def signal_left(left, sig):
         except OSError: pass
 
 
+def note_earlier(proc):
+    """A kept CLI is about to get its next message: what it has running outside its group belongs to earlier replies, so stopping the
+    new one leaves it alone."""
+    if isinstance(proc, HostedProc):
+        try: proc.control({'action': 'turn'})
+        except (OSError, ValueError, http.client.HTTPException): pass
+    elif proc.poll() is None: proc.earlier = left_group(proc.pid, proc.pid)
+
+
 def terminate_tree(proc, strays=True):
-    """End a CLI and what it started. strays: also what left its process group, found by who started it before anything is stopped."""
+    """End a CLI and what it started. strays: also what this reply started that left its process group, found before anything is stopped."""
     inner = getattr(getattr(proc, 'cli', None), 'proc', None) or proc
-    left = left_group(inner.pid, inner.pid) if strays and isinstance(inner, subprocess.Popen) and inner.returncode is None else {}  # under a runner: runner.py
+    left = left_group(inner.pid, inner.pid, getattr(inner, 'earlier', None)) if strays and isinstance(inner, subprocess.Popen) and inner.returncode is None else {}  # under a runner: runner.py
     sent = signal_group(proc, signal.SIGTERM, strays); signal_left(left, signal.SIGTERM)
     if not sent and not left: return
     # Kill the process group even if its leader exited; descendants may still run.
