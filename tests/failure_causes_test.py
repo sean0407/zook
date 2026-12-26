@@ -323,6 +323,8 @@ class ReplyTest(unittest.TestCase):
         self.assertEqual([e['id'] for e in me['queue']], ['q2', 'q3']); self.assertEqual([m['content'] for m in me['messages'] if m['role'] == 'user'], ['第 1 則'])
         phone = [m for m in self.req('GET', '/api/mobile/bots/' + self.bot['id'])[1]['messages'] if m['status'] == 'queued']
         self.assertEqual([m['note'] for m in phone], ['排隊中，上一則重試成功後就會送出'] * 2)
+        self.edit(lambda data: None); time.sleep(1.5); me = self.me()  # Zook opened again: still held
+        self.assertEqual([e['id'] for e in me['queue']], ['q2', 'q3']); self.assertEqual([m['content'] for m in me['messages'] if m['role'] == 'user'], ['第 1 則'])
         self.mode(codex='')
         self.assertEqual(self.req('POST', '/api/chat/redo', {'botId': self.bot['id'], 'mode': 'again'})[0], 202)
         end = time.time() + 20

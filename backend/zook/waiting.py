@@ -119,5 +119,6 @@ class Waiting:
         if again: self.queue_drain(bot_id)  # the next one in line
 
     def queue_drain_all(self):
-        with self.store.lock: waiting = [b['id'] for b in self.store.data['bots'] if b.get('queue')]
+        last = lambda b: next((j for j in reversed(self.store.data['jobs']) if j.get('botId') == b['id'] and j.get('chatId') == b['queue'][0].get('chatId') and not j.get('groupId')), None)
+        with self.store.lock: waiting = [b['id'] for b in self.store.data['bots'] if b.get('queue') and not queue_waits(self.store, last(b))]  # a line held by a failed reply is still held after a restart
         for bot_id in waiting: self.queue_drain(bot_id)
