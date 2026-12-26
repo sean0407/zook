@@ -1,0 +1,249 @@
+# -*- coding: utf-8 -*-
+"""What a reply that was stopped, failed, was cut short or did not fit leaves for the next step (backend/zook/carry.py): the model is
+told what may be done already, nothing is done twice by itself, and what was written is not lost."""
+import http.client, importlib.util, json, os, signal, subprocess, sys, tempfile, time, unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SERVER = ROOT / 'backend/server.py'
+# One fake for every CLI: call number n of a CLI prints bin/<name>.<n>.json, {out: [lines], err, code, wait}; the last one is used again.
+FAKE = r'''#!/usr/bin/env python3
+import json, os, sys, time
+a = sys.argv[1:]; here = os.path.dirname(os.path.abspath(sys.argv[0])); name = os.path.basename(sys.argv[0])
+if a[:2] == ['auth', 'status']: print(json.dumps({'loggedIn': True, 'authMethod': 'claude.ai'})); sys.exit(0)
+if '--help' in a or '--version' in a or a in (['models'], ['login', 'status']): print('--json --prompt-file --output-format'); sys.exit(0)
+prompt = open(a[a.index('--prompt-file') + 1]).read() if '--prompt-file' in a else sys.stdin.read()
+log = os.path.join(here, name + '.log')
+open(log, 'a').write(prompt + '\n=====\n')
+n = open(log).read().count('\n=====\n')
+while n > 1 and not os.path.exists(os.path.join(here, '%s.%d.json' % (name, n))): n -= 1
+plan = json.load(open(os.path.join(here, '%s.%d.json' % (name, n))))
+for line in plan['out']: print(line if isinstance(line, str) else json.dumps(line, ensure_ascii=False), flush=True)
+if plan.get('wait'): open(os.path.join(here, 'waiting'), 'w').write(name); time.sleep(60)
+sys.stderr.write(plan.get('err') or ''); sys.exit(plan.get('code') or 0)
+'''
+LONG = '分析結果：' + '第一季成長，第二季持平。' * 30
+QUOTA, TOO_LONG = 'You have hit your usage limit.', 'context_length_exceeded: input is too long'
+
+
+def load():
+    spec = importlib.util.spec_from_file_location('zook_server_for_unfinished', SERVER)
+    module = importlib.util.module_from_spec(spec); sys.path.insert(0, str(SERVER.parent)); spec.loader.exec_module(module)
+    return module
+
+
+M = load()
+
+
+def lines(*events): return '\n'.join(json.dumps(e, ensure_ascii=False) for e in events)
+def codex_says(text): return {'type': 'item.completed', 'item': {'type': 'agent_message', 'text': text}}
+def codex_runs(state): return {'type': 'item.' + state, 'item': {'id': 'c1', 'type': 'command_execution', 'command': 'python3 make.py'}}
+CODEX_DONE = {'type': 'turn.completed', 'usage': {'input_tokens': 5, 'output_tokens': 5}}
+GROK_END = {'type': 'end', 'stopReason': 'end_turn', 'usage': {'input_tokens': 5, 'output_tokens': 5}}
+def grok_says(text): return {'type': 'text', 'data': text}
+def grok_uses(tool): return {'type': 'tool_call', 'toolName': tool, 'rawInput': {}}
+
+
+class ReadingTest(unittest.TestCase):
+    """What Zook reads from a CLI's output."""
+    def test_a_long_answer_before_the_last_action_is_kept(self):
+        outputs = {
+            'codex': lines(codex_says(LONG), codex_runs('completed'), codex_says('已存檔。'), CODEX_DONE),
+            'grok': lines(grok_says(LONG), grok_uses('write'), grok_says('已存檔。'), GROK_END),
+            'claude': lines({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': LONG}, {'type': 'tool_use', 'id': 't', 'name': 'Write', 'input': {}}]}},
+                            {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': '已存檔。'}]}}, {'type': 'result', 'result': '已存檔。', 'is_error': False}),
+            'cursor': lines({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': LONG}]}}, {'type': 'tool_call', 'subtype': 'started', 'call_id': 'c', 'tool_call': {'writeToolCall': {'args': {}}}},
+                            {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': '已存檔。'}]}}, {'type': 'result', 'subtype': 'success', 'result': 'x'}),
+            'antigravity': lines({'event': 'step_update', 'step_update': {'step_index': 1, 'step_type': 'agent_response', 'text_delta': LONG[:50]}},
+                                 {'event': 'step_update', 'step_update': {'step_index': 1, 'step_type': 'agent_response', 'text_delta': LONG[50:]}},
+                                 {'event': 'step_update', 'step_update': {'step_index': 2, 'step_type': 'tool', 'state': 'DONE', 'tool_name': 'write_to_file'}},
+                                 {'event': 'result', 'result': {'status': 'SUCCESS', 'response': '已存檔。'}}),
+        }
+        for kind, text in outputs.items():
+            with self.subTest(kind): self.assertEqual(M.whole_reply(M.parse_cli_output(kind, text)), (LONG + '\n\n已存檔。', False))
+
+    def test_words_on_the_way_are_still_left_out(self):
+        parsed = M.parse_cli_output('grok', lines(grok_says('我先看看檔案。'), grok_uses('read_file'), grok_says('答案是 42。'), GROK_END))
+        self.assertEqual(M.whole_reply(parsed), ('答案是 42。', False))
+        parsed = M.parse_cli_output('claude', lines({'type': 'assistant', 'parent_tool_use_id': 't', 'message': {'content': [{'type': 'text', 'text': LONG}, {'type': 'tool_use', 'id': 'x', 'name': 'Read', 'input': {}}]}},
+                                                    {'type': 'result', 'result': '好了。', 'is_error': False}))
+        self.assertEqual(M.whole_reply(parsed), ('好了。', False))  # what a helper it started said is not the reply
+
+    def test_an_ending_without_words_uses_what_came_before(self):
+        parsed = M.parse_cli_output('grok', lines(grok_says('答案是 42。'), grok_uses('write'), GROK_END))
+        self.assertEqual(M.whole_reply(parsed), ('答案是 42。', True))
+
+    def test_output_that_stops_midway_is_not_a_whole_reply(self):
+        parsed = M.parse_cli_output('grok', lines(grok_says('報告前半段，'), grok_says('後面還有')))
+        self.assertTrue(parsed['isError']); self.assertEqual(parsed['content'], '報告前半段，後面還有')
+        parsed = M.parse_cli_output('grok', lines({'type': 'status', 'phase': 'x'}))
+        self.assertTrue(parsed['unparsable']); self.assertEqual(parsed['content'], '')
+        self.assertEqual(M.parse_cli_output('grok', '純文字的回覆')['content'], '純文字的回覆')
+        self.assertFalse(M.parse_cli_output('grok', json.dumps({'text': '舊格式', 'usage': {}}))['isError'])
+
+    def test_a_reply_cut_short_is_marked(self):
+        for reason in ('cancelled', 'max_tokens'):
+            self.assertTrue(M.parse_cli_output('grok', lines(grok_says('一半'), dict(GROK_END, stopReason=reason)))['open'], reason)
+        self.assertFalse(M.parse_cli_output('grok', lines(grok_says('全部'), GROK_END))['open'])
+        self.assertTrue(M.parse_cli_output('codex', lines({'type': 'turn.started'}, codex_says('一半')))['open'])
+        self.assertFalse(M.parse_cli_output('codex', lines({'type': 'turn.started'}, codex_says('全部'), CODEX_DONE))['open'])
+
+    def test_unusual_line_separators_inside_the_words(self):
+        for mark in ('\u2028', '\u2029', '\x85'):
+            text = '第一段' + mark + '第二段'
+            out = lines({'type': 'result', 'result': text, 'is_error': False, 'session_id': 'sess-1'})
+            self.assertEqual(M.parse_cli_output('claude', out)['content'], text); self.assertEqual(M.cli_session('claude', out), 'sess-1')
+            self.assertTrue(M.cli_used_tools('grok', lines(dict(grok_uses('write'), note=text))))
+
+    def test_only_tools_known_to_look_do_not_count(self):
+        cursor = lambda name: {'type': 'tool_call', 'subtype': 'started', 'tool_call': {name: {}}}
+        agy = lambda name: {'event': 'step_update', 'step_update': {'step_type': 'tool', 'tool_name': name}}
+        for kind, looks, acts in (('grok', grok_uses('read_file'), grok_uses('write')), ('cursor', cursor('readToolCall'), cursor('shellToolCall')), ('antigravity', agy('view_file'), agy('run_command')),
+                                  ('codex', {'type': 'item.started', 'item': {'type': 'web_search'}}, codex_runs('started')), ('grok', grok_uses('list_dir'), grok_uses('something_new'))):
+            self.assertFalse(M.native_acted(kind, lines(looks)), (kind, looks)); self.assertTrue(M.native_acted(kind, lines(looks, acts)), (kind, acts))
+        self.assertFalse(M.native_acted('codex', lines({'type': 'item.started', 'item': {'type': 'mcp_tool_call', 'server': 'zook'}})))
+
+
+class ContextTest(unittest.TestCase):
+    """The saved conversation as a CLI that starts fresh is given it."""
+    def test_long_messages_are_given_whole(self):
+        said = [dict(id='1', role='user', content='寫報告'), dict(id='2', role='assistant', status='completed', content='長' * 9000 + '結尾記號')]
+        cut = []; text = M.conversation_context(said, cut=cut)
+        self.assertIn('結尾記號', text); self.assertEqual((text.count('長'), cut), (9000, []))
+
+    def test_what_does_not_fit_keeps_its_ends_and_says_so(self):
+        said = [dict(id='0', role='user', content='最早的要求'), dict(id='1', role='assistant', status='completed', content='開頭記號' + '長' * 90000 + '結尾記號'), dict(id='2', role='user', content='中' * 29990), dict(id='3', role='user', content='最新的話')]
+        cut = []; text = M.conversation_context(said, cut=cut)
+        for word in ('最新的話', '開頭記號', '結尾記號', '中間省略', '更早的對話太長'): self.assertIn(word, text)
+        self.assertNotIn('最早的要求', text); self.assertLessEqual(len(text), M.MAX_CONTEXT + 100); self.assertTrue(cut)
+
+    def test_a_reply_that_did_not_finish_says_what_may_be_done(self):
+        for status, word in (('cancelled', '被使用者停止'), ('failed', '沒有成功完成')):
+            said = [dict(id='u', role='user', content='改檔案'), dict(id='r', role='assistant', status=status, content='')]
+            job = dict(id='j', messageId='r', toolWatch=True, usedTools=True, toolCalls=[dict(name='native_write', category='internal', status='completed', arguments={'path': '/x/報告.docx'})])
+            text = M.conversation_context(said, [job])
+            self.assertIn(word, text); self.assertIn('不要重複已經完成的動作', text); self.assertIn('報告.docx', text)
+        clean = M.conversation_context(said, [dict(id='j', messageId='r', toolWatch=True, toolCalls=[])])
+        self.assertIn('沒有成功完成', clean); self.assertNotIn('不要重複', clean)  # known to have done nothing
+
+    def test_instructions_and_memories_are_given_whole(self):
+        bot = dict(id='b', name='B', instructions='指' * 6000 + '指示結尾')
+        self.assertIn('指示結尾', M.identity_block(bot))
+        store = type('S', (), {})(); store.data = dict(memories=[dict(id='m%02d' % i, content='記' * 1500 + '記憶結尾%02d' % i) for i in range(20)])
+        text = M.memory_block(store, bot)
+        self.assertIn('記憶結尾19', text); self.assertIn('記憶結尾14', text); self.assertNotIn('記憶結尾00', text)
+        self.assertIn('後面省略', text); self.assertEqual(text.count('- [m'), 20); self.assertLess(len(text), 21000)
+
+    def test_a_prompt_on_the_command_line_has_no_null_character(self):
+        args, _ = M.P.command_args(M.P.spec({}, 'gemini'), '/x/p.txt', '前\x00後', '', binary='/x/gemini')
+        self.assertIn('前後', args)
+
+
+class ReplyTest(unittest.TestCase):
+    """Whole replies through a running Zook."""
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(); self.root = Path(self.temp.name)
+        (self.root / 'assets').mkdir(); (self.root / 'assets/index.html').write_text('x'); (self.root / 'bin').mkdir()
+        for name in ('codex', 'claude', 'grok'):
+            cli = self.root / 'bin' / name; cli.write_text(FAKE); cli.chmod(0o755)
+            self.plan(name, dict(out=[{'type': 'result', 'result': 'claude 回答', 'is_error': False}] if name == 'claude' else [codex_says('codex 回答'), CODEX_DONE] if name == 'codex' else [grok_says('grok 回答'), GROK_END]))
+        env = dict(os.environ, PATH=str(self.root / 'bin') + os.pathsep + '/usr/bin:/bin', ZOOK_CLI_DIRS=str(self.root / 'bin'), ZOOK_SKIP_UPDATE_CHECK='1', ZOOK_NO_INTRO='1', ZOOK_SCHEDULE_TICK='3600', ZOOK_SHELL_ENV='0')
+        self.proc = subprocess.Popen([sys.executable, str(SERVER), '--port', '0', '--data-dir', str(self.root / 'data'), '--assets', str(self.root / 'assets')], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
+        ready = json.loads(self.proc.stdout.readline()); self.port, self.token = ready['port'], ready['token']
+        self.req('PATCH', '/api/settings', {'keepCli': False, 'permissionMode': 'auto', 'fallbacks': ['claude']})
+
+    def tearDown(self):
+        self.proc.terminate(); self.proc.wait(timeout=10); self.proc.stdout.close(); self.temp.cleanup()
+
+    def req(self, method, path, body=None):
+        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=30)
+        conn.request(method, path, json.dumps(body).encode() if body is not None else None, {'Authorization': 'Bearer ' + self.token})
+        resp = conn.getresponse(); data = resp.read(); conn.close()
+        return resp.status, json.loads(data)
+
+    def plan(self, name, *calls):
+        for n, call in enumerate(calls): (self.root / 'bin' / ('%s.%d.json' % (name, len(self.prompts(name)) + n + 1))).write_text(json.dumps(call, ensure_ascii=False))
+
+    def prompts(self, name):
+        path = self.root / 'bin' / (name + '.log')
+        return path.read_text().split('\n=====\n')[:-1] if path.exists() else []
+
+    def bot(self, provider): return self.req('POST', '/api/bots', {'name': 'B-' + provider, 'provider': provider})[1]
+
+    def send(self, bot, text): status, out = self.req('POST', '/api/chat', {'botId': bot['id'], 'content': text}); self.assertEqual(status, 202, out); return out['jobId']
+
+    def done(self, job_id):
+        end = time.time() + 30
+        while time.time() < end:
+            job = self.req('GET', '/api/jobs/' + job_id)[1]
+            if job['status'] != 'running' and not job.get('stopping'):
+                time.sleep(0.3); return self.req('GET', '/api/jobs/' + job_id)[1]
+            time.sleep(0.1)
+        self.fail('no reply')
+
+    def ask(self, bot, text): job = self.done(self.send(bot, text)); return self.last(bot), job
+    def messages(self, bot): return next(b for b in self.req('GET', '/api/state')[1]['bots'] if b['id'] == bot['id'])['messages']
+    def last(self, bot): return self.messages(bot)[-1]
+
+    def waiting(self):
+        end = time.time() + 20
+        while time.time() < end and not (self.root / 'bin/waiting').exists(): time.sleep(0.05)
+        self.assertTrue((self.root / 'bin/waiting').exists()); (self.root / 'bin/waiting').unlink()
+
+    def test_a_command_that_only_started_is_not_run_again_by_the_backup(self):
+        bot = self.bot('codex'); self.plan('codex', dict(out=[codex_runs('started')], err=QUOTA, code=1))
+        message, job = self.ask(bot, '改檔案')
+        self.assertEqual((message['status'], self.prompts('claude')), ('failed', [])); self.assertIn('額度', job['error']); self.assertIn('沒有換備用模型', job['error'])
+        self.assertEqual(job['failure']['kind'], 'quota')  # the added words do not change what kind of failure it is
+
+    def test_after_only_looking_the_backup_answers(self):
+        bot = self.bot('grok'); self.plan('grok', dict(out=[grok_uses('read_file')], err=QUOTA, code=1))
+        message, job = self.ask(bot, '看檔案'); self.assertEqual((message['status'], message['content']), ('completed', 'claude 回答'))
+
+    def test_a_conversation_too_long_after_acting_is_not_done_again(self):
+        bot = self.bot('grok')
+        for i in range(3): self.ask(bot, '第 %d 句' % i)
+        before = len(self.prompts('grok')); self.plan('grok', dict(out=[grok_uses('write')], err=TOO_LONG, code=1))
+        message, job = self.ask(bot, '改檔案')
+        self.assertEqual((message['status'], len(self.prompts('grok')) - before, self.prompts('claude')), ('failed', 1, []))
+
+    def test_the_next_message_is_told_about_a_stopped_reply(self):
+        bot = self.bot('codex'); self.plan('codex', dict(out=[codex_runs('started'), codex_runs('completed')], wait=True), dict(out=[codex_says('好'), CODEX_DONE]))
+        job_id = self.send(bot, '改檔案'); self.waiting(); self.req('POST', '/api/jobs/%s/cancel' % job_id, {}); self.done(job_id)
+        self.ask(bot, '繼續')
+        self.assertIn('被使用者停止', self.prompts('codex')[-1]); self.assertIn('不要重複已經完成的動作', self.prompts('codex')[-1])
+
+    def test_answering_again_after_a_failure_is_told_too(self):
+        bot = self.bot('codex'); self.plan('codex', dict(out=[codex_runs('completed')], err='boom', code=1), dict(out=[codex_says('好'), CODEX_DONE]))
+        self.ask(bot, '改檔案'); self.done(self.req('POST', '/api/chat/redo', {'botId': bot['id'], 'mode': 'again'})[1]['jobId'])
+        self.assertIn('這個要求上一次的回覆沒有成功完成', self.prompts('codex')[-1])
+
+    def test_words_written_before_a_failure_stay(self):
+        self.req('PATCH', '/api/settings', {'fallbacks': []})
+        for stream in (True, False):
+            self.req('PATCH', '/api/settings', {'streamReplies': stream}); bot = self.bot('codex')
+            self.plan('codex', dict(out=[codex_says(LONG)], err='boom', code=1))
+            message, job = self.ask(bot, '寫報告'); self.assertEqual((message['status'], message['content']), ('failed', LONG), stream); self.assertTrue(job['failure'])
+
+    def test_the_reply_says_what_was_left_out_or_cut_short(self):
+        bot = self.bot('grok'); self.plan('grok', dict(out=[grok_says('長' * 70000), GROK_END]), dict(out=[grok_says('一半'), dict(GROK_END, stopReason='max_tokens')]))
+        first = self.ask(bot, '寫很長')[0]; self.assertNotIn('note', first)
+        note = self.ask(bot, '繼續')[0]['note']; self.assertIn('較早的對話太長', note); self.assertIn('可能沒有完成', note)
+
+    def test_an_edited_question_that_fails_is_given_back(self):
+        self.req('PATCH', '/api/settings', {'fallbacks': []})
+        bot = self.bot('codex'); self.ask(bot, '原本的問題'); self.plan('codex', dict(out=[], err='boom', code=1))
+        job = self.done(self.req('POST', '/api/chat/redo', {'botId': bot['id'], 'mode': 'edit', 'content': '改寫的問題'})[1]['jobId'])
+        self.assertEqual((job['status'], job.get('redoText')), ('failed', '改寫的問題')); self.assertEqual([m['content'] for m in self.messages(bot)], ['原本的問題', 'codex 回答'])
+        job = self.done(self.req('POST', '/api/chat/redo', {'botId': bot['id'], 'mode': 'again'})[1]['jobId']); self.assertNotIn('redoText', job)
+
+    def test_stopping_while_the_summary_is_made_frees_the_bot(self):
+        bot = self.bot('codex')
+        for i in range(3): self.ask(bot, '第 %d 句' % i)
+        self.plan('codex', dict(out=[], err=TOO_LONG, code=1), dict(out=[], wait=True), dict(out=[codex_says('接著回答'), CODEX_DONE]))
+        job_id = self.send(bot, '再問一句'); self.waiting()
+        self.assertEqual(self.req('POST', '/api/jobs/%s/cancel' % job_id, {})[0], 200)
+        self.assertEqual(self.ask(bot, '下一句')[0]['content'], '接著回答')
+
+
+if __name__ == '__main__': unittest.main()
