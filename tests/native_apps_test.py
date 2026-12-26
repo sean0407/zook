@@ -70,7 +70,9 @@ class Phone(unittest.TestCase):
         self.assertIn('clientId: formId', self.home); self.assertIn('"clientId": clientId])', source('ios/ZookMobile/Core/Models.swift'))
 
     def test_only_a_greeted_connection_counts_as_refused(self):
-        self.assertIn('if code == 4001 && !hadSession && greeted {', source('ios/ZookMobile/Core/ZookLink.swift'))
+        link = source('ios/ZookMobile/Core/ZookLink.swift')  # the rule itself is run by ios/MacCheck
+        self.assertIn('if ZookLink.refused(code: code, hadSession: hadSession, greeted: greeted, after: ContinuousClock.now - began) {', link)
+        self.assertIn('began = .now', body(link, 'private func connect()'))
 
 
 if __name__ == '__main__': unittest.main()

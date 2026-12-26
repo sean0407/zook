@@ -89,6 +89,7 @@ final class ZookLink {
     private var retry = 1.0
     private var refusedAtHello = 0
     private var greeted = false  // this connection's greeting has gone out
+    private var began = ContinuousClock.now  // when this connection was started; the clock goes on while the phone sleeps
     private(set) var state: LinkState = .connecting
     var onState: ((LinkState) -> Void)?
 
@@ -112,20 +113,25 @@ final class ZookLink {
 
     private func connect() {
         guard !stopped, socket == nil, let url = relayEndpoint(credentials.relay, room: credentials.room) else { return }
-        session = nil; greeted = false; nonce = randomBytes(16)
+        session = nil; greeted = false; began = .now; nonce = randomBytes(16)
         let socket = RelaySocket(url: url, queue: queue); self.socket = socket
         socket.onText = { [weak self] text in self?.handle(text) }
         socket.onClose = { [weak self] code in self?.closed(code) }
         socket.start()
     }
 
+    /// The Mac closes a device it does not know (never paired, or revoked) right after its greeting. One closed before the greeting
+    /// (the phone was put away while connecting) says nothing about the pairing,
+    /// and neither does one closed when the Mac had stopped waiting: the greeting may have come too late.
+    static func refused(code: Int, hadSession: Bool, greeted: Bool, after: Duration) -> Bool {
+        code == 4001 && !hadSession && greeted && after < .seconds(greetingSeconds)
+    }
+
     private func closed(_ code: Int) {
         let hadSession = session != nil
         socket = nil; session = nil
         if stopped { return }
-        // The Mac closes a device it does not know (never paired, or revoked) right after its greeting.
-        // One closed before that (the phone was put away while connecting) says nothing about the pairing.
-        if code == 4001 && !hadSession && greeted { refusedAtHello += 1 } else if hadSession { refusedAtHello = 0 }
+        if ZookLink.refused(code: code, hadSession: hadSession, greeted: greeted, after: ContinuousClock.now - began) { refusedAtHello += 1 } else if hadSession { refusedAtHello = 0 }
         if refusedAtHello >= 2 { set(.revoked); failAll(LinkError.revoked); return }
         failAll(LinkError.macOffline)
         if state == .online { set(.connecting) }

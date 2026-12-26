@@ -134,7 +134,6 @@ func relayURL(_ base: String, room: String, role: String) -> URL {
 
 final class Host {
     struct Connection { var session: RemoteSession?; var device: String?; var pairingPublic: String?; var pairingSecret: String?; var greeted = false }
-    static let greetingSeconds = 15.0  // the relay has a limited number of places: a connection that says nothing gives its place back
     let identity: HostIdentity, relay: String, backend: String, token: String
     var socket: Socket?
     var connections: [String: Connection] = [:]
@@ -206,7 +205,7 @@ final class Host {
         if let event = message["event"] as? String {
             if event == "open" {
                 connections[conn] = Connection()
-                queue.asyncAfter(deadline: .now() + Host.greetingSeconds) { [weak self] in if self?.connections[conn]?.greeted == false { self?.drop(conn) } }
+                queue.asyncAfter(deadline: .now() + greetingSeconds) { [weak self] in if self?.connections[conn]?.greeted == false { self?.drop(conn) } }
             } else if event == "close" { connections[conn] = nil }
             return
         }
