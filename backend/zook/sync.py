@@ -86,7 +86,7 @@ def sync_last_keep(store, state):
     if state.get('folder') and stamps: store.data['syncLast'] = dict(folder=_digest(state['folder']), items={k: (v[3] + [v[0]])[-20:] for k, v in stamps.items()})
 
 
-def _digest(value): return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:24]
+def _digest(value): return hashlib.sha256(utf8(json.dumps(value, sort_keys=True, ensure_ascii=False))).hexdigest()[:24]
 
 
 def _busy_bots(store):
@@ -342,7 +342,7 @@ def sync_read_others(folder, own):
         path = os.path.join(folder, name)
         try:
             if os.path.islink(path) or os.path.getsize(path) > MAX_SYNC_FILE: continue
-            with open(path, encoding='utf-8') as f: data = json.load(f)
+            with open(path, encoding='utf-8') as f: data = whole_json(f.read())  # half an emoji from an older Zook would stop every round here
         except (OSError, ValueError, RecursionError, MemoryError): continue
         if not isinstance(data, dict) or data.get('format') != 1 or not isinstance(data.get('items'), dict) or not isinstance(data.get('tombs', {}), dict): continue
         device = data.get('device') if isinstance(data.get('device'), dict) else {}
