@@ -42,6 +42,26 @@ def _own(word):
 _OWN = ['', set()]
 
 
+_TEXT = [False]  # the command being read is only a here-document's text, which no shell of the line runs
+
+
+def _own_parts(command):
+    """The commands on the shell's own lines, when the line holds a here-document's text no shell runs; None when it holds none, or that
+    is not sure: then every command is read as the line's own."""
+    if '<<' not in command: return None
+    fed = []; own, _, unsure = shell_lines(command, fed=fed)
+    if fed or unsure or own == command: return None
+    held = _PIPED[0], _JOINS[0]
+    try: return {tuple(p) for p in _split(_without_inner(own))[0]}
+    finally: _PIPED[0], _JOINS[0] = held
+
+
+def _is_text(part, own):
+    """The command is not one of the shell's own (a # comment after one is not on those lines)."""
+    if own is None or tuple(part) in own: return False
+    return tuple(part[:next((i for i, w in enumerate(part) if w[:1] == '#'), len(part))]) not in own
+
+
 def _strip(argv):
     """The command itself, after VAR=value, wrappers like env/nohup/xargs and their options, and launchers (npx, uv run, xcrun, trap …).
     sudo is kept: it is a boundary."""
@@ -68,8 +88,14 @@ def _strip(argv):
     return argv
 
 
-def _launched(name, args):
+def _for_all(name, args):
+    """npm, pnpm, yarn or bun told to install for every project (-g)."""
+    return name in NODE_INSTALLERS and any(a in ('-g', '--global', '--location=global') for a in args)
+
+
+def _launched(name, args, again=False):
     """What a program that only starts another one runs (LAUNCHERS): its words after that program's own options; None when it starts none."""
+    if _TEXT[0] or _for_all(name, args) and not again: return None  # npm exec -g: an install (what it runs: _more_acts)
     key, i = name, 0
     if name in LAUNCH_SUBS:  # uv run, npm exec …: the subcommand first
         while i < len(args) and args[i].startswith('-'): i += 2 if args[i] in LAUNCH_SUBS[name] else 1
@@ -140,10 +166,23 @@ def _letter_values(args, letters, valued):
         for k, letter in enumerate(a[1:], 2):
             if letter in letters or letter in valued:
                 value = a[k:]
-                if not value and letter != 'i': value = args[i] if i < len(args) else ''; i += 1  # perl -i.bak: only in the word itself
+                if not value and letter != 'i' and (letter in letters or not ''.join(args[i:i + 1]).startswith('-')): value = args[i] if i < len(args) else ''; i += 1  # perl -i.bak, -F -e: only in the word itself
                 if letter in letters: out.append(value)
                 break
     return out
+
+
+def _own_words(name, args):
+    """An interpreter's own words: its options, up to the script, module or code it runs. What follows is given to that program
+    (x.py -config a.json), and is no option of the interpreter's."""
+    python = name.startswith('python'); letters, valued = ('cm', 'WXQ') if python else CODE_LETTERS.get(name, ('e', '')); i = 0
+    while i < len(args):
+        a = args[i]; i += 1
+        if a[:1] != '-' or a == '-': break
+        k = next((k for k, letter in enumerate(a[1:], 2) if letter in letters or letter in valued), 0) if a[:2] != '--' else 0
+        if k and not a[k:] and a[k - 1] != 'i' and (a[k - 1] in letters or not ''.join(args[i:i + 1]).startswith('-')): i += 1
+        if k and python and a[k - 1] in letters: break  # -c, -m: the last of python's own
+    return args[:i]
 
 
 def _inline_code(name, args):
@@ -162,12 +201,19 @@ def _is_array(name):
     return any(re.search(r'(?<![\w$])%s\+?=\(' % re.escape(name), x) for x in _LINES)
 
 
-def _filled(args):
-    """The words with each variable this line sets to one known value put in; a word that is only that variable is several words when
-    its value is (OPTS='-X POST'; curl $OPTS). A variable not known, or an array, stays as it is written."""
+IN_QUOTES = '\ue100'  # stands for the $ of "$NAME" while a line is split
+
+
+class _Quoted(str):
+    """A word with a variable written in quotes: one word, whatever the variable holds."""
+
+
+def _filled(args, split=True):
+    """The words with each variable this line sets to one known value put in; a word that is only that variable, not in quotes, is
+    several words when its value is (OPTS='-X POST'; curl $OPTS; split=False: one word, as zsh takes it). A variable not known, or an array, stays as it is written."""
     out = []
     for a in args:
-        text, whole = a, re.fullmatch(r'\$\w+|\$\{\w+\}', a)
+        text, whole = a, split and not isinstance(a, _Quoted) and re.fullmatch(r'\$\w+|\$\{\w+\}', a)
         for _ in range(3):
             names = [n for n in re.findall(r'\$\{?([A-Za-z_]\w*)', text) if n not in TRUSTED_ENV]
             held = {n: set(_values(n) or ()) for n in names}
@@ -175,6 +221,12 @@ def _filled(args):
             text = re.sub(r'\$\{(\w+)\}|\$(\w+)', lambda m: next(iter(held.get(m.group(1) or m.group(2), {m.group()}))), text)
         out += text.split() if whole and ' ' in text and text != a else [text]
     return out
+
+
+def _either(read, args, *more):
+    """What the command does with its variables put in, read as bash splits them and, when nothing is found so, as zsh leaves them whole."""
+    one, two = _filled(args), _filled(args, False)
+    return read(one, *more) or (read(two, *more) if two != one else [])
 
 
 SAFE_OUTPUT = {'date', 'uname', 'arch', 'sw_vers', 'seq', 'nproc', 'curl', 'wget', 'echo', 'printf'}  # what these print is no file of the user's
@@ -196,6 +248,7 @@ def _plain_output(text):
 def _carries(value, whole):
     """The value sent along holds what another command printed, or a variable this line fills from one, from a file (read), or from
     several words. A variable set elsewhere ($TOKEN, $ID) is not asked: it is how an address is usually written."""
+    if _TEXT[0]: return False
     set_by = r'(?<![\w$])%s\+?=|\b(?:read|mapfile|readarray)\b[^;|&\n]*[\s]%s\b'
     names = [n for n in re.findall(r'\$\{?(\w+)', value) if n not in TRUSTED_ENV and n != 'ZOOKSUB' and re.search(set_by % (re.escape(n), re.escape(n)), whole)
              and not (re.fullmatch(r'\$\w+|\$\{\w+\}', value) and not re.search(r'(?<![\w$])%s\+?=' % re.escape(n), whole))]  # curl "$u" for each address read
@@ -215,22 +268,33 @@ class _Unplaced(str):
     """A relative path in a folder known only when the line runs: said so on the card, never a place that may be wrong."""
 
 
-def _frame(parts, joins):
-    return {'parts': parts, 'joins': joins, 'at': -1, 'done': 0, 'counted': -1, 'where': None, 'stack': [], 'nest': 0, 'moved': False}
+def _frame(parts, joins, own=None):
+    shell = [p for p in parts if not _is_text(p, own)]  # a cd in a here-document's text moves nothing
+    defines = any('()' in j and not _is_text(p, own) for j, p in zip(joins, parts)) or any(p[0] == 'function' for p in shell)  # a cd in a function runs when it is called, if ever
+    return {'parts': parts, 'joins': joins, 'at': -1, 'done': 0, 'counted': -1, 'where': None, 'since': None, 'stack': [], 'nest': 0, 'moved': False,
+            'unsure': defines and _moves(shell), 'reads': {}, 'own': own}
+
+
+def _moves(parts):
+    return any(w in ('cd', 'pushd', 'chdir', 'popd') for part in parts for w in part[:5])
 
 
 def _here():
     """The folder the command being read runs in, after the line's cds as the shell follows them ((cd a && b); c); None when not known."""
     where = _CWD[0]
     for f in _AT:
+        if f['unsure']: return None
         if f['at'] < 0:  # inside $( … ), read before the line's own commands: which cd came before it is not known here
-            if any(w in ('cd', 'pushd', 'chdir', 'popd') for part in f['parts'] for w in part[:3]): return None
+            if _moves(f['parts']): return None
             continue
-        if f['counted'] < 0: f['where'] = where
+        if f['counted'] < 0: f['where'] = f['since'] = where
         for k in range(f['done'], f['at'] + 1):
-            for mark in f['joins'][k] if k > f['counted'] else '':  # each command's marks counted once
-                if mark == '(': f['stack'].append(f['where'])
-                elif mark == ')' and f['stack']: f['where'] = f['stack'].pop()
+            for mark in MARKS.findall(f['joins'][k]) if k > f['counted'] and not _is_text(f['parts'][k], f['own']) else ():  # each command's marks counted once
+                if mark == '(': f['stack'].append((f['where'], f['since'])); f['since'] = f['where']
+                elif mark == ')' and f['stack']: f['where'], f['since'] = f['stack'].pop()
+                elif mark in ('&', '&|'):  # what came since the last ; ran in a shell of its own
+                    f['where'] = f['since'] = None if f['parts'][k - 1][0] in ('}', 'fi', 'done', 'esac') and _moves(f['parts'][:k]) else f['since']
+                elif mark == ';': f['since'] = f['where']
             f['counted'] = max(k, f['counted'])
             if k < f['at']: f['where'] = _walk(f, k)
         f['done'] = f['at']
@@ -241,6 +305,7 @@ def _here():
 def _walk(f, k):
     """Where the commands after the k-th one of the line run."""
     raw = _redirects(f['parts'][k])[0]; where = f['where']
+    if _is_text(f['parts'][k], f['own']): return where
     for w in raw[:1] + [w for w in raw[1:2] if w in SHELL_WORDS]:
         if w in ('if', 'while', 'until', 'for', 'case', 'select'): f['nest'] += 1
         elif w in ('fi', 'done', 'esac'):
@@ -261,6 +326,7 @@ def _walk(f, k):
     to = os.path.normpath(to)
     skipped = f['joins'][k].strip('()')[:2] in ('&&', '||') and os.path.basename((_strip(f['parts'][k - 1]) or [''])[0]) not in ('cd', 'mkdir', 'pushd')
     stops = after[:2] == '&&' or after[:2] == '||' and f['parts'][k + 1][:1] in (['exit'], ['return'])
+    if f['joins'][k].endswith('||') or after[:2] == '||' and not stops: return None  # run only when what is before it failed, or what is after it only when it did
     if not stops and (skipped or not os.path.isdir(to)): return None  # it may stay where it was
     f['moved'] = f['nest'] > 0
     return to
@@ -292,7 +358,7 @@ def _settings(words, stripped, depth):
         if name == 'PATH':
             before = re.split(r'\$\{?PATH\b\}?', value)[0] if any(m.startswith('PATH=') for m in lead) else ''
             for folder in before.rstrip(':').split(':') if before.strip(':') else []:
-                full = os.path.expandvars(_filled([folder])[0]); full = _expand(full) or '.'
+                full = os.path.expandvars(_filled([folder], False)[0]); full = _expand(full) or '.'
                 if full.rstrip('/') in USUAL_BINS: continue
                 if '$ZOOKSUB' in value and all(INSTALL_ASKED.fullmatch(x) for x in _all_inner(_LINES[-1])): continue
                 if set(full) & set('$`') or GLUED in full: found.append(_hit('unclear', '（PATH 改到看不出來的資料夾，執行的可能是別的程式）'))

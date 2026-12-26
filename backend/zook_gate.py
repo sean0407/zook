@@ -17,7 +17,7 @@ timeout) is a refusal.
 
 This is a careful reading of what the CLI asked for, not a sandbox: a program written to a file and run later is not read.
 """
-import glob, hmac, json, os, re, shlex, shutil, stat, sys, time, urllib.error, urllib.parse, urllib.request
+import glob, hmac, json, math, os, re, shlex, shutil, stat, sys, time, urllib.error, urllib.parse, urllib.request
 
 MAX_INPUT = 4 * 1024 * 1024
 HOME = os.path.expanduser('~')
@@ -164,6 +164,7 @@ def _where(path):
 
 def _where_before(path):
     """Where a file is, whole, so two files of the same name are told apart: ~/… inside the home folder. A web address: its site only."""
+    if isinstance(path, _Unplaced): return _where_before(str(path)) + '?'  # told apart from a place that is known, as the card's words do
     if '$' in str(path) or '`' in str(path): return '「%s」指向的位置' % _short(str(path).strip('"\'').replace('$ZOOKSUB', '$( … )'), 40)  # a variable: where it points is not known here
     if str(path).lower().startswith('file://'): path = _file_url(str(path))
     elif '://' in str(path): return _host(path) or '網址'
@@ -262,6 +263,8 @@ def _split(command):
     """(simple commands, whether the quoting could be read). A simple command is a list of words; redirections stay in it."""
     clear = True
     command = re.sub(r'(^|[\s;&|(])\d+(?=[<>])', r'\1 ', command)  # the 2 of 2>/dev/null is which output, not a file: only when written right before it
+    quoted = '"$' in command and IN_QUOTES not in command
+    if quoted: command = re.sub(r'(?<=")\$(?=\{?\w+\}?")', IN_QUOTES, command)  # "$NAME": one word, whatever it holds
     hidden = not set(command) & set('\\`') and "$'" not in command and '$(' not in command and not re.search('[\ue000-\ue0ff]', command)
     if hidden:  # ; | & ( ) < > in quotes are text, not where a command ends ('|')
         out, quote = [], ''
@@ -283,7 +286,9 @@ def _split(command):
             if current: piped |= {len(parts)} if pipe else set(); parts.append(current); joins.append(mark); mark = ''
             mark += w
             pipe, current = bool(re.search(r'(?<!\|)\|(?!\|)', w)) or pipe and not current, []  # |, |&, |( but not ||
-        else: current.append(re.sub('[\ue000-\ue0ff]', lambda m: chr(ord(m.group()) - 0xE000), w) if hidden else w)  # the text in quotes as it was
+        else:
+            w = re.sub('[\ue000-\ue0ff]', lambda m: chr(ord(m.group()) - 0xE000), w) if hidden else w  # the text in quotes as it was
+            current.append(_Quoted(w.replace(IN_QUOTES, '$')) if quoted and IN_QUOTES in w else w)
     _PIPED[0], _JOINS[0] = piped, joins + [mark]  # which simple commands read what the one before them writes (… | bash)
     return parts, clear
 
@@ -337,13 +342,14 @@ def _command_boundaries(command, depth=0):
     _LINES.append(command); _FOLDERS[0] = _FOLDERS[0] if depth else {}  # a cd here leads the searches inside it too; each line's folders read anew (#490)
     if not depth: _PATH_DIRS[0] = []
     parts, clear = _split(_without_inner(command)); piped = _PIPED[0]  # what runs inside $( … ) is read on its own below, and is counted once
-    frame = _frame(parts, _JOINS[0]); _AT.append(frame)
+    joins, own, text = _JOINS[0], _own_parts(command), _TEXT[0]
+    frame = _frame(parts, joins, own); _AT.append(frame)
     try:
         for inner in _inner(command): found += [_hit('unclear', '（括號沒有成對）')] if inner is None else command_boundaries(inner, depth + 1)
         if not clear: found.append(_hit('unclear', '（引號沒有成對）'))
         if _glob_runs(command): found.append(_hit('unclear', '（檔名的寫法會執行其他指令）'))
         for n, argv in enumerate(parts):
-            frame['at'] = n
+            frame['at'] = n; _TEXT[0] = text or _is_text(argv, own)  # written to a file: the rules below that main has not are left out
             words, read, written = _redirects(argv)
             stripped = _strip(words); prog = os.path.basename(stripped[0]) if stripped else ''
             script = prog in SHELLS and not any(re.fullmatch(r'-[a-z]*c[a-z]*', a) for a in stripped[1:]) and (any(re.fullmatch(r'-[a-z]*s[a-z]*', a) for a in stripped[1:]) or all(a.startswith('-') for a in stripped[1:]))
@@ -353,15 +359,16 @@ def _command_boundaries(command, depth=0):
             if 'parallel' in before: found += command_boundaries(' '.join(stripped[:next((k for k, w in enumerate(stripped) if w.startswith(':::')), len(stripped))]), depth + 1)  # its command is a shell line
             if (script or (prog in INTERPRETERS or prog.startswith('python')) and all(a.startswith('-') or prog in ('deno', 'bun') and a == 'run' for a in stripped[1:])) and (read or n in piped) or script and '<<' in ''.join(argv) or handed:  # python <<PY: its code is read below
                 found += _script_lines(argv[argv.index('<<<') + 1], depth + 1) if script and '<<<' in argv and not handed and not read and n not in piped else [_hit('unclear', '（要執行的程式來自另一個指令的輸出）')]  # … | bash, bash < file
-            found += _redirect_hits(read, written, empty=_prints_nothing(stripped) and (not stripped or not read))
-            found += _emptied_by(parts, n, piped, argv, stripped, prog, stripped[1:]) + _settings(words, stripped, depth) + _shadowed(stripped, depth)
-            found += _launch_files(words, stripped) + (_handed(prog, stripped[1:], words, stripped, command, depth) if stripped else [])
+            found += _redirect_hits(read, written, empty=_prints_nothing(stripped, read))
+            if not _TEXT[0]:
+                found += _emptied_by(parts, n, piped, argv, stripped, prog, stripped[1:]) + _settings(words, stripped, depth) + _shadowed(stripped, depth)
+                found += _launch_files(words, stripped) + (_handed(prog, stripped[1:], words, stripped, command, depth) if stripped else [])
             listed = _listed(_arg_files(words), prog, words)  # xargs -a FILE, parallel --arg-file FILE or :::: FILE: read too
             found += [_hit('secret', '讀取 ' + _names(listed))] if listed else []
             found += _piped_names(parts, n, piped, words, read, stripped, command)  # … | xargs cat: names another command lists (#344)
             one = _argv_boundaries(stripped, command, depth)
             found += one + ([] if any(k == 'secret' for k, _ in found + one) else _piped_keys(parts, n, piped, words, stripped))
-    finally: _LINES.pop(); _AT.pop()
+    finally: _LINES.pop(); _AT.pop(); _TEXT[0] = text
     return _unhidden(given, depth, found)  # what a quote in a here-document's text or a comment hid from this reading (#443, #444)
 
 
@@ -394,7 +401,7 @@ def _redirect_hits(read, written, empty=False):
     out = []
     if any(map(_secret_any, read + written)): out.append(_hit('secret', _names(map(_secret_any, read + written))))
     written = [x for t in written for x in _resolved(t) or _as_before(t) or [t]]  # a relative file, from wherever the line's cds led
-    if empty and any(_nonempty(t) for t in written): out.append(_hit('delete', '清空 %s 的內容' % _names([t for t in written if _nonempty(t)])))
+    if empty and any(_nonempty(t) for t in written): out.append(_hit('delete', '清空 %s 的內容' % _names([os.path.normpath(_abs(t)) for t in written if _nonempty(t)])))  # a.txt and /…/a.txt: one
     wire = [t.split('/')[3] for t in written + read if re.match(r'/dev/(?:tcp|udp)/[^/]+/', t)]  # bash's own network files
     if wire: out.append(_hit('send', '連到 %s' % '、'.join(dict.fromkeys(wire))))
     if any(_guard_path(t) for t in written): out.append(_hit('guard', '寫入 ' + _names([t for t in written if _guard_path(t)])))
@@ -501,7 +508,7 @@ def _argv_boundaries(argv, whole, depth):
         if script: return ([_hit('unclear', '（指令內容由外層填入變數或 $( … ) 的輸出，可能改變引號或多出指令）')] if _requoted(script) else []) + _script_lines(script, depth + 1)
     if name in INTERPRETERS or re.fullmatch(r'python3(\.\d+)?', name):
         code = _inline_code(name, args)
-        if code is None and ('-' in args or not plain) and '<<' in whole: code = whole  # the program comes from a here-document
+        if ('-' in args or not plain) and '<<' in whole and (code is None or _inline_code(name, _own_words(name, args)) is None): code = whole  # the program comes from a here-document
         if code is not None and (CODE_HINTS.search(code) or re.match(r'\s*\$(?:ZOOKSUB|\{?[A-Za-z_]\w*\}?\s*$)', code)): found.append(_hit('unclear', '（%s 的程式碼可能刪檔、對外送出或讀取金鑰）' % _word(name)))
         found += _code_places(code)
         if name == 'osascript' and re.search(r'\bdelete\b|\btrash\b|move .* to trash', ' '.join(args), re.I): found.append(_hit('delete', '（用 AppleScript）'))
@@ -554,9 +561,9 @@ def _argv_boundaries(argv, whole, depth):
             elif any(not held(x) for x in sources): found.append(_hit('delete', '%s（移到暫存區）' % _names([x for x in sources if not held(x)])))
     if name == 'git': found += _git(args, depth)
     if name == 'gh' and args: found += _gh(args)
-    if name == 'curl': found += _curl(args, whole)
-    if name == 'wget': found += _wget(args, whole)
-    if name in COPY_OUT: found += _copies_out(name, args)
+    if name == 'curl': found += _either(_curl, args, whole)
+    if name == 'wget': found += _either(_wget, args, whole)
+    if name in COPY_OUT: found += _either(_copies_out, args, name)
     found += _more_acts(name, args, plain, whole, depth, found)
     if name in CONNECT and plain: found.append(_hit('send', '連到 %s' % (_host((_filled(plain[:1]) or plain)[0]) or '其他電腦')))
     if name in MAIL_COMMANDS: found.append(_hit('send', '寄信給 %s' % ('、'.join(a for a in plain if re.fullmatch(r'[^@\s]+@[\w.-]+', a)) or '收件人')))
@@ -565,7 +572,7 @@ def _argv_boundaries(argv, whole, depth):
     packages = lambda items: ' '.join(w for w in map(_word, items) if w)[:80]
     if name in INSTALLERS and plain and plain[0] in INSTALLERS[name]: found.append(_hit('install', '%s %s' % (name, packages(plain[:6]))))
     if name.startswith('python') and args[:2] == ['-m', 'pip'] and len(args) > 2 and args[2] in INSTALLERS['pip']: found.append(_hit('install', 'pip ' + packages(args[2:8])))
-    if name in NODE_INSTALLERS and (plain and any(a in ('-g', '--global', '--location=global') for a in args) or plain[:1] == ['global']):
+    if name in NODE_INSTALLERS and (plain and _for_all(name, args) or plain[:1] == ['global']):
         found.append(_hit('install', '%s %s' % (name, packages(plain[:6]))))
     if name == 'defaults' and plain and plain[0] in ('write', 'delete', 'import', 'rename'): found.append(_hit('system', 'defaults %s %s' % (plain[0], _word(plain[1]) if len(plain) > 1 else '')))
     if name in SYSTEM_COMMANDS and name not in ('sudo', 'su', 'doas') and not (name == 'launchctl' and plain[:1] in (['list'], ['print'])) and not (name == 'diskutil' and plain[:1] in (['list'], ['info'])) and not (name == 'tmutil' and plain[:1] in (['status'], ['listbackups'])):

@@ -235,10 +235,17 @@ class Everyday(unittest.TestCase):
 
     def test_a_text_written_is_no_command(self):  # a report, code or a commit message in a here-document: its words are not commands
         for text in ('Security notes\nTrash is kept for 30 days\n- rm the old one\n- git push later', 'for c in lives:\n    if c.key == keep: print(c.key)\n', 'init(credentials: Credentials) {\n  keys = credentials.key\n}',
-                     '1. now deploy\n2. Mail the team (see notes)', 'a = [b](e: 1)\nx = y[0](+z)'):
+                     '1. now deploy\n2. Mail the team (see notes)', 'a = [b](e: 1)\nx = y[0](+z)', 'Undo\ngit reset --hard\ngit checkout -- .\ngit stash clear', "npm publish\nnpx rimraf dist\ntrap 'rm a.txt' EXIT\nsort a.txt > a.txt",
+                     'gh pr develop 1\ngit show HEAD:.env\nexport EDITOR=./x.sh\ngrep -rn a .', 'git reset --hard # start over'):
             for line in ("cat > out.md <<'EOF'\n%s\nEOF" % text, 'git commit -m "$(cat <<\'EOF\'\n%s\nEOF\n)"' % text):
                 self.cards.clear()
                 self.assertTrue(g.decide('Bash', {'command': line}, self.home)[0], line); self.assertEqual([a for c in self.cards for a in c if a[0] != 'unclear'], [], line)
+
+    def test_a_command_beside_a_text_is_one(self):  # after the text, before it, or a text a shell runs: read as any other line
+        for line in ("cat > out.md <<'EOF'\nhi\nEOF\ngit reset --hard", "cat > out.md <<'EOF'\nhi\nEOF\ngit reset --hard # again", "git reset --hard && cat > out.md <<'EOF'\ngit status\nEOF", "bash <<'EOF'\ngit reset --hard\nEOF",
+                     "cat > out.md <<'EOF'\nit's\nEOF\ngit reset --hard", "cat > out.md <<'EOF'\nhi\nEOF\ngit checkout -- \"a.txt\"", "cat <<'EOF' | sh\ngit reset --hard\nEOF"):
+            self.cards.clear(); g.decide('Bash', {'command': line}, self.home)
+            self.assertIn('delete', [k for c in self.cards for k, _ in c], line)
 
     def test_everyday_searches_with_a_tool_are_not_asked(self):
         for tool, data in (('Grep', {'pattern': 'print', 'output_mode': 'content'}), ('Grep', {'pattern': 'a', 'glob': '*.{js,py}', 'output_mode': 'content'}), ('Grep', {'pattern': 'KEY'}),

@@ -38,7 +38,7 @@ def _git(args, depth=0):
         return found + [_hit('send', 'git push 到 %s' % (where or '預設的遠端'))]
     if sub == 'send-email': return found + [_hit('send', 'git send-email')]
     if sub == 'credential' or sub.startswith('credential-'): return found + [_hit('secret', 'git ' + _word(sub))]
-    lost = _git_loses(sub, rest, plain)
+    lost = _git_loses(sub, rest, plain) if sub == 'clean' or not _TEXT[0] else None
     if lost is not None: found.append(_hit('delete', lost))
     if sub == 'config' and len(plain) > 1:
         key, value = plain[-2:] if plain[0] in ('set',) else plain[:2]
@@ -48,11 +48,12 @@ def _git(args, depth=0):
 
 def _git_loses(sub, rest, plain):
     """What a git command throws away that is not in any commit, or a branch or its history: said on the card; None when nothing is."""
-    short = lambda letter: any(re.fullmatch(r'-\w*%s\w*' % letter, a) for a in rest)
-    has = lambda *names: any(a.split('=', 1)[0] in names for a in rest)
+    opts = _options(rest)
+    short = lambda letter: any(re.fullmatch(r'-\w*%s\w*' % letter, a) for a in opts)
+    has = lambda *names: any(a.split('=', 1)[0] in names for a in opts)
     files = _names(_placed([a for a in (rest[rest.index('--') + 1:] if '--' in rest else plain)
                            if sub != 'checkout' or '--' in rest or a in ('.', ':/') or os.path.lexists(_abs(a))]))  # git checkout HEAD FILE
-    if sub == 'clean': return '（git clean）' if (short('f') or has('--force')) and not (short('n') or has('--dry-run')) else None
+    if sub == 'clean': return '（git clean）' if any(re.fullmatch(r'-\w*f\w*', a) or a == '--force' for a in rest) else None  # with -n too: an n may be -e's value or a file
     if sub == 'reset': return '（git reset --hard，還沒存進版本的修改會不見）' if has('--hard') else None
     if sub == 'restore': return '%s 還沒存進版本的修改' % files if not has('--staged') and not short('S') or has('--worktree') or short('W') else None
     if sub in ('checkout', 'switch') and (short('f') or has('--force', '--discard-changes')): return '（git %s 強制切換，還沒存進版本的修改會不見）' % sub
@@ -75,13 +76,13 @@ def _gh(args):
     if subs[:1] == ['auth'] and subs[1:2] and subs[1] in ('token', 'login', 'logout', 'refresh', 'setup-git'): return [_hit('secret', 'gh auth ' + subs[1])]
     repo = next((args[i + 1] for i, a in enumerate(args[:-1]) if a in ('-R', '--repo')), '') or next((a.split('=', 1)[1] for a in args if a.startswith('--repo=')), '')
     where = (' 到 ' + _word(repo)) if _word(repo) else ''
-    if subs[:2] in GH_KEYS or subs[:2] == ['repo', 'deploy-key'] and subs[2:3] in (['add'], ['delete']):  # who may sign in to the account or the repository
+    if not _TEXT[0] and (subs[:2] in GH_KEYS or subs[:2] == ['repo', 'deploy-key'] and subs[2:3] in (['add'], ['delete'])):  # who may sign in to the account or the repository
         return [_hit('secret', '更改 GitHub 帳號或專案的登入金鑰（gh %s）%s' % (' '.join(subs[:3] if subs[0] == 'repo' else subs[:2]), where))]
     if subs[:1] == ['api']:
         if any(a.split('=', 1)[0] in ('--field', '--raw-field', '--input') or re.match(r'-[fF]', a) for a in args) or any(re.fullmatch(r'(-X|--method)=?(POST|PUT|PATCH|DELETE)?', a, re.I) for a in args):
             return [_hit('send', 'gh api %s' % _short(_word(subs[1]) if subs[1:2] else '', 50))]
         return []
-    if any(a in GH_ACTIONS for a in subs[1:4]) or subs[1:2] and subs[1] in GH_MORE and subs[0] not in ('search', 'alias', 'extension', 'browse'):
+    if any(a in GH_ACTIONS for a in subs[1:4]) or subs[1:2] and subs[1] in GH_MORE and not _TEXT[0] and subs[0] not in ('search', 'alias', 'extension', 'browse'):
         if subs[1:2] == ['develop'] and any(a in ('-l', '--list') for a in args): return []
         return [_hit('send', 'gh %s%s' % (' '.join(_word(a) for a in subs[:2] if _word(a)), where))]
     return []
@@ -94,7 +95,7 @@ LOOPBACK = {'localhost', '127.0.0.1', '0.0.0.0', '::1'}
 def _curl(args, whole):
     """What a curl command sends, and where to; one that only fetches, but puts what a command printed or a variable not known here into
     its address or a header, sends that too."""
-    args = _filled(args); words = _curl_words(args)
+    words = _curl_words(args)
     keys = {k for k, _ in words}
     sends = any(k in CURL_SEND or k in ('-X', '--request') and (v or '').upper() not in ('GET', 'HEAD', '') for k, v in words)
     sends = sends or any(k == '--url-query' and re.match(r'[^=@]*@', v or '') or k in ('-H', '--header') and (v or '')[:1] == '@' for k, v in words)
@@ -112,7 +113,6 @@ def _curl(args, whole):
 
 
 def _wget(args, whole):
-    args = _filled(args)
     if any(a.startswith(WGET_SEND) for a in args): return [_hit('send', '到 %s' % (_url_hosts(args) or '網路'))]
     values, addresses = _wget_words(args)
     told = addresses + values.get('U', []) + [a for i, a in enumerate(args) if re.match(r'--(?:header|user-agent|referer|user|password|http-user|http-password)\b', a) or i and args[i - 1] in ('--header', '--user-agent', '--referer', '--user', '--password')]
@@ -120,11 +120,11 @@ def _wget(args, whole):
     return [_hit('send', '到 %s（網址或標頭帶入指令讀出的內容）' % (_url_hosts(addresses) or VARIED))]
 
 
-def _copies_out(name, args):
+def _copies_out(args, name):
     """scp, rsync, sftp to another computer: its name may come from a variable of the line, or one not known here (then it is asked)."""
-    plain = [a for a in _filled(args) if not a.startswith('-')]
+    plain = [a for a in args if not a.startswith('-')]
     away = lambda a: _remote(a) or re.match(r'(?:rsync|scp|sftp)://', a)
-    unsure = [a for a in plain if (set(_expand(a)) & set('$`') or GLUED in a) and (a is plain[-1] and re.match(r'\$|`|\S*' + GLUED, _expand(a)) or ':' in a)]
+    unsure = [a for a in plain if not _TEXT[0] and (set(_expand(a)) & set('$`') or GLUED in a) and (a is plain[-1] and re.match(r'\$|`|\S*' + GLUED, _expand(a)) or ':' in a)]
     if name not in ('sftp', 'ftp') and not any(map(away, plain)) and not unsure: return []
     local = [a for a in plain if not away(a) and a not in unsure] if name in ('scp', 'rsync') else []
     where = '、'.join(dict.fromkeys(_host(a) for a in plain if away(a) or name in ('sftp', 'ftp') and a not in unsure))
@@ -191,14 +191,31 @@ def _handed(name, args, words, stripped, whole, depth):
 
 
 # ---- a file emptied
-def _prints_nothing(words):
-    """The command prints nothing, or only an end of line: what it is written over is emptied."""
-    if not words or words[0] in (':', 'true') and len(words) == 1 or words == ['cat', '/dev/null']: return True
+def _prints_nothing(words, read=()):
+    """The command prints nothing, or only an end of line: what it is written over is emptied. read: what its input comes from."""
+    if not words or words[:2] == ['cat', '/dev/null']: return True  # cat FILE: its input is not read
+    if read: return False
+    if os.path.basename(words[0]) in (':', 'true') and len(words) == 1: return True
     return words[0] == 'echo' and not ''.join(w for w in words[1:] if w not in ('-n', '-e')).strip() or words[0] == 'printf' and len(words) == 2 and words[1].strip() in ('', '\\n')
 
 
 def _full(path):
     return next((x for x in _resolved(path) or [path] if _nonempty(x)), '')
+
+
+def _pipe_reads(parts, n, piped):
+    """What the commands of the pipeline the n-th one is in read, once for all of them."""
+    held = _AT[-1]['reads']
+    if n not in held:
+        first, last, read = n, n, []
+        while first in piped: first -= 1
+        while last + 1 in piped: last += 1
+        for part in parts[first:last + 1]:
+            words, given, _ = _redirects(part); words = _strip(words)
+            if words and os.path.basename(words[0]) not in NOT_OPENED | {'touch', 'ls', 'find', 'stat', 'tee', 'cd'}: read += [w.split('=', 1)[-1] if w.startswith('--') else w for w in words[1:]]
+            read += given
+        held.update(dict.fromkeys(range(first, last + 1), {os.path.normpath(_expand(r)) for r in _filled([r for r in read if r])}))
+    return held[n]
 
 
 def _emptied_by(parts, n, piped, argv, stripped, name, args):
@@ -208,19 +225,12 @@ def _emptied_by(parts, n, piped, argv, stripped, name, args):
     plain = [a for a in args if not a.startswith('-')]
     tee = name == 'tee' and not any(re.fullmatch(r'-\w*a\w*|--append', a) for a in args)
     if tee: over += plain
-    first, last = n, n
-    while first in piped: first -= 1
-    while last + 1 in piped: last += 1
     out = []
     if over:
-        read = []
-        for part in parts[first:last + 1]:
-            words, given, _ = _redirects(part); words = _strip(words)
-            if words and os.path.basename(words[0]) not in NOT_OPENED | {'touch', 'ls', 'find', 'stat', 'tee', 'cd'}: read += [w.split('=', 1)[-1] if w.startswith('--') else w for w in words[1:]]
-            read += given
-        same = {os.path.normpath(_expand(r)) for r in _filled([r for r in read if r])}
+        same = _pipe_reads(parts, n, piped)
         out = [t for t in over if any(os.path.normpath(_expand(x)) in same for x in _filled([t]))]
-        if tee and (n in piped and _prints_nothing(_strip(_redirects(parts[n - 1])[0])) and not _redirects(parts[n - 1])[1] or '/dev/null' in _redirects(argv)[1]): out = plain
+        words, given, _ = _redirects(parts[n - 1])
+        if tee and (n in piped and _prints_nothing(_strip(words), given) or '/dev/null' in _redirects(argv)[1]): out = plain
     if name == 'sort' and '/dev/null' in plain: out += [v for i in range(len(args)) for v in [_short_value(args, i, set(), 'o')] if v]
     if name == 'dd' and 'if=/dev/null' in args: out += [a[3:] for a in args if a.startswith('of=')]
     if name == 'install' and plain[:1] == ['/dev/null']: out += plain[1:]
@@ -231,7 +241,9 @@ def _emptied_by(parts, n, piped, argv, stripped, name, args):
 
 def _more_acts(name, args, plain, whole, depth, found):
     """What the programs above do, for one simple command."""
+    if _TEXT[0]: return []
     out = _uploads(name, args, whole)
+    if _for_all(name, args) and (run := _launched(name, args, True)): out += _argv_boundaries(_strip(run), whole, depth + 1)
     if name in ('zstd', 'unzstd', 'xz') and '--rm' in args or name in ('7z', '7za', '7zz') and '-sdel' in args: out.append(_hit('delete', '（%s 壓縮後刪除原檔）' % name))
     if name == 'osascript' and APPLE_SEND.search(' '.join(args) + (whole if '<<' in whole else '')): out.append(_hit('send', '（用 AppleScript 寄信或傳訊息）'))
     if name == 'osascript' and '<<' in whole and not any(k == 'delete' for k, _ in found) and re.search(r'\bdelete\b|\bmove\b.*\bto trash\b', whole, re.I): out.append(_hit('delete', '（用 AppleScript）'))
@@ -253,7 +265,9 @@ def _command_paths(command):
         if name in INTERPRETERS or name.startswith('python'):  # its program is on the line, or comes in on its input
             files = [a for a in words[1:] if not a.startswith('-')]
             if _inline_code(name, words[1:]) is not None or not files and (n in piped or read or '<<' in ''.join(argv)) or '-' in words[1:]: return unread
-        for w in words[1:] + read + written + [x.split('=', 1)[-1] for x in given[:len(given) - len(words)]]:
+        lead = given[:len(given) - len(words)]
+        started = given[1:] if any(b in LAUNCHERS or b in LAUNCH_SUBS for b in (os.path.basename(_program(w)) for w in lead)) else []  # lockf FILE /x/tool: the tool too
+        for w in words[1:] + started + read + written + [x.split('=', 1)[-1] for x in lead]:
             if w.lower().startswith('file://'): w = _file_url(w)
             if '://' in w: continue
             if name not in ('echo', 'printf') and re.search(r'\$(?!HOME\b|\{HOME\})[\w{]', w): return unread  # where a variable points is not known here

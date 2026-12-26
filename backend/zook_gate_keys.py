@@ -76,7 +76,7 @@ def _bare_keys(name, args):
 def _versions(args):
     """git show HEAD:.env, git cat-file -p main:app/.env, stash@{0}:.env: the path after the version."""
     at = _git_command(args)
-    if at is None or args[at] not in ('show', 'cat-file', 'diff', 'archive', 'restore', 'checkout', 'grep', 'ls-tree', 'difftool', 'blame', 'log'): return []
+    if _TEXT[0] or at is None or args[at] not in ('show', 'cat-file', 'diff', 'archive', 'restore', 'checkout', 'grep', 'ls-tree', 'difftool', 'blame', 'log'): return []
     return [m.group(1) for a in args[at + 1:] for m in [re.match(r'(?!/|\.|~)[\w@{}~^./+-]*:(?!/)(.+)$', a)] if m and '://' not in a]
 
 
@@ -102,19 +102,33 @@ def _keys_under(folder):
     return list(out)
 
 
+MOST_STEPS = 2e8  # what the searches tried in one reading may take: a few seconds
+
+
+def _slow(pattern, lines):
+    """Trying the pattern on these lines may take too long: a repeated group, or too many steps for its repeats and choices, counted
+    over all the searches of a reading. Then it is asked without trying."""
+    if re.search(r'(?<!\\)\)[*+{]', pattern): return True
+    repeats, choices = len(re.findall(r'(?<!\\)[*+{]', pattern)), len(re.findall(r'(?<!\\)[|?]', pattern))
+    if repeats > 8 or choices > 24: return True
+    _FOLDERS[0]['steps'] = _FOLDERS[0].get('steps', 0) + sum((len(x) + 1) ** (repeats + 1) for x in lines) / math.factorial(repeats + 1) * 2 ** choices
+    return _FOLDERS[0]['steps'] > MOST_STEPS
+
+
 def _says(path, patterns, fixed, any_case, basic, inverted):
     """The search's pattern is in the key file, so what it prints holds a line of it; also when the pattern cannot be read here."""
     if inverted or not patterns: return True
     try:
-        with open(path, 'rb') as f: text = f.read(1 << 20).decode('utf-8', 'replace')
+        with open(path, 'rb') as f: lines = f.read(1 << 20).decode('utf-8', 'replace').split('\n')
     except OSError: return True
     for p in patterns:
-        if set(p) & set('`') or '$ZOOKSUB' in p or GLUED in p or re.search(r'\$[A-Za-z_{]', p): return True
+        if set(p) & set('`\n') or '$ZOOKSUB' in p or GLUED in p or re.search(r'\$[A-Za-z_{]', p): return True
         if basic: p = re.sub(r'\\([|(){}+?])|([|(){}+?])', lambda m: m.group(1) or '\\' + m.group(2), p)
         p = re.sub(r'\[:(\w+):\]', lambda m: {'alpha': 'a-zA-Z', 'digit': '0-9', 'alnum': 'a-zA-Z0-9', 'space': r'\s', 'upper': 'A-Z', 'lower': 'a-z'}.get(m.group(1), r'\S'), p)
-        try: seen = re.compile(re.escape(p) if fixed else p, re.M | (re.I if any_case else 0)).search(text)
+        if not fixed and _slow(p, lines): return True
+        try: found = re.compile(re.escape(p) if fixed else p, re.I if any_case else 0).search
         except (re.error, RecursionError, OverflowError): return True
-        if seen: return True
+        if any(map(found, lines)): return True
     return False
 
 
@@ -181,7 +195,7 @@ def _found_keys(args, folders, sub):
 
 
 def _keys_hit(keys):
-    return [_hit('secret', '讀取 ' + _some_names(keys, '個金鑰檔'))] if keys else []
+    return [_hit('secret', '讀取 ' + _some_names(keys, '個金鑰檔'))] if keys and not _TEXT[0] else []
 
 
 def _piped_keys(parts, n, piped, words, stripped):

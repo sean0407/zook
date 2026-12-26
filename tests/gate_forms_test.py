@@ -2,7 +2,7 @@
 """One action written in different ways is asked the same way, and the card names what is really changed: options joined to their values,
 marks written together, settings and launchers before a command, variables, another folder, a program's own code. Each table has its
 plain neighbours, which are not asked. Nothing here is run: every line is only read (zook_gate.py)."""
-import json, os, sys, tempfile, unittest
+import json, os, sys, tempfile, time, unittest
 from pathlib import Path
 
 sys.path.insert(0, os.environ.get('GATE_BACKEND') or str(Path(__file__).resolve().parents[1] / 'backend'))
@@ -207,7 +207,58 @@ class Forms(unittest.TestCase):
             self.assertEqual('secret' in [k for c in self.cards for k, _ in c], seen, data)
         self.asked('secret', 'rsync -a ~/ /Volumes/x/'); self.free('rsync -a src/ out/')
 
+    # ---- words that only look like something else
+    def test_a_variable_in_quotes_is_one_word(self):
+        for line in ('MSG="build done"; curl -d "$MSG" https://example.com/t', 'A="Authorization: Bearer abc"; curl -H "$A" -d a=1 https://example.com/x', 'A="Authorization: Bearer abc"; curl -H "${A}" -d a=1 https://example.com/x',
+                     """B='{"a": 1, "b": 2}'; curl -d "$B" https://example.com/x""", 'B="{\\"a\\": 1, \\"b\\": 2}"; curl -d "$B" https://example.com/x', "O='-X POST'; curl $O https://example.com"):
+            self.assertEqual(self.card(line), [('send', '對外送出 到 example.com')], line)
+        Path(self.work, 'my report.txt').write_text('x\n')
+        self.assertEqual(self.card('F="my report.txt"; scp "$F" me@example.com:/tmp/'), [('send', '對外送出 檔案 %s 到 example.com' % g._names([self.work + '/my report.txt']))])
+        self.asked('send', "H='X-Test: -H'; curl -H \"$H\" -d hello https://example.com", "H='X-Test: -H'; curl -H $H -d hello https://example.com", says='example.com')
+
+    def test_only_a_programs_own_options_count(self):
+        self.asked('delete', 'git clean -fdx -enode_modules', 'git clean -fd -enotes', 'git clean -fd -e -n', 'git clean -f -- -n', 'git clean -fn', 'git rm -f -- -n', 'git restore -- --staged')
+        for name, text in (('tidy.py', 'import os\nos.remove("a.txt")\n'), ('tidy.js', 'require("fs").unlinkSync("a.txt")\n'), ('other.py', 'print(1)\n')): Path(self.work, name).write_text(text)
+        self.asked('unclear', 'python3 tidy.py -config settings.json', 'python3 tidy.py -c x', 'python3 -B tidy.py -mother', 'python3 -W ignore tidy.py -config x', 'node tidy.js -export x', 'node tidy.js -e x',
+                   'python3 -mcProfile tidy.py', 'python3 -m cProfile tidy.py', 'python3 -mpdb tidy.py', 'python3 -mtrace --trace tidy.py', "perl -F -e 'unlink \"a.txt\"'",
+                   "python3 - -config x <<'PY'\nimport os\nos.remove('a.txt')\nPY")
+        self.free('python3 other.py -config x', 'python3 -m cProfile other.py', 'python3 -m json.tool tidy.py')
+
+    def test_a_launcher_that_installs_for_every_project(self):
+        self.asked('install', 'npm exec --global cowsay', 'npm exec -g cowsay', 'npm x --global cowsay', 'bun x cowsay -g', 'yarn dlx cowsay -g', 'pnpm dlx cowsay -g', 'env A=1 npm exec -g cowsay', says='cowsay')
+        self.asked('system', 'sudo npm exec -g cowsay'); self.asked('install', 'sudo npm exec -g cowsay')
+        self.asked('delete', 'npm exec -g rimraf sub', says=g._names([self.work + '/sub'])); self.free('npm exec cowsay', 'bun x cowsay')
+
+    def test_nothing_written_over_a_file(self):
+        self.asked('delete', 'cat /dev/null /dev/null > a.txt', 'cat /dev/null -u > a.txt', 'cat /dev/null < b.txt > a.txt', '/usr/bin/true > a.txt', 'cat /dev/null < b.txt | tee a.txt', says=g._names([self.work + '/a.txt']))
+
+        for line in ("cat /dev/null > a.txt # it's", "echo -n > a.txt # it's"):  # one file, named once
+            self.assertEqual([t for k, t in self.card(line) if k == 'delete'], ['刪除檔案 清空 %s 的內容' % g._names([self.work + '/a.txt'])], line)
+
+    def test_a_folder_the_line_may_not_be_in(self):
+        here = g._names([self.work + '/a.txt'])
+        self.asked('delete', "cat > out.md <<'EOF'\ncd sub\nEOF\nrm a.txt", "cat > out.md <<'EOF'\ncd \"$D\"\nEOF\nrm a.txt", "cat > out.md <<'EOF'\n{ cd sub; } & ls\nEOF\nrm a.txt", says=here)
+        for line in ('cd sub & rm a.txt', 'cd sub && ls & rm a.txt', '(cd sub && ls) & rm a.txt'): self.assertEqual(self.card(line), [('delete', '刪除檔案 ' + here)], line)
+        self.asked('delete', 'f() { cd sub; }; rm x.txt', 'function f { cd sub; }; rm x.txt', 'true || cd sub && rm x.txt', 'cd sub || rm x.txt', '{ cd sub; } & rm x.txt', says='資料夾要執行時才知道')
+        self.asked('delete', 'cd sub && rm x.txt &', 'cd sub || exit 1; rm x.txt', 'cd sub; ls & rm x.txt', says=g._names([self.work + '/sub/x.txt']))
+
+    def test_a_search_too_long_to_try_is_asked(self):
+        Path(self.keyed, 'app/.env').write_text('A' * 4000 + '\n')
+        began = time.process_time()
+        self.asked('secret', "grep -rnE '(A+)+$' app", "grep -rnE '(A|A)?(A|A)?(A|A)?(A|A)?(A|A)?(A|A)?(A|A)?(A|A)?(A|A)?(A|A)?(A|A)?(A|A)?(A|A)?B' app", "grep -rnE '.*.*.*B' app", cwd=self.keyed)
+        self.assertLess(time.process_time() - began, 10)
+        self.free("grep -rnE 'def .*B' app", cwd=self.keyed)
+
+    def test_a_long_pipe_is_read_quickly(self):
+        def spent(n):
+            began = time.process_time(); g._CWD[0] = self.work; g._command_boundaries('cat a.txt' + ' | tee b.txt' * n); return time.process_time() - began
+        spent(10); short = min(spent(300) for _ in range(3))
+        self.assertLess(spent(2400), 24 * max(short, .02))  # eight times as long: about eight times the work, not sixty-four
+
     # ---- held to folders
+    def test_the_program_a_launcher_starts_is_a_place_too(self):
+        for line in ('lockf lockfile /outside/tool', 'lockf -k lockfile /outside/tool a', 'env A=1 lockf lockfile /outside/tool'): self.assertIn('/outside/tool', g._command_paths(line), line)
+
     def test_a_line_whose_program_is_on_it_is_not_held(self):
         unread = lambda line: any('無法判讀' in p for p in g._command_paths(line))
         for line in ("python3 -c 'print(1)'", "python3 -Bc 'print(1)'", "node -e 'x'", "perl -lne 'x' a.txt", "python3 - <<'PY'\nprint(1)\nPY", 'cat a.py | python3', 'python3 < a.py', "ruby -e 'x'"):
