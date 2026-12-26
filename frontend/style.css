@@ -946,6 +946,7 @@ button {
   height: 100vh;
   color: var(--muted)
 }
+@media (prefers-color-scheme: dark) { .boot { background: #151515; color: #aaa } }
 
 #toast {
   position: fixed;
@@ -1223,7 +1224,7 @@ button {
 .spark i { flex: 1; background: #f4875e; border-radius: 2px 2px 0 0; min-height: 2px; }
 .usage-local { margin-top: 8px; }
 .usage-local summary { cursor: pointer; color: #666; font-size: 14px; padding: 8px 0; }
-@media (max-width: 760px) { .bot-usage-row { grid-template-columns: 1fr 1fr 1fr; } .bot-usage-row.head { display: none; } }
+@media (max-width: 760px) { .bot-usage-row { grid-template-columns: 1fr 1fr 1fr; } .bot-usage-row.head { display: none; } .bot-usage-row > .bot-cell { grid-column: 1 / -1; } }
 .quota-foot button { white-space: nowrap; flex: none; }
 
 /* Permission modes */

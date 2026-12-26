@@ -59,6 +59,7 @@ console.log(JSON.stringify([said(dropdown('repeat', 'a', opts, '', '重複')), s
 
     def test_the_name_read_out_contains_the_words_on_screen(self):
         self.assertRegex(function('sidebar'), r'class="workspace-btn"[^>]*aria-label="我的工作區[^"]*"')
+        self.assertIn('<span class="user-avatar" aria-hidden="true">', function('sidebar'))  # the letter is no part of the name
         self.assertNotRegex(ALL, r'data-action="refresh-models" aria-label="(?![^"]*重新整理清單)')
 
     def test_waiting_badges_say_what_to_do(self):

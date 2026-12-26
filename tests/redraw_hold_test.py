@@ -126,6 +126,15 @@ class RedrawHold(unittest.TestCase):
           selection = '電話'; fire(document, 'selectionchange'); fire(page.open, 'click'); render(true); out.acted = drawn;""")
         self.assertEqual(out, {'selected': 0, 'cleared': 1, 'blank': 2, 'acted': 3})
 
+    def test_files_dropped_a_moved_bot_and_esc_are_drawn_at_once_with_words_selected(self):
+        out = self.run_page(r"""
+          out.now = [];
+          for (const [type, init] of [['drop', {}], ['dragend', {}], ['keydown', {key: 'Escape'}], ['keydown', {key: 'a'}], ['keydown', {key: 'Escape', isComposing: true}]]) {
+            selection = '電話'; fire(document, 'selectionchange'); const before = drawn; fire(page.open, type, init); render(true); out.now.push(drawn - before);
+            selection = ''; fire(document, 'selectionchange'); await later(20);
+          }""")
+        self.assertEqual(out, {'now': [1, 1, 1, 0, 0]})
+
     def test_a_field_keeps_its_words_and_the_keyboard_and_is_not_saved_by_a_redraw(self):
         out = self.run_page(r"""
           const saved = []; document.addEventListener('change', e => { if (e.target.dataset.remoteRelay !== undefined) saved.push(e.target.value); });

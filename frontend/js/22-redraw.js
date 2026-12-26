@@ -34,6 +34,8 @@
   document.addEventListener('selectionchange', () => { hold.selected = Date.now(); hold.acted = false; if (hold.pending && !holding()) redrawLater(); });
   // What the user does next is drawn at once, selection or not.
   for (const type of ['click', 'submit', 'change', 'input']) document.addEventListener(type, e => { if (type !== 'click' || e.target.closest?.('button, a, input, label, summary')) hold.acted = true; }, true);  // letting go after selecting is a click, too
+  for (const type of ['drop', 'dragend']) document.addEventListener(type, () => { hold.acted = true; }, true);  // files dropped, a Bot moved in the list
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) hold.acted = true; }, true);  // closes a menu or a panel
 
   // Taking the old page away makes the browser report the field being typed in as changed and left: nobody did that, so nothing is saved.
   for (const type of ['change', 'focusout']) document.addEventListener(type, e => { if (drawing) e.stopImmediatePropagation(); }, true);
