@@ -651,7 +651,9 @@ class Forms(unittest.TestCase):
         put('n.sql', 'DROP TABLE old_users;\n')
         put('cleanup.sql', 'DROP TABLE users;\n')
         self.free("psql -c 'SELECT 1;' app < cleanup.sql", "psql --command='SELECT 1;' app < cleanup.sql", "cat cleanup.sql | psql -c 'SELECT 1;' app", "mysql -e 'SELECT 1' app < cleanup.sql")  # its input is not read
-        for line in ('psql -f - app < cleanup.sql', 'psql -d app -h localhost < cleanup.sql', 'mysql -uroot app < cleanup.sql', 'mysql -h localhost -D app < cleanup.sql', "psql -c 'SELECT 1' -f cleanup.sql app", "psql -c 'SELECT 1' -f - app < cleanup.sql"): named(line, 'cleanup.sql')
+        for line in ('psql -f - app < cleanup.sql', 'psql -d app -h localhost < cleanup.sql', 'mysql -uroot app < cleanup.sql', 'mysql -h localhost -D app < cleanup.sql', "psql -c 'SELECT 1' -f cleanup.sql app", "psql -c 'SELECT 1' -f - app < cleanup.sql",
+                     'mysql -uroot -psecret app < cleanup.sql', 'mariadb -pletmein app < cleanup.sql', 'cat cleanup.sql | mysql -uroot -pexample app', 'psql -f /dev/fd/0 app < cleanup.sql', "psql -c '\\i /dev/stdin' app < cleanup.sql"): named(line, 'cleanup.sql')
+        self.asked('delete', 'mkdir -p made && cd made && psql -f ../cleanup.sql app', "echo 'drop table users;' > new.sql; psql -U o -f new.sql app", "echo 'drop table users;' > new.sql; mysql -u o app < new.sql")
         for line, file in (("echo 'SELECT 1;' > ./n.sql; psql -f n.sql app", 'n.sql'), ('cp cleanup.sql backup.sql && psql -f cleanup.sql app', 'cleanup.sql')): named(line, file)
         for line in ("echo 'DROP TABLE users;' > n.sql; psql -f n.sql app", "echo 'DROP TABLE users;' > new.sql; psql -f new.sql app"):  # written by the line itself: only what it may do
             self.says('delete', (line, '，可能會刪除資料')); self.assertNotIn('users', self.titles('delete', line))
@@ -660,10 +662,10 @@ class Forms(unittest.TestCase):
         for text in ('-- DROP TABLE users;\n/* DELETE FROM users; */\nINSERT INTO t VALUES (1);\n', 'GRANT SELECT, TRUNCATE ON TABLE orders TO app_user;\nREVOKE TRUNCATE ON orders FROM x;\n', '\\connect app\nGRANT TRUNCATE ON orders TO x;\n'): put('note.sql', text); self.free('psql -f note.sql app', 'mysql app < note.sql')
         put('note.sql', '-- DROP TABLE users;\nDO $$ BEGIN /* DROP TABLE users; */ PERFORM 1; END $$;\nCREATE FUNCTION f() RETURNS int AS $f$ SELECT 1 -- DROP TABLE users\n $f$ LANGUAGE sql;\n/*! DROP TABLE users */\n'); self.free('psql -f note.sql app')
         for text in ("INSERT INTO t VALUES ('-- not a comment'); DROP TABLE users;\n", "INSERT INTO t VALUES ('DROP TABLE users');\n", "DO $$ BEGIN DROP TABLE users; END $$;\n", "SELECT 'it\\'s'; -- '\nDROP TABLE users;\n",
-                     "SELECT 'open;\nDROP TABLE users;\n", '/* a /* b */ DROP TABLE users; */\n', '/* open\nDROP TABLE users;\n', "SELECT 1 # 2; it's\n; DROP TABLE users;\n", "SELECT 1 # '\n; DROP TABLE users; -- '\n", 'GRANT ALL ON a TO b; TRUNCATE users;\n'):
+                     "SELECT 'open;\nDROP TABLE users;\n", '/* a /* b */ DROP TABLE users; */\n', '/* open\nDROP TABLE users;\n', "SELECT 1 # 2; it's\n; DROP TABLE users;\n", "SELECT 1 # '\n; DROP TABLE users; -- '\n", 'GRANT ALL ON a TO b; TRUNCATE users;\n', 'GRANT a TO b\\g\nDROP TABLE users;\n', '-- old\rDROP TABLE users;\r'):
             put('odd.sql', text); named('psql -f odd.sql app', 'odd.sql')
         for text in ('/*!40000 DROP TABLE users */;\n', 'SELECT 5--1; DROP TABLE users;\n', "SELECT 1 # '\n; DROP TABLE users; -- '\n"): put('my.sql', text); named('mysql app < my.sql', 'my.sql')
-        for text in ("copy a from stdin;\n" * 25000, ''.join('$a%d$ ' % i for i in range(3000)) + ''.join('$a%d$ ' % i for i in range(2999, -1, -1)), '/* ' * 170000, "'" * 499999, 'grant ' * 80000, 'truncate ' * 50000):
+        for text in ("copy a from stdin;\n" * 25000, ''.join('$a%d$ ' % i for i in range(3000)) + ''.join('$a%d$ ' % i for i in range(2999, -1, -1)), '/* ' * 170000, "'" * 499999, 'grant ' * 80000, 'grant\n' * 80000, '\n' * 480000, '-- x\n' * 90000, ' ' * 480000, ';\n' * 200000, 'truncate ' * 50000):
             put('large.sql', text + '\n;DROP TABLE users;\n'); began = time.time(); self.asked('delete', 'psql -f large.sql app'); self.assertLess(time.time() - began, 3, text[:20])
 
     def test_what_a_text_given_to_the_other_computer_does(self):

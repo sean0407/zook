@@ -88,7 +88,7 @@ def _sql_places(word):
     """Where the file may be: in the folder the command runs in when the line's cds tell it, in each it may run in when not."""
     here, p = _here(), _expand(word)
     if os.path.isabs(p) or set(p) & set('$`{') or GLUED in p or here is None: return _resolved(word) or [word]
-    p = os.path.join(here, p); return [p] + (glob.glob(p) if set(p) & set('*?[') else [])
+    p = os.path.join(here, p); return list(dict.fromkeys([p, os.path.normpath(p)])) + (glob.glob(p) if set(p) & set('*?[') else [])  # a folder the line makes first is not there yet
 
 
 def _sql_files(name, args, whole):
@@ -98,9 +98,9 @@ def _sql_files(name, args, whole):
     files = list(_redirects(f['parts'][n])[1]) if f is not None else []
     before = _start(_redirects(f['parts'][n - 1])[0]) if f is not None and n and _piped_on(f, n - 1) else []
     if before[:1] == ['cat']: files += [w for w in before[1:] if not w.startswith('-')]
-    said = _letter_values(args, 'c', 'fdhpULvPRTFo') if name == 'psql' else _letter_values(args, 'e', 'hPuDS'); ran = []
+    said = _letter_values(args, 'c', 'fdhpULvPRTFo') if name == 'psql' else _letter_values(args, 'e', 'hPuDSp'); ran = []
     if name == 'psql': ran = _letter_values(args, 'f', 'cdhpULvPRTFo') + [a.split('=', 1)[1] if '=' in a else ''.join(args[i + 1:i + 2]) for i, a in enumerate(args) if a.split('=', 1)[0] == '--file']
-    if (said or ran or any(a.split('=', 1)[0] in ('--command', '--execute') for a in args)) and not set(ran) & {'-', '/dev/stdin'}: files = []  # then its input is not read
+    if (said or ran or any(a.split('=', 1)[0] in ('--command', '--execute') for a in args)) and '-' not in ran and not re.search(r'/dev/(?:stdin|fd/0)\b', ' '.join(args)): files = []  # then its input is not read
     files += ran
     text, named = '', []
     for one in _filled(files):
@@ -114,7 +114,7 @@ def _sql_files(name, args, whole):
             if data is None: text += '\n' + SQL_TOO_LONG; continue
             _script_read(_abs(place), data); inside += '\n;' + _sql_runs(name, data.decode('utf-8', 'replace'))
         loses = lambda t: SQL_LOSES.search(SQL_RIGHTS.sub(' ', t))
-        if loses(inside) or written and loses(functools.reduce(lambda t, a: t.replace(a, ' '), filter(None, args), whole)):  # the line without what this program is given itself
+        if loses(inside) or written and loses(functools.reduce(lambda t, a: t.replace(a, ' '), filter(loses, args), whole)):  # the line without what this program is given itself
             named.append('執行檔案 %s，可能會刪除資料' % (_word(one) or '（看不出檔名）'))  # only may: what is in it now may be written again first
     return text + (SQL_IN_FILES + '\n'.join(named) if named else '')
 
@@ -122,9 +122,9 @@ def _sql_files(name, args, whole):
 SQL_TOO_LONG = '\ue3fe'  # a file too big to read: what it deletes is not known
 SQL_UNREAD = '\ue3fd'  # one Zook may not read, or that is no plain file
 SQL_IN_FILES = '\ue3fc'  # after it: the files that hold what deletes
-SQL_RIGHTS = re.compile(r'(?im)(?:^|;)\s*(?:grant|revoke)\b[^;]*')  # GRANT TRUNCATE ON …: only who may
+SQL_RIGHTS = re.compile(r'(?im)(?:^|;)[^\S\n]*(?:grant|revoke)\b[\w\s,()]{0,200}?\bon\b')  # GRANT TRUNCATE ON …: only who may
 # A comment, a text or a quoted name of a file of SQL; the opening mark alone when it is never closed. /*! … */: MySQL runs what is in it.
-SQL_PIECES = [re.compile(r"""%s(?:(?:(?!\*/)[\s\S])*\*/)?|'(?:(?:[^']|'')*')?|"(?:(?:[^"]|"")*")?|`(?:[^`]*`)?""" % own) for own in (r'--[^\n]*|(\$\w*\$)[\s\S]*?\1|\$\w*\$|/\*', r'--(?=\s|$)[^\n]*|#[^\n]*|/\*(?!M?!)')]  # psql, then MySQL: # is a comment, and -- only before a space
+SQL_PIECES = [re.compile(r"""%s(?:(?:(?!\*/)[\s\S])*\*/)?|'(?:(?:[^']|'')*')?|"(?:(?:[^"]|"")*")?|`(?:[^`]*`)?""" % own) for own in (r'--[^\n\r]*|(\$\w*\$)[\s\S]*?\1|\$\w*\$|/\*', r'--(?=\s|$)[^\n\r]*|#[^\n\r]*|/\*(?!M?!)')]  # psql, then MySQL: # is a comment, and -- only before a space
 
 
 # ---- sign-in tokens and passwords shown
