@@ -89,7 +89,7 @@ def skills_follow_now(store, found):
     with store.lock: mine = copy.deepcopy(store.data.get('skills') or [])
     for record in mine:
         origin = record.get('originPath')
-        if not origin or not record.get('stamp') or not record.get('folder'): continue
+        if not origin or not record.get('stamp') or not own_folder(record.get('folder')): continue
         if not os.path.isfile(os.path.join(origin, 'SKILL.md')):
             options = found.get(same_name(record.get('name'))) or []
             parent = pathlib.PurePath(os.path.normpath(origin)).parent
@@ -176,6 +176,7 @@ def inventory_for(store, tokens=True, testing=''):
     with store.lock: mine = copy.deepcopy(store.data.get('skills') or [])
     names = set()
     for record in mine:  # Skills kept in Zook's own folder; they stay even when the tool they came from is removed
+        if not own_folder(record.get('folder')): continue
         root = store.dir / 'skills' / record['folder']
         if not (root / 'SKILL.md').is_file(): continue
         name, description = skill_title(root, record['name']); ident = ZOOK_SKILL + record['id']

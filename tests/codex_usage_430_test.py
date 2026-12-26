@@ -146,11 +146,11 @@ class CodexUsageInApp(unittest.TestCase):
 
     def test_a_restore_keeps_this_macs_totals(self):
         self.say('一'); old = self.req('POST', '/api/backups', {})[1]['name']
-        self.say('二'); self.say('三')
+        self.say('二'); self.say('三'); totals = json.loads((self.root / 'data/swarmr.json').read_text())['codexTotals']
         self.assertEqual(self.req('POST', '/api/backups/%s/restore' % old, {})[0], 200)
-        native = next(c for b in json.loads((self.root / 'data/swarmr.json').read_text())['bots'] for c in b.get('chats') or [] if c.get('native'))
-        self.assertEqual(native['native']['session'], 'thread-1')  # the copy goes on with the same Codex thread
-        self.assertEqual(figures(self.say('四')['usage']), (1000, 600, 10))  # counted from the thread's real total, not the copy's
+        saved = json.loads((self.root / 'data/swarmr.json').read_text())
+        self.assertEqual([c for b in saved['bots'] for c in b.get('chats') or [] if c.get('native')], [])  # the next message goes from what Zook kept
+        self.assertEqual(saved['codexTotals'], totals); self.assertEqual(figures(self.say('四')['usage'])[2], 10)
 
     def test_totals_of_the_wrong_shape_in_the_data_file(self):
         self.say('一'); self.stop()

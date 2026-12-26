@@ -517,7 +517,7 @@
           state.integrations = await api('integrations'); render(true); toast('已更新成原來源的最新內容');
           break;
         case 'skill-remove':
-          if (!(await ask({title: `從 Zook 移除 Skill「${el.dataset.name}」？`, lines: ['所有 Bot 都不會再用到它。原本工具裡的那一份不受影響。'], ok: '移除'}))) break;
+          if (!(await ask({title: `從 Zook 移除 Skill「${el.dataset.name}」？`, lines: [(state.integrations?.skills || []).some(s => s.id === id && s.editable) ? '所有 Bot 都不會再用到它。它只存在 Zook 裡，備份也不含 Skill 的檔案，移除後無法復原。' : '所有 Bot 都不會再用到它。原本工具裡的那一份不受影響。'], ok: '移除'}))) break;
           await api('skills/' + encodeURIComponent(id.split(':')[1]), {method: 'DELETE'});
           state.templates = null;  // a template's Skill removed is a template again, without reloading the page
           state.integrations = await api('integrations'); await refresh(); toast('已從 Zook 移除');

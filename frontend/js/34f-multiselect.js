@@ -40,7 +40,7 @@
     const many = bots.length > 1, it = many ? '它們' : '它';
     return ask({title: many ? `刪除 ${bots.length} 個 Bot？` : `刪除「${bots[0].name}」？`, lines: [
       many ? '要刪除：' + bots.map(b => '「' + b.name + '」').join('、') : '',
-      it + '和' + it + '的對話會先收起來，之後可以到「設定 > 資料控管 > 最近刪除的 Bot」按「喚回」找回（回覆過的 Bot 才會列在那裡）。',
+      it + '和' + it + '的對話會先收起來，之後可以到「設定 > 資料控管 > 最近刪除的 Bot」按「喚回」找回（回覆過的 Bot 才會列在那裡；至少留 30 天，最近 30 個會一直留著）。',
       inGroups.length ? `${it}在這些群組裡：${inGroups.map(g => g.name).join('、')}，刪除後會少成員，喚回後也不會自動加回。` + (tooFew.length ? `${tooFew.join('、')}，要再加成員才能討論。` : '') : '',
       schedules ? `${it}的 ${schedules} 個排程會一起刪除，喚回後不會回來。` : ''],
       run: async () => {

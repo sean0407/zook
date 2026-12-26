@@ -164,6 +164,7 @@ class KnowledgeUnits(unittest.TestCase):
             lock = threading.RLock(); dir = root; data = {'knowledge': list(items), 'bots': []}
             def find(self, kind, item_id): return next((x for x in self.data[kind] if x.get('id') == item_id), None)
             def save(self): pass
+            def add(self, kind, item): self.data[kind].append(item)
         return S()
 
     def test_upload_answer_is_not_changed_by_the_reader(self):

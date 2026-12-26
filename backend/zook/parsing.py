@@ -68,12 +68,12 @@ def parse_cli_output(provider, text, model=''):
         line = line.strip()
         if line.startswith('{'):
             try:
-                value = json.loads(line)
+                value = whole_json(line)
                 if isinstance(value, dict): objs.append(value)
             except ValueError: pass
     if not objs and text.strip().startswith('{'):
         try:  # Pretty-printed single JSON document (e.g. grok --output-format json).
-            whole = json.loads(text)
+            whole = whole_json(text)
             if isinstance(whole, dict): objs.append(whole)
         except ValueError: pass
     out = dict(content='', usage=None, quota=None, error='', isError=False, unparsable=False, web=[], thinking=[])

@@ -225,7 +225,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
         if job.get('noResume') or not job.get('chatId') or provider_kind(provider) not in PLAN_KINDS or not ability_on(store, provider, 'resume'): return ''
         native = chat_native(store, job)  # sessions.py
         same = native.get('provider') == provider and native.get('account') == (account['id'] if account else '') and native.get('model') == model and native.get('folder') == str(folder) and native.get('features', []) == job.get('features', []) and native.get('access') == job.get('nativeAccess') and (job.get('plan') or not native.get('planned'))
-        return str(native.get('session') or '') if same else ''
+        return session_id(native.get('session') or '') if same else ''
 
     def remember_session(self, job, provider, model, account, folder, session):
         """After a good reply: this conversation continues from that CLI conversation. Lock held."""
@@ -842,7 +842,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 chosen, notes = tool_bot_fields(store, args)  # the account by name and the thinking level too; what cannot be set is said
                 update(new, dict({k: args[k] for k in ('name', 'jobTitle', 'persona', 'instructions', 'color') if args.get(k)}, **chosen), 'bot')
                 hold_in(new)  # made by a Bot, not by the user: never the whole Mac
-                auto_on_create(store, new); new.update({} if new.get('autoAssigned') else dict(syncedModel=True)); ensure_chats(new); store.data['bots'].append(new); store.save()  # 自動配, once; a model another Bot named is held to a subscription as one set elsewhere (#132)
+                auto_on_create(store, new); new.update({} if new.get('autoAssigned') else dict(syncedModel=True)); ensure_chats(new); store.add('bots', new)  # 自動配, once; a model another Bot named is held to a subscription as one set elsewhere (#132)
                 held_tell(store, [new['name']], '管理員 Bot「%s」建立了新 Bot' % bot['name'])
                 self.want_intro(new['id'])  # its greeting, from the persona just written
             done = dict(provider=new.get('provider') or AUTO, model=new.get('model') or '', account=(find_account(new.get('account')) or {}).get('name') or '預設帳號', effort=new.get('effort') or '預設')
@@ -853,7 +853,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 ids = [find_bot(n)['id'] for n in args['bot_names']]
                 group = dict(id=ID(), name='', botIds=[], messages=[], status='idle', runId=None, activeJobId=None, createdAt=NOW())
                 set_group_fields(store, group, {'botIds': ids, 'name': args.get('name', '')}, creating=True)
-                store.data['groups'].append(group); store.save()
+                store.add('groups', group)
             return {'created': group['name'], 'members': args['bot_names']}
         def start_group(args):
             with store.lock:
@@ -900,7 +900,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 record = apply(schedule_tool_body(store, bot, group_id, args, True),
                                dict(id=ID(), botId='', groupId='', content='', time='', repeat='daily', on=True, catchUp=True, createdAt=NOW(), createdBy=bot['id']))
                 number_same_schedule(store, record)  # 「…（2）」 (scheduling.py, #299)
-                store.data['schedules'].append(record); store.save()
+                store.add('schedules', record)
                 return dict(id=record['id'], target=schedule_target_name(store, record), when=schedule_when(record), created=True)
         def change(args):
             with store.lock:
