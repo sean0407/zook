@@ -114,6 +114,34 @@ class SavedFirstTest(Case):
         write(self.a, '三'); self.a.sync(); self.b.open(); self.assertEqual(self.b.item('knowledge', 'k1')['content'], '二'); self.b.sync(); self.rounds()
         self.assertEqual(self.both(lambda m: m.item('knowledge', 'k1')['content']), ('三', '三'))
 
+    def cut_before_saving(self, mac):
+        """The process ends in a round just before its data is saved."""
+        with mock.patch.object(mac.store, 'save_chats', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt): mac.sync()
+
+    def test_two_rounds_cut_short_in_a_row_never_put_an_older_version_back(self):
+        self.a.save(lambda d: d['knowledge'].append(dict(id='k1', title='地址', content='一', botId='', tags=[], createdAt='', updatedAt=''))); self.together('x')
+        write = lambda text: self.a.save(lambda d: self.a.item('knowledge', 'k1').update(content=text))
+        write('二'); self.a.sync(); self.cut_after_saving(self.b); self.b.open()
+        write('三'); self.a.sync(); self.cut_before_saving(self.b); self.b.open(); self.assertEqual(self.b.item('knowledge', 'k1')['content'], '二')
+        self.b.sync(); self.rounds(); self.assertEqual(self.both(lambda m: m.item('knowledge', 'k1')['content']), ('三', '三'))
+
+    def test_a_round_whose_marks_could_not_be_saved_is_finished_before_the_next(self):
+        self.a.save(lambda d: d['knowledge'].append(dict(id='k1', title='地址', content='一', botId='', tags=[], createdAt='', updatedAt=''))); self.together('x')
+        write = lambda text: self.a.save(lambda d: self.a.item('knowledge', 'k1').update(content=text))
+        write('二'); self.a.sync(); real = self.b.m.sync_marks_save
+        def fail(store, marks=None):
+            if marks is None: raise OSError(errno.ENOSPC, 'full')
+            real(store, marks)
+        with mock.patch.object(self.b.m, 'sync_marks_save', fail): self.assertTrue(self.b.sync()['error'])  # the data is saved, what is remembered of it is not
+        write('三'); self.a.sync()
+        def cut(*args, **kw):  # the process ends as the data of the version after that is about to be saved
+            if self.b.item('knowledge', 'k1')['content'] == '三': raise KeyboardInterrupt
+            return chats(*args, **kw)
+        chats = self.b.store.save_chats
+        with mock.patch.object(self.b.store, 'save_chats', cut), self.assertRaises(KeyboardInterrupt): self.b.sync()
+        self.b.open(); self.assertEqual(self.b.item('knowledge', 'k1')['content'], '二'); self.b.sync(); self.rounds()
+        self.assertEqual(self.both(lambda m: m.item('knowledge', 'k1')['content']), ('三', '三'))
+
     def test_a_deletion_cut_short_after_saving_keeps_its_time(self):
         self.together('x'); c = self.mac('c'); c.join('replace'); c.sync()
         self.a.drop('x'); self.a.sync(); self.cut_after_saving(self.b)
@@ -196,6 +224,54 @@ class NotDeletedTest(Case):
         self.a.save(lambda d: self.a.bot('x')['chats'].pop()); self.rounds(); self.assertEqual(self.b.said('x'), [['一', '二']])  # seen there by now: deleted
 
 
+    def test_what_was_written_while_the_folder_was_away_survives_a_deletion_that_arrives_a_round_later(self):
+        for restart in (False, True):
+            with self.subTest(restart=restart):
+                x, k = 'x%d' % restart, 'k%d' % restart
+                self.a.save(lambda d: d['knowledge'].append(dict(id=k, title='地址', content='一', botId='', tags=[], createdAt='', updatedAt=''))); self.together(x)
+                self.a.save(lambda d: self.a.bot(x)['chats'].append(dict(id='second', title='第二個', createdAt='', updatedAt='', messages=[dict(id='s1', role='user', content='二號')]))); self.rounds()
+                away = self.root / 'away'; self.folder.rename(away)
+                self.b.save(lambda d: (self.b.bot(x)['chats'][1]['messages'].append(dict(id='s2', role='user', content='還沒送出')), self.b.item('knowledge', k).update(content='二'))); self.assertTrue(self.b.sync()['error'])
+                if restart: self.b.open()
+                away.rename(self.folder); self.a.save(lambda d: (self.a.bot(x)['chats'].pop(), d['knowledge'].remove(self.a.item('knowledge', k))))
+                before = self.a.file().read_bytes(); self.a.sync(); after = self.a.file().read_bytes()
+                self.a.file().write_bytes(before); self.b.sync(); self.a.file().write_bytes(after); self.b.sync(); self.rounds()
+                for mac in (self.a, self.b): self.assertEqual((mac.said(x), mac.item('knowledge', k)['content']), ([['一', '二'], ['二號', '還沒送出']], '二'))
+                self.a.leave(); self.b.leave()
+
+    def test_what_waits_for_a_busy_bot_still_counts_as_not_sent(self):
+        self.together('x'); self.b.save(lambda d: self.b.bot('x')['chats'].append(dict(id='second', title='第二個', createdAt='', updatedAt='', messages=[dict(id='s1', role='user', content='二號')]))); self.rounds()
+        away = self.root / 'away'; self.folder.rename(away); self.b.save(lambda d: self.b.bot('x')['chats'][1]['messages'].append(dict(id='s2', role='user', content='還沒送出'))); self.b.sync(); away.rename(self.folder)
+        with mock.patch.object(self.b.m, '_busy_bots', return_value={'x'}): self.b.add('x', '先送這個'); self.b.save(lambda d: d['settings'].update(rules='改')); self.b.sync()
+        stamp = self.b.m.sync_marks(self.b.store)['stamps']['chats:x:second']; self.assertEqual(stamp[2], self.b.m.SYNC_UNSENT)
+        self.b.sync(); self.assertIs(stamp[2], True); self.rounds(); self.assertIn(['二號', '還沒送出'], self.a.said('x'))
+
+    def test_a_deletion_takes_only_the_version_that_was_deleted(self):
+        self.a.save(lambda d: d['knowledge'].append(dict(id='k1', title='地址', content='一', botId='', tags=[], createdAt='', updatedAt=''))); self.together('x')
+        self.a.save(lambda d: self.a.bot('x')['chats'].append(dict(id='second', title='第二個', createdAt='', updatedAt='', messages=[dict(id='s1', role='user', content='二號')]))); self.rounds()
+        self.b.save(lambda d: (self.b.bot('x')['chats'][1]['messages'].append(dict(id='s2', role='user', content='B 又寫了')), self.b.item('knowledge', 'k1').update(content='二'))); self.b.sync()
+        self.a.save(lambda d: (self.a.bot('x')['chats'].pop(), d['knowledge'].clear()))
+        with mock.patch.object(self.a.m, 'sync_read_others', return_value=[]): self.a.sync()  # B's file has not arrived yet
+        self.b.sync(); self.rounds()
+        for mac in (self.a, self.b): self.assertEqual((mac.said('x'), mac.item('knowledge', 'k1')['content']), ([['一', '二'], ['二號', 'B 又寫了']], '二'))
+        self.a.save(lambda d: (self.a.bot('x')['chats'].pop(), d['knowledge'].clear())); self.rounds()
+        for mac in (self.a, self.b): self.assertEqual((mac.said('x'), mac.item('knowledge', 'k1')), ([['一', '二']], None))  # seen by now: deleted
+
+    def test_what_could_not_be_written_to_the_folder_survives_a_deletion_too(self):
+        self.a.save(lambda d: d['knowledge'].append(dict(id='k1', title='地址', content='一', botId='', tags=[], createdAt='', updatedAt=''))); self.together('x')
+        self.b.save(lambda d: self.b.item('knowledge', 'k1').update(content='二'))
+        with mock.patch.object(self.b.m.json, 'dump', side_effect=lambda value, f, real=json.dump, **k: real(value, f, **k) if 'format' not in value else (_ for _ in ()).throw(OSError(errno.EROFS, 'read-only'))): self.assertIn('寫不進', self.b.sync()['error'])
+        self.a.save(lambda d: d['knowledge'].clear()); before = self.a.file().read_bytes(); self.a.sync(); after = self.a.file().read_bytes()
+        self.b.open(); self.a.file().write_bytes(before); self.b.sync(); self.a.file().write_bytes(after); self.rounds()
+        self.assertEqual([(m.item('knowledge', 'k1') or {}).get('content') for m in (self.a, self.b)], ['二', '二'])
+
+    def test_this_macs_own_file_is_read_with_the_same_checks(self):
+        self.together('x'); own = self.b.store.data['sync']['deviceId']; sent = lambda: self.b.m.sync_sent(str(self.folder), own)
+        self.assertIn('bots:x', sent())
+        with mock.patch.object(self.b.m, 'MAX_SYNC_FILE', 10): self.assertEqual(sent(), {})
+        path = self.b.file(); path.rename(self.root / 'elsewhere.json'); path.symlink_to(self.root / 'elsewhere.json'); self.assertEqual(sent(), {})
+
+
 class DeletedBotTest(Case):
     def test_a_bot_that_stays_keeps_its_conversations(self):
         self.together('x')
@@ -213,6 +289,14 @@ class DeletedBotTest(Case):
         self.b.drop('x'); self.b.sync(); self.a.add('x', '還沒同步'); self.a.sync(); self.a.sync(); self.assertIsNone(self.a.said('x'))
         c.save(lambda d: c.bot('x').update(pinned=True)); c.sync(); self.rounds(3)
         self.assertIn(['一', '二', '還沒同步'], self.a.said('x'))
+
+    def test_what_was_written_here_is_kept_when_the_bot_comes_back_and_a_third_mac_wrote_too(self):
+        self.together('x'); c = self.mac('c'); c.join('replace'); c.sync(); self.rounds()
+        self.a.add('x', 'A 寫的'); self.rounds(1); self.a.drop('x'); self.a.sync()
+        self.b.save(lambda d: self.b.bot('x').update(pinned=True)); self.b.sync(); self.a.sync(); c.add('x', 'C 寫的')
+        with mock.patch.object(c.m, 'sync_read_others', return_value=[]): c.sync()  # the others' files have not arrived yet
+        for _ in range(3): self.rounds(1); c.sync()
+        for mac in (self.a, self.b, c): self.assertEqual(sorted(mac.said('x')), sorted([['一', '二', 'A 寫的'], ['一', '二', 'C 寫的']]))
 
     def test_joining_again_after_deleting_the_bot_here(self):
         self.together('x'); self.a.leave(); self.a.add('x', '停止後寫的'); self.a.drop('x'); self.a.join(); self.rounds(3)
@@ -317,6 +401,29 @@ class SettingsTest(Case):
         self.b.save(lambda d: d['settings'].update(sections=['團隊', '乙'])); self.rounds(); c.sync(); self.rounds()
         for mac in (self.a, self.b, c): self.assertEqual(sorted(self.sections(mac)), sorted(['團隊', '乙']))  # c still had the list from before
 
+    def test_a_section_made_again_after_it_was_deleted_stays(self):
+        self.a.save(lambda d: d['settings'].update(sections=['團隊', '甲'])); self.together('x'); c = self.mac('c'); c.join('replace'); self.rounds(); c.sync()
+        put = lambda mac, *names: mac.save(lambda d: d['settings'].update(sections=['團隊', *names]))
+        put(self.a); self.rounds(); c.sync(); self.assertEqual(self.sections(self.b), ['團隊'])
+        for turn in range(2):  # the second time B has made and deleted the same list itself
+            put(self.a, '甲'); self.a.sync()
+            with mock.patch.object(self.b.m, 'sync_read_others', return_value=[]):  # A's file has not arrived yet
+                if turn: put(self.b, '甲'); self.b.sync(); put(self.b); self.b.sync()
+                put(self.b, '乙'); self.b.sync()
+            self.rounds(); c.sync(); self.rounds()
+            for mac in (self.a, self.b, c): self.assertEqual(sorted(self.sections(mac)), sorted(['團隊', '甲', '乙']))
+            put(self.b); self.rounds(); c.sync(); self.rounds()
+            for mac in (self.a, self.b, c): self.assertEqual(self.sections(mac), ['團隊'])  # everyone had seen them by now: deleted
+
+    def test_a_section_stays_when_two_other_lists_arrive_in_one_round(self):
+        self.together('x'); c = self.mac('c'); c.join('replace'); self.rounds(); c.sync(); put = lambda mac, *names: mac.save(lambda d: d['settings'].update(sections=['團隊', *names]))
+        real = c.m.sync_read_others; order = lambda *args: sorted(real(*args), key=lambda o: o[1]['settings:shared']['t'])  # the older one first
+        put(c, '丙'); c.sync(); c.file().unlink()  # on its way
+        put(self.a, '甲'); self.a.sync(); self.b.sync(); put(self.b, '甲', '乙'); self.b.sync()
+        with mock.patch.object(c.m, 'sync_read_others', order): c.sync()
+        c.sync(); self.rounds(); c.sync(); self.rounds()
+        for mac in (self.a, self.b, c): self.assertTrue({'甲', '乙', '丙'} <= set(self.sections(mac)), self.sections(mac))
+
     def test_joining_keeps_the_sections_of_both(self):
         self.a.save(lambda d: d['settings'].update(sections=['團隊', '甲'])); self.b.save(lambda d: d['settings'].update(sections=['團隊', '乙']))
         self.a.join(); self.b.join(); self.rounds()
@@ -366,6 +473,16 @@ class NewerWinsTest(Case):
     def test_a_change_the_others_never_got_before_stopping(self):
         self.together('x'); self.set(self.a, 'A 剛改'); self.a.sync(); self.a.leave(); self.a.join(); self.rounds()
         self.assertEqual(self.both(self.get), ('A 剛改',) * 2)
+
+    def test_what_was_written_here_before_joining_again_still_gets_its_copy(self):
+        self.together('x'); c = self.mac('c'); c.join('replace'); c.sync(); self.rounds()
+        real = self.a.m.sync_read_others; newest = lambda *args: sorted(real(*args), key=lambda o: -o[1]['chats:x:x-c']['t'])  # b's file first: it has what A wrote
+        self.a.add('x', 'A 寫的'); self.rounds(1); self.a.leave()
+        with mock.patch.object(self.a.m, 'sync_read_others', newest): self.a.join()
+        c.add('x', 'C 寫的')
+        with mock.patch.object(c.m, 'sync_read_others', return_value=[]): c.sync()  # the others' files have not arrived yet
+        for _ in range(3): self.rounds(1); c.sync()
+        for mac in (self.a, self.b, c): self.assertEqual(sorted(mac.said('x')), sorted([['一', '二', 'A 寫的'], ['一', '二', 'C 寫的']]))
 
     def test_another_folder_or_data_put_back_starts_from_nothing(self):
         self.together('x'); older = copy.deepcopy(self.a.store.data); self.set(self.a, '較新'); self.rounds()
