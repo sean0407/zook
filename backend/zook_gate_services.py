@@ -1,0 +1,208 @@
+# -*- coding: utf-8 -*-
+"""Part of zook_gate.py, read into its namespace (_load): commands at a safety boundary that have no program of their own for it: what
+is deleted in a cloud service or a database, sign-in tokens and settings shown, a CLI's own connectors and add-ons changed, system
+settings written another way, packages installed another way; and the scripts read, looked at again once the user has allowed them.
+Each only adds to what is asked."""
+import hashlib
+
+# ---- what is deleted in a service or a database: the subcommands that do
+SERVICE_LOSES = {name: re.compile(r'(?i)(?:%s)(?: |$)' % words) for name, words in {
+    'aws': r's3 (?:rm|rb)|s3 sync .*--delete|\S+ (?:batch-)?(?:delete|terminate|purge|remove)-\S+', 'gcloud': r'(?:\S+ ){1,5}delete|storage rm', 'gsutil': 'rm|rb', 'az': r'(?:\S+ ){1,5}(?:delete|delete-batch|purge)',
+    'kubectl': 'delete', 'helm': 'uninstall|delete', 'terraform': 'destroy|apply .*-destroy', 'tofu': 'destroy|apply .*-destroy', 'pulumi': 'destroy',
+    'supabase': r'db reset|(?:projects|functions|branches) delete|storage rm', 'docker': r'(?:system|volume|container) prune|volume (?:rm|remove)|compose .*down .*(?:-v|--volumes)', 'docker-compose': r'down .*(?:-v|--volumes)',
+    'redis-cli': r'(?:\S+ )*?(?:flushall|flushdb)', 'vercel': r'remove|rm|(?:env|project|domains) (?:rm|remove)|blob del', 'heroku': r'\S+:destroy|pg:reset', 'fly': r'(?:apps |volumes )?destroy', 'flyctl': r'(?:apps |volumes )?destroy',
+    'firebase': r'(?:firestore:|database:)(?:delete|remove)', 'wrangler': r'(?:\S+ ){0,3}delete', 'rclone': r'delete|deletefile|purge|rmdirs?', 'mc': 'rm|rb', 's3cmd': 'del|rm|rb', 'netlify': r'sites:delete'}.items()}
+SERVICE_LOSES['podman'] = SERVICE_LOSES['docker']
+SQL_PROGRAMS = {'psql', 'mysql', 'mariadb'}
+SQL_LOSES = re.compile(r'(?i)\b(drop\s+(?:table|database|schema|view|index|materialized\s+view)|truncate(?:\s+table)?|delete\s+from)\s+(?:if\s+exists\s+)?["`]?([\w.]*)')
+ONLY_SHOWS = ('--help', '--dry-run', '--dryrun')
+
+
+def _service_words(args):
+    """The subcommand and its words, then the options: so an option before the subcommand changes nothing."""
+    plain = _positional(args, UPLOAD_VALUED | {'-n', '--namespace'})
+    return plain, ' '.join(plain + [a for a in args if a.startswith('-')])
+
+
+def _service_loses(name, args, text=''):
+    """What the command deletes in a service or a database, in words; '' when nothing. text: what it is given on its input."""
+    if name not in SERVICE_LOSES and name not in SQL_PROGRAMS and name != 'dropdb' or any(a.split('=', 1)[0] in ONLY_SHOWS for a in args): return ''
+    if name == 'dropdb': return '刪除資料庫 %s' % ('、'.join(filter(None, map(_word, _positional(args, {'-h', '-p', '-U'})))))
+    if name in SQL_PROGRAMS:
+        found = [' '.join(m.group(1).upper().split()) + ' ' + m.group(2) for m in SQL_LOSES.finditer(' '.join(args) + ' ' + text)]
+        return '刪除資料庫裡的資料（%s：%s）' % (name, _few([x.strip() for x in found], 2)) if found else ''
+    plain, said = _service_words(args)
+    if not SERVICE_LOSES[name].match(said): return ''
+    named = [_word(w) or ('://' in w and _host(w) or '') for w in plain[:5]]
+    return '刪除服務上的資料（%s）' % mid(' '.join([name] + [w for w in named if w]), 90)
+
+
+def _sql_given(whole):
+    """The text of the line's here-documents, or what echo or printf hands on through the pipe."""
+    f, n = _at()
+    if f is None: return ''
+    if any(w.startswith('<<') for w in f['parts'][n]): return whole
+    before = _start(_redirects(f['parts'][n - 1])[0]) if n and _piped_on(f, n - 1) else []
+    return ' '.join(before[1:]) if before[:1] in (['echo'], ['printf']) else ''
+
+
+# ---- sign-in tokens and passwords shown
+SHOWS_KEYS = {name: re.compile(r'(?:%s)(?: |$)' % words) for name, words in {
+    'gh': r'auth status .*(?:--show-token|-\w*t)', 'gcloud': r'auth (?:application-default )?print-\S*token', 'az': r'account get-access-token|keyvault secret show|acr credential show|storage account keys list',
+    'aws': r'configure export-credentials|configure get \S*(?:key|secret|token)\S*|sts (?:get-session-token|assume-role\S*)|ecr get-login-password|secretsmanager get-secret-value|ssm get-parameters?\S* .*--with-decryption',
+    'kubectl': r'config view .*--raw|get secrets?(?:/\S+)? .*(?:-o\S*|--output\S*)', 'op': r'read|item get|document get', 'heroku': r'auth:token|config(?::get)?', 'vercel': 'env pull', 'fly': 'auth token', 'flyctl': 'auth token',
+    'doppler': 'secrets', 'vault': r'read|kv get|token\S*', 'pass': r'show|\S+/\S+', 'bw': r'get|list|export', 'npm': r'config get \S*_auth\S*', 'glab': r'auth status .*(?:--show-token|-t)', 'supabase': 'projects api-keys'}.items()}
+KEY_NAME = re.compile(r'(?i)(?:^|_)(?:\w*KEY|\w*TOKEN|\w*SECRET|\w*PASSWORD|\w*PASSWD|PASS|PASSPHRASE|CREDENTIALS?|PAT|AUTH)(?:_(?!PATH|FILE|DIR|NAME|COUNT|LEN|URL)\w+)?$')
+KEYS_ASKED = re.compile(r'(?i)key|token|secret|pass|cred|auth|anthropic|openai|gemini|google|aws|github|gh_|zook|azure|stripe|supabase|slack|notion|^[\W\w]?$|\.[*+]')
+
+
+def _printed_env(words):
+    """The command prints every environment variable: env, printenv, export -p, declare -x, on its own."""
+    name = os.path.basename(words[0]) if words else ''
+    if name not in ('env', 'genv', 'printenv', 'export', 'declare', 'typeset'): return False
+    if name in ('export', 'declare', 'typeset'): return words[1:] in ([], ['-p']) if name == 'export' else words[1:] in (['-x'], ['-p'], ['-px'], ['-xp'])
+    return all(w in ('-0', '--null') for w in words[1:])
+
+
+def _narrowed():
+    """What prints the variables goes on to a command that keeps only names, a count, or lines about something else (env | grep PATH)."""
+    f, n = _at()
+    while f is not None and _piped_on(f, n):
+        n += 1; words = _start(_redirects(f['parts'][n])[0]); name, args = os.path.basename(words[0]) if words else '', words[1:]
+        if name == 'wc' or name == 'cut' and '-d=' in args and '-f1' in args or name in ('awk', 'sed') and any(re.search(r'\{\s*print \$1\s*\}|s/=\.\*//', a) for a in args) and (name == 'sed' or '-F=' in args): return True
+        if name in GREPS:
+            if any(re.fullmatch(r'-\w*[cq]\w*', a) for a in args): return True
+            if any(re.fullmatch(r'-\w*v\w*', a) for a in args): continue
+            asked = _positional(args, GREP_ONLY_VALUED)[:1] + [args[i + 1] for i, a in enumerate(args[:-1]) if a == '-e']
+            return bool(asked) and not any(_varied(x) or KEYS_ASKED.search(x) for x in asked)
+        if name not in ('sort', 'uniq'): return False
+    return False
+
+
+def _key_variables(name, args):
+    """The variables with a key's name that echo, printf or printenv prints, set outside this line."""
+    if name == 'printenv': return [a for a in args if KEY_NAME.search(a)]
+    f, n = _at()
+    after = _start(_redirects(f['parts'][n + 1])[0]) if f is not None and _piped_on(f, n) and n + 1 < len(f['parts']) else []
+    if after and (os.path.basename(after[0]) == 'wc' or '--password-stdin' in after): return []  # its length; a sign-in that reads it
+    out = []
+    for a in _filled(args):
+        if isinstance(a, _Literal): continue
+        for one in re.findall(r'\$(\w+)|\$\{(\w+)(?::?[-=?]|:(?!\+)|[#%/^,}])', a):
+            one = one[0] or one[1]
+            if KEY_NAME.search(one) and not any(re.search(r'(?<![\w$])%s\+?=|\b(?:for|read|local|declare)\b[^;|&\n]*\s%s\b' % (one, one), x) for x in _LINES): out.append(one)
+    return out
+
+
+def _shows_keys(name, args):
+    if name in ('echo', 'printf', 'printenv', 'print'):
+        shown = _key_variables(name, args)
+        return [_hit('secret', '顯示環境變數 %s' % _few(shown))] if shown else []
+    if name.startswith('docker-credential-') and args[:1] in (['get'], ['list']): return [_hit('secret', '顯示登入憑證（%s）' % _word(name))]
+    if name not in SHOWS_KEYS or '--help' in args: return []
+    plain, said = _service_words(args)
+    return [_hit('secret', '顯示登入憑證或密碼（%s）' % ' '.join([name] + [w for w in map(_word, plain[:2]) if w]))] if SHOWS_KEYS[name].match(said) else []
+
+
+# ---- a CLI's own connectors, add-ons and hooks
+CLI_PROGRAMS = {'claude', 'codex', 'gemini', 'grok', 'agy', 'antigravity', 'cursor-agent'}
+CLI_PARTS = {'mcp', 'plugin', 'plugins', 'extension', 'extensions', 'skill', 'skills', 'hook', 'hooks', 'feature', 'features', 'config', 'marketplace'}
+CLI_CHANGES = {'add', 'add-json', 'add-from-claude-desktop', 'remove', 'rm', 'delete', 'uninstall', 'install', 'i', 'enable', 'disable', 'update', 'upgrade', 'link', 'set', 'unset', 'reset', 'reset-project-choices', 'import', 'migrate', 'edit'}
+
+
+def _cli_settings(name, args):
+    if name not in CLI_PROGRAMS: return []
+    words = _positional(args, {'-c', '--config', '--profile', '--scope', '-s', '--transport', '-t', '-e', '--env', '-H', '--header', '--marketplace', '--ref'})
+    at = next((i for i in range(min(3, len(words) - 1)) if words[i] in CLI_PARTS and words[i + 1] in CLI_CHANGES), None)
+    return [_hit('guard', '%s 的工具與設定（%s）' % (name, ' '.join(w for w in map(_word, words[at:at + 3]) if w)))] if at is not None else []
+
+
+# ---- installing and system settings, written another way
+UV_VALUED = {'--directory', '--project', '--python', '-p', '--cache-dir', '--config-file', '--color', '--index-url', '-i', '--index', '--default-index', '--group', '--extra'}
+PIP_VALUED = {'--proxy', '--python', '--log', '--retries', '--timeout', '--exists-action', '--trusted-host', '--cert', '--client-cert', '--cache-dir', '--use-feature', '--use-deprecated', '--keyring-provider', '-i', '--index-url', '--resume-retries'}
+
+
+def _installs(name, args, plain):
+    """uv, and pip with options before its own command (python3 -I -m pip -q install x): main reads the plainest form only."""
+    if name == 'uv':
+        words = _positional(args, UV_VALUED)
+        if words[:1] == ['add'] or words[:2] in (['pip', 'install'], ['pip', 'uninstall'], ['tool', 'install'], ['tool', 'uninstall'], ['tool', 'upgrade'], ['python', 'install'], ['python', 'uninstall']): return [_hit('install', 'uv ' + ' '.join(w for w in map(_word, words[:6]) if w)[:80])]
+        return []
+    if name.startswith('python'):
+        own = _own_words(name, args)
+        if _letter_values(own, 'm', 'WXcQ') != ['pip'] or args[:2] == ['-m', 'pip'] and args[2:3] and args[2] in INSTALLERS['pip']: return []
+        rest = args[len(own):] if own[-1] in ('pip', '-mpip') or own[-1].endswith('mpip') else args[len(own) + 1:]
+    elif re.fullmatch(r'pip[\d.]*', name) and not (name in INSTALLERS and plain[:1] and plain[0] in INSTALLERS[name]): rest = args
+    else: return []
+    words = _positional(rest, PIP_VALUED)
+    return [_hit('install', 'pip ' + ' '.join(w for w in map(_word, words[:6]) if w)[:80])] if words[:1] and words[0] in INSTALLERS['pip'] else []
+
+
+def _system_acts(name, args, plain, whole):
+    if name in ('at', 'batch') and not any(re.fullmatch(r'-[lcdr]\w*', a) for a in args): return [_hit('system', '%s（排定稍後自動執行的指令）' % name)]
+    prefs = [a for a in args if '/Library/Preferences/' in _expand(a) and not a.startswith('-')]
+    if name == 'PlistBuddy' and prefs and re.search(r'(?i)(?:^|\s)(?:set|add|delete|merge|import|copy|clear)\b', ' '.join(a for i, a in enumerate(args) if i and args[i - 1] == '-c')): return [_hit('system', '修改設定檔 ' + _names(_placed(prefs)))]
+    if name == 'plutil' and prefs and any(a in ('-replace', '-insert', '-remove') for a in args) and '-o' not in args: return [_hit('system', '修改設定檔 ' + _names(_placed(prefs)))]
+    if name == 'osascript':
+        said = ' '.join(args) + (whole if '<<' in whole else '')
+        if re.search(r'(?i)system events', said) and re.search(r'(?i)\bset\b[^\n]*\b(?:dark mode|preferences|autohide)\b|preferences\b[^\n]*\bset\b|(?:make|delete)\b[^\n]*\blogin items?\b', said): return [_hit('system', '（用 AppleScript 改系統偏好設定）')]
+    return []
+
+
+def _service_acts(name, args, plain, whole):
+    """All of the above for one simple command (never for a here-document's text no shell runs)."""
+    out = _installs(name, args, plain) + _system_acts(name, args, plain, whole) + _cli_settings(name, args) + _shows_keys(name, args)
+    lost = _service_loses(name, args, _sql_given(whole) if name in SQL_PROGRAMS else '')
+    return out + ([('delete', lost)] if lost else [])
+
+
+def _env_listed(words, stripped):
+    """env alone, printenv, export -p …: every variable, the keys too."""
+    if not stripped: words = words[next((i for i, w in enumerate(words) if os.path.basename(w) in ('env', 'genv')), len(words)):]
+    elif stripped[0] not in ('printenv', 'export', 'declare', 'typeset') and os.path.basename(stripped[0]) != 'printenv': return []
+    else: words = stripped
+    return [_hit('secret', '（列出所有環境變數，可能包含金鑰）')] if _printed_env([w for w in words if stripped or not ASSIGN.fullmatch(w)]) and not _narrowed() else []
+
+
+# ---- keys kept by a browser
+BROWSERS = ('Google/Chrome', 'Google/Chrome Beta', 'Google/Chrome Canary', 'Chromium', 'BraveSoftware/Brave-Browser', 'Microsoft Edge', 'Arc/User Data', 'Vivaldi', 'com.operasoftware.Opera', 'Firefox/Profiles', 'zen/Profiles')
+BROWSER_DIRS = [os.path.join(h, 'Library/Application Support', b) for h in HOMES for b in BROWSERS]
+BROWSER_KEYS = re.compile(r'(?i)/(?:Cookies|Login Data(?: For Account)?|Web Data|Local State|cookies\.sqlite|logins\.json|key[34]\.db)(?:-journal|-wal)?$')
+
+
+def _browser_key(path):
+    """A browser's own store of sign-ins (cookies, saved passwords), in any of its profiles."""
+    full = os.path.normpath(_abs(path))
+    return bool(BROWSER_KEYS.search(full)) and any(_under(p, BROWSER_DIRS) for p in _firm(full))
+
+
+def _kept_in(paths):
+    """What is kept in the folders searched, for the card."""
+    return ' ~/.ssh 等金鑰資料夾' if any(_holds_secrets(p) or any(map(_holds_secrets, _firm_forms(p))) for p in paths) else '瀏覽器存的登入資料'
+
+
+def _holds_browser(path):
+    """The folder is a browser's data or one of its profiles, or holds one."""
+    real = _real(_abs(path)).rstrip('/').lower() or '/'
+    return any(d.startswith(real.rstrip('/') + '/') or d == real or os.path.dirname(real) == d for d in (b.lower() for b in BROWSER_DIRS))
+
+
+# ---- the scripts read, once the user has allowed them
+_SCRIPTS = [None]  # within one decide(): each script file read, and what was in it
+
+
+def _script_read(place, data):
+    if _SCRIPTS[0] is not None: _SCRIPTS[0].setdefault(place, hashlib.sha256(data).digest())
+
+
+def _scripts_changed(read, tool, data, home, asked):
+    """A script the card was about is no longer what was read (it was written again while the card waited): then what was allowed is
+    not what would run."""
+    for place, was in (read or {}).items():
+        try:
+            with open(place, 'rb') as f: now = hashlib.sha256(f.read()).digest()
+        except OSError: return True
+        if now != was: return True
+    if not read: return False
+    again = _verdict(tool, data, home)
+    return not {t for _, t in again[1]} <= {t for _, t in asked[1]} if again[0] == 'ask' else again[1][0] is False and not asked[2]

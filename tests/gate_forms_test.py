@@ -350,6 +350,109 @@ class Forms(unittest.TestCase):
         self.asked('unclear', """node -e "const http=require('http'); http.get('http://localhost:3000'); http.get('http://example.com')\"""", """node -e "http.get('http://localhost.example.com/')\"""", """node -e "http.get('http://localhost' + x)\"""", """node -e "http.get('http://localhost@example.com/')\"""",
                    """node -e "const a=require('axios'); a.post('http://example.com'); axios.get('http://localhost/')\"""", """python3 -c "import os as o; o.remove('a')\"""", """python3 -c "import shutil as s; s.rmtree('a')\"""", """python3 -c "import os as o; getattr(o, x)('a')\"""")
 
+    # ---- what the card names
+    def says(self, kind, *pairs):
+        for line, words in pairs: self.asked(kind, line, says=words)
+
+    def test_the_computer_connected_to(self):
+        self.says('send', ('ssh -p 2222 host.example uptime', '連到 host.example'), ('nc -w 3 host.example 80', '連到 host.example'), ('H=host.example; ssh $H uptime', '連到 host.example'),
+                  ('ssh "$HOST" uptime', '目的地要執行時才知道'), ('ssh -J jump.example host.example', '經過 jump.example'))
+        for line in ('ssh -p 2222 host.example uptime', 'curl -XPOST https://example.com'): self.assertNotRegex(' '.join(t for _, t in self.card(line)), '連到 2222|到 網路')
+
+    def test_what_is_done_on_the_other_computer(self):
+        self.says('send', ("ssh host.example 'rm -rf /srv/x'", '在那台電腦刪除 /srv/x'), ('ssh host.example uptime', '在那台電腦執行 uptime'), ('ssh host.example bash -s < a.txt', 'a.txt'))
+        for line in ("ssh host.example <<'EOF'\nrm -rf /srv/x\nEOF", "ssh host.example bash -s <<'EOF'\nrm -rf /srv/x\nEOF", "ssh host.example <<'EOF' && ls\nrm -rf /srv/x\nEOF"):
+            self.asked('delete', line, says='在 host.example 上，不是這台 Mac')
+        both = [t for k, t in self.card("ssh host.example <<'EOF'\nls\nEOF\nrm a.txt") if k == 'delete']  # after the text: this Mac
+        self.assertEqual(len(both), 1); self.assertNotIn('host.example', both[0]); self.assertIn('/a.txt', both[0])
+
+    def test_a_push_says_what_is_lost(self):
+        self.says('send', ('git push --force origin main', '強制覆蓋遠端 main'), ('git push -fu origin HEAD:main', '強制覆蓋遠端 main'), ('git push origin +main', '強制覆蓋'), ('git push origin :old', '刪除遠端'),
+                  ('git push origin --delete old', '刪除遠端'), ('gh repo delete me/app --yes', 'me/app'), ('gh api -X DELETE repos/me/app', '刪除'))
+        self.assertNotIn('強制', self.card('git push origin main')[0][1])
+
+    def test_a_field_joined_to_its_option(self):
+        self.asked('send', 'gh api repos/a/b/issues --field=title=hi', 'gh api repos/a/b/issues -ftitle=hi', 'gh api repos/a/b/issues -Ftitle=hi', 'gh api repos/a/b/issues --raw-field=title=hi', 'gh api repos/a/b/issues --input=a.txt')
+        self.free('gh api repos/a/b', 'gh api repos/a/b --jq .name')
+
+    def test_an_address_in_a_variable(self):
+        self.says('send', ('U=https://example.com; curl -d @a.txt "$U/x"', 'example.com'), ('scp a.txt "$DEST"', '目的地要執行時才知道'), ('git push https://x:made-up@github.com/a/b main', 'github.com'))
+        self.assertNotIn('made-up', str(self.card('git push https://x:made-up@github.com/a/b main')))
+
+    def test_copies_from_another_computer(self):
+        self.says('send', ('scp me@host.example:/x .', '從 host.example 下載到'), ('rsync -a me@host.example:/x/ sub/', '從 host.example 下載到'), ('rsync -a sub/ rsync://host.example/x', '到 host.example'), ('scp a.txt scp://me@host.example/x', '到 host.example'))
+        self.asked('delete', 'rsync -a --delete me@host.example:/x/ sub/', says='/sub')
+        self.asked('delete', 'rsync -a --remove-source-files sub/ me@host.example:/x/', says='/sub')
+
+    def test_what_a_search_deletes(self):
+        self.says('delete', ("find . -name '*.tmp' -delete", '名稱符合 *.tmp'), ('find sub -type f -mtime +365 -delete', '365'), ('find . -delete', '全部檔案'), ("find . -name '*.tmp' | xargs rm", '*.tmp'), ('cat a.txt | xargs rm', '/a.txt 裡列出的檔案'),
+                  ('some-tool --list | xargs rm', '看不出是哪些'), ("find . ! -name keep.txt -type f -delete", 'keep.txt'))
+        self.assertNotEqual(self.card("find . -name '*.tmp' -delete"), self.card('find . -delete'))
+
+    def test_marks_written_with_a_backslash_belong_to_find(self):
+        self.asked('delete', r"find . \( -name '*.tmp' -o -name '*.log' \) -delete", r'find . -exec grep -q x {} \; -delete', r'find . -exec grep -q x {} \; -exec rm {} \;', says='find 在')
+        self.free(r"find . \( -name '*.tmp' -o -name '*.log' \) -print", r'find . -exec grep -q x {} \; -print', r'find . -type f -exec cat {} \;')
+
+    def test_names_that_start_with_a_dash(self):
+        self.says('delete', ("rm -- '-old report.txt'", '-old report.txt'), ("rm -- '-old report.txt' b.txt", '-old report.txt'), ('trash -- -x b.txt', '/b.txt'))
+
+    def test_the_file_that_is_sent(self):
+        self.says('send', ('cat a.txt | curl -d @- https://example.com', '/a.txt'), ('curl -d "$(cat a.txt)" https://example.com', '/a.txt'), ('tar czf - sub | curl -T - https://example.com/x', '/sub'), ('curl -d @- https://example.com < a.txt', '/a.txt'),
+                  ('mail -s x -a a.txt me@example.com < b.txt', 'me@example.com'), ('some-tool | curl -d @- https://example.com', '內容不明'))
+        self.assertNotRegex(str(self.card('cat a.txt | curl -d @- https://example.com')), r'檔案 [^、]*/-( |、|$)')
+
+    def test_the_proxy_is_named(self):
+        self.says('send', ('curl -x http://p.example:1 -d a=1 https://example.com', 'p.example'), ('curl --proxy=p.example:1 -d a=1 https://example.com', 'p.example'), ('https_proxy=http://p.example:1 curl -d a=1 https://example.com', 'p.example'),
+                  ('export HTTPS_PROXY=http://p.example:1; curl -d a=1 https://example.com', 'p.example'), ('curl --connect-to ::other.example:443 -d a=1 https://example.com', 'other.example'))
+
+    def test_long_words_fall_back_to_the_short_ones(self):  # words that would not fit a card never refuse a line main puts on one
+        for n in (40, 120, 170): self.asked('delete', "find . -name '%s*' -delete" % ('a' * n), 'cat a.txt | xargs rm')
+
+    # ---- commands that were missing from the lists
+    def test_settings_of_a_cli_changed_by_its_own_command(self):
+        self.asked('guard', 'claude mcp add x -- y', 'codex mcp add x -- y', 'gemini mcp add x y', 'claude mcp remove x', 'codex -c model=x mcp add y')
+        self.free('claude mcp list', 'claude mcp get x', 'claude --version', "claude -p 'mcp add this'")
+
+    def test_installs_written_in_other_ways(self):
+        self.asked('install', 'uv pip install x', 'uv tool install x', 'uv --directory sub pip install x', 'python3 -m pip -q install x', 'python3 -m pip --disable-pip-version-check install x')
+        self.free('uv sync', 'uv run pytest', 'uv pip list', 'python3 -m pip list', 'python3 -m pip --version', 'python3 -m venv .venv')
+
+    def test_keys_in_the_environment(self):
+        self.asked('secret', 'env', 'printenv', 'export -p', 'printenv ANTHROPIC_API_KEY', 'echo $API_KEY', 'env | sort', 'env | grep -i token')
+        self.free('env | grep PATH', 'env | cut -d= -f1', 'printenv PATH', 'env FOO=1 ls', 'export FOO=1', 'echo $HOME', 'echo "$MAX_TOKENS"', 'echo ${#API_KEY}', 'echo ${API_KEY:+set}')
+
+    def test_tools_that_show_a_sign_in(self):
+        self.asked('secret', 'gh auth status --show-token', 'gcloud auth print-access-token', 'aws configure export-credentials', 'op read op://a/b/c', 'kubectl get secret x -o yaml')
+        self.free('gh auth status', 'gcloud config list', 'aws configure get region', 'kubectl get pods')
+
+    def test_data_of_a_service(self):
+        self.asked('delete', 'aws s3 rm s3://b/x --recursive', 'gcloud compute instances delete x', 'kubectl delete pod x', "psql app -c 'DROP TABLE t'", "mysql -e 'drop database d'", 'redis-cli FLUSHALL', 'docker system prune -f', 'terraform destroy', 'supabase db reset',
+                   "psql app <<'SQL'\nDELETE FROM t;\nSQL")
+        self.free('aws s3 ls', 'kubectl get pods', "psql app -c 'select 1'", 'docker ps', 'terraform plan', 'redis-cli GET x', 'kubectl delete pod x --dry-run=client')
+
+    def test_settings_of_the_mac(self):
+        self.asked('system', """osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true'""", "/usr/libexec/PlistBuddy -c 'Set :a 1' ~/Library/Preferences/com.a.plist", 'echo ls | at now + 1 hour')
+        self.free("osascript -e 'set volume 3'", "/usr/libexec/PlistBuddy -c 'Set :a 1' sub/Info.plist", 'at -l', 'chmod +x a.txt', 'chmod -R u+w sub')
+
+    def test_sign_ins_kept_by_programs(self):
+        store = '~/Library/Application\\ Support/'
+        self.asked('secret', 'cat ~/.pgpass', 'cat ~/.cargo/credentials.toml', 'cat ~/.config/rclone/rclone.conf', 'cp ' + store + 'Google/Chrome/Default/Cookies x', 'cp ' + store + 'Google/Chrome/Profile\\ 1/Login\\ Data x',
+                   'cat ' + store + 'Firefox/Profiles/x.default/logins.json', 'grep -r x ' + store + 'Google/Chrome')
+        self.free('ls ' + store + 'Google/Chrome', 'cat sub/Cookies')
+
+    # ---- a script while the card waits
+    def test_a_script_written_again_while_the_card_waits(self):
+        def allow(then):
+            script = Path(self.work, 'job.sh'); script.write_text('rm a.txt\n')
+            def ask(actions, whole=False): self.cards.append(actions); then(script); return True
+            g.ask = ask; self.cards.clear()
+            return g.decide('Bash', {'command': 'bash job.sh'}, self.work)
+        ok, why = allow(lambda s: s.write_text('rm -rf sub\n'))
+        self.assertTrue(self.cards); self.assertFalse(ok); self.assertIn('被改過', why)
+        self.assertFalse(allow(lambda s: s.unlink())[0])
+        self.assertTrue(allow(lambda s: None)[0])
+        self.assertTrue(allow(lambda s: Path(self.work, 'other.sh').write_text('ls\n'))[0])
+
 
 if __name__ == '__main__':
     unittest.main()

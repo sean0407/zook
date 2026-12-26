@@ -54,6 +54,7 @@ def _script_file(name, word, args, whole, depth):
                 with open(place, 'rb') as f: data = f.read()
             except OSError: found.append(_hit('unclear', '（腳本 %s 讀不到）' % _word(path))); continue
             if data.startswith(BINARY_MAGIC) and not shell and name not in INTERPRETERS: continue  # a built program: not readable as a script
+            _script_read(place, data)  # looked at again once the user has allowed it
             text = data.decode('utf-8', 'replace')
             first = text.split('\n', 1)[0]
             if shell or first.startswith('#!') and re.search(r'\b(?:ba|z|k|da|fi)?sh\b', first) and not re.search(r'python|node|perl|ruby|php|osascript|deno|bun', first):
