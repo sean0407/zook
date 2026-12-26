@@ -102,6 +102,14 @@ def failure_for_phone(message_id):
     return '%s\n\n下一步（在 Mac 上）：%s' % (job['error'], failure_info(job)['next'])
 
 
+NOT_SAVED_REPLY = '存不進這台 Mac，這則回覆已停止。請確認磁碟還有空間，再試一次。'
+
+
+def cut_words(exc):
+    """What a reply that an OSError ended says: that it could not be saved only when that is what happened (Store.save marks it)."""
+    return NOT_SAVED_REPLY if getattr(exc, 'unsaved', False) else '無法啟動 CLI。'
+
+
 class NotSaved(OSError):
     """A message that could not be written to the disk: nothing of it is kept, so it can simply be sent again."""
 

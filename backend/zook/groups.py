@@ -398,7 +398,8 @@ class GroupRuns:
             if files: job['attachments'] = [str(x) for x in files]
             group['messages'].append(msg); store.data['jobs'].append(job)
             group['activeJobIds'] = (group.get('activeJobIds') or []) + [job['id']]; group['activeJobId'] = group['activeJobIds'][0]
-            store.save()
+            try: store.save()
+            except OSError: self._group_stage_failed(job['id'], NOT_SAVED_REPLY); raise  # nobody would ever write it
             unseen = group.get('interjectUnseen'); kept = {m['id'] for m in group['messages'][-GROUP_KEEP:] if not m.get('waiting')}
             seen = unseen if unseen in kept and not step.get('promptFor') and unseen not in set(step.get('hide') or ()) else None  # 插話 this turn's prompt holds
             heard = [] if step.get('promptFor') else [m for m in group['messages'][-GROUP_KEEP:] if m.get('interjected') and not m.get('waiting') and m['id'] not in set(step.get('hide') or ())]
@@ -551,14 +552,17 @@ class GroupRuns:
             job = self.store.find('jobs', job_id)
             if not job or job['status'] != 'running': return
             job.update(status='failed', error=why or '沒辦法把群組檔案安全地放進這個 Bot 的工作資料夾（裡面可能有捷徑），這一輪已停止。請檢查後再試一次。', finishedAt=NOW())
-            self.store.finish_message(job, '', 'failed'); self.store.save()
+            self.store.finish_message(job, '', 'failed'); self._save_later()
 
     def _group_batch(self, group_id, run_id, batch, moderated, blind, step=None, busy=None):
         """Run these turns together. Returns the turns that ran, or False when the discussion ended. A member busy elsewhere in a
         step that waits for it (分工, #71) is added to busy instead."""
         turns_here = []
         for bot_id, may_pass, role in batch:
-            turn = self._group_turn(group_id, run_id, bot_id, may_pass, role, moderated, blind, step)
+            try: turn = self._group_turn(group_id, run_id, bot_id, may_pass, role, moderated, blind, step)
+            except OSError as exc:
+                for t in turns_here: self._group_stage_failed(t['job']['id'], cut_words(exc))  # made, not started yet
+                raise
             if turn is False: return False
             if turn == 'busy':
                 if busy is not None: busy.append(bot_id)
@@ -843,7 +847,7 @@ class GroupRuns:
                         for m in group['messages']: m.pop('waiting', None)
                         self._answer_interjection(group)
                         phone_notify(self, 'failed' if (outcome[0] == 'failed' and outcome[1] != GROUP_ASKS_FIRST if hosted or engine else not ended or (failed and not spoke)) else 'done', 'group', group_id)  # told once, when it ends (phonenotice.py)
-                store.save()
+                self._save_later()
 
 
 def store_bot(store, bot_id):

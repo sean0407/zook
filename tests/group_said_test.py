@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """What a group discussion hands on: what each member is given to read, waiting for a busy host, how a discussion ended (also in a
 schedule's history), and the words about it. No CLI is started: each reply is played by a function."""
-import datetime, importlib.util, os, sys, tempfile, threading, time, unittest
+import datetime, http.client, importlib.util, os, sys, tempfile, threading, time, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -61,6 +61,68 @@ class Base(unittest.TestCase):
 
     def busy(self, bot):
         job = dict(id='busy', botId=bot, messageId='', status='running', toolCalls=[], approvals=[]); self.store.data['jobs'].append(job); return job
+
+
+class DiskFull(Base):
+    """The disk takes nothing for a while: what was going on ends and says so, and nothing keeps a Bot busy afterwards."""
+    def failing(self, when):
+        real = self.store.save_main
+        def save():
+            if when(): raise OSError(28, 'No space left on device')
+            return real()
+        return mock.patch.object(self.store, 'save_main', save)
+
+    def running(self): return [j for j in self.store.data['jobs'] if j['status'] == 'running']
+
+    def ends(self, when, text='@甲 做這件事'):
+        with mock.patch.object(threading, 'excepthook', lambda args: None), self.failing(when):
+            self.ask(text); self.over()
+        with self.store.lock:
+            self.assertEqual(self.running(), []); self.assertEqual([x for x in self.g['messages'] if x.get('status') == 'running'], [])
+            failed = [j for j in self.store.data['jobs'] if j['status'] == 'failed']
+        self.assertTrue(failed); self.assertIn('存不進', failed[0]['error'])
+        self.ask('@甲 再做一次'); self.over(); self.assertEqual(self.g['messages'][-1]['content'], '好')  # free again
+
+    def test_a_turn_that_cannot_be_saved_ends_as_failed(self): self.ends(lambda: bool(self.running()))
+
+    def test_the_turns_made_just_before_it_end_too(self):
+        self.g.update(mode='compare', hostId='')
+        self.ends(lambda: len(self.running()) > 1, '比較一下')
+
+    def test_a_reply_the_disk_stops_halfway_is_not_left_running(self):
+        for final in (True, False):
+            with self.store.lock:
+                job = self.busy('a'); job['id'] = 'half%s' % final; msg = self.msg('', 'a', status='running'); job.update(messageId=msg['id'], groupId='g1')
+            with mock.patch.object(self.app, '_run_job', side_effect=OSError(28, 'full')), self.failing(lambda: True): m.App.run_job(self.app, job['id'], '', 'codex', '')
+            self.assertEqual((job['status'], msg['status']), ('failed', 'failed'))
+
+    def test_only_a_save_that_failed_is_told_as_one(self):
+        def save(*a): self.store.save()
+        def other(*a): raise OSError(24, 'Too many open files')
+        for cut, words in ((save, '存不進這台 Mac'), (other, '無法啟動 CLI')):
+            with self.store.lock: job = dict(self.busy('a'), id='cut' + words); self.store.data['jobs'][-1] = job; msg = self.msg('', 'a', status='running'); job.update(messageId=msg['id'], groupId='g1')
+            with mock.patch.object(self.app, '_run_job', side_effect=cut), self.failing(lambda: True): m.App.run_job(self.app, job['id'], '', 'codex', '')
+            self.assertEqual(job['status'], 'failed'); self.assertIn(words, job['error'])
+
+    def test_a_task_turn_already_made_still_runs(self):
+        for name, state in (('_task_worker', dict(status='running', attempts=[])), ('_task_verify', dict(status='verifying', attempts=[], verify=dict(state='running', bot='b')))):
+            with self.store.lock:
+                task = dict(id='t%s' % name, n=1, title='稿', assignee='a', spec='寫', doneWhen='好', changes='none', **state)
+                self.g['taskRun'] = dict(id='run', status='running', origin='user', hostId='h', tasks=[task], goalId='', attempts=1); self.g.update(status='running', runId='r')
+            made = []; real = self.app._task_turn
+            def turn(*a): made.append(real(*a)); return made[-1]
+            with mock.patch.object(self.app, '_task_turn', turn), self.failing(lambda: bool(made)):
+                try: getattr(self.app, name)('g1', 'r', task['id'])
+                except OSError: pass
+            self.assertTrue(made and made[0]); self.assertNotEqual(made[0]['job']['status'], 'running', name)
+
+    def test_stop_works_while_nothing_can_be_saved(self):
+        with self.store.lock:
+            job = self.busy('a'); msg = self.msg('', 'a', status='running'); job.update(messageId=msg['id'], groupId='g1'); other = dict(self.busy('b'), id='other'); self.store.data['jobs'][-1] = other
+            self.g.update(status='running', runId='r', activeJobId='busy', activeJobIds=['busy']); self.app.processes['busy'] = proc = object()
+            with mock.patch.object(m, 'terminate_tree') as ended, mock.patch.object(self.store, 'save_main', side_effect=OSError(28, 'full')): out = m.stop_all(self.app, self.store)
+        self.assertEqual((job['status'], other['status'], self.g['status'], out['ok']), ('cancelled', 'cancelled', 'idle', False)); ended.assert_called_once_with(proc)
+        self.app.processes.clear()
 
 
 class Reading(Base):
@@ -233,6 +295,37 @@ class HowItEnded(Base):
         with self.store.lock: job['status'] = 'completed'; self.app.continue_group(self.g)
         self.assertEqual(self.settled(item)['status'], 'done'); self.assertEqual(item['lastStatus'], 'sent')
 
+    def press(self, path):
+        conn = http.client.HTTPConnection('127.0.0.1', self.app.server_address[1], timeout=15); self.addCleanup(conn.close)
+        conn.request('POST', '/api/groups/g1/' + path, '{}', {'Authorization': 'Bearer local-token'}); return conn.getresponse().status
+
+    def goes_on_only_once_saved(self, item, path):
+        """The disk is full when the user presses it: the schedule's history still belongs to the discussion as it was; pressed again, it follows and ends."""
+        threading.Thread(target=self.app.serve_forever, daemon=True).start(); self.addCleanup(self.app.shutdown)
+        with self.store.lock: runs = item['runs']; run = runs[-1]; was = (dict(item, runs=list(runs)), dict(run))
+        with mock.patch.object(self.store, 'save_main', side_effect=OSError(28, 'full')): self.assertEqual(self.press(path), 500)
+        with self.store.lock:
+            self.assertEqual((item, run), was); self.assertIs(item['runs'], runs); self.assertIs(runs[-1], run); self.assertEqual(self.g['status'], 'idle')
+        self.assertEqual(self.press(path), 202); run = self.settled(item)
+        self.assertEqual((run['status'], item['lastStatus'], len(item['runs'])), ('done', 'sent', 1)); self.assertNotEqual(run['runId'], was[1]['runId'])
+
+    def test_a_pause_whose_continue_was_not_saved_can_be_continued(self):
+        self.g['mode'] = 'split'; item = self.schedule(); job = self.busy('h')
+        with mock.patch.object(m, 'GROUP_BUSY_WAIT', 0): self.run_it(item); self.settled(item)
+        with self.store.lock: job['status'] = 'completed'
+        self.goes_on_only_once_saved(item, 'continue')
+
+    def test_a_task_whose_retry_was_not_saved_can_be_retried(self):
+        self.g['mode'] = 'auto'; self.msg('每日整理'); item = self.schedule(lastStatus='failed', lastError='沒做完')
+        task = dict(id='t1', n=1, title='報價', assignee='a', spec='寫', doneWhen='好', changes='none', status='stuck', attempts=[])
+        run = self.g['taskRun'] = dict(id='k', status='done', groupRunId='r1', hostId='h', origin='schedule', tasks=[task], goal='x', attempts=1)
+        item['runs'] = [dict(id='r', kind='group', targetId='g1', status='failed', reason='沒做完', summary='', finishedAt=m.NOW(), runId='r1', messageId=self.g['messages'][0]['id'])]
+        self.msg('整理好了', 'h')
+        def engine(group_id, run_id, resume=False):
+            with self.store.lock:
+                if self.g['runId'] == run_id: task['status'] = run['status'] = 'done'
+        with mock.patch.object(self.app, 'run_task_engine', engine): self.goes_on_only_once_saved(item, 'tasks/t1/retry')
+
     def test_waits_for_a_task_run_zook_has_not_looked_at_yet(self):
         self.app.resumed = False; self.msg('每日整理'); item = self.schedule(); self.g['taskRun'] = dict(id='k', status='stopped', interrupted=m.NOW(), tasks=[])
         item['runs'] = [dict(id='r', kind='group', targetId='g1', status='running', runId='r1', messageId=self.g['messages'][0]['id'])]
@@ -307,6 +400,11 @@ class TasksAndWords(Base):
         for text in ('不改動原稿的情況下負責查核', '不做設計只負責查核', '不負責設計只負責查核', '不要讓我改稿，只負責查核', '不要讓我改稿只負責查核', '我是不做設計的查核員', '在沒有原稿時負責查核', '負責不改原稿的查核'):
             self.assertTrue(named(text), text)
         for text in ('不需要負責查核', '目前不用你負責查核', '你不是專門負責查核', '主要不做查核', '別叫我負責查核', '沒有責任負責驗收'): self.assertFalse(named(text), text)
+
+    def test_a_refusal_said_in_everyday_words_is_not_a_checker(self):
+        named = lambda text: m.named_checker(dict(name='小明', persona=text))
+        for text in ('我沒有在負責審核', '我目前沒在負責查核', '我沒辦法負責查核', '我不是一個負責查核的人', '我不太負責查核', '我不適合負責驗收', '我沒有被指派負責查核', '我沒時間負責查核', '我不打算負責審查'): self.assertFalse(named(text), text)
+        for text in ('我是一個負責查核的人', '我在負責審核', '沒有在做設計只負責查核', '不是一個設計師只負責查核', '沒時間限制地負責查核', '沒辦法改稿時負責查核'): self.assertTrue(named(text), text)
 
     def test_a_checker_that_cannot_be_held_to_reading_is_refused(self):
         with self.store.lock: self.store.data['bots'][1]['provider'] = 'custom'

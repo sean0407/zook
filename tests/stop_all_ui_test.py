@@ -23,7 +23,7 @@ class Static(unittest.TestCase):
         self.assertIn("post('stop-all')", SRC)
         self.assertIn('await ask(', SRC)
         self.assertNotIn('confirm(', SRC.replace('stopAllAsk', ''))
-        self.assertIn('toast(r.text', SRC)
+        self.assertIn('stopSaid(r, r.text', SRC); self.assertIn('toast(r.unsaved', SRC)
         self.assertIn('await refresh()', SRC)
 
     def test_button_is_in_the_sidebar_and_only_when_something_runs(self):

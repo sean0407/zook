@@ -319,7 +319,7 @@ class TaskChecks:
                     if not group.get('paused'):
                         for m in group['messages']: m.pop('waiting', None)
                         self._answer_interjection(group)
-                self.store.save()
+                self._save_later()
 
     def _task_verify(self, group_id, run_id, task_id):
         store = self.store
@@ -333,7 +333,7 @@ class TaskChecks:
                     attachIds=[run.get('goalId')], promptFor=lambda bot, writable: task_verify_prompt(store, store.find('groups', group_id), store.find('groups', group_id)['taskRun'], task, bot))
         turn = self._task_turn(group_id, run_id, check['bot'], step)
         with store.lock:
-            if turn: check['jobId'] = turn['job']['id']; store.save()
+            if turn: check['jobId'] = turn['job']['id']; self._save_later()
         if turn: self._group_job(group_id, turn)
         with store.lock:
             group = store.find('groups', group_id)

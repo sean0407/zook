@@ -347,7 +347,7 @@ class Handler(BaseHTTPRequestHandler):
                     with store.lock:
                         bot = store.find('bots', parts[3])
                         if not bot: return self.error(404, '找不到機器人。')
-                        mobile_chat_switch(store, bot, self.body())
+                        store.lock.watch(taken_back(self.command, parts)); mobile_chat_switch(store, bot, self.body())
                 except ValueError as exc: return self.error(400, str(exc))
                 except RuntimeError as exc: return self.error(409, str(exc))
                 return self.respond(200, {'ok': True})
@@ -656,6 +656,7 @@ class Handler(BaseHTTPRequestHandler):
             if (path in ('/api/chat/redo', '/api/chat/resume') and self.command == 'POST') or (parts[:2] == ['api', 'bots'] and self.command in ('POST', 'PATCH')) or (len(parts) == 4 and parts[:2] == ['api', 'schedules']):
                 inventory = inventory_for(store, tokens=path not in ('/api/chat/redo', '/api/chat/resume'))  # a message only checks its Bot's choices; the reply signs in to connectors itself
             with store.lock:
+                store.lock.watch(taken_back(self.command, parts))  # undone when it cannot be saved (chatfiles.py)
                 if self.command == 'POST' and stop_missed(self.server, parts, self.stops, self.body): return self.error(409, STOPPED_FIRST)
                 if self.command == 'GET' and path == '/api/state':
                     for b in store.data['bots']: ensure_chats(b)  # Bots added by an import, too
@@ -704,7 +705,7 @@ class Handler(BaseHTTPRequestHandler):
                     job = store.find('jobs', parts[2])
                     if not job: return self.error(404, '找不到工作。')
                     self.server.cancel_job(job, progress_asks_force(self))
-                    return self.respond(200, job_view(job))
+                    return stop_answer(self, store, job_view(job))
                 if path == '/api/chat/resume' and self.command == 'POST': return resume_request(self, store, inventory)  # 接著做 (resume.py)
                 if path == '/api/chat/redo' and self.command == 'POST':
                     # Answer the last question again, send an edited version of it, or answer it with another model.
@@ -776,16 +777,16 @@ class Handler(BaseHTTPRequestHandler):
                     if len(parts) == 3 and self.command == 'PATCH':
                         body = self.body()
                         if edit_conflict(group, body, GROUP_FORM_KEYS): return self.error(409, EDIT_ELSEWHERE)
-                        candidate = copy.deepcopy(group); set_group_fields(store, candidate, body)
+                        candidate = copy.deepcopy(group); set_group_fields(store, candidate, body); store.lock.only(*(dict(g, hostId=group_host(store, g) or '') for g in (group, candidate)), ('name',))
                         added = candidate['messages'][len(group['messages']):]  # the discussion may still be running, so its messages stay as they are
                         group.update({k: candidate[k] for k in GROUP_FORM_KEYS if k in candidate}); group['messages'].extend(added)
                         store.save(); return self.respond(200, page_group(group))
                     if len(parts) == 3 and self.command == 'DELETE':
                         if group['status'] == 'running': return self.error(409, '群組討論進行中，請先停止。')
                         store.data['groups'].remove(group); kept_forget(store, group_id=group['id'])
-                        drop_group_files(store, self.server, group)  # with Zook's copies in the members' workspaces (#213)
                         store.data['schedules'] = [x for x in store.data['schedules'] if x.get('groupId') != group['id']]
-                        store.save(); return self.respond(200, {'ok': True})
+                        store.save(); drop_group_files(store, self.server, group)  # with Zook's copies in the members' workspaces (#213); only once it is saved
+                        return self.respond(200, {'ok': True})
                     if len(parts) == 4 and parts[3] == 'messages' and self.command == 'POST':
                         body = self.body()
                         if self.device and isinstance(body.get('attachments'), list) and len(body['attachments']) > MOBILE_PHOTOS: return self.error(400, '手機每則訊息最多 %d 張照片。' % MOBILE_PHOTOS)
@@ -793,8 +794,7 @@ class Handler(BaseHTTPRequestHandler):
                         if sent: return self.respond(202, dict(sent, duplicate=True))
                         try: sent = self.server.user_group_message(group, body)  # 插話 while it runs
                         except RuntimeError as exc: return self.error(409, str(exc))
-                        send_remember(self.server, once, sent)
-                        store.save(); return self.respond(202, sent)
+                        store.save(); send_remember(self.server, once, sent); return self.respond(202, sent)  # remembered only once saved: one that was not can be sent again
                     if len(parts) == 4 and parts[3] == 'continue' and self.command == 'POST':
                         body = self.body()
                         if body.get('discard') is True: group.pop('paused', None); store.save(); return self.respond(200, group)
@@ -812,12 +812,13 @@ class Handler(BaseHTTPRequestHandler):
                     if len(parts) == 5 and parts[3] == 'files' and self.command == 'DELETE' and not self.device:
                         found = group_file_path(store, group, parts[4])
                         if not found: return self.error(404, '找不到這個檔案。')
+                        (group.get('fileInfo') or {}).pop(parts[4], None); store.save()
                         with _group_files_lock: found.unlink()  # not while a check is letting files through (#245)
-                        (group.get('fileInfo') or {}).pop(parts[4], None); store.save(); sweep_previews_later(store, force=True)  # its preview pictures go with it
+                        sweep_previews_later(store, force=True)  # its preview pictures go with it
                         return self.respond(200, {'ok': True})
                     if len(parts) >= 5 and parts[3] in ('tasks', 'gates'): return task_route(self, store, group, parts)  # 任務引擎 (taskcheck.py)
                     if len(parts) == 4 and parts[3] == 'stop' and self.command == 'POST':
-                        group_stop_now(self.server, store, group); store.save(); return self.respond(200, group)
+                        group_stop_now(self.server, store, group); self.server._save_later(); return stop_answer(self, store, group)
                     return self.error(404, '找不到資源。')
                 if len(parts) == 3 and parts[:2] == ['api', 'memories'] and self.command == 'DELETE':
                     item = store.find('memories', parts[2])
@@ -872,7 +873,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not bot: return self.error(404, '找不到機器人。')
                     body = self.body()
                     if edit_conflict(bot, body): return self.error(409, EDIT_CONFLICT)  # #162: changed elsewhere since the form opened
-                    candidate = copy.deepcopy(bot); update(candidate, body, 'bot'); validate_selection(candidate, inventory); local_choice(bot, candidate, body, local=not self.via_bridge and self.device is None); notice = auto_on_edit(store, bot, candidate, body); bot.clear(); bot.update(candidate); store.save()
+                    candidate = copy.deepcopy(bot); update(candidate, body, 'bot'); validate_selection(candidate, inventory); local_choice(bot, candidate, body, local=not self.via_bridge and self.device is None); notice = auto_on_edit(store, bot, candidate, body); store.lock.only(bot, candidate, BACK_BOT); bot.clear(); bot.update(candidate); store.save()
                     if (bot.get('intro') or {}).get('source') != intro_source(bot): bot.pop('intro', None); store.save(); self.server.want_intro(bot['id'])  # what it is changed: a new greeting
                     return self.respond(200, dict(bot, **({'autoNotice': notice} if notice else {})))
                 if len(parts) == 3 and parts[:2] == ['api', 'bots'] and self.command == 'DELETE':

@@ -60,6 +60,30 @@ class LateCardTest(unittest.TestCase):
         try: return urllib.request.urlopen(req, timeout=10).status
         except urllib.error.HTTPError as exc: return exc.code
 
+    def test_a_card_stays_up_when_what_it_belongs_to_could_not_be_deleted(self):
+        """Only a card that was still up: one already answered or gone stays so. It works once."""
+        group = dict(id='g1', name='小組', botIds=[self.admin['id'], self.writer_id], hostId='', mode='free', messages=[], status='idle', runId=None, activeJobId=None)
+        with self.store.lock: self.store.data['groups'] = [group]
+        self.end()
+        for n, (path, where) in enumerate((('/api/bots/' + self.admin['id'], {}), ('/api/bots/%s/chats/%s' % (self.admin['id'], self.job['chatId']), {}), ('/api/groups/g1', dict(groupId='g1', chatId=None)))):
+            with self.subTest(path):
+                job = self.reply(**dict(dict(chatId=self.job['chatId']), **where)); args = {'bots': [{'bot_name': '文案', 'jobTitle': '第%d' % n}]}
+                self.ask(dict(bots=[{'bot_name': '文案', 'jobTitle': '不要'}]), job); refused = job['approvals'][0]; self.assertEqual(self.press(refused, 'deny'), 200)
+                self.ask(dict(bots=[{'bot_name': '文案', 'jobTitle': '過期'}]), job); gone = job['approvals'][1]
+                self.ask(args, job); card = job['approvals'][2]
+                with self.store.lock: gone['status'] = 'expired'; job['toolCalls'] = [dict(id=card['toolCallId'], status='completed')]; job['status'] = 'completed'; self.app.expire_job(job['id'])
+                with mock.patch.object(self.store, 'save_main', side_effect=OSError(28, 'full')): self.assertEqual(self.send('DELETE', path), 500)
+                self.assertEqual([a['status'] for a in job['approvals']], ['denied', 'expired', 'pending']); self.assertEqual(job['toolCalls'][0]['status'], 'completed')
+                self.assertEqual((self.press(refused), self.press(gone)), (409, 409)); self.assertNotEqual(self.title(), '第%d' % n)
+                with mock.patch.object(m, 'update_bots_apply', side_effect=m.update_bots_apply) as made: self.assertEqual((self.press(card), self.press(card)), (200, 409))
+                self.assertEqual((made.call_count, self.title()), (1, '第%d' % n))
+        self.assertEqual(self.send('DELETE', '/api/groups/g1'), 200)
+
+    def send(self, method, path):
+        req = urllib.request.Request('http://127.0.0.1:%d%s' % (self.app.server_port, path), None, {'Authorization': 'Bearer local-token'}, method=method)
+        try: return urllib.request.urlopen(req, timeout=10).status
+        except urllib.error.HTTPError as exc: return exc.code
+
     def test_the_bot_goes_on_at_once_and_the_change_is_made_after_its_reply_ended(self):
         args = {'bots': [{'bot_name': n, 'jobTitle': '新'} for n in self.names()]}
         self.assertGreater(len(args['bots']), 10)  # more than ten fit on one card

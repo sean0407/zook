@@ -73,7 +73,7 @@ class TaskRuns:
                     left = task_user_added(group, run) if group.get('runId') == run_id else []  # a stop by the user has already cleared the run
                     if left: group.setdefault('interjectQueued', []).extend(m['id'] for m in left)  # 插話 that came as the run ended: answered right after it
                     run.pop('userAdded', None)
-                    task_board_update(store, group); store.save()
+                    task_board_update(store, group); self._save_later()
             if self.__dict__.get('task_events', {}).get(group_id) is event: self.task_events.pop(group_id, None)
 
     def _task_thread(self, target, *args):
@@ -88,14 +88,14 @@ class TaskRuns:
                         run['hostMissed'] = run.get('hostMissed', 0) + 1
                         task_converge_missed(run)  # it was summing up: tried again, not left waiting
                         if group: group['messages'].append(dict(id=ID(), role='system', content='主持人這一輪出錯了：%s' % str(exc)[:150], createdAt=NOW()))
-                        self.store.save()
+                        self._save_later()
                 elif len(args) == 3:
                     with self.store.lock:
                         group = self.store.find('groups', args[0]); run = (group or {}).get('taskRun') or {}
                         for t in run.get('tasks') or []:
                             if t['id'] == args[2] and t['status'] in ('running', 'verifying'): t['status'] = 'stuck'; t['note'] = 'Zook 內部錯誤：%s' % str(exc)[:150]
                         if run.get('tasks'): task_handoff_orphans(run)
-                        self.store.save()
+                        self._save_later()
                 self.task_poke(args[0])
         th = threading.Thread(target=guarded, daemon=True); th.start()
         return th
@@ -298,7 +298,7 @@ class TaskRuns:
                 if turn is None: task_failed_attempt(task, attempt['summary'])
                 store.save(); self.task_poke(group_id); return
             attempt.update(jobId=turn['job']['id'], state='running')
-            store.save()
+            self._save_later()  # the turn is made: it runs, whatever the disk says
         self._group_job(group_id, turn)
         with store.lock:
             task.pop('resumed', None)  # told once (resume.py)
