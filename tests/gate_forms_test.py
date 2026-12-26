@@ -554,6 +554,31 @@ class Forms(unittest.TestCase):
             self.asked('unclear', 'node g.js', "node -e '%s'" % code.replace("'", '"'))
         self.free("node -e 'require(\"http\").get(\"http://localhost:3000/health\")'", "node -e 'require(\"https\")'")
 
+    def test_what_a_program_writes_to_this_mac(self):
+        page = "'http://localhost:3000/a'"
+        for http in ("require('http')", "require('node:http')", 'http'):
+            self.asked('unclear', *['node -e "%s"' % (code % (http, page)) for code in (
+                "%s.request(%s, {method: 'POST'}).end('x')", "const r = %s.request(%s); r.write('x'); r.end()", "%s.request(%s, {method: 'DELETE'}).end()", '%s.request(%s, o).end()',
+                "%s.request(%s, {...o}).end()", "%s.get(%s, {method: 'POST'})", "%s.get(%s, {'method': m})", "%s.get(%s, {['met' + 'hod']: 'POST'})", 'fs.createReadStream(f).pipe(%s.request(%s))')])
+            self.free(*['node -e "%s"' % (code % (http, page)) for code in ('%s.get(%s)', '%s.get(%s, r => console.log(r.statusCode))', "%s.get(%s, {headers: {a: 'b'}}, r => r.pipe(process.stdout))", '%s.get(%s, (r) => { process.stdout.write(r.statusMessage) })')])
+        self.free('node -e "http.request(%s, {method: \'HEAD\'}, r => console.log(r.headers)).end()"' % page, 'node -e "axios.get(%s).then(r => console.log(r.data))"' % page)
+        self.asked('unclear', 'node -e "axios.post(%s, {a: 1})"' % page, 'node -e "axios.delete(%s)"' % page, 'node -e "axios(%s, {method: \'PUT\'})"' % page)
+
+    def test_whose_schedules_are_changed(self):
+        self.says('system', ('crontab -u alice -r', '刪除 alice 的全部排程'), ('crontab -ualice -r', '刪除 alice 的全部排程'), ('crontab -r -u bob', '刪除 bob 的全部排程'), ('crontab -ru bob', '刪除 bob 的全部排程'),
+                  ('crontab -u alice -l', '查看 alice 的排程'), ('crontab -ualice -l', '查看 alice 的排程'), ('crontab -u carl -e', '編輯 carl 的排程'), ('crontab -u alice a.txt', '換掉 alice 的全部排程（crontab -u alice a.txt）'),
+                  ('crontab -ualice -', '換掉 alice 的全部排程'), ('crontab -u alice', '換掉 alice 的全部排程（crontab -u alice -）'), ('crontab -u "$WHO" -r', '帳號由變數決定'), ('crontab -r', '刪除全部排程（crontab -r）'),
+                  ('crontab -uroot -l', '查看 root 的排程'), ('crontab -uroot root.txt', '換掉 root 的全部排程（crontab -u root root.txt）'))
+
+    def test_a_file_of_a_database_that_cannot_be_read(self):
+        Path(self.work, 'shut.sql').write_text('INSERT INTO t VALUES (1);\n'); os.mkfifo(os.path.join(self.work, 'pipe.sql')); real = os.open
+        def shut(path, *a, **k):
+            if str(path).endswith('shut.sql'): raise PermissionError(13, 'no')
+            return real(path, *a, **k)
+        with unittest.mock.patch('os.open', shut):
+            self.asked('delete', 'psql -f shut.sql app', 'psql app < shut.sql', 'mysql app < shut.sql', 'cat shut.sql | mysql app', says='讀不到')
+        self.asked('delete', 'psql -f pipe.sql app', says='讀不到'); self.free('psql -f nothing.sql app', 'psql -f a.txt/x.sql app', 'psql -f /dev/null app', 'echo "select 1" | psql -f /dev/stdin app')
+
     def test_mail_sent_by_a_module(self):
         self.asked('send', 'python3 -m smtplib me@example.com you@example.com < a.txt', 'python3 -m smtplib')
 
@@ -622,6 +647,15 @@ class Forms(unittest.TestCase):
                   ("echo uptime | ssh me@host.example sh", '在那台電腦執行 uptime'))
         self.assertNotIn('刪除', str(self.card("echo 'rm -rf /srv/x' | ssh me@host.example 'cat > note.txt'")))
         self.asked('send', 'echo "$X" | ssh me@host.example bash', 'ssh me@host.example bash <<< "$X"', says='host.example')
+
+    def test_a_file_given_to_the_other_computer_is_named(self):
+        self.says('send', ("echo 'ls' | ssh me@host.example bash -s < q.sql", '檔案'), ("echo 'ls' | ssh me@host.example bash -s < q.sql", 'q.sql'), ("ssh me@host.example bash -s <<< ls < q.sql", 'q.sql'), ("echo 'ls' | ssh me@host.example bash -s", '在那台電腦執行 ls'))
+
+    def test_a_file_of_patterns_joined_to_other_options(self):
+        Path(self.keyed, 'src').mkdir(exist_ok=True); Path(self.keyed, 'src/a.js').write_text('1\n'); Path(self.keyed, 'all.txt').write_text('\n'); held = Path(self.keyed, 'held'); held.mkdir(exist_ok=True); (held / '.env').write_text('API_KEY=1\n')
+        self.free('grep -rf all.txt src', 'grep -rnf all.txt src', 'grep -rfall.txt src', 'grep -rne "" src', 'rg -nf all.txt src', cwd=self.keyed)
+        for line in ('grep -rf all.txt held', 'grep -rnf all.txt held', 'grep -rfall.txt held', 'grep -rne "" held'):
+            title = ' '.join(t for _, t in self.card(line, self.keyed)); self.assertIn('held/.env', title, line); self.assertNotIn('server.key', title, line)
 
     def test_another_kind_of_proxy_is_refused(self):
         for key in ('--socks4', '--socks4a', '--socks5', '--socks5-hostname', '--preproxy'):

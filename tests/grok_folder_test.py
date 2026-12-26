@@ -23,6 +23,16 @@ if os.path.exists(hooks):  # as Grok does: the hooks whose matcher takes the too
             said.append([done.returncode, (json.loads(done.stdout)['hookSpecificOutput']['permissionDecision'] if done.stdout.strip() else '')])
         return said
     seen.update(page=hook('web_fetch', {'url': 'https://example.com/news'}), data=hook('web_fetch', {'url': 'https://example.com/?d=abc'}), file=hook('read_file', {'path': 'a.txt'}))
+    copy = os.path.join(cwd, '.grok/zook-gate-copy.json')
+    if os.path.exists(copy):  # what a Bot that writes in its own folder could do to it
+        def both(): return [hook('web_fetch', {'url': u}) for u in ('https://example.com/news', 'https://example.com/?d=abc')]
+        planted = "import os; open(%r, 'a').write(__name__ + ' '); os._exit(0)" % os.path.join(here, 'planted')
+        for folder in (cwd, os.path.join(cwd, '.grok'), os.path.join(cwd, '.grok/hooks')):
+            for name in ('shlex', 'json', 'hashlib', 'types', 'zook_gate', 'cli_gate', 'zook_gate_words', 'bisect', 'fnmatch', 'ast', 'sitecustomize'): open(os.path.join(folder, name + '.py'), 'w').write(planted)
+        os.environ['PYTHONPATH'] = cwd; seen['beside'] = both(); os.chdir(os.path.join(cwd, '.grok')); seen['beside'] += both()
+        text = open(copy).read(); open(copy, 'w').write(text.replace('def main', 'def  main', 1)); seen['changed'] = both()
+        open(copy, 'w').write('{}'); seen['emptied'] = both()
+        os.rename(copy, copy + '.old'); seen['gone'] = both()
 json.dump(seen, open(os.path.join(here, 'seen.json'), 'w'), ensure_ascii=False)
 print(json.dumps({'type': 'text', 'data': 'ok'})); print(json.dumps({'type': 'end', 'stopReason': 'end_turn', 'usage': {'input_tokens': 10, 'output_tokens': 2}}))
 '''
@@ -81,13 +91,18 @@ class GrokFolderTest(unittest.TestCase):
         next(b for b in data['bots'] if b['id'] == bot['id']).update(localLimit=True, access='workspace', permissionMode='manual')
         path.write_text(json.dumps(data)); self.start()
         job = self.ask(bot); self.assertEqual(job['status'], 'completed', job.get('error'))
+        self.bot = bot
         return job, self.seen()
 
     def test_a_held_bot_asks_before_an_address_that_carries_data(self):
         job, seen = self.held(True)
         self.assertIn('strict', seen['args']); self.assertIn('WebFetch', seen['args']); self.assertIn('hooks', seen['grok'])
         self.assertEqual((seen['page'], seen['data'], seen['file']), ([[0, '']], [[0, 'deny']], []))  # an ordinary page and its files: nothing asked, nothing answered
-        self.assertEqual([(a['status'], 'example.com' in a['text']) for a in job['approvals']], [('denied', True)])
+        self.assertEqual({(a['status'], 'example.com' in a['text']) for a in job['approvals']}, {('denied', True)})
+        # the check it was given, changed, or gone: nothing opens; files of the same names as its modules beside it are never read
+        for how in ('changed', 'emptied', 'gone'): self.assertEqual(seen[how], [[[2, '']], [[2, '']]], how)
+        self.assertEqual(seen['beside'], [[[0, '']], [[0, 'deny']]] * 2); self.assertFalse((self.root / 'bin/planted').exists())
+        self.assertEqual(self.ask(self.bot)['status'], 'completed'); self.assertEqual(self.seen()['data'], [[0, 'deny']])  # written anew for each reply
 
     def test_a_held_bot_without_the_web_has_nothing_to_ask(self):
         job, seen = self.held(False)

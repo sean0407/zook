@@ -15,7 +15,7 @@ Usage: cli_gate.py codex|grok|antigravity|gemini|claude (claude: only its WebFet
 Anything unexpected is a refusal: exit 2, which every one of them treats as "do not run it".
 """
 import collections, json, os, re, shlex, signal, sys, urllib.parse
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+if 'zook_gate' not in sys.modules: sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # there already: the checked copy a held Grok runs, whose folder is not to be trusted
 import zook_gate  # noqa: E402  (next to this file)
 
 # Each CLI's own tool names, as the names zook_gate.py reads (its SHELL_TOOLS, READ_TOOLS, WRITE_TOOLS, 'delete').
@@ -79,27 +79,38 @@ PATCHERS = ('apply_patch', 'applypatch')  # Codex puts this program on its shell
 PATCH_TEXT = re.compile(r'\*\*\* Begin Patch.*?(?:\*\*\* End Patch|\Z)', re.S)
 
 
-def _patch_folders(command, folder='', depth=0):
-    """The folder, from the command's own, of each apply_patch a shell line runs (after its cds, and in the script of a bash -c)."""
-    fed = []; own, _, unsure = zook_gate.shell_lines(command, fed=fed)
-    parts, out = zook_gate._split(zook_gate._without_inner(command if fed or unsure else own))[0], []
-    for part in parts:
-        words = zook_gate._start(zook_gate._redirects(part)[0]); name, args = os.path.basename(words[0]) if words else '', words[1:]
-        if name == 'cd' and args: folder = os.path.join(folder, zook_gate._expand(args[-1]))
-        if name in PATCHERS and args[:1] not in (['--help'], ['-h'], ['--version']): out.append(folder)
-        if name in zook_gate.SHELLS and depth < 4:
-            script = next((args[i + 1] for i, a in enumerate(args[:-1]) if re.fullmatch(r'-[a-z]*c[a-z]*', a)), '')
-            out += _patch_folders(script, folder, depth + 1) if script else []
+def _patch_places(command, depth=0):
+    """For each apply_patch a shell line runs: (the folder it runs in, or None when not known; every folder it may run in, or None when one
+    cannot be known). Followed as the card's paths are (_here): a cd in ( … ), $( … ) or another shell ends with it."""
+    gate, fed = zook_gate, []; own, _, unsure = gate.shell_lines(command, fed=fed)
+    text = command if fed or unsure else own; out = []
+    parts = gate._split(gate._without_inner(text))[0]; frame = gate._frame(parts, gate._JOINS[0], None, bool(fed or unsure))
+    gate._LINES.append(text); gate._AT.append(frame); gate._FOLDERS[0] = {}
+    try:
+        for inner in gate._inner(text) if depth < 4 else (): out += _patch_places(inner, depth + 1) if inner else []
+        for n, part in enumerate(parts):
+            frame['at'] = n; words = gate._start(gate._redirects(part)[0]); name, args = os.path.basename(words[0]) if words else '', words[1:]
+            if name in PATCHERS and args[:1] not in (['--help'], ['-h'], ['--version']): out.append((None if gate._elsewhere(frame) else gate._here(), gate._folders()))
+            if name in gate.SHELLS and depth < 4:
+                script = next((args[i + 1] for i, a in enumerate(args[:-1]) if re.fullmatch(r'-[a-z]*c[a-z]*', a)), '')
+                out += _patch_places(script, depth + 1) if script else []
+    finally: gate._LINES.pop(); gate._AT.pop(); gate._FOLDERS[0] = {}
     return out
 
 
-def _patches(command):
-    """[(patch, folder)] a shell line applies with apply_patch; the patch is None when what it changes is not on the line."""
+def _patches(command, cwd):
+    """[(patch, folder, folders)] a shell line applies with apply_patch (the folders as in _patch_places); the patch is None when what it
+    changes is not on the line."""
     if not any(p in command for p in PATCHERS): return []
-    folders = _patch_folders(command)
-    if not folders: return []
+    held, zook_gate._CWD[0] = zook_gate._CWD[0], cwd
+    try: places = _patch_places(PATCH_TEXT.sub(lambda m: 'PATCH' if m.group().endswith('End Patch') else m.group(), command))  # its text moves nothing
+    finally: zook_gate._CWD[0] = held
+    if not places: return []
     texts = [t if '\n' in t else t.replace('\\n', '\n') for t in PATCH_TEXT.findall(command)]  # $'…\n…', printf '…\n…'
-    return [(_patch_data(t), folders[min(i, len(folders) - 1)]) for i, t in enumerate(texts)] + [(None, f) for f in folders[len(texts):]]
+    if len(texts) != len(places) and any(p != places[0] for p in places):  # which patch goes where is not known
+        every = None if any(p[1] is None for p in places) else list(dict.fromkeys(f for p in places for f in p[1]))
+        places = [(None, every)] * len(places)
+    return [(_patch_data(t),) + places[min(i, len(places) - 1)] for i, t in enumerate(texts)] + [(None,) + p for p in places[len(texts):]]
 
 
 def _whole(path, lines):
@@ -250,9 +261,10 @@ def read_event(kind, event):
     tool = NAMES.get(low, tool)
     shell = tool.lower() in zook_gate.SHELL_TOOLS  # Bash, as Codex names it in its event, too
     if shell and not (isinstance(data.get('command'), str) and data['command'].strip()): raise ValueError('command')  # a command it cannot read: refused
-    if shell and kind == 'codex': data.update(opens=_opens(data['command']), patches=_patches(data['command']))
+    if shell and kind == 'codex': data['opens'] = _opens(data['command'])
     cwd, where = str(event.get('cwd') or ''), str(data.pop('_cwd', '') or '')
     cwd = os.path.join(cwd, where) if where else cwd  # a relative folder is from where the CLI is
+    if shell and kind == 'codex': data['patches'] = _patches(data['command'], cwd)
     return tool, data, cwd, str(ident or '')[:100]
 
 
@@ -307,15 +319,37 @@ def _with_patches(tool, data, cwd, patches):
         return real(first + rest, whole) if len(first + rest) <= zook_gate.MAX_ACTIONS else real(first, whole) and real(rest, whole)
     try:
         zook_gate.ask = collect
-        for patch, folder in patches:
-            if not patch: held.append(zook_gate._hit('unclear', '（apply_patch 要改的內容看不到）')); continue
-            allowed, why = decide('apply_patch', patch, os.path.join(cwd, folder))
+        for patch, folder, folders in patches:
+            if not patch: collect([zook_gate._hit('unclear', '（apply_patch 要改的內容看不到）')]); continue
+            fixed = all(os.path.isabs(zook_gate._expand(p)) for p in patch['paths'])
+            allowed, why = decide('apply_patch', dict(patch), folder or cwd) if folder or fixed else _patch_anywhere(patch, cwd, folders)
             if not allowed: return allowed, why
         if len(held) > zook_gate.MAX_ACTIONS: return False, '這一步要做太多件需要核准的事，一張核准卡放不下。請分成幾次。'
         zook_gate.ask = ask
         allowed, why = decide(tool, data, cwd)
     finally: zook_gate.ask = real
     return (allowed, why) if not allowed or asked else _asked(held, False)
+
+
+NOWHERE = '（看不出是哪個資料夾）'
+
+
+def _patch_anywhere(patch, cwd, folders):
+    """decide() for a patch whose folder is not known: judged in every folder it may be in, the strictest counting, and what depends on
+    the folder says so, so that the card never names a file of the same name elsewhere. No folder known at all: asked."""
+    ask, seen = zook_gate.ask, []
+    try:
+        for folder in (folders or [cwd]) + [os.path.join(cwd, NOWHERE)]:  # the last: what is asked there too does not depend on the folder
+            one = []; zook_gate.ask = lambda actions, whole=False: one.extend(actions) or True
+            allowed, why = decide('apply_patch', dict(patch), folder)
+            if not allowed and NOWHERE not in folder: return allowed, why
+            seen.append((folder, one))
+    finally: zook_gate.ask = ask
+    same, found = seen.pop()[1], [] if folders else [zook_gate._hit('unclear', '（看不出 apply_patch 改的是哪個資料夾裡的檔案）')]
+    for folder, actions in seen:
+        found += [(k, t) if (k, t) in same else (k, t.replace(zook_gate._where(folder).rstrip('/') + '/', '') + NOWHERE) for k, t in actions]
+    if any(len(t) > zook_gate.MAX_TITLE for _, t in found): return False, '看不出 apply_patch 改的是哪個資料夾，檔名又太長，一張核准卡放不下。請寫出完整的資料夾再試。'
+    return (True, '') if not found or ask(list(dict.fromkeys(found))) else (False, '')
 
 
 def _asked(actions, whole=True):

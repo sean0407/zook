@@ -126,6 +126,28 @@ class Inputs(unittest.TestCase):
         self.assertEqual(self.check('codex', 'Bash', {'command': "bash -c \"apply_patch '*** Begin Patch\n*** Delete File: notes.txt\n*** End Patch'\""}), ['delete'])
         self.assertEqual(self.check('codex', 'Bash', {'command': 'apply_patch < change.patch'}), ['unclear'])  # what it changes is not on the line
 
+    def test_the_folder_of_a_patch_given_to_a_command(self):
+        for name in ('sub', 'other'): (self.work / name).mkdir(); (self.work / name / 'notes.txt').write_text('x\n')
+        patch = "apply_patch '%s'" % self.whole_patch('*** Delete File: notes.txt')['command'].rstrip('\n')
+        def named(line):
+            self.assertIn('delete', self.check('codex', 'Bash', {'command': line}), line); self.assertEqual(len(self.asked), 1, line)
+            return ' '.join(t for actions in self.asked for _, t in actions)
+        for before in ('(cd sub && ls); ', '(cd sub; ls)\n', 'x=$(cd sub && ls); ', "bash -c 'cd sub && ls'; ", 'cd sub | cat; ', '(cd sub) && ', 'cd sub && cd .. && '):
+            title = named(before + patch); self.assertIn('/notes.txt', title, before); self.assertNotIn('sub/', title, before); self.assertNotIn('看不出', title, before)
+        for line in ('cd sub && ' + patch, 'cd sub; ' + patch, '(cd sub && %s)' % patch, '(cd other); cd sub && ' + patch, 'x=$(cd sub && %s)' % patch, 'cd other && (cd ../sub && %s)' % patch):
+            title = named(line); self.assertIn('sub/notes.txt', title, line); self.assertNotIn('看不出', title, line)
+        for line in ('false && cd sub; ' + patch, 'if true; then cd sub; fi; ' + patch, 'cd sub || cd other; ' + patch, 'cd "$D" && ' + patch, 'env -C sub ' + patch, 'cd none; ' + patch):
+            title = named(line); self.assertIn('看不出是哪個資料夾', title, line); self.assertNotIn('sub/', title, line); self.assertNotIn(str(self.work), title, line)
+
+    def test_a_patch_in_a_folder_not_known_is_judged_in_each(self):
+        (self.work / 'sub').mkdir(); (self.work / 'sub' / 'only.txt').write_text('x\n')
+        empties = "apply_patch '%s'" % self.whole_patch('*** Add File: only.txt')['command'].rstrip('\n'); adds = "apply_patch '%s'" % self.whole_patch('*** Add File: new.txt', '+x')['command'].rstrip('\n')
+        self.assertEqual(self.check('codex', 'Bash', {'command': 'false && cd sub; ' + empties}), ['delete'])  # in one of them a file is emptied
+        self.assertEqual(self.check('codex', 'Bash', {'command': 'false && cd sub; ' + adds}), [])
+        self.assertIn('unclear', self.check('codex', 'Bash', {'command': 'cd "$D" && ' + adds}))  # it may be any folder
+        full = "apply_patch '%s'" % self.whole_patch('*** Delete File: %s' % self.full)['command'].rstrip('\n')
+        self.assertEqual(self.check('codex', 'Bash', {'command': 'false && cd sub; ' + full}), ['delete']); self.assertNotIn('看不出', str(self.asked))
+
     def test_ordinary_patches_given_to_a_command_go_ahead(self):
         self.assertEqual(self.in_a_command('*** Add File: new.txt', '+hello'), [])
         self.assertEqual(self.in_a_command('*** Update File: notes.txt', '@@', '-第一行', '+改過', ' 第二行'), [])

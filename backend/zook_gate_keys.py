@@ -189,10 +189,20 @@ def _search_keys(name, args, folders, more=()):
     return list(dict.fromkeys(out))
 
 
+def _apart(args, valued):
+    """grep's -rf FILE as -r -f FILE, and -rfFILE and -ne '' too: the word after them is a pattern or a file of patterns, no folder."""
+    out, letters = [], {v[1] for v in valued if len(v) == 2}
+    for i, a in enumerate(args):
+        if a == '--': return out + args[i:]
+        k = next((k for k, c in enumerate(a) if k and c in letters), 0) if re.match(r'-[A-Za-z]', a) else 0
+        out += [w for w in ([a[:k]] if k > 1 else []) + ['-' + a[k]] + [a[k + 1:]] if w] if k and a[k] in 'ef' else [a]
+    return out
+
+
 def _every_line_keys(name, args):
     """The key files grep '' FILE or grep -f PATTERNS FILE prints: main's rules are asked without these patterns, so this only adds."""
     if _TEXT[0]: return []
-    valued = RG_VALUED if name in ('rg', 'ripgrep') else UGREP_VALUED if name == 'ugrep' else GREP_ONLY_VALUED; opts = _options(args)
+    valued = RG_VALUED if name in ('rg', 'ripgrep') else UGREP_VALUED if name == 'ugrep' else GREP_ONLY_VALUED; args = _apart(args, valued); opts = _options(args)
     files = [v for i in range(len(opts)) for v in [_short_value(args, i, valued - {'-f'}, 'f')] if v] + [a.split('=', 1)[1] if '=' in a else ''.join(args[i + 1:i + 2]) for i, a in enumerate(opts) if a.split('=', 1)[0] == '--file']
     if NO_PATTERN not in args and not files: return []
     held = []

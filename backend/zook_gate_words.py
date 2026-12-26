@@ -76,11 +76,29 @@ CODE_NET = re.compile(r'\b(?:https?(?:[\'\"]\s*\)+)?\.(?:request|get)\s*\(|axios
 CODE_LOCAL = re.compile(r'(?:\bhttps?(?:[\'"]\s*\)+)?\.(?:get|request)|\baxios(?:\.\w+)?|\bWebSocket|\bHTTPConnection|\bcreate_connection|\bURI\.open|\bfile_get_contents)\s*\(\s*\(?\s*([\'"`])(?:(?:https?|wss?)://)?(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:/[^\'"`$\n]*)?\1\s*[,)]', re.I)  # a page on this Mac
 
 
+GET_ONLY = re.compile(r'\bmethod[\'"]?\s*:\s*([\'"`])(?:GET|HEAD)\1', re.I)
+NODE_REST = re.compile(r'\s*(?:(?:async\s+)?(?:function\b|\([^()]*\)\s*=>|\w+\s*=>)|\{(?:[^{}\[]|\{[^{}\[]*\})*\})')  # after the address: what is done with the answer, or settings in full
+NODE_WRITES = re.compile(r'(?<!process\.stdout)(?<!process\.stderr)\.write\s*\(|\.end\s*\(\s*[^)\s]|\.pipe\s*\((?!\s*(?:process\.std|fs\.createWriteStream))|\bpipeline\s*\(|[\'"](?:write|end|pipe)[\'"]')
+
+
+def _only_reads(found, code):
+    """A call to a page on this Mac that CODE_LOCAL found is no sending: for Node's http and axios, only when it surely just reads
+    (GET or HEAD, with nothing written to it); one that cannot be told is asked."""
+    call = re.match(r'(axios|https?)(?:([\'"])\s*\)+)?(?:\.(\w+))?\s*\(', found.group(), re.I)
+    if not call: return True  # Python, Ruby, PHP
+    kind, brought, verb = call.group(1).lower(), call.group(2), (call.group(3) or '').lower()
+    rest = code[found.end():]
+    if found.group().endswith(',') and (not NODE_REST.match(rest) or '...' in NODE_REST.match(rest).group()): return False
+    if re.search(r'\bmethod\b', GET_ONLY.sub(' ', code), re.I): return False
+    if kind == 'axios': return verb in ('', 'get', 'head') and not re.search(r'\bdata[\'"]?\s*:', rest)
+    return verb == 'get' or not brought and not NODE_WRITES.search(code)
+
+
 def code_hints(code):
     """The program's text may delete, send out or reach keys: main's words for it, and more ways to write the same (a page on this Mac is no sending)."""
     if CODE_HINTS.search(code) or CODE_MORE.search(code): return True
     if not CODE_NET.search(code): return False
-    left, here = CODE_LOCAL.subn(' ', code)
+    left = CODE_LOCAL.sub(lambda m: ' ' if _only_reads(m, code) else m.group(), code); here = left != code
     return bool(CODE_NET.search(re.sub(r'\baxios\s*=\s*require\(\s*[\'"]axios[\'"]\s*\)|\bimport\s+(?:axios\s+from\s+[\'"]axios[\'"]|WebSocket\s+from\s+[\'"]ws[\'"])', ' ', left) if here else left))
 
 

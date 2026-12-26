@@ -52,6 +52,7 @@ def _service_loses(name, args, text=''):
         named = lambda m: '、'.join(mid(' '.join(re.sub(r'["`]', '', w).split()), 60) for w in re.findall(SQL_NAME, m.group(4)))
         found = [SQL_SAID[(m.group(1) or m.group(2) or m.group(3)).lower()] % (' ' + named(m) if named(m) else '（看不出名稱）') for m in SQL_LOSES.finditer(' '.join(args) + ' ' + text)]
         if not found and SQL_TOO_LONG in text: return '（%s 要執行的檔案太大，讀不完，可能會刪除資料）' % name
+        if not found and SQL_UNREAD in text: return '（%s 要執行的檔案讀不到，可能會刪除資料）' % name
         return '%s（%s）' % (mid(_few(found, 2), 150), name) if found else ''
     found = SERVICE_LOSES[name].match(_service_words(args))
     if not found: return ''
@@ -81,13 +82,17 @@ def _sql_files(name, args, whole):
         if _writes(one): text += '\n' + whole
         for place in _resolved(one) or [one]:
             try: data = _script_bytes(_abs(place))
-            except OSError: continue
+            except (FileNotFoundError, NotADirectoryError): continue  # no such file: nothing runs
+            except OSError:
+                if not str(place).startswith('/dev/'): text += '\n' + SQL_UNREAD  # there, but what it deletes is not known
+                continue
             if data is None: text += '\n' + SQL_TOO_LONG; continue
             _script_read(_abs(place), data); text += '\n' + data.decode('utf-8', 'replace')
     return text
 
 
 SQL_TOO_LONG = '\ue3fe'  # a file too big to read: what it deletes is not known
+SQL_UNREAD = '\ue3fd'  # one Zook may not read, or that is no plain file
 
 
 # ---- sign-in tokens and passwords shown

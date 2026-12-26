@@ -181,9 +181,9 @@ def claude_gate_after(store, env, gate, used_tools):
 CLI_GATE_KINDS = ('codex', 'grok', 'antigravity')
 
 
-def cli_gate_hook(kind, wait, *more):
+def cli_gate_hook(kind, wait):
     """The hook handler for one of CLI_GATE_KINDS: it waits a minute longer than the check itself, and anything but an answer refuses."""
-    return {'type': 'command', 'command': gate_command('cli_gate.py', kind, *more) + ' || exit 2', 'timeout': int(wait) + 60}
+    return {'type': 'command', 'command': gate_command('cli_gate.py', kind) + ' || exit 2', 'timeout': int(wait) + 60}
 
 
 def codex_gate_args(wait):
@@ -193,17 +193,30 @@ def codex_gate_args(wait):
     return ['--dangerously-bypass-hook-trust', '-c', 'hooks.PreToolUse=[{hooks=[{type="command",command=%s,timeout=%d,onFailure="block"}]}]' % (json.dumps(hook['command']), hook['timeout'])]
 
 
+# Runs the check from one file, only when it is exactly what Zook wrote: read once, compared, and run from memory. -I: no folder but
+# Python's own is looked in for modules. Whatever fails ends in a refusal.
+HELD_GATE = """import hashlib, json, sys, types
+with open(sys.argv[1], 'rb') as f: data = f.read()
+if hashlib.sha256(data).hexdigest() != sys.argv[2]: sys.exit(2)
+parts = json.loads(data.decode('utf-8'))
+gate = sys.modules['zook_gate'] = types.ModuleType('zook_gate'); gate.__file__, gate._PARTS = sys.argv[1], parts
+exec(compile(parts['zook_gate.py'], 'zook_gate.py', 'exec'), gate.__dict__)
+sys.argv = ['cli_gate.py'] + sys.argv[3:]
+exec(compile(parts['cli_gate.py'], 'cli_gate.py', 'exec'), {'__name__': '__main__', '__file__': gate.__file__})"""
+
+
 def grok_gate_file(grok_dir, wait, held=False):
     """Grok reads hooks from the trusted workspace's .grok/hooks (a folder of Zook's, removed after the reply); failClosed: a crash refuses.
-    held: its strict sandbox keeps it in its folder, so only the pages it opens are looked at, by a copy of the check it can read there
-    (as its copy of tool_server.py); no other tool is asked or answered for."""
+    held: its strict sandbox reads its own folder only, so the pages it opens are looked at by a copy of the check kept there; no other
+    tool is asked or answered for. The Bot may write in that folder, but not to this hook file (Grok write-denies the hook files that are
+    there when it starts), so the hook itself holds what the copy must be (HELD_GATE): a copy changed or gone refuses."""
     folder = pathlib.Path(grok_dir) / 'hooks'; folder.mkdir(mode=0o700, exist_ok=True)
     hook = dict(cli_gate_hook('grok', wait), failClosed=True); group = {'hooks': [hook]}
     if held:
-        copy = pathlib.Path(grok_dir) / 'gate'; copy.mkdir(mode=0o700, exist_ok=True)
-        here = pathlib.Path(__file__).parent
-        for part in [here / 'cli_gate.py'] + sorted(here.glob('zook_gate*.py')): shutil.copyfile(str(part), str(copy / part.name))
-        hook['command'] = cli_gate_hook('grok', wait, 'web')['command'].replace(shlex.quote(str(here / 'cli_gate.py')), shlex.quote(str(copy / 'cli_gate.py')))
+        here = pathlib.Path(__file__).parent; copy = pathlib.Path(grok_dir) / 'zook-gate-copy.json'
+        data = json.dumps({p.name: p.read_text(encoding='utf-8') for p in [here / 'cli_gate.py'] + sorted(here.glob('zook_gate*.py'))}).encode('utf-8')
+        copy.write_bytes(data)
+        hook['command'] = ' '.join(map(shlex.quote, [gate_python(), '-I', '-c', HELD_GATE, str(copy), hashlib.sha256(data).hexdigest(), 'grok', 'web'])) + ' || exit 2'
         group['matcher'] = 'WebFetch|web_fetch'
     (folder / 'zook-gate.json').write_text(json.dumps({'hooks': {'PreToolUse': [group]}}), encoding='utf-8')
 
