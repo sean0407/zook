@@ -40,7 +40,7 @@ MODERATOR_RULES['split_check'] = ['現在輪到你查核。照主持人分派給
                                   '只讀：不要修改、重做或另存任何檔案，也不要對外動作。', _NO_MENTION]
 MODERATOR_RULES['split_resave'] = ['你剛才說交了檔案，但 Zook 檢查到群組檔案裡沒有。只把那些檔案存好，不要改內容或做別的事。',
                                    '存好後用一兩句話回報存了哪些檔名；存不了就直接說存不了和原因，不要說已經存好。', _NO_MENTION]
-MODERATOR_RULES['split_plan'] = MODERATOR_RULES['split_plan'][:-1] + ['成員會同時開始，不要派需要等別人交件的工作；有先後的合併給同一位。', '負責查核或驗收的成員，Zook 會等其他成員交件後才請他查核；他那一行寫要查什麼。', _NO_MENTION]
+MODERATOR_RULES['split_plan'] = MODERATOR_RULES['split_plan'][:-1] + ['成員會同時開始。真的要用到別人的成果才能做的，寫成「成員名稱（等 前面成員的名稱）：要做的事」，名稱照成員名單寫；Zook 會等前面的人交出後才請他開始，並讓他看得到成果。可以同時做的不要寫「等」。', '負責查核或驗收的成員，Zook 會等其他成員交件後才請他查核；他那一行寫要查什麼。', _NO_MENTION]
 
 
 CHECK_MODES = ('auto', 'none', 'same', 'pick')  # the group form's 驗收方式 (#296); 'name' (or none) is a group from before it
@@ -330,6 +330,49 @@ def verify_again(task):
     """A check that runs again (stopped, restarted, retried) keeps the files it is for."""
     need = (task.get('verify') or {}).get('need')
     return dict(state='waiting', **({'need': need} if isinstance(need, dict) else {}))
+
+
+NO_CHECK_NOTE = '依設定不驗收'
+
+
+def group_unchecked(group):
+    """Whether the group's 驗收方式 is 不驗收: nobody checks, in 任務引擎 too."""
+    return (group or {}).get('checkMode') == 'none'
+
+
+def task_report_cut(store, group, last):
+    """不驗收: whether the reply that reported this work did not end well (stopped, or its CLI failed), so nobody would notice what is
+    missing: the work is not done."""
+    job = store.find('jobs', last['jobId']) if store is not None and last.get('jobId') and group_unchecked(group) else None
+    return bool(job) and job.get('status') != 'completed'
+
+
+def task_to_check(store, group, task, verify, looked=False):
+    """store.lock held. The one way finished work goes on to its check. 不驗收: it is done as it is (never counted as checked), unless
+    files it handed in are not there: then it goes back to save them. looked: the caller has just looked for them, holding the files' lock."""
+    if not group_unchecked(group): task.update(status='verifying', verify=verify); return
+    last = (task.get('attempts') or [{}])[-1]; job = (store.find('jobs', last['jobId']) if last.get('jobId') else None) or {}
+    if task_report_cut(store, group, last):
+        why = '回報後%s，沒有正常結束' % ('回覆被停止' if job.get('status') == 'cancelled' else 'CLI 出錯'); task.pop('verify', None)
+        last.update(state='failed', outcome='failed', summary=('%s。原本的回報：%s' % (why, last.get('summary') or ''))[:600])
+        task_failed_attempt(task, why + '。確認做到哪裡、檔案都存好了再回報。', job); return
+    gone = []
+    if not looked:
+        name = task_member_name(store, task['assignee']); msg = find_message(group, job.get('messageId')) or {}
+        with _group_files_lock:
+            pool = {e.name for e in _plain_files(group_files_dir(store, group['id']))}
+            gone = [n for n in verify['need'] if n not in pool] if verify.get('need') else task_files_missing(
+                store, group, name, last, msg, task.get('spec', '') + '\n' + str((group.get('taskRun') or {}).get('goal') or ''), [a.get(k) for m in group_files_given(group) for a in m for k in ('name', 'origName')], task['assignee'])
+    if not gone: task.update(status='done', verify=dict(state='skipped'), note=NO_CHECK_NOTE); task.pop('missingFiles', None); return
+    task.pop('verify', None); task['missingFiles'] = gone[:10]
+    last.update(state='failed', outcome='failed', summary=('回報交了 %s，但群組檔案裡找不到。原本的回報：%s' % ('、'.join(gone), last.get('summary') or ''))[:600])
+    task_failed_attempt(task, '你回報交了 %s，但群組檔案裡找不到，可能沒有存成功。把檔案存到群組檔案後再回報。' % '、'.join(gone), job or None)
+    group['messages'].append(dict(id=ID(), role='system', createdAt=NOW(), content='%s 回報交了 %s，但群組檔案裡找不到；%s' % (name, '、'.join(gone), '先退回給它補存。' if task['status'] == 'ready' else task.get('note') or '')))
+
+
+def task_reported_note(group):
+    """What a stopped task that had already reported done says about pressing 重試."""
+    return '工作本身已經回報完成，' + ('按「重試」就算完成（依設定不驗收）。' if group_unchecked(group) else '重試只會重新驗收。')
 
 
 def task_files_kept(store, group, msg, attempt=None, owner=''):

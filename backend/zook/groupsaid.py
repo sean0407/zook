@@ -57,7 +57,7 @@ def group_missed(store, group):
     """Lock held. [(member id, why, whether it did answer earlier)]: whose part of this ask did not come in, or whose last reply failed."""
     done, why = set(), {}
     for m in group['messages'][_ask_start(group):]:
-        if m.get('role') == 'system' and m.get('missed'): why.setdefault(m['missed'], '在忙或不能回覆') if m['missed'] not in done else None
+        if m.get('role') == 'system' and m.get('missed'): why.setdefault(m['missed'], m.get('held') or '在忙或不能回覆') if m['missed'] not in done else None
         if m.get('role') != 'assistant' or m.get('taskId') or m.get('status') == 'running': continue
         if m.get('status') == 'completed' and m.get('content'): done.add(m.get('botId')); why.pop(m.get('botId'), None)
         else: why[m.get('botId')] = '回覆被停止' if m.get('status') == 'cancelled' else '回覆失敗'
