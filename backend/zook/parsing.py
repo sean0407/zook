@@ -7,21 +7,22 @@ _SECRET_VALUE = r"""(?:\\?"(?:[^"\\]|\\[^"])*\\?"|'[^']*'|[^\s"'&]+)"""
 # A whole name with one of these words in it, looked for once per name (never from every letter of it), so a long line takes no longer than
 # its length. A count of tokens (max_tokens: 4096) is no secret.
 _SECRET_NAME = (r'(?<![a-z0-9_-])(?=[a-z0-9_-]*?(?:token|secret|password|passwd|pwd|api[_-]?key|access[_-]?key|private[_-]?key|credential))'
-                r'(?![a-z0-9_-]*tokens\\?["\']?\s*[=:]\s*\\?["\']?[\d,.]+(?![\w-]))[a-z0-9_-]+')
+                r'(?![a-z0-9_-]*tokens\\?["\']?\s*[=:]\s*\\?["\']?(?:\d{1,12}|\d{1,3}(?:,\d{3}){1,4})[.,;)\]}，。；、）]{0,4}(?:\s|\\?["\']|$))[a-z0-9_-]+')
 _COMMAND_SECRETS = (
     (re.compile(r"""(?i)(authorization\\?["']?\s*[:=]\s*\\?["']?)[^"'\\\n]+"""), r'\1[redacted]'),
-    (re.compile(r"""(?i)((?:set-)?\bcookie\\?["']?\s*[:=]\s*\\?["']?)(?=[^\s=;"']+=)[^"'\\\n]+"""), r'\1[redacted]'),
     (re.compile(r'(?i)(\bbearer\s+)[a-z0-9._~+/=-]{8,}'), r'\1[redacted]'),
     (re.compile(r'\b(?:sk|pk|rk|xai|ghp|gho|ghs|github_pat|glpat|hf|xox[abprs])[-_][-_A-Za-z0-9]{10,}|\bAIza[-_A-Za-z0-9]{12,}|\bAKIA[0-9A-Z]{12,}|\bya29\.[-\w]{10,}|\beyJ(?:(?!\beyJ)[\w-]){8,}\.[\w-]{8,}\.[\w-]{4,}'), '[redacted]'),
     (re.compile(r'(?i)(://[^/\s:@]+:)[^/\s@]+@'), r'\1[redacted]@'),
     (re.compile(r"""(?i)((?:^|\s)(?:-u|--user)[= ]+(?![= ])["']?[^\s:"']+:)[^\s"']+"""), r'\1[redacted]'),
     (re.compile(r'(?i)(\bsshpass\s+-p\s*)\S+'), r'\1[redacted]'),
-    (re.compile(r'(?i)(\b(?:mysql|mysqldump|mariadb)\b(?:(?!\b(?:mysql|mariadb))[^|;&\n])*?\s-p)(?=\S)\S+'), r'\1[redacted]'),
+    (re.compile(r'(?i)(\b(?:mysql|mysqldump|mariadb)\b(?:(?!\b(?:mysql|mysqldump|mariadb)\b)[^|;&\n])*?\s-p)(?=\S)\S+'), r'\1[redacted]'),
     (re.compile(r'(?i)([?&](?=[a-z0-9_-]*?(?:key|token|secret|sig|auth|password))[a-z0-9_-]+=)[^&\s"\']+'), r'\1[redacted]'),
     (re.compile(r'(?i)(--?(?:password|passwd|pass|token|secret|api-?key)[= ]+)' + _SECRET_VALUE), r'\1[redacted]'),
+    (re.compile(r"""(?i)(""" + _SECRET_NAME + r"""\\?["']?\s*[=:]\s*)""" + _SECRET_VALUE), r'\1[redacted]'),
+    # Last, so a name inside what follows one of these is read first.
+    (re.compile(r"""(?i)((?:set-)?\bcookie\\?["']?\s*[:=]\s*\\?["']?)(?=[^\s=;"']{1,200}=)[^"'\\\n]+"""), r'\1[redacted]'),
     (re.compile(r"""(?i)(?<![a-z0-9_-])(key\\?["']?\s*[=:]\s*\\?["']?)(?:(?=[^\s"'&]{0,200}\d)(?=[^\s"'&]{0,200}[a-z])[a-z0-9._~+/=-]{8,}|[a-z0-9._~+/=-]{20,})"""), r'\1[redacted]'),
     (re.compile(r"""((?:密碼|金鑰|權杖|通行碼)\s*(?:[：:=]|是|為)\s*["'「]?)[!#-&(-~]{4,}"""), r'\1[redacted]'),
-    (re.compile(r"""(?i)(""" + _SECRET_NAME + r"""\\?["']?\s*[=:]\s*)""" + _SECRET_VALUE), r'\1[redacted]'),
 )
 
 
