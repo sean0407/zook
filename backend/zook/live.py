@@ -145,6 +145,7 @@ class LiveTurn:
         self.cli, self.limit, self.on_output, self.out, self.done, self.finished, self.last = cli, limit, on_output, bytearray(), threading.Event(), False, time.monotonic()
         self.pid = cli.proc.pid; self.echoed = False; self.prompt = prompt; self.unclaimed = False  # an answer came that cannot be told to be this one's
         self.added, self.pending, self.answers, self.kept_bytes = 0, [], [], 0  # messages added during the reply; those the CLI has not read yet; each answer
+        self.gate = live_gate(getattr(cli, 'gate', None))  # before the message is sent: only what its hook writes from here on is this reply's
 
     def heard(self, said, sent):
         """Whether the message the CLI repeated is the one sent. Antigravity does not repeat the text, only that it read one."""
@@ -212,6 +213,18 @@ class LiveTurn:
     def result(self): return bytes(self.out), bytes(self.cli.err)
 
     def lost(self): return not self.finished and not self.out
+
+
+def live_gate(gate):
+    """This reply's own copy of its CLI's mark (gate.py gate_ran), read from where the file ends now: what an earlier reply left there
+    says nothing about this one. A copy, so the next reply never moves it. The file is made new when it was cleared away
+    (claude_gate_env, a day after it was last written); touched here, so that does not happen in the middle of this reply."""
+    if not gate: return None
+    try: os.utime(gate[0])
+    except OSError: pass
+    try: size = os.path.getsize(gate[0])
+    except OSError: size = 0  # no tool was checked yet, or it was cleared away
+    return [gate[0], gate[1], size]
 
 
 def user_text(line):
