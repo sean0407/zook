@@ -155,9 +155,9 @@ def task_board_text(store, run):
                                                  task_state_word(t), '\n   ' + task_clip(said, 330) if said else ''))
         if t.get('why') or t.get('basis'): lines.append('   派工依據：' + (t.get('why') or t['basis']))
     for g in run.get('gates') or []:
-        if g.get('status') == 'pending': lines.append('等你決定：%s（%s）。請到 Mac 上選。' % (g['question'], '／'.join(g['options'])))
-    if run.get('awaitingConfirm'): lines.append('等你確認分工後才開始，請到 Mac 上按「照這個做」。')
-    if (run.get('checkpoint') or {}).get('state') == 'asked': lines.append('已進行 %d 回合，等你決定要不要繼續，請到 Mac 上選。' % (task_rounds(run) - 1))
+        if g.get('status') == 'pending': lines.append('等你決定：%s（%s）。請在 Mac 或手機上選。' % (g['question'], '／'.join(g['options'])))
+    if run.get('awaitingConfirm'): lines.append('等你確認分工後才開始，請在 Mac 或手機上按「照這個做」。')
+    if (run.get('checkpoint') or {}).get('state') == 'asked': lines.append('已進行 %d 回合，等你決定要不要繼續，請在 Mac 或手機上選。' % (task_rounds(run) - 1))
     if any(t['status'] in ('stuck', 'unknown', 'review') for t in run['tasks']): lines.append('有工作停下來等你決定，請到 Mac 上按「重試」或「接受結果」。')
     if run['status'] == 'stopped': lines.append('已停止。')
     return '\n'.join(lines)

@@ -768,6 +768,8 @@ class Handler(BaseHTTPRequestHandler):
                 if len(parts) >= 3 and parts[:2] == ['api', 'groups']:
                     group = store.find('groups', parts[2])
                     if not group: return self.error(404, '找不到群組。')
+                    refused = mobile_group_refused(self, store, group, parts)  # a phone: only what its screen shows (mobile.py)
+                    if refused: return self.error(*refused)
                     if len(parts) == 3 and self.command == 'GET':
                         ids = (group.get('activeJobIds') or ([group['activeJobId']] if group.get('activeJobId') else [])) + progress_stopping_in(store, group)  # stopped, still ending
                         return self.respond(200, {'group': page_group(group), 'jobs': [job_view(j) for j in (store.find('jobs', x) for x in ids) if j]})

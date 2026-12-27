@@ -1,0 +1,123 @@
+# -*- coding: utf-8 -*-
+"""L8: a paired phone confirms the host's plan, answers a decision and presses 繼續, each only for what its screen shows.
+Everything else about a group's work stays on the Mac. It also sees the questions already answered on the Mac."""
+import http.client, importlib.util, json, os, tempfile, threading, unittest
+from pathlib import Path
+from unittest import mock
+
+spec = importlib.util.spec_from_file_location('zook_mobile_decide', Path(__file__).resolve().parents[1] / 'backend/server.py'); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+PHONE, OTHER = 'a' * 32, 'b' * 32
+
+
+class MobileDecide(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup); keys = Path(self.tmp.name) / 'keys'; keys.mkdir()
+        env = mock.patch.dict(os.environ, {'ZOOK_NO_INTRO': '1', 'ZOOK_SECRETS_DIR': str(keys), 'ZOOK_SKIP_UPDATE_CHECK': '1'}); env.start(); self.addCleanup(env.stop)
+        self.store = m.Store(Path(self.tmp.name) / 'data'); self.app = m.App(('127.0.0.1', 0), self.store, self.tmp.name, 'mac'); self.app.bridge_token = 'bridge'
+        threading.Thread(target=self.app.serve_forever, daemon=True).start(); self.addCleanup(self.app.server_close); self.addCleanup(self.app.shutdown)
+        self.poked = []; p = mock.patch.object(self.app, 'task_poke', side_effect=self.poked.append); p.start(); self.addCleanup(p.stop)
+        self.started = []; p = mock.patch.object(self.app, 'start_group', side_effect=lambda group, *a: self.started.append(group['id']) or 'new-run'); p.start(); self.addCleanup(p.stop)
+        self.bot = self.store.data['bots'][0]; self.store.data['remoteDevices'] = [dict(id=x, name='iPhone', createdAt=m.NOW(), lastSeenAt=m.NOW()) for x in (PHONE, OTHER)]
+        self.group = dict(id='g1', name='企劃組', botIds=[b['id'] for b in self.store.data['bots'][:2]], messages=[], status='running', runId='r1', createdAt=m.NOW()); self.store.data['groups'].append(self.group)
+        self.run = m.task_new_run('做一份企劃', self.bot['id'], 'user'); self.run.update(groupRunId='r1', awaitingConfirm=True); self.group['taskRun'] = self.run
+        self.run['tasks'] = [self.task(1), self.task(2, changes='external', spec='字' * 8000)]
+
+    def task(self, n, **more):
+        return dict(dict(id='t%d' % n, n=n, title='工作 %d' % n, spec='寫好第 %d 段' % n, doneWhen='有三個重點', assignee=self.bot['id'], deps=[], status='ready', attempts=[], changes='files', confirmed=False), **more)
+
+    def gate(self, **more):
+        item = dict(dict(id='q1', question='用哪個方案？', options=['A 方案', 'B 方案'], tasks=[1], status='pending', createdAt=m.NOW(), since=9e9), **more)
+        self.run['gates'] = [item]; return item
+
+    def pause(self, **more):
+        self.group.update(status='idle', runId=None); self.group.pop('taskRun'); self.group['paused'] = dict(dict(kind='steps', steps=[], runId='r1'), **more)
+
+    def req(self, path, body, device=PHONE, raw=None, method='POST'):
+        conn = http.client.HTTPConnection('127.0.0.1', self.app.server_address[1], timeout=10)
+        conn.request(method, path, None if method == 'GET' else raw if raw is not None else json.dumps(body).encode(), {'Authorization': 'Bearer bridge', 'X-Zook-Device': device} if device else {'Authorization': 'Bearer mac'})
+        resp = conn.getresponse(); out = json.loads(resp.read()); conn.close(); return resp.status, out
+
+    def view(self): return self.req('/api/mobile/groups/g1', None, method='GET')[1]['awaiting']
+    def confirm(self, **more): plan = self.view()['plan']; return self.req('/api/groups/g1/tasks/confirm', dict(dict(tasks=[t['id'] for t in plan['tasks']], mark=plan['mark']), **more))
+
+    def test_only_three_more_paths(self):
+        for path in ('/api/groups/g/tasks/confirm', '/api/groups/g/gates/q', '/api/groups/g/continue'):
+            self.assertTrue(m.device_may('POST', path), path)
+            for method in ('GET', 'PATCH', 'DELETE'): self.assertFalse(m.device_may(method, path), (method, path))
+        for path in ('/api/groups/g/tasks/t/retry', '/api/groups/g/tasks/t/accept', '/api/groups/g/tasks/t', '/api/groups/g/tasks/confirm/', '/api/groups/g/tasks/confirm/retry', '/api/groups/g/gates/q/x', '/api/groups/g/gates', '/api/groups/g/continue/x', '/api/groups/g/files', '/api/chat/resume'):
+            self.assertFalse(m.device_may('POST', path), path)
+        for path in ('/api/groups/g1/tasks/t1/retry', '/api/groups/g1/tasks/t1/accept'): self.assertEqual(self.req(path, {})[0], 403, path)
+        self.assertEqual(self.req('/api/groups/g1', {'name': 'x'}, method='PATCH')[0], 403)
+
+    def test_the_plan_is_shown_and_confirmed(self):
+        plan = self.view()['plan']; first, second = plan['tasks']
+        self.assertEqual((first['title'], first['who'], first['does'], first['spec'], first['doneWhen'], first['cut']), ('工作 1', self.bot['name'], '會改檔案', '寫好第 1 段', '有三個重點', False))
+        self.assertEqual(second['does'], '會對外動作'); self.assertTrue(second['cut']); self.assertLessEqual(len(second['spec']), m.MOBILE_SPEC)
+        self.assertEqual(self.confirm(), (200, {'ok': True})); self.assertTrue(all(t['confirmed'] for t in self.run['tasks'])); self.assertEqual(self.poked, ['g1'])
+        self.assertIsNone(self.view()['plan']); self.assertEqual(self.req('/api/groups/g1/tasks/confirm', dict(tasks=['t1', 't2'], mark=plan['mark']))[0], 409)  # sent again
+
+    def test_a_plan_changed_since_is_not_confirmed(self):
+        plan = self.view()['plan']; body = dict(tasks=['t1', 't2'], mark=plan['mark'])
+        self.run['tasks'][1]['spec'] = '字' * 7999 + '改'  # the same tasks, other words, past what the phone shows
+        self.assertEqual(self.req('/api/groups/g1/tasks/confirm', body)[0], 409)
+        self.run['tasks'].append(self.task(3)); self.assertEqual(self.req('/api/groups/g1/tasks/confirm', dict(body, mark=self.view()['plan']['mark']))[0], 409)
+        for mark in (None, '', 5): self.assertEqual(self.req('/api/groups/g1/tasks/confirm', dict(tasks=['t1', 't2', 't3'], mark=mark))[0], 409, mark)
+        self.assertFalse(any(t['confirmed'] for t in self.run['tasks'])); self.assertEqual(self.req('/api/groups/g1/tasks/confirm', dict(tasks=['t1', 't2', 't3']), device=None)[0], 200)  # the Mac's own page names no mark
+
+    def test_a_decision_is_made_from_its_options(self):
+        item = self.gate(); shown = self.view()['gates']; self.assertEqual([(g['id'], g['question'], g['options'], g['note']) for g in shown], [('q1', '用哪個方案？', ['A 方案', 'B 方案'], '等這個決定的工作：1')])
+        self.assertEqual(self.req('/api/groups/g1/gates/q1', {'answer': '都不要'})[0], 400); self.assertEqual(item['status'], 'pending')
+        self.assertEqual(self.req('/api/groups/g1/gates/q1', {'answer': 'B 方案'})[0], 200); self.assertEqual((item['status'], item['answer']), ('answered', 'B 方案'))
+        self.assertEqual(self.req('/api/groups/g1/gates/q1', {'answer': 'A 方案'})[0], 409); self.assertEqual(item['answer'], 'B 方案'); self.assertEqual(self.view()['gates'], [])
+
+    def test_go_on_after_ten_rounds(self):
+        self.gate(kind='checkpoint', options=[m.TASK_GO_ON, m.TASK_ENOUGH], tasks=[]); self.run['checkpoint'] = dict(state='asked', gate='q1')
+        self.assertIn('繼續', self.view()['gates'][0]['note']); self.assertEqual(self.req('/api/groups/g1/gates/q1', {'answer': m.TASK_GO_ON})[0], 200); self.assertEqual(self.run['checkpoint']['state'], 'going')
+
+    def test_continue_only_what_is_on_the_screen(self):
+        self.pause(); self.assertEqual(self.view()['resume']['runId'], 'r1')
+        for body in ({'runId': 'r0'}, {'runId': None}, {}): self.assertEqual(self.req('/api/groups/g1/continue', body)[0], 409, body)
+        for body in ({'discard': True}, {'runId': 'r1', 'discard': True}, {'runId': 'r1', 'discard': False}): self.assertEqual(self.req('/api/groups/g1/continue', body)[0], 403, body)
+        self.assertIn('paused', self.group); self.assertEqual(self.started, [])
+        self.assertEqual(self.req('/api/groups/g1/continue', {'runId': 'r1'}), (202, {'runId': 'new-run'})); self.assertEqual(self.started, ['g1'])
+        self.assertIsNone(self.view()['resume']); self.assertEqual(self.req('/api/groups/g1/continue', {'runId': 'r1'})[0], 409); self.assertEqual(self.started, ['g1'])
+
+    def test_a_revoked_phone_and_a_stranger_change_nothing(self):
+        item = self.gate(); plan = self.view()['plan']; self.store.data['remoteDevices'] = [d for d in self.store.data['remoteDevices'] if d['id'] != PHONE]
+        for device in (PHONE, 'c' * 32):
+            self.assertEqual(self.req('/api/groups/g1/tasks/confirm', dict(tasks=['t1', 't2'], mark=plan['mark']), device=device)[0], 401)
+            self.assertEqual(self.req('/api/groups/g1/gates/q1', {'answer': 'A 方案'}, device=device)[0], 401)
+            self.assertEqual(self.req('/api/groups/g1/continue', {'runId': 'r1'}, device=device)[0], 401)
+        self.assertEqual(item['status'], 'pending'); self.assertFalse(any(t['confirmed'] for t in self.run['tasks']))
+        self.assertEqual(self.req('/api/groups/g1/gates/q1', {'answer': 'A 方案'}, device=OTHER)[0], 200)  # the phone still paired
+
+    def test_revoked_while_its_request_waits(self):
+        item = self.gate(); real = m.remote_device
+        def once(*a): found = real(*a); self.store.data['remoteDevices'] = []; return found  # revoked after the first check, before the change
+        with mock.patch.object(m, 'remote_device', side_effect=once): status = self.req('/api/groups/g1/gates/q1', {'answer': 'A 方案'})[0]
+        self.assertEqual((status, item['status'], self.store.data['remoteDevices']), (401, 'pending', []))
+
+    def test_too_large_a_request_is_refused(self):
+        item = self.gate(); big = json.dumps({'answer': 'A 方案', 'x': 'y' * m.MOBILE_ACTION_BYTES}).encode()
+        self.assertEqual(self.req('/api/groups/g1/gates/q1', None, raw=big)[0], 400); self.assertEqual(item['status'], 'pending')
+        self.assertEqual(self.req('/api/groups/g1/gates/q1', None, raw=b'[1]')[0], 400)
+
+    def test_nothing_waits_in_a_run_that_is_over(self):
+        self.gate(); self.run['status'] = 'stopped'; self.assertEqual(self.view(), dict(plan=None, gates=[], resume=None))
+        self.group.pop('taskRun'); self.assertEqual(self.view(), dict(plan=None, gates=[], resume=None))
+        self.group['paused'] = dict(runId='r1'); self.assertIsNone(self.view()['resume'])  # still running
+
+    def test_a_question_answered_on_the_mac_is_seen(self):
+        asked = [dict(id='k%d' % i, question='問' * 500, answer='答' * 2000) for i in range(12)]; one = dict(id='m1', role='assistant', content='好', createdAt=m.NOW(), status='completed', botId=self.bot['id'])
+        out = m.mobile_message(dict(one, asked=asked), {}); self.assertEqual(len(out['asked']), m.MAX_QUESTIONS)
+        self.assertTrue(all(len(q['question']) <= 500 and len(q['answer']) <= 601 for q in out['asked'])); self.assertTrue(out['asked'][-1]['answer'].endswith('…'))
+        self.assertEqual(m.mobile_message(dict(one, asked=[dict(id='k', question='幾點？', answer='三點', by='x')]), {})['asked'], [dict(id='k', question='幾點？', answer='三點')])
+        self.assertNotIn('asked', m.mobile_message(one, {}))
+        for broken in ('x', {}, [None, 5, dict(id='k'), dict(id=1, question='a', answer='b'), dict(id='k', question='a', answer='')]): self.assertNotIn('asked', m.mobile_message(dict(one, asked=broken), {}), broken)
+
+    def test_the_words_say_the_phone_can(self):
+        self.gate(); text = m.task_board_text(self.store, self.run); self.assertEqual(text.count('在 Mac 或手機上'), 2)
+        self.assertIn('在 Mac 或手機上按「繼續」', m.round_pause_text(self.group, 4))
+
+
+if __name__ == '__main__': unittest.main()

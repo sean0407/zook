@@ -135,3 +135,57 @@ def remote_device(store, device_id):
     device = next((d for d in store.data.get('remoteDevices', []) if d['id'] == device_id), None)
     if device: device['lastSeenAt'] = NOW()
     return device
+
+
+# ---- What a group's work waits for the user to say, on the phone (L8): confirm the plan, answer a decision, go on. Nothing else: 重試,
+# 接受結果, 結束 and every setting stay on the Mac (DEVICE_ALLOWED).
+MOBILE_ACTION_BYTES = 16 * 1024  # one such request
+MOBILE_SPEC = 2000               # characters of one task's instructions on the phone; the card says when there is more
+MOBILE_ANSWER = 600              # characters of an answer already given
+MOBILE_DOES = {'none': '只讀', 'external': '會對外動作'}
+MOBILE_MOVED_ON = '群組已經往下進行了，請看過最新的內容再決定。'
+
+
+def mobile_plan(run):
+    """The tasks waiting for 「照這個做」, as task_route counts them."""
+    if not isinstance(run, dict) or run.get('status') != 'running' or not run.get('awaitingConfirm'): return []
+    return [t for t in run.get('tasks') or [] if not t.get('confirmed', True) and t['status'] in ('pending', 'ready', 'waiting') and not t.get('staged')]
+
+
+def mobile_plan_mark(run):
+    """What a plan says, in one word: the phone sends it back, so words changed since it was shown are never confirmed unseen."""
+    said = [[t.get(k) for k in ('id', 'n', 'title', 'spec', 'doneWhen', 'assignee', 'changes', 'deps')] for t in mobile_plan(run)]
+    return hashlib.sha256(json.dumps([run.get('id'), said], ensure_ascii=False).encode('utf-8', 'surrogatepass')).hexdigest()[:32]
+
+
+def mobile_awaiting(store, group):
+    """What the phone's cards show. An older phone app ignores it."""
+    run = group.get('taskRun') if isinstance(group.get('taskRun'), dict) else {}; paused = group.get('paused'); tasks = mobile_plan(run)
+    plan = dict(mark=mobile_plan_mark(run), tasks=[dict(id=t['id'], n=t['n'], title=t['title'], who=task_member_name(store, t['assignee']), does=MOBILE_DOES.get(t.get('changes'), '會改檔案'),
+                                                       spec=str(t.get('spec') or '')[:MOBILE_SPEC], doneWhen=str(t.get('doneWhen') or ''), cut=len(str(t.get('spec') or '')) > MOBILE_SPEC) for t in tasks]) if tasks else None
+    gates = [dict(id=g['id'], question=g['question'], options=g['options'],
+                  note='主持人已在上面整理進度和還差什麼。選「繼續」再做下一段。' if g.get('kind') == 'checkpoint' else '等這個決定的工作：' + '、'.join(str(n) for n in g.get('tasks') or []))
+             for g in run.get('gates') or [] if g.get('status') == 'pending'] if run.get('status') == 'running' else []
+    resume = dict(runId=paused['runId'], text='討論先停在這裡，等主持人有空再往下做。' if paused.get('why') else '這次詢問已達回合上限，討論還沒結束。') \
+        if isinstance(paused, dict) and isinstance(paused.get('runId'), str) and group.get('status') != 'running' else None
+    return dict(plan=plan, gates=gates, resume=resume)
+
+
+def mobile_group_refused(handler, store, group, parts):
+    """Lock held. (status, why) when a paired phone may not do this to the group, None when it may (and always for the Mac itself).
+    Looked at again under the lock that makes the change: revoked meanwhile, or not what its screen shows any more."""
+    if not handler.device or len(parts) < 4 or parts[3] not in ('tasks', 'gates', 'continue'): return None
+    if not remote_device(store, handler.device['id']): return 401, '這台裝置尚未配對或已被撤銷。'
+    body = handler.body(MOBILE_ACTION_BYTES)
+    if parts[3] == 'tasks' and body.get('mark') != mobile_plan_mark(group.get('taskRun') or {}): return 409, '分工已經變了，請看過新的清單再確認。'
+    if parts[3] == 'continue':
+        if set(body) - {'runId'}: return 403, '這個動作只能在 Mac 上進行。'  # 結束 (discard) forgets what is left
+        shown = (mobile_awaiting(store, group)['resume'] or {}).get('runId')
+        if not shown or body.get('runId') != shown: return 409, MOBILE_MOVED_ON
+    return None
+
+
+def mobile_asked(message):
+    """The questions answered in this reply (choices.py keeps them on the message, on this Mac only), cut to a length for the phone."""
+    kept = [q for q in message.get('asked') or [] if isinstance(q, dict) and all(isinstance(q.get(k), str) and q[k] for k in ('id', 'question', 'answer'))] if isinstance(message.get('asked'), list) else []
+    return [dict(id=q['id'], question=q['question'][:500], answer=q['answer'] if len(q['answer']) <= MOBILE_ANSWER else q['answer'][:MOBILE_ANSWER] + '…') for q in kept[-MAX_QUESTIONS:]]
