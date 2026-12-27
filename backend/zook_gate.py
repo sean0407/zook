@@ -906,15 +906,29 @@ def _verdict(tool, data, home):
 _TOOL_USE = ['']
 
 
+def call_name(value):
+    """A CLI's own name for one tool call when it can be used to find the call again, '' otherwise. Read the same way on both sides (live.py)."""
+    return value if isinstance(value, str) and re.fullmatch(r'[\w-]{1,100}', value, re.A) else ''
+
+
+def _call_in(raw):
+    """The call's name in an event that cannot be read whole (too large, not JSON); inside a text its quotes would be escaped."""
+    last = raw
+    while len(raw) > MAX_INPUT and last: last = sys.stdin.buffer.read(1 << 20); raw = raw[:MAX_INPUT + 1] + raw[MAX_INPUT + 1:][-(1 << 16):] + last
+    found = set(re.findall(rb'(?<!\\)"tool_use_id"\s*:\s*"([\w-]{1,100})"', raw))
+    return found.pop().decode() if len(found) == 1 else ''
+
+
 def _mark(what, call=None):
     """Leave Zook a sign that this hook really runs in this very CLI: the random word Zook gave this CLI when it started
     (ZOOK_GATE_NONCE), added to its file (ZOOK_GATE_MARK). Nothing else knows the word, so no other Bot or program can leave it.
-    call: the CLI's own name for this tool call, on a line after it, so the call can be found again in what the CLI wrote (live.py)."""
+    call: the CLI's own name for this tool call, on a line after it, so the call can be found again in what the CLI wrote (live.py);
+    without one there is no such line, which tells Zook so."""
     mark, nonce = os.environ.get('ZOOK_GATE_MARK'), os.environ.get('ZOOK_GATE_NONCE')
     if not mark or not nonce: return
     try:
         fd = os.open(mark, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0), 0o600)
-        named = '%s:%s:%s\n' % (nonce, what, call) if isinstance(call, str) and re.fullmatch(r'[\w-]{1,100}', call, re.A) else ''
+        named = '%s:%s:%s\n' % (nonce, what, call) if call_name(call) else ''
         try: os.write(fd, ('%s:%s\n%s' % (nonce, what, named)).encode())
         finally: os.close(fd)
     except OSError: pass
@@ -923,11 +937,13 @@ def _mark(what, call=None):
 def main():
     """Claude Code's PreToolUse hook. Always answers allow or deny: Zook gives Claude no tool in advance, so a tool runs only on this
     answer. Exits 2 on any failure, and the hook is set to block on failure too."""
+    raw, marked = b'', False
     try:
         raw = sys.stdin.buffer.read(MAX_INPUT + 1)
         if len(raw) > MAX_INPUT: raise ValueError('too large')
         event = json.loads(raw.decode('utf-8'))
         if not isinstance(event, dict): raise ValueError('not an object')
+        marked = True
         if event.get('hook_event_name') == 'SessionStart': _mark('start'); return 0  # only that Claude started: not that a tool was checked
         _mark('tool', event.get('tool_use_id'))
         data = event.get('tool_input') if isinstance(event.get('tool_input'), dict) else {}
@@ -938,6 +954,9 @@ def main():
                                                  'permissionDecisionReason': 'Zook 的安全檢查允許了這次動作。' if allowed else why}}, ensure_ascii=False))
         return 0
     except Exception:
+        try: call = '' if marked else _call_in(raw)
+        except Exception: call = ''
+        if call: _mark('tool', call)  # it did run, and refuses
         sys.stderr.write('Zook 的安全檢查出錯，所以擋下了這個動作。請直接告訴使用者。\n')
         return 2
 

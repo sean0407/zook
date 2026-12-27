@@ -120,6 +120,9 @@ class LiveCli:
         with self.lock:
             if self.turn is turn: self.turn, self.job_id = None, None
         self.used = time.monotonic()
+        if (turn.gate or [])[3:]:
+            self.tooled = self.__dict__.get('tooled', False) or bool(turn.gate[3]['calls'])
+            if live_unnamed(turn.gate): self.spoil('這個版本的 Claude 沒有告訴安全檢查是哪一次工具')  # its next reply could not be told apart: a new CLI for each
 
     def close(self, wait=0):
         """End the CLI and everything it started. With wait, do not return until it is gone (Zook is closing)."""
@@ -145,7 +148,7 @@ class LiveTurn:
         self.cli, self.limit, self.on_output, self.out, self.done, self.finished, self.last = cli, limit, on_output, bytearray(), threading.Event(), False, time.monotonic()
         self.pid = cli.proc.pid; self.echoed = False; self.prompt = prompt; self.unclaimed = False  # an answer came that cannot be told to be this one's
         self.added, self.pending, self.answers, self.kept_bytes = 0, [], [], 0  # messages added during the reply; those the CLI has not read yet; each answer
-        self.gate = live_gate(getattr(cli, 'gate', None), cli.kind)  # before the message is sent: only what its hook writes from here on is this reply's
+        self.gate = live_gate(getattr(cli, 'gate', None), cli.kind, not cli.__dict__.get('tooled'))  # before the message is sent: only what its hook writes from here on is this reply's
 
     def heard(self, said, sent):
         """Whether the message the CLI repeated is the one sent. Antigravity does not repeat the text, only that it read one."""
@@ -169,7 +172,7 @@ class LiveTurn:
         if kind == 'user':
             with self.cli.lock:
                 if self.pending and self.heard(said, self.pending[0]): self.pending.pop(0)  # a message added during the reply has been read
-        if self.gate and len(self.gate) > 3 and not self.finished: gate_calls(self.gate[3], line)
+        if (self.gate or [])[3:] and not self.finished: gate_calls(self.gate[3]['calls'], line)
         if len(self.out) <= self.limit: self.out += line
         if self.on_output:
             try: self.on_output(line)
@@ -216,11 +219,12 @@ class LiveTurn:
     def lost(self): return not self.finished and not self.out
 
 
-def live_gate(gate, kind=''):
+def live_gate(gate, kind='', first=True):
     """This reply's own copy of its CLI's mark (gate.py gate_ran), read from where the file ends now: what an earlier reply left there
     says nothing about this one. A copy, so the next reply never moves it. The file is made new when it was cleared away
     (claude_gate_env, a day after it was last written); touched here, so that does not happen in the middle of this reply.
-    Claude names each tool call the same in its hook's event and in its output, so its reply also keeps the calls it made (gate_calls).
+    Claude names each tool call the same in its hook's event and in its output, so its reply also keeps the calls it made (gate_calls),
+    and first: whether no earlier reply of this CLI made one.
     Antigravity's output does not name them: its reply is told by where the file ended alone."""
     if not gate: return None
     try: os.utime(gate[0])
@@ -228,22 +232,44 @@ def live_gate(gate, kind=''):
     try: size = os.path.getsize(gate[0])
     except FileNotFoundError: size = 0  # no tool was checked yet, or it was cleared away
     except OSError: size = None  # it may hold earlier replies' lines: nothing in it counts for this one
-    return [gate[0], gate[1], size] + ([{}] if kind == 'claude' else [])
+    return [gate[0], gate[1], size] + ([{'calls': {}, 'first': first}] if kind == 'claude' else [])
 
 
 def gate_calls(calls, line):
-    """Note the calls of the tools Zook's hook checks in one line of Claude's output, a helper's too: {its id: whether it ran}. One Claude
-    turned away before any hook (an edit of a file it has not read, a missing field) or that has no result yet did not run."""
+    """Note the calls of the tools Zook's hook checks in one line of Claude's output, a helper's too: {its id: True once it
+    ran, its tool's name until then}. Every result means it ran, but the few with which Claude turns a call away before any hook. A call
+    whose id cannot be used is '', which no line of the hook's can answer for."""
     if b'"tool_use"' not in line and b'"tool_result"' not in line: return
     try: value = json.loads(line)
     except ValueError: return
     message = value.get('message') if isinstance(value, dict) else None
     for block in message.get('content') or [] if isinstance(message, dict) and isinstance(message.get('content'), list) else []:
         if not isinstance(block, dict): continue
-        if value.get('type') == 'assistant' and block.get('type') == 'tool_use' and block.get('name') in CLAUDE_GATED_TOOLS.split('|'): calls.setdefault(str(block.get('id')), False)
-        elif value.get('type') == 'user' and block.get('type') == 'tool_result' and str(block.get('tool_use_id')) in calls:
-            said = block.get('content'); said = said[0].get('text') if isinstance(said, list) and said and isinstance(said[0], dict) else said
-            calls[str(block.get('tool_use_id'))] = not (block.get('is_error') is True and str(said or '').startswith('<tool_use_error>'))
+        if value.get('type') == 'assistant' and block.get('type') == 'tool_use' and block.get('name') in CLAUDE_GATED_TOOLS.split('|'):
+            call = gate_module().call_name(block.get('id')); calls.setdefault(call, block['name'] if call else True)
+        elif value.get('type') == 'user' and block.get('type') == 'tool_result':
+            call = gate_module().call_name(block.get('tool_use_id'))
+            if call and calls.get(call) not in (None, True) and not turned_away(calls[call], block): calls[call] = True
+
+
+# The whole answers with which Claude Code turns a call away before its hooks run (none of the 1,498 seen, up to 2.1.358, had
+# a hook run). A command that failed always begins with "Exit code", so what a Bot prints cannot look like one. Any other error counts as a call that ran.
+TURNED_AWAY = {'Bash': (r'Blocked: (?:standalone )?sleep \d.*', r'This call has not run, because a message for you came first\. Read it below, and make the call again if it still fits\.'),
+               'Edit': (r'File has not been read yet\. Read it first before writing to it\.', r'File has been modified since read, either by the user or by a linter\. Read it again before attempting to write it\.',
+                        r'String to replace not found in file\..*')}
+TURNED_AWAY['Write'] = TURNED_AWAY['Edit'][:2] + (r'Subagents should return findings as text, not write report files\. Include this content in your final response instead\.',)
+
+
+def turned_away(name, block):
+    said = block.get('content'); said = said[0].get('text') if isinstance(said, list) and len(said) == 1 and isinstance(said[0], dict) else said
+    return block.get('is_error') is True and isinstance(said, str) and any(re.fullmatch('<tool_use_error>' + words + '</tool_use_error>', said.strip(), re.S) for words in TURNED_AWAY.get(name, ()))
+
+
+def live_unnamed(gate):
+    """Whether this reply's hook was not told which call it checked (an older Claude): read without moving where gate_ran starts."""
+    try:
+        with open(gate[0], 'rb') as f: f.seek(gate[2] or 0); return gate_unnamed(gate[1], f.read(1 << 24).split(b'\n')) > 0
+    except OSError: return False
 
 
 def user_text(line):
@@ -434,7 +460,9 @@ def live_turn(app, job, provider, kind, args, cwd, env, resume, prompt, on_outpu
             cli.ran = (provider, (job.get('ran') or ['', '', ''])[2] or ''); lives[key] = cli; ids[ident] = cli
         else: job['kept'] = True  # this reply did not have to start the CLI
         bg_note(store, job, cli.proc, True, cli.cost); store.save()  # where this reply's output starts, on disk before the CLI gets the message (background.py)
-        return cli.begin(job['id'], prompt, MAX_CLI_OUTPUT, on_output)
+        taken = claude_gate_taken(store, env); turn = cli.begin(job['id'], prompt, MAX_CLI_OUTPUT, on_output)
+        if (turn.gate or [])[3:]: turn.gate[3]['taken'] = taken
+        return turn
 
 
 def live_usage(turn, usage):

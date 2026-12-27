@@ -19,14 +19,14 @@ def run(command, event): return subprocess.run(command, shell=True, input=json.d
 if claude:
     hooks = json.loads(a[a.index('--settings') + 1])['hooks']; run(hooks['SessionStart'][0]['hooks'][0]['command'], {'hook_event_name': 'SessionStart'})
 def tool(path, checked, name='Read', wrong=False, parent=None):  # wrong: turned away before any hook, as Claude does with an edit of a file it has not read
-    ident = 'toolu_%s' % uuid.uuid4().hex; said = 'unchecked'
+    ident = '\ud800' if os.path.exists(os.path.join(here, 'badid')) else 'toolu_%s' % uuid.uuid4().hex; said = 'unchecked'
     if checked:
-        if claude: done = run(hooks['PreToolUse'][0]['hooks'][0]['command'], {'hook_event_name': 'PreToolUse', 'tool_name': name, 'tool_input': {'file_path': path}, 'tool_use_id': ident, 'cwd': os.getcwd()})
+        if claude: done = run(hooks['PreToolUse'][0]['hooks'][0]['command'], {'hook_event_name': 'PreToolUse', 'tool_name': name, 'tool_input': {'file_path': path}, **({} if os.path.exists(os.path.join(here, 'unnamed')) else {'tool_use_id': ident}), 'cwd': os.getcwd()})
         else: done = run(json.load(open('.agents/hooks.json'))['zook-gate']['PreToolUse'][0]['hooks'][0]['command'], {'hookEventName': 'PreToolUse', 'cwd': os.getcwd(), 'toolCall': {'id': 'c', 'name': 'view_file', 'args': {'AbsolutePath': path}}})
         said = 'allow' if done.returncode == 0 and '"allow"' in done.stdout else 'refused'
     if claude:
         out({'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'id': ident, 'name': name, 'input': {'file_path': path}}]}, 'parent_tool_use_id': parent, 'session_id': session})
-        out({'type': 'user', 'message': {'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': ident, 'is_error': wrong or said == 'refused', 'content': '<tool_use_error>File has not been read yet.</tool_use_error>' if wrong else said}]}, 'parent_tool_use_id': parent, 'session_id': session})
+        out({'type': 'user', 'message': {'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': ident, 'is_error': wrong or said == 'refused', 'content': '<tool_use_error>File has not been read yet. Read it first before writing to it.</tool_use_error>' if wrong else said}]}, 'parent_tool_use_id': parent, 'session_id': session})
     else: out({'event': 'step_update', 'step_update': {'step_index': 1, 'state': 'DONE', 'step_type': 'tool', 'tool_name': 'view_file', 'args': {'AbsolutePath': path}}})
     return said
 def answer(text):
@@ -87,7 +87,7 @@ class LiveGateTest(unittest.TestCase):
     def bot(self, provider): return self.req('POST', '/api/bots', {'name': '助理', 'provider': provider, 'access': 'full', 'permissionMode': 'auto'})['id']
 
     def flags(self, *on):
-        for name in ('nohook', 'notool', 'nohook-added', 'nohook-first', 'mixed', 'helper', 'hold', 'holding'):
+        for name in ('nohook', 'notool', 'nohook-added', 'nohook-first', 'mixed', 'helper', 'hold', 'holding', 'badid'):
             path = self.root / 'bin' / name; path.write_text('') if name in on else path.unlink(missing_ok=True)
 
     def ask(self, bot, *flags, added=''):
@@ -143,6 +143,26 @@ class LiveGateTest(unittest.TestCase):
         self.assertEqual(self.ask(bot, 'mixed'), ('allow', 'full', True, 0)); self.assertEqual(self.ask(bot), ('allow', 'full', True, 0))
         self.assertEqual(self.ask(bot, 'helper'), ('allow', 'full', True, 1)); self.assertEqual(self.ask(bot)[1], 'workspace')  # a helper's call that skipped it
 
+    def test_a_name_that_cannot_be_used_is_taken_as_not_checked(self):
+        bot = self.bot('claude'); self.ask(bot); self.ask(bot)
+        self.assertEqual(self.ask(bot, 'badid'), ('allow', 'full', True, 1)); self.assertEqual(self.ask(bot)[1], 'workspace'); self.assertEqual(self.ask(bot)[1], 'full')  # the reply itself is finished
+
+    def test_a_claude_that_does_not_name_its_calls_is_started_for_each_message(self):
+        (self.root / 'bin/unnamed').write_text(''); bot = self.bot('claude')
+        self.assertEqual([self.ask(bot) for _ in range(4)], [('refused', 'workspace', False, 0)] + [('allow', 'full', False, 0)] * 3)
+        self.assertEqual(self.ask(bot, 'hold', 'nohook-added', added='補充：改短一點'), ('allow\n\nunchecked', 'full', False, 1)); self.assertEqual(self.ask(bot)[1], 'workspace')
+        self.assertEqual(self.ask(bot), ('allow', 'full', False, 0)); self.assertEqual(self.ask(bot, 'nohook'), ('unchecked', 'full', False, 1))
+
+    def test_a_reply_that_ends_after_the_mac_was_taken_back_does_not_give_it_again(self):
+        one, two = self.bot('claude'), self.bot('claude'); self.ask(one); self.ask(one); self.ask(two)
+        self.flags('hold'); job = self.req('POST', '/api/chat', {'botId': one, 'content': 'hi'})['jobId']; end = time.time() + 20
+        while time.time() < end and not (self.root / 'bin/holding').exists(): time.sleep(0.02)
+        (self.root / 'bin/nohook').write_text(''); other = self.req('POST', '/api/chat', {'botId': two, 'content': '補充'})['jobId']  # its tool skips the check, and it ends first
+        while time.time() < end and self.req('GET', '/api/jobs/' + other)['status'] == 'running': time.sleep(0.05)
+        self.assertEqual((len(self.records()), self.req('GET', '/api/jobs/' + job)['status']), (1, 'running')); (self.root / 'bin/hold').unlink()
+        while time.time() < end and self.req('GET', '/api/jobs/' + job)['status'] == 'running': time.sleep(0.05)
+        self.assertEqual(self.ask(one)[1], 'workspace'); self.assertEqual((self.ask(one)[1], self.ask(two)[1]), ('full', 'full'))  # one that starts after it does
+
     def test_the_mark_is_cleared_away_and_made_again(self):
         bot = self.bot('claude'); self.ask(bot); self.ask(bot); self.ask(bot); mark = self.mark()
         os.utime(mark, (time.time() - 90000,) * 2)  # Zook clears a mark nobody wrote for a day
@@ -174,15 +194,39 @@ class OwnCopyTest(unittest.TestCase):
             mark.write_text('word:tool\nword:tool:toolu_1\n')
             for kind in ('claude', 'antigravity'):
                 with mock.patch('os.path.getsize', side_effect=PermissionError()): gate = m.live_gate(own, kind)
-                if kind == 'claude': gate[3]['toolu_1'] = True
+                if kind == 'claude': gate[3]['calls']['toolu_1'] = True
                 self.assertFalse(m.gate_ran(gate)); self.assertFalse(m.gate_ran(gate))  # readable again at the end: still not taken
 
     def test_which_calls_have_to_be_checked(self):
         m = load(); calls = {}; line = lambda kind, **block: m.gate_calls(calls, json.dumps({'type': kind, 'message': {'content': [block]}}).encode())
         for ident, name in (('a', 'Bash'), ('b', 'Agent'), ('c', 'Edit'), ('d', 'Read'), ('e', 'Skill'), ('f', 'WebFetch'), ('g', 'mcp__zook__x')): line('assistant', type='tool_use', id=ident, name=name, input={})
-        line('user', type='tool_result', tool_use_id='a', is_error=True, content='Exit code 1'); line('user', type='tool_result', tool_use_id='b', content=[{'type': 'text', 'text': '<tool_use_error>'}])
-        line('user', type='tool_result', tool_use_id='c', is_error=True, content='<tool_use_error>File has not been read yet.'); line('user', type='tool_result', tool_use_id='z', content='x')
-        self.assertEqual(calls, {'a': True, 'b': True, 'c': False, 'd': False})
+        turned = lambda words: '<tool_use_error>%s</tool_use_error>' % words; result = lambda ident, said, error=True: line('user', type='tool_result', tool_use_id=ident, is_error=error, content=said)
+        unread = turned('File has not been read yet. Read it first before writing to it.')
+        result('a', 'Exit code 1\n' + turned('Blocked: sleep 9')); result('b', [{'type': 'text', 'text': unread}]); result('c', unread); result('z', 'x')
+        self.assertEqual(calls, {'a': True, 'b': True, 'c': 'Edit', 'd': 'Read'})  # b: not what an Agent is turned away with
+        for said, error in ((turned('Something else went wrong.'), True), (unread + ' and more', True), (unread, False)):
+            calls.clear(); line('assistant', type='tool_use', id='c', name='Edit'); result('c', said, error); self.assertEqual(calls, {'c': True}, said)
+        result('c', unread); self.assertEqual(calls, {'c': True})  # seen to have run: a later answer does not change that
+        calls.clear(); line('assistant', type='tool_use', id='s', name='Bash'); result('s', turned('Blocked: sleep 100 followed by: ls\nls')); self.assertEqual(calls, {'s': 'Bash'})
+        for bad in (None, 7, '', '\ud800', 'a b', 'x' * 101, 'toolu_1\n'):
+            calls.clear(); line('assistant', type='tool_use', id=bad, name='Read'); result(bad, 'x'); self.assertEqual(calls, {'': True}, repr(bad))
+            with tempfile.TemporaryDirectory() as tmp:
+                mark = Path(tmp) / 'mark'; mark.write_text('word:tool\nword:tool\n'); self.assertFalse(m.gate_ran([str(mark), 'word', 0, {'calls': calls, 'first': True}]))
+
+    def test_a_claude_that_names_no_call_is_counted_only_in_its_first_reply(self):
+        m = load()
+        with tempfile.TemporaryDirectory() as tmp:
+            mark = Path(tmp) / 'mark'; mark.write_text('word:tool\n'); calls = {'a': True}
+            ran = lambda **info: m.gate_ran([str(mark), 'word', 0, dict(calls=calls, **info)])
+            self.assertTrue(ran(first=True)); self.assertFalse(ran(first=False)); calls['b'] = True; self.assertFalse(ran(first=True))  # two ran, one was checked
+
+    def test_an_event_that_cannot_be_read_still_leaves_its_mark(self):
+        big = 'x' * (4 * 1024 * 1024); event = lambda **more: json.dumps(dict({'tool_name': 'Write', 'tool_input': {'content': big, 'note': '"tool_use_id": "toolu_no"'}}, **more))
+        for raw, left in ((event(tool_use_id='toolu_1'), 'word:tool\nword:tool:toolu_1\n'), ('{"tool_use_id": "toolu_1", broken', 'word:tool\nword:tool:toolu_1\n'), (event(), None), ('not json', None),
+                          ('{"tool_use_id": "toolu_1", "x": {"tool_use_id": "toolu_2"}, broken', None)):
+            with tempfile.TemporaryDirectory() as tmp:
+                mark = Path(tmp) / 'mark'; done = subprocess.run([sys.executable, str(SERVER.parent / 'zook_gate.py')], input=raw, capture_output=True, text=True, env=dict(os.environ, ZOOK_GATE_MARK=str(mark), ZOOK_GATE_NONCE='word'))
+                self.assertEqual((done.returncode, mark.read_text() if mark.exists() else None), (2, left), raw[:60])
 
 
 if __name__ == '__main__': unittest.main()
