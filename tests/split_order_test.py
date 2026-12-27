@@ -15,7 +15,7 @@ if a[:2] == ['auth', 'status']: print(json.dumps({'loggedIn': True, 'authMethod'
 if 'app-server' in a or '--help' in a or '--version' in a: sys.exit(0)
 began = time.time(); s = sys.stdin.read()
 name = re.search(r'現在輪到你（(.+?)）回覆', s); name = name.group(1) if name else 'solo'
-role = next((r for r, mark in (('split_follow', '使用者這次只點名你'), ('split_check', '輪到你查核'), ('split_resave', 'Zook 檢查到'), ('split_plan', '你負責分工'), ('split_work', '只完成分派給你'), ('split_merge', '你負責彙整')) if mark in s), 'free')
+role = next((r for r, mark in (('split_follow', '使用者這次只點名你'), ('split_check', '輪到你查核'), ('split_redo', '驗收後退回你的部分'), ('split_resave', 'Zook 檢查到'), ('split_plan', '你負責分工'), ('split_work', '只完成分派給你'), ('split_merge', '你負責彙整')) if mark in s), 'free')
 flag = lambda x: os.path.exists(log + '.' + x)
 if name == 'solo': time.sleep(3)
 talk = s[s.find('群組對話紀錄：'):]
@@ -27,9 +27,10 @@ if role == 'split_work' and name == '文案' and flag('claim'): text += '，已�
 if role in ('split_plan', 'split_follow'): text = open(log + '.plan').read()
 if role == 'split_check': text = '【判定】同意'
 if role == 'split_merge': text = '【結論】好\n【待你決定】無\n【行動項目】無\n【未解問題】無'
+if role == 'split_merge' and flag('back'): text = open(log + '.back').read(); os.unlink(log + '.back')
 time.sleep(0.4)
 open(log, 'a').write(json.dumps(dict(name=name, role=role, began=began, ended=time.time(), sees=[n for n in ('文案', '設計', '影片') if n + '：' + n + '的成果' in talk], files=shared.group(1) if shared else '',
-                                     after=(re.search(r'你排在 (.+?) 之後', s) or [None, ''])[1], together='其他成員正同時做' in s, missing=re.findall(r'（Zook：(.+?)。收尾時要寫明', s)), ensure_ascii=False) + '\n')
+                                     after=(re.search(r'你排在 (.+?) 之後', s) or [None, ''])[1], together='其他成員正同時做' in s, readonly='查核員：等其他成員交件後只讀查核' in ''.join(l for l in s.split('\n') if l.startswith('- ' + name + '（')), missing=re.findall(r'（Zook：(.+?)。收尾時要寫明', s)), ensure_ascii=False) + '\n')
 if kind == 'claude': print(json.dumps({'type': 'result', 'result': text, 'is_error': False}))
 else: print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': text}})); print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 100, 'output_tokens': 50}}))
 '''
@@ -115,6 +116,26 @@ class SplitOrderRun(unittest.TestCase):
     def test_the_check_waits_for_every_batch(self):
         self.say(self.group(names=('主持', '文案', '設計', '查核員'), checkMode='pick', checkerId=self.bots['查核員']), '文案：寫\n設計（等 文案）：做圖\n查核員（等 設計）：看')
         self.assertEqual([(r['name'], r['role']) for r in self.runs()], [('主持', 'split_plan'), ('文案', 'split_work'), ('設計', 'split_work'), ('查核員', 'split_check'), ('主持', 'split_merge')])
+
+    def test_waiting_for_the_member_zook_picked_to_check(self):
+        g = self.group(names=('主持', '文案', '設計'), checkMode='auto'); self.flag('save')  # 自動 picks 文案, the only one of another vendor
+        found = self.say(g, '本次目標與產出：一句介紹\n\n文案：寫一句介紹。這次不做查核。\n設計（等 文案）：照文案做圖。\n主持（主持人）：確認分工與先後順序，不另外寫。\n\n**我負責的部分**\n\n順序是文案先寫，設計等文案交出後再做。')
+        self.assertEqual([(r['name'], r['role']) for r in self.runs()], [('主持', 'split_plan'), ('文案', 'split_work'), ('設計', 'split_work'), ('文案', 'split_check'), ('主持', 'split_merge')])
+        copy, design = self.run_of('文案'), self.run_of('設計'); self.assertGreaterEqual(design['began'], copy['ended'])
+        self.assertEqual((design['sees'], copy['readonly']), (['文案'], False)); self.assertIn('文案.txt', design['files'])
+        self.assertIn('照主持人排的先後：設計 等 文案；前面的人交出成果後才開始。', self.said(found))
+
+    def test_a_checker_that_made_work_fixes_it_when_sent_back(self):
+        g = self.group(names=('主持', '文案', '設計'), checkMode='auto'); self.flag('back', '【退回】文案：補上年份')
+        self.say(g, '文案：寫\n設計（等 文案）：做圖')
+        self.assertEqual([(r['name'], r['role']) for r in self.runs()][-3:], [('主持', 'split_merge'), ('文案', 'split_redo'), ('主持', 'split_merge')])
+
+    def test_a_checker_the_user_picked_is_not_made_to_work(self):
+        for names in (('主持', '查核員', '設計'), ('主持', '查核員', '設計', '影片')):
+            if self.log.exists(): self.log.unlink()
+            found = self.say(self.group(names=names, checkMode='pick', checkerId=self.bots['查核員']), '查核員：寫\n設計（等 查核員）：做圖\n影片：剪片')
+            self.assertNotIn('查核員', self.workers()); self.assertEqual(self.runs()[-2]['role'], 'split_check')
+            self.assertTrue(any(x.startswith('查核員 是這個群組的查核員') and '設計' in x and '不等它' in x for x in self.said(found)), self.said(found))
 
     def test_a_failed_member_holds_those_after_it(self):
         self.flag('fail.文案')
@@ -216,6 +237,14 @@ class SplitOrderWords(unittest.TestCase):
             self.assertEqual(self.order('甲：寫\n' + line), ({'乙': ['甲']}, False), line)
         for line in ('乙：（等 小明）做圖', '乙：等小明交稿後做圖', '### 乙（等小明）', '乙：等甲組完成後做'): self.assertEqual(self.order(line), ({}, True), line)
         self.assertEqual(self.m.split_plain('乙：等 甲 完成後**做圖**', [dict(id=n, name=n) for n in '甲乙']), '乙：等 甲 完成後**做圖**')
+
+    def test_usual_ways_to_write_the_plan(self):
+        who = ('甲', '乙', '丙')
+        for line in ('- **乙**（等甲、丙）：做', '* 乙（等 甲、丙 完成）：做', '1. **乙（等 甲、丙）**：做', '2) 乙 （ 等「甲」和「丙」） ：做', '**乙**（等 **甲**、**丙** 完成後）: 做', '• 乙（等甲，丙）：做'):
+            self.assertEqual(self.order('甲：寫\n丙：寫\n' + line, names=who), ({'乙': ['甲', '丙']}, False), line)
+        names = ('Ann Lee', 'Bob', 'Copy Writer 2')
+        for line in ('- **Bob**（等 Ann Lee、Copy Writer 2）：x', 'Bob (等Ann Lee, Copy Writer 2完成): x', '3. Bob（等 @Ann Lee 和 @Copy Writer 2 交稿後）：x'):
+            self.assertEqual(self.order(line, names=names), ({'Bob': ['Ann Lee', 'Copy Writer 2']}, False), line)
 
     def test_names_with_marks_or_inside_other_names(self):
         self.assertEqual(self.order('甲方（等 客服（日班））：做', names=('甲', '甲方', '客服（日班）')), ({'甲方': ['客服（日班）']}, False))

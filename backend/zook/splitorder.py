@@ -13,7 +13,7 @@ ORDER_END = re.compile(ORDER_TAIL + r'\s*[)）]')
 ORDER_BODY_END = re.compile(r'\s*(?:都|全部)?先?(?:(?:%s|的)[^()（）：:、,，。；;]{0,12}?(?:之?[後后]|再)|%s(?=[)）\s,，。；;]|$)|的(?:成果|初稿|檔案)|(?=[)）\s,，。；;]|$))' % (ORDER_DONE, ORDER_DONE))
 ORDER_IDIOM = re.compile(r'一[下會会等]|比例|[寬高距長量值效分差身邊角](?=[)）\s,，、的比線圖放縮])|同(?=於|[)）])')  # 等一下, 等比例: nobody is waited for
 ORDER_OTHERS = re.compile(r'[^()（）,，。；;]{0,12}?(?:客戶|使用者|你|我|主管|回覆|確認|通知|核准|同意)')  # someone outside the group
-ORDER_JOIN = re.compile(r'[\s、,，/／&＆+＋]+|以及|[和與与及跟]')
+ORDER_JOIN = re.compile(r'[\s、,，/／&＆+＋「」『』]+|以及|[和與与及跟]')
 ORDER_PAREN = re.compile(r'\s*[(（][^()（）]*(?:[(（][^()（）]*[)）][^()（）]*)*[)）]')
 ORDER_OWN = re.compile(r'[\s#>*【]*我負責的部分')  # the host's own share starts here: no plan any more
 
@@ -106,19 +106,45 @@ def split_batches(step, after):
     return [dict(step, wave=n, bots=[x for x in step['bots'] if at[x] == n], after={x: after[x] for x in step['bots'] if at[x] == n and x in after}) for n in range(max(at.values()) + 1)]
 
 
+def split_waited(said, bots, working):
+    """The members that somebody who works this time is to wait for, by the host's plan."""
+    found, makers = [], list(working)
+    lines = [split_line(x, bots) for x in str(said or '').splitlines()[:next((i for i, x in enumerate(str(said or '').splitlines()) if ORDER_OWN.match(x)), 200)]]
+    for x in makers:  # also whom those wait for
+        names = [n for bot, waits, _ in lines if bot and bot['id'] == x for n in waits or []]
+        for y in [b['id'] for b in bots if b['name'] in names]:
+            if y not in found: found.append(y)
+            if y not in makers: makers.append(y)
+    return found
+
+
 def split_in_order(store, group_id, run_id, said, steps):
-    """Once the host has handed out the work: its steps in the order the host asked for, or as they are."""
-    if not steps or steps[0]['role'] != 'split_work' or len(steps[0]['bots']) < 2: return steps
+    """Once the host has handed out the work: its steps in the order the host asked for, or as they are. A 查核員 that Zook picked by
+    itself (自動, 同家複查) and that somebody is to wait for makes its part first, then checks the others' as before. One the user
+    named only checks: nobody can wait for it, and the discussion says so."""
+    if not steps or steps[0]['role'] != 'split_work': return steps
     with store.lock:
         group = store.find('groups', group_id)
         if not group or group.get('runId') != run_id: return steps
-        bots = [b for b in (store.find('bots', x) for x in group['botIds']) if b]
-        after, unclear = split_order(said, bots, steps[0]['bots'], group_closer(store, group), group_checkers(store, group))
+        bots = [b for b in (store.find('bots', x) for x in group['botIds']) if b]; working, checkers = steps[0]['bots'], group_checkers(store, group)
+        waited = [x for x in split_waited(said, bots, working) if x in checkers]
+        named = waited and (group.get('checkMode') not in CHECK_MODES or group.get('checkMode') == 'pick' and group.get('checkerId') in checkers)
+        idle = [] if named else split_idle(split_plain(said, bots), [b for b in bots if b['id'] in waited])
+        lent = [] if named else [x for x in waited if x not in idle]
+        after, unclear = split_order(said, bots, [b['id'] for b in bots if b['id'] in working or b['id'] in lent], group_closer(store, group), [x for x in checkers if named or x not in waited])
         if not after and not unclear: return steps
         text = '主持人寫的先後順序沒辦法照做（名稱對不上，或互相等對方），這次成員同時開始。' if unclear else \
-            '照主持人排的先後：%s；前面的人交出成果後才開始。' % '；'.join('%s 等 %s' % (_names(store, [x]), _names(store, after[x])) for x in steps[0]['bots'] if x in after)
+            '照主持人排的先後：%s；前面的人交出成果後才開始。' % '；'.join('%s 等 %s' % (_names(store, [b['id']]), _names(store, after[b['id']])) for b in bots if b['id'] in after)
+        if named: text = '%s 是這個群組的查核員，成員交件後才查核，不接製作的工作；%s 不等它，直接開始。' % (_names(store, waited), _names(store, working))
         group['messages'].append(dict(id=ID(), role='system', content=text, createdAt=NOW())); store.save()
-    return steps if unclear else split_batches(steps[0], after) + steps[1:]
+    if unclear: return steps
+    work, rest = dict(steps[0], bots=[b['id'] for b in bots if b['id'] in working or b['id'] in lent]), steps[1:]
+    if lent:
+        work['made'] = lent
+        if rest and rest[0]['role'] == 'split_check':
+            fixes = dict(rest[0].get('fixes') or {}); work['fixes'] = dict(work.get('fixes') or {}, **{x: fixes[x] for x in lent if fixes.get(x)})  # its work, handed out later (派工)
+            rest = [dict(rest[0], fixes=dict(fixes, **{x: '查核 %s 這次交出的成果；你自己做的那份不用查' % _names(store, rest[0]['gate']) for x in lent}))] + rest[1:]
+    return split_batches(work, after) + rest
 
 
 def split_ready(store, group_id, run_id, step):

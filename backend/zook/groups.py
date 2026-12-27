@@ -106,7 +106,7 @@ def group_skip_turn(group, bot, why):
 def group_prompt(store, group, bot, broadcast, moderator=None, moderated=False, blind=False, writable=False, hidden=(), hidden_files=(), fix='', waited=''):
     members = [store.find('bots', x) for x in group['botIds']]
     members = [m for m in members if m]
-    checking = group_checkers(store, group)  # #296: everyone knows who checks, also when Zook picked it
+    checking = [x for x in group_checkers(store, group) if x != bot['id'] or moderator not in ('split_work', 'split_redo')]  # #296: everyone knows who checks, also when Zook picked it
     roster = '\n'.join('- %s%s：%s' % (m['name'], CHECKER_TAG if m['id'] in checking else '', (m.get('persona') or m.get('instructions') or '一般助理')[:200].replace('\n', ' ')) for m in members)
     knowledge = knowledge_for(store, bot, knowledge_group_ask(group, fix, hidden))  # knowsearch.py
     shared = [e.name for e in _plain_files(group_files_dir(store, group['id'])) if e.name not in hidden_files]
@@ -371,7 +371,7 @@ class GroupRuns:
                 group_skip_turn(group, bot, ' 正在其他對話中工作，這次略過。')
                 store.save(); return None
             step = step or {}; readonly = bool(step.get('readonly') or step.get('noSave')); auto_chain = None
-            if not readonly and not step.get('promptFor') and role not in GROUP_CLOSING and bot_id != group_host(store, group) and group_is_checker(store, group, bot): readonly = True  # #245: a 查核員 only reads, whatever the 討論方式
+            if not readonly and not step.get('promptFor') and role not in GROUP_CLOSING and bot_id != group_host(store, group) and bot_id not in (step.get('made') or ()) and group_is_checker(store, group, bot): readonly = True  # #245: a 查核員 only reads, whatever the 討論方式
             if step.get('use'): auto_chain = [list(step['use'])]  # a check stays on the model that was chosen for it; otherwise the member's own model (#359)
             provider, model = auto_chain[0][:2] if auto_chain else bot_model(store, bot)
             if readonly and provider_kind(provider) not in PLAN_KINDS:
@@ -384,6 +384,7 @@ class GroupRuns:
                        effort=group.get('runEffort') if group.get('runEffort') not in (None, '', 'standard') else pick_effort(bot_effort(bot)))
             if job['effort'] != 'standard': msg['effort'] = job['effort']
             if readonly: job['plan'] = True
+            if bot_id in (step.get('made') or ()): msg['made'] = True  # a 查核員 at work (splitorder.py), not checking
             job.update({k: v for k, v in (step.get('job') or {}).items() if k not in ('autoNamed', 'redoOf', 'autoChain', 'ran')}); msg.update(step.get('msg') or {})  # 任務引擎: whose task this is; never a stand-in for the user's own choice
             job['groupFiles'] = True
             starter = next((m for m in reversed(group['messages']) if m.get('role') == 'user' and not m.get('interjected')), {})  # 插話 never changes who started it
@@ -501,8 +502,9 @@ class GroupRuns:
                 group['messages'].append(dict(id=ID(), role='system', content='主持人還有要修的地方，但已經自動退回過 %d 次，不再自動退回；請看主持人列的「未通過的地方」，由你決定下一步。' % GROUP_SEND_BACK, createdAt=NOW()))
                 self.store.save(); return steps
             asked = next((i for i in range(len(group['messages']) - 1, -1, -1) if group['messages'][i].get('role') == 'user'), 0)
+            made = {m.get('botId') for m in group['messages'][asked:] if m.get('made')}  # its work, not what it said when it checked
             for bot_id, fix in fixes.items():
-                work = next((m for m in reversed(group['messages'][asked:]) if m.get('role') == 'assistant' and m.get('botId') == bot_id and m.get('content') and not m.get('checkOf')), None)
+                work = next((m for m in reversed(group['messages'][asked:]) if m.get('role') == 'assistant' and m.get('botId') == bot_id and m.get('content') and not m.get('checkOf') and (m.get('made') or bot_id not in made)), None)
                 if work: work['sentBack'] = fix  # kept with that member's reply: what it said there did not pass
             group['messages'].append(dict(id=ID(), role='system', content='主持人驗收沒有通過，退回給 %s 修正（自動退回最多 %d 次）：%s' % (
                 '、'.join(b['name'] for b in bots if b['id'] in fixes), GROUP_SEND_BACK, '；'.join('%s：%s' % (b['name'], fixes[b['id']]) for b in bots if b['id'] in fixes)), createdAt=NOW()))

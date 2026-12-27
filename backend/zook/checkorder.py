@@ -292,10 +292,11 @@ class CheckOrder:
         bots = [b for b in (self.store.find('bots', x) for x in group['botIds']) if b and b['id'] != closer]
         producers, checkers = split_checkers(self.store, group, [b['id'] for b in bots])
         if not checkers: return dict(role='split_redo', bots=[b['id'] for b in bots if b['id'] in fixes], blind=False, fixes=fixes), None
-        redo = [x for x in producers if x in fixes]
-        checked = checkers if redo else [x for x in checkers if x in fixes]  # redone work is checked, also when the first check did not run
-        step = dict(role='split_redo', bots=redo, blind=False, waitBusy=True, fixes={k: fixes[k] for k in redo}) if redo else None  # a busy member redoes it once free
-        again = check_step(checked, redo or producers, {k: v for k, v in fixes.items() if k in checkers}) if checked and (redo or any(x in fixes for x in checkers)) else None
+        made = [x for x in checkers if x in fixes and any(m.get('botId') == x and m.get('made') for m in group['messages'][_ask_start(group):])]  # it made a part too (splitorder.py): it fixes that, nobody checks their own
+        redo = [x for x in producers if x in fixes]; fixing = redo + made
+        checked = checkers if redo else [x for x in checkers if x in fixes and x not in made]  # redone work is checked, also when the first check did not run
+        step = dict(role='split_redo', bots=fixing, blind=False, waitBusy=True, fixes={k: fixes[k] for k in fixing}, **({'made': made} if made else {})) if fixing else None  # a busy member redoes it once free
+        again = check_step(checked, redo or producers, {k: v for k, v in fixes.items() if k in checkers and k not in made}) if checked else None
         if again and redo: again.update(fresh=True, since=len(group['messages']), before={b: _work_files(self.store, group, b) for b in redo})
         return step, again
 
