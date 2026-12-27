@@ -107,7 +107,9 @@ def direct_reply(job): return bool(job.get('chatId')) and not job.get('groupId')
 
 
 def only_on_the_way(text):
-    return not SAYS_MORE.search(text) and all(ON_THE_WAY.match(x.strip()) for x in re.split(r'[。！？!?…\n]+|\.(?=\s|$)', text) if x.strip())
+    if SAYS_MORE.search(text): return False
+    return len(text.strip()) <= 5 or all(  # a word or two says nothing by itself
+        ON_THE_WAY.match(x.strip()) for x in re.split(r'[。！？!?…\n]+|\.(?=\s|$)', text) if x.strip())
 
 
 def error_line(row):
