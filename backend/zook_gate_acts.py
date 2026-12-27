@@ -4,6 +4,7 @@ to another computer, publishing and uploading, a command line handed to a progra
 emptied by the very command that reads it."""
 
 VARIED = '（目的地要執行時才知道）'
+NO_SITE = '（目的地看不出來）'
 
 
 # ---- git and gh
@@ -185,12 +186,13 @@ def _curl_unsure(args, whole):
     if any(isinstance(v, _Literal) or set(re.sub(r'\$\{?\w+\}?', '', v)) & set('$`') or GLUED in v for v in named): return UNSURE
     if any('$ZOOKSUB' in v or not _varied(x) and _proxy_named(x) == PROXY_UNSEEN for v in through for x in _filled([v]) or ['']): return UNSURE
     alone = not by_env and not any(k in CURL_PROXIES for k, _ in raw)
-    bare = _bare_names(whole)
+    if (len(named) > len(through) or any(a in kinds for a in _filled(args))) and any(not _varied(x) and (_proxy_named(x) == PROXY_UNSEEN or _proxy_named(x).lower() != _host(x).lower()) for k, v in filled if k in ('', '--url') for x in [v or '']): return UNSURE  # intranet/upload: which computer is not sure
+    bare, resplit = _bare_names(whole), bool(re.search(r'\bIFS\b', '\n'.join(_LINES)))
     for a in args:  # what is not in quotes may be several words
         names = [n for n in re.findall(r'\$\{?(\w+)', a) if n in bare]
         if not names or isinstance(a, _Literal): continue
         held = [_known(n) for n in names]
-        if re.search(r'\bIFS\b', '\n'.join(_LINES)) or any(re.search(r'[\s*?\[\]]', v) for vs in held for v in vs or ()): return UNSURE
+        if resplit or any(re.search(r'[\s*?\[\]]', v) for vs in held for v in vs or ()): return UNSURE
         if None in held and not (alone and re.fullmatch(r'\$\{\w+\}', a)): return UNSURE
     return ''
 
@@ -206,10 +208,10 @@ def _curl(args, whole):
     if sends and (why := _pattern_said(urls) or _proxy_unread(words)): return [('split', why)]
     if sends and (len(urls) > 1 or len(files) > 1 or '--next' in keys or '-:' in keys):  # several sends in one call: each must be shown on its own
         return [('split', _many_said(urls, files))]
-    where = next((w for w in map(_destination, urls) if w and '$' not in w), VARIED if any('$' in u or GLUED in u for u in urls) else '')
+    where = next((w for w in map(_destination, urls) if w and '$' not in w), VARIED if any('$' in u or GLUED in u for u in urls) else NO_SITE if urls else '')
     through = '' if _TEXT[0] else _proxied(words)
     if sends:
-        kind, said = _posted(words, files, where or ('' if urls else '網路'), whole)
+        kind, said = _posted(words, files, where or '網路', whole)
         return [(kind, said if through in said else said + through)]  # never left out for being long: a card too long is refused
     if urls and all(_host(u) in LOOPBACK for u in urls) and not keys & (CURL_PROXIES | {'--resolve', '--connect-to'}): return []
     marks = _file_marks('curl')

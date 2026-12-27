@@ -240,7 +240,9 @@ def _inline_code(name, args):
 # ---- what a variable of the line puts into a word
 def _is_array(name):
     """NAME=( … ) on the line: several words, not followed here."""
-    return any(re.search(r'(?<![\w$])%s\+?=\(' % re.escape(name), x) for x in _LINES)
+    key = ('array', name, tuple(_LINES))
+    if key not in _FOLDERS[0]: _FOLDERS[0][key] = any(re.search(r'(?<![\w$])%s\+?=\(' % re.escape(name), x) for x in _LINES)
+    return _FOLDERS[0][key]
 
 
 IN_QUOTES = '\ue100'  # stands for the $ of "$NAME" while a line is split

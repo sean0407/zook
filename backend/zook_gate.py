@@ -641,7 +641,7 @@ def _argv_boundaries(argv, whole, depth):
         elif sends and (why := _pattern_said(urls)): found.append(('split', why))
         elif sends and (len(urls) > 1 or len(files) > 1 or '--next' in args or '-:' in args):  # several sends in one call: each must be shown on its own
             found.append(('split', _many_said(urls, files)))
-        elif sends: found.append(_hit('send', '%s到 %s' % (('檔案 %s ' % _names(files)) if files else '', _destination(urls[0]) if urls else '網路')))
+        elif sends: found.append(_hit('send', '%s到 %s' % (('檔案 %s ' % _names(files)) if files else '', _destination(urls[0]) or NO_SITE if urls else '網路')))
     if name == 'wget' and any(a.startswith(WGET_SEND) for a in args): found.append(_hit('send', '到 %s' % (_url_hosts(args) or '網路')))
     if name in COPY_OUT and (name in ('sftp', 'ftp') or any(_remote(a) for a in plain)):
         local = [a for a in plain if not _remote(a)] if name in ('scp', 'rsync') else []

@@ -790,10 +790,28 @@ class Forms(unittest.TestCase):
         self.refused('看不準', """U=https://example.com; bash -c 'curl -d a=1 "${U}"'""", """P=p.example; bash -c 'curl --socks5 "$P" -d a=1 https://example.com'""", '(export https_proxy=q.example); curl -d a=1 "${U}"', 'curl -x -s -d a=1 "${U}"')
         self.says('send', ("""bash -lc 'U=https://example.com; curl -d a=1 "${U}/x"'""", '到 example.com'))
 
+    def test_an_address_whose_computer_cannot_be_read(self):
+        for url in ('intranet/upload', 'localhost/api', '//host/x', ':8080', ':8080/x', '/x', '?a=1', 'http://', 'me:hush@intranet/upload'):
+            self.refused('看不準', *['curl %s p.example:1080 -d a=1 %s' % (k, url) for k in self.PROXY_KEYS[2:]], 'curl --socks5 p.example -d a=1 --url "%s"' % url, 'U="%s"; curl -d a=1 "${U}"' % url)
+            if 'hush' not in url: self.says('send', ('curl -d a=1 "%s"' % url, '到 （目的地看不出來）'), ('curl --proxy p.example -F f=@a.txt "%s"' % url, '到 （目的地看不出來）（經過 p.example）'))
+        for line in ('curl --socks5 p.example -d a=1 ""', 'curl -d a=1 ""', 'curl -d a=1'):
+            self.cards.clear(); g.decide('Bash', {'command': line}, self.work); self.assertNotRegex(str(self.cards), "到 （經過|到 '")
+        self.says('send', ('curl --socks5=p.example -d a=1 intranet/upload', '到 （目的地看不出來）（經過 p.example）'), ('curl --socks5 p.example -d a=1 intranet', '到 intranet（經過 p.example）'), ('curl --socks5 p.example -d a=1 example.com/x', '到 example.com（經過 p.example）'))
+
+    def test_many_values_out_of_quotes_do_not_read_the_line_again(self):
+        def cost(n):
+            args = ['-H', 'X:$V'] * n + ['-d', 'a=1', '${U}']; line = 'V=1; U=https://example.com; curl ' + ' '.join(args)
+            def once():
+                g._FOLDERS[0] = {}; began = time.perf_counter()
+                with unittest.mock.patch.object(g, '_LINES', [line]): g._curl_unsure(args, line)
+                return time.perf_counter() - began
+            return min(once() for _ in range(3))
+        small, large = cost(500), cost(4000); self.assertLess(large, max(small, 0.002) * 24, (small, large))
+
     def test_a_variable_out_of_quotes_that_may_be_several_words_is_refused(self):
         self.refused('看不準', *[was + 'curl -d a=1 ' + u for was in ("U='a.example https://b.example'; ", "U='a.example/*'; ", 'IFS=.; U=a.example; ', "U='a.example?b=1'; ") for u in ('https://${U}', '${U}/x', 'https://${U}/x', '--url=https://${U}', '"https:"//${U}')],
                      'curl -d a=1 https://${U}', 'curl -d a=1 ${U}/x', *['curl %s p.example -d a=1 %s' % (k, u) for k in ('--proxy', '--socks5') for u in ('${U}', 'https://${U}')], 'curl --socks5 $P -d a=1 https://example.com', 'curl --socks5 p.example -d a=$X https://example.com', 'curl -d a=$X "${U}"', 'https_proxy=q.example curl -d a=1 ${U}')
-        self.says('send', ('U=a.example; curl -d a=1 https://${U}/x', '到 a.example'), ('U=a.example; curl --proxy p.example -d a=1 https://${U}', '到 a.example（經過 p.example）'), ("U='a.example b'; curl -d a=1 \"https://${U}/x\"", '到 '), ('curl -d "a=$X" "${U}"', '目的地要執行時才知道'), ('curl -d "{\\"a\\":\\"$X\\"}" "${U}"', '目的地要執行時才知道'), ('curl -d "$(date)" "${U}"', '目的地要執行時才知道'))
+        self.says('send', ('U=a.example; curl -d a=1 https://${U}/x', '到 a.example'), ('U=a.example; curl --proxy p.example -d a=1 https://${U}', '到 a.example（經過 p.example）'), ('curl -d "a=$X" "${U}"', '目的地要執行時才知道'), ('curl -d "{\\"a\\":\\"$X\\"}" "${U}"', '目的地要執行時才知道'), ('curl -d "$(date)" "${U}"', '目的地要執行時才知道'))
 
     def test_a_dollar_no_shell_fills_in_is_not_a_known_proxy(self):
         for value in ("'${P}'", "'$P'", '\\${P}', '"\\$P"'):
