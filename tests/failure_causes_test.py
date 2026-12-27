@@ -210,7 +210,7 @@ if m == 'stdout': fail('warning: an option is deprecated', 1, 'Error: Not logged
 if m == 'partial': fail(' ', 1, '報告寫到一半，共有三個重點。')
 if m == 'partial-error': fail('', 1, '報告寫到一半，共有三個重點。\nError: Rate limit reached')
 if m == 'secrets': fail('', 1, '報告在 %s/報告.md\nkey=FAKEfake1234567890\nAuthorization: Bearer FAKEfake1234567890' % os.path.expanduser('~'))
-if m == 'about': fail('', 1, '條款寫著 usage limit 為每月 100 次，若顯示 not logged in 請重新整理')
+if m in ('about', 'about-crash'): fail('', 1 if m == 'about' else 139, '條款寫著 usage limit 為每月 100 次，若顯示 not logged in 請重新整理')
 if m in ('killed', 'shell-killed'):
     print('Error: Not logged in', flush=True)
     if m == 'killed': os.kill(os.getpid(), 9)
@@ -320,12 +320,12 @@ class ReplyTest(unittest.TestCase):
         for name, provider in (('gemini', 'gemini'), ('mine', item['id'])):
             bot = self.req('POST', '/api/bots', {'name': name, 'provider': provider})[1]
             words = '報告寫到一半，共有三個重點。'
-            for mode, kind, kept in (('about', 'unknown', '條款寫著 usage limit 為每月 100 次，若顯示 not logged in 請重新整理'), ('killed', 'unknown', ''), ('shell-killed', 'unknown', ''),
+            for mode, kind, kept in (('about', 'auth', ''), ('about-crash', 'unknown', '條款寫著 usage limit 為每月 100 次，若顯示 not logged in 請重新整理'), ('killed', 'auth', ''), ('shell-killed', 'auth', ''),
                                      ('partial', 'unknown', words), ('partial-error', 'rate', words)):
                 with self.subTest(name=name, mode=mode):
                     self.mode(**{name: mode}); job = self.ask(bot=bot)
                     message = next(b for b in self.req('GET', '/api/state')[1]['bots'] if b['id'] == bot['id'])['messages'][-1]
-                    self.assertEqual((job['status'], job['errorKind'], message['content']), ('failed', kind, kept)); self.assertNotIn('尚未登入', job['error'])
+                    self.assertEqual((job['status'], job['errorKind'], message['content']), ('failed', kind, kept)); self.assertEqual('尚未登入' in job['error'], kind == 'auth')
                     self.assertEqual(message.get('note'), '這則回覆可能沒有完成' if kept else None)
 
     def test_keys_in_what_is_kept_reach_neither_the_record_nor_the_phone(self):

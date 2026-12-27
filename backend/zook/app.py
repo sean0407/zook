@@ -745,11 +745,12 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                     if job:
                         job.setdefault('toolCalls', []).extend(native_record(job, w) for w in parsed['web'][:max(80, len(acts))])  # who allowed it, and whether it worked
             if proc.returncode != 0 or parsed['isError']:
-                with store.lock: keep_words(job, parsed, kind in PLAN_KINDS)
                 # What the CLI itself reported: its error field and its error output. For a CLI whose output Zook cannot take apart,
-                # the error that output ends with (carry.py), but only when its error output says nothing known (Gemini: is empty). The Bot's own words in a structured reply are never searched for error phrases.
+                # the end of that output, but only when its error output says nothing known (Gemini: is empty). The Bot's own words in a structured reply are never searched for error phrases.
                 said = (stderr or b'').decode('utf-8', errors='replace')
-                reported = parsed['error'] + '\n' + said[-6000:] + ('' if kind in PLAN_KINDS or said.strip() and (provider == 'gemini' or classify_error(said[-6000:]) != 'unknown') else '\n' + plain_failure(parsed, proc.returncode))
+                reported = parsed['error'] + '\n' + said[-6000:] + '\n' + (tail := '' if kind in PLAN_KINDS or said.strip() and (provider == 'gemini' or classify_error(said[-6000:]) != 'unknown') else plain_failure(output.decode('utf-8', errors='replace'), proc.returncode, said))
+                if kind not in PLAN_KINDS: parsed = dict(parsed, content=plain_kept(parsed['content'], tail))
+                with store.lock: keep_words(job, parsed)
                 if kind == 'antigravity' and antigravity_error(parsed['error'], said): raise RuntimeError(antigravity_error(parsed['error'], said))
                 if kind == 'cursor' and cursor_error(parsed['error'] + '\n' + said[-3000:]):
                     with store.lock: job['errorKind'] = 'quota' if '額度' in cursor_error(parsed['error'] + '\n' + said[-3000:]) else 'auth'
