@@ -59,8 +59,8 @@ struct GroupAwaiting: Codable, Equatable {
     var gates: [GroupGate]
     var resume: GroupResume?
 }
-/// `mark` names the plan as shown: the Mac confirms only that one.
-struct GroupPlan: Codable, Equatable { var mark: String, tasks: [PlannedTask] }
+/// `mark` names the plan as shown: the Mac confirms only that one, and only when all of it is here (`whole`).
+struct GroupPlan: Codable, Equatable { var mark: String, tasks: [PlannedTask], whole: Bool }
 struct PlannedTask: Codable, Identifiable, Equatable { var id: String, n: Int, title: String, who: String, does: String, spec: String, doneWhen: String, cut: Bool }
 struct GroupGate: Codable, Identifiable, Equatable { var id: String, question: String, options: [String], note: String }
 struct GroupResume: Codable, Equatable { var runId: String, text: String }

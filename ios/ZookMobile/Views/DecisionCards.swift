@@ -30,8 +30,9 @@ struct PlanCard: View {
                 }
                 Divider()
             }
+            if !plan.whole { Text("內容較長，請到 Mac 上看完再確認").font(.footnote.weight(.semibold)) }
             HStack {
-                Button("照這個做") { confirm() }.buttonStyle(.borderedProminent)
+                if plan.whole { Button("照這個做") { confirm() }.buttonStyle(.borderedProminent) }
                 Button("不要，停止") { stop() }.buttonStyle(.bordered)
                 if busy { ProgressView().controlSize(.small) }
             }.disabled(busy)

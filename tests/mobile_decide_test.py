@@ -20,7 +20,7 @@ class MobileDecide(unittest.TestCase):
         self.bot = self.store.data['bots'][0]; self.store.data['remoteDevices'] = [dict(id=x, name='iPhone', createdAt=m.NOW(), lastSeenAt=m.NOW()) for x in (PHONE, OTHER)]
         self.group = dict(id='g1', name='企劃組', botIds=[b['id'] for b in self.store.data['bots'][:2]], messages=[], status='running', runId='r1', createdAt=m.NOW()); self.store.data['groups'].append(self.group)
         self.run = m.task_new_run('做一份企劃', self.bot['id'], 'user'); self.run.update(groupRunId='r1', awaitingConfirm=True); self.group['taskRun'] = self.run
-        self.run['tasks'] = [self.task(1), self.task(2, changes='external', spec='字' * 8000)]
+        self.run['tasks'] = [self.task(1), self.task(2, changes='external', spec='字' * 6000)]
 
     def task(self, n, **more):
         return dict(dict(id='t%d' % n, n=n, title='工作 %d' % n, spec='寫好第 %d 段' % n, doneWhen='有三個重點', assignee=self.bot['id'], deps=[], status='ready', attempts=[], changes='files', confirmed=False), **more)
@@ -52,17 +52,24 @@ class MobileDecide(unittest.TestCase):
     def test_the_plan_is_shown_and_confirmed(self):
         plan = self.view()['plan']; first, second = plan['tasks']
         self.assertEqual((first['title'], first['who'], first['does'], first['spec'], first['doneWhen'], first['cut']), ('工作 1', self.bot['name'], '會改檔案', '寫好第 1 段', '有三個重點', False))
-        self.assertEqual(second['does'], '會對外動作'); self.assertTrue(second['cut']); self.assertLessEqual(len(second['spec']), m.MOBILE_SPEC)
+        self.assertEqual(second['does'], '會對外動作'); self.assertFalse(second['cut']); self.assertEqual(second['spec'], '字' * 6000); self.assertTrue(plan['whole'])
         self.assertEqual(self.confirm(), (200, {'ok': True})); self.assertTrue(all(t['confirmed'] for t in self.run['tasks'])); self.assertEqual(self.poked, ['g1'])
         self.assertIsNone(self.view()['plan']); self.assertEqual(self.req('/api/groups/g1/tasks/confirm', dict(tasks=['t1', 't2'], mark=plan['mark']))[0], 409)  # sent again
 
     def test_a_plan_changed_since_is_not_confirmed(self):
         plan = self.view()['plan']; body = dict(tasks=['t1', 't2'], mark=plan['mark'])
-        self.run['tasks'][1]['spec'] = '字' * 7999 + '改'  # the same tasks, other words, past what the phone shows
+        self.run['tasks'][1]['spec'] = '字' * 5999 + '改'  # the same tasks, other words
         self.assertEqual(self.req('/api/groups/g1/tasks/confirm', body)[0], 409)
         self.run['tasks'].append(self.task(3)); self.assertEqual(self.req('/api/groups/g1/tasks/confirm', dict(body, mark=self.view()['plan']['mark']))[0], 409)
         for mark in (None, '', 5): self.assertEqual(self.req('/api/groups/g1/tasks/confirm', dict(tasks=['t1', 't2', 't3'], mark=mark))[0], 409, mark)
         self.assertFalse(any(t['confirmed'] for t in self.run['tasks'])); self.assertEqual(self.req('/api/groups/g1/tasks/confirm', dict(tasks=['t1', 't2', 't3']), device=None)[0], 200)  # the Mac's own page names no mark
+
+    def test_a_plan_not_shown_whole_is_confirmed_only_on_the_mac(self):
+        for name, tasks in (('one long task', [self.task(1, spec='字' * 6001)]), ('long together', [self.task(n, spec='字' * 6000) for n in range(1, 7)]), ('a long condition', [self.task(1, doneWhen='字' * 6001)]), ('a long title', [self.task(1, title='字' * 40000)])):
+            self.run.update(tasks=tasks, awaitingConfirm=True); plan = self.view()['plan']; self.assertFalse(plan['whole'], name)
+            self.assertLessEqual(sum(len(str(v)) for t in plan['tasks'] for v in t.values()), m.MOBILE_PLAN + 100 * len(tasks), name)
+            status, out = self.confirm(); self.assertEqual((status, '請到 Mac 上' in out['error']), (409, True), name); self.assertFalse(any(t['confirmed'] for t in self.run['tasks']), name)
+            self.assertEqual(self.req('/api/groups/g1/tasks/confirm', dict(tasks=[t['id'] for t in tasks]), device=None)[0], 200, name)
 
     def test_a_decision_is_made_from_its_options(self):
         item = self.gate(); shown = self.view()['gates']; self.assertEqual([(g['id'], g['question'], g['options'], g['note']) for g in shown], [('q1', '用哪個方案？', ['A 方案', 'B 方案'], '等這個決定的工作：1')])

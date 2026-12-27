@@ -140,7 +140,8 @@ def remote_device(store, device_id):
 # ---- What a group's work waits for the user to say, on the phone (L8): confirm the plan, answer a decision, go on. Nothing else: 重試,
 # 接受結果, 結束 and every setting stay on the Mac (DEVICE_ALLOWED).
 MOBILE_ACTION_BYTES = 16 * 1024  # one such request
-MOBILE_SPEC = 2000               # characters of one task's instructions on the phone; the card says when there is more
+MOBILE_SPEC = 6000               # characters of one part of a task on the phone
+MOBILE_PLAN = 30000              # characters of a whole plan there; one longer than either is confirmed on the Mac
 MOBILE_ANSWER = 600              # characters of an answer already given
 MOBILE_DOES = {'none': '只讀', 'external': '會對外動作'}
 MOBILE_MOVED_ON = '群組已經往下進行了，請看過最新的內容再決定。'
@@ -158,17 +159,25 @@ def mobile_plan_mark(run):
     return hashlib.sha256(json.dumps([run.get('id'), said], ensure_ascii=False).encode('utf-8', 'surrogatepass')).hexdigest()[:32]
 
 
+def mobile_plan_view(store, run):
+    """The plan as the phone shows it, None when none waits. whole: every word of every task is there; only then may the phone confirm it."""
+    left, tasks = MOBILE_PLAN, []
+    for t in mobile_plan(run):
+        said = dict(title=str(t.get('title') or ''), who=task_member_name(store, t['assignee']), doneWhen=str(t.get('doneWhen') or ''), spec=str(t.get('spec') or '')); shown = {}
+        for k, v in said.items(): shown[k] = v[:min(MOBILE_SPEC, left)]; left -= len(shown[k])
+        tasks.append(dict(shown, id=t['id'], n=t['n'], does=MOBILE_DOES.get(t.get('changes'), '會改檔案'), cut=shown != said))
+    return dict(mark=mobile_plan_mark(run), tasks=tasks, whole=not any(t['cut'] for t in tasks)) if tasks else None
+
+
 def mobile_awaiting(store, group):
     """What the phone's cards show. An older phone app ignores it."""
-    run = group.get('taskRun') if isinstance(group.get('taskRun'), dict) else {}; paused = group.get('paused'); tasks = mobile_plan(run)
-    plan = dict(mark=mobile_plan_mark(run), tasks=[dict(id=t['id'], n=t['n'], title=t['title'], who=task_member_name(store, t['assignee']), does=MOBILE_DOES.get(t.get('changes'), '會改檔案'),
-                                                       spec=str(t.get('spec') or '')[:MOBILE_SPEC], doneWhen=str(t.get('doneWhen') or ''), cut=len(str(t.get('spec') or '')) > MOBILE_SPEC) for t in tasks]) if tasks else None
+    run = group.get('taskRun') if isinstance(group.get('taskRun'), dict) else {}; paused = group.get('paused')
     gates = [dict(id=g['id'], question=g['question'], options=g['options'],
                   note='主持人已在上面整理進度和還差什麼。選「繼續」再做下一段。' if g.get('kind') == 'checkpoint' else '等這個決定的工作：' + '、'.join(str(n) for n in g.get('tasks') or []))
              for g in run.get('gates') or [] if g.get('status') == 'pending'] if run.get('status') == 'running' else []
     resume = dict(runId=paused['runId'], text='討論先停在這裡，等主持人有空再往下做。' if paused.get('why') else '這次詢問已達回合上限，討論還沒結束。') \
         if isinstance(paused, dict) and isinstance(paused.get('runId'), str) and group.get('status') != 'running' else None
-    return dict(plan=plan, gates=gates, resume=resume)
+    return dict(plan=mobile_plan_view(store, run), gates=gates, resume=resume)
 
 
 def mobile_group_refused(handler, store, group, parts):
@@ -178,6 +187,7 @@ def mobile_group_refused(handler, store, group, parts):
     if not remote_device(store, handler.device['id']): return 401, '這台裝置尚未配對或已被撤銷。'
     body = handler.body(MOBILE_ACTION_BYTES)
     if parts[3] == 'tasks' and body.get('mark') != mobile_plan_mark(group.get('taskRun') or {}): return 409, '分工已經變了，請看過新的清單再確認。'
+    if parts[3] == 'tasks' and not (mobile_plan_view(store, group.get('taskRun')) or dict(whole=True))['whole']: return 409, '內容較長，請到 Mac 上看完再確認。'
     if parts[3] == 'continue':
         if set(body) - {'runId'}: return 403, '這個動作只能在 Mac 上進行。'  # 結束 (discard) forgets what is left
         shown = (mobile_awaiting(store, group)['resume'] or {}).get('runId')
