@@ -530,6 +530,35 @@ def _env_proxies():
     return [_as_written(w, m.group(2)) for p in f['parts'][:n + 1] for w in p for m in [ASSIGN.fullmatch(w)] if m and m.group(1).lower() in PROXIES and m.group(2)]
 
 
+READS_IN = {'read', 'mapfile', 'readarray', 'printf', 'print', 'for', 'select', 'vared', 'getopts'}  # with a variable's own name after it: what it holds is known only when it runs
+GOES_OUT = {'curl', 'wget', 'git', 'gh', 'node', 'nodejs', 'go', 'cargo', 'uv', 'uvx', 'npx', 'bunx', 'aws', 'gcloud', 'gsutil', 'xargs', 'parallel', 'source', '.'} | HTTP_CLIENTS | SHELLS | INTERPRETERS | set(UPLOADERS) | set(INSTALLERS) | set(NODE_INSTALLERS)
+
+
+def _unseen_proxies(f):
+    """The commands of a line being read that set a proxy to what a command prints or a file holds, by place; read once a line."""
+    if 'proxies' in f: return f['proxies']
+    f['proxies'] = out = {}
+    def unseen(name):
+        held = _known(name)
+        return (held is None or any('$ZOOKSUB' in v or GLUED in v for v in held)) and any(w == name and p[0] in READS_IN or (m := ASSIGN.fullmatch(w)) and m.group(1) == name for x in _AT for p in x['parts'] for w in p)
+    for n, p in enumerate(f['parts']) if 'proxy' in ' '.join(_LINES).lower() else ():
+        rest = _start(p)
+        for w in p if p[0] in READS_IN or rest and rest[0] in ('export', 'declare', 'typeset', 'readonly', 'local') else p[:len(p) - len(rest)]:  # not a word of what the command says
+            m = ASSIGN.fullmatch(w)
+            if m and m.group(1).lower() in PROXIES and ('$ZOOKSUB' in m.group(2) or GLUED in m.group(2) or '`' in m.group(2) or any(map(unseen, set(re.findall(r'\$\{?([A-Za-z_]\w*)', m.group(2))) - set(TRUSTED_ENV)))) \
+                or w.lower() in PROXIES and p[0] in READS_IN: out[n] = True
+    return out
+
+
+def _through_unseen(name, found):
+    """Asked: what is sent or fetched goes through a computer known only when the line runs (all_proxy="$(pbpaste)" curl …): set right before
+    this command, whatever it is, or earlier on the line for one that goes out."""
+    if not _AT or name in READS_IN | {'export', 'declare', 'typeset', 'readonly', 'local'} or any(k in ('send', 'split') for k, _ in found): return []  # setting it sends nothing yet
+    own = [_unseen_proxies(f) for f in _AT]; out = name in GOES_OUT or name.startswith('python')
+    if not any(f['at'] in x and (out or f is _AT[-1]) or out and x and min(x) < f['at'] for f, x in zip(_AT, own)): return []
+    return [_hit('send', '到看不出來的電腦（代理主機要執行時才知道）')]
+
+
 def _proxied(words=()):
     """（經過 …） for curl and wget: a proxy given as an option or set on the line, and the computer --resolve or --connect-to turns to."""
     said, turned = [], []

@@ -183,8 +183,8 @@ class Heredoc(unittest.TestCase):
         title = g._cut('執行一段指令：執行 Python 程式「%s」' % deep)  # 無法判讀: its start and its end kept
         self.assertLessEqual(len(title), g.MAX_TITLE); self.assertTrue(title.endswith('/p.png」'), title)
 
-    def test_a_folder_set_on_the_line_is_read_as_main(self):  # #416 left as main: a variable's folder is not followed
-        self.assertIn('secret', kinds('D="%s"; cd "$D" && python3 b.py' % WORK))
+    def test_a_folder_set_on_the_line_is_followed(self):  # #416: its own work folder kept in a variable is no key (gate_line_folder_test.py)
+        self.assertEqual(kinds('D="%s"; cd "$D" && python3 b.py' % WORK), []); self.assertIn('secret', kinds('D=~/.ssh; cd "$D" && cat config'))
 
     def test_a_picture_in_an_account_folder_is_still_asked(self):  # a file there may be a link made on the same line: as main
         self.assertIn('secret', kinds("cp '%s/accounts/6e9a/generated_images/01a2-x/exec-f9e8.png' '%s/a.png'" % (DATA, WORK)))

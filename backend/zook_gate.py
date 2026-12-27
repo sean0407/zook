@@ -17,7 +17,7 @@ timeout) is a refusal.
 
 This is a careful reading of what the CLI asked for, not a sandbox: a program written to a file and run later is not read.
 """
-import glob, hmac, json, math, os, re, shlex, shutil, stat, sys, time, urllib.error, urllib.parse, urllib.request
+import glob, hmac, json, math, os, re, shlex, shutil, signal, stat, sys, time, urllib.error, urllib.parse, urllib.request
 
 MAX_INPUT = 4 * 1024 * 1024
 HOME = os.path.expanduser('~')
@@ -239,14 +239,17 @@ def _hit(kind, what):
 
 
 # ---- reading a shell command
-def _opens(text):
+def _opens(text, at=0, quote=''):
     """(where each $( … ), <( … ), >( … ) (process substitution) or zsh's =( … ) starts, whether it is inside quotes read for sure: no
-    backslash, $( … ), $'…', backtick, comment or second line; whether it seems in '…', where a shell -c reads it, not this line)."""
-    quote, sure = '', not set(text) & set('\n`') and '$(' not in text and "$'" not in text and not re.search(r'\\(?:[\'"\\]|$)', text)  # a # comment: what follows it never runs
-    for j, c in enumerate(text[:-1]):
+    backslash, $( … ), $'…', backtick, comment or second line; the quote it seems in ('…': a shell -c reads it, not this line)).
+    at, quote: read on from there, inside that quote; from the start all the same when the quotes are read for sure."""
+    sure = not set(text) & set('\n`') and '$(' not in text and "$'" not in text and not re.search(r'\\(?:[\'"\\]|$)', text)  # a # comment: what follows it never runs
+    if sure: at, quote = 0, ''
+    for j in range(at, len(text) - 1):
+        c = text[j]
         if sure and not quote and c == '#' and text[j - 1:j] in ('', ' ', '\t', ';', '&', '|', '('): return  # a comment, read for sure
         if c in '\'"' and quote in ('', c) and (quote == "'" or text[j - 1:j] != '\\'): quote = '' if quote else c
-        elif text[j + 1] == '(' and (c in '$<>' or c == '=' and text[j - 1:j] in ('', ' ', '\t', '\n', ';', '&', '|', '(')): yield j, sure and bool(quote), quote == "'"
+        elif text[j + 1] == '(' and (c in '$<>' or c == '=' and text[j - 1:j] in ('', ' ', '\t', '\n', ';', '&', '|', '(')): yield j, sure and bool(quote), quote
 
 
 def _closing(text, start):
@@ -440,11 +443,11 @@ def _without_inner(command):
     the program to run a variable; inside a word it splits the word as before (~/.aws$(…) still reads as ~/.aws), marked."""
     def instead(text, start):  # process substitution: the file name a shell puts there; glued to a word: GLUED, so a name built so is seen
         return '/dev/fd/63' if text[start] in '<>=' else '$ZOOKSUB' if start == 0 or text[start - 1] in ' \t\n;&|(=\'"' else ' %s ' % GLUED
-    out, i = re.sub(r'`[^`]*`', lambda m: instead(command, m.start()), command), 0
+    out, i = re.sub(r'`[^`]*`', lambda m: instead(command, m.start()), command), 0; quote = ''
     while True:
-        start = next((k for k, quoted, single in _opens(out) if k >= i and not quoted and not single), -1)  # in '…': left for bash -c
+        start, double = next(((k, held) for k, quoted, held in _opens(out, i, quote) if k >= i and not quoted and held != "'"), (-1, ''))  # in '…': left for bash -c
         if start < 0: return out
-        out = out[:start] + instead(out, start) + out[_closing(out, start)[0]:]; i = start
+        out = out[:start] + instead(out, start) + out[_closing(out, start)[0]:]; i, quote = start, double  # what is before it is not read again
 
 
 def merged(found):
@@ -898,7 +901,7 @@ def _verdict(tool, data, home):
     _PLAIN[0] = False  # a card too long is measured exactly as before #234: the new words never turn a refusal into a card
     try: measured = boundaries(tool, data, home)
     finally: _PLAIN[0] = True
-    if [k for k, _ in measured] != [k for k, _ in raw]: return 'done', (False, '檔案在檢查時變動了，請再試一次。')  # the two readings differ: nothing is asked
+    if [k for k, _ in measured] != [k for k, _ in raw]: return 'done', (False, _two_readings(tool, data, home, raw))  # they differ: nothing is asked
     full = len(raw) > MAX_ACTIONS or any(len(t) > MAX_TITLE for _, t in merged(measured)) if not _HEREDOC[0] else \
         len(raw) > MAX_ACTIONS or any(len(t) > MAX_TITLE and (k != 'unclear' or '、' in t or '（共' in t) for k, t in merged(measured)) \
         or any(len(t) > MAX_TITLE and ('、' in t or '（共' in t) for k, t in merged(raw) if k == 'unclear') \
@@ -935,6 +938,7 @@ def main():
     answer. Exits 2 on any failure, and the hook is set to block on failure too."""
     raw, marked = b'', False
     try:
+        limit_reading()
         raw = sys.stdin.buffer.read(MAX_INPUT + 1)
         if len(raw) > MAX_INPUT: raise ValueError('too large')
         event = json.loads(raw.decode('utf-8'))
