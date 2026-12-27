@@ -43,8 +43,7 @@ def blob_set(blob_id, value):
     text = base64.urlsafe_b64encode(json.dumps(value, separators=(',', ':')).encode()).decode()
     pieces = [text[i:i + _BLOB_PART] for i in range(0, len(text), _BLOB_PART)]
     if not ACCOUNT_ID.fullmatch(blob_id or '') or len(pieces) > 40: raise RuntimeError('授權資料太大，無法保存。')
-    try: now = _blob_group(blob_id)
-    except KeyLater: _secret_hang[0] = 0.0; now = _blob_group(blob_id)  # asked once more; still not read: nothing is written, or it could be over the value in use
+    now = _blob_group(blob_id)  # KeyLater when it cannot be read: nothing is written, or it could be over the value in use
     group = 1 - now[1] if now else 0; made = []
     key_note(blob_id, max(len(pieces), (now[2] or 40) if now else 0))
     pieces[0] = '%d.%d:%s' % (now[0] + 1 if now else 1, len(pieces), pieces[0])
@@ -53,7 +52,7 @@ def blob_set(blob_id, value):
     except Exception:
         for index in made: secret_delete(_blob_part_id(blob_id, index, group))
         raise
-    if now: _blob_drop(blob_id, now[1])
+    if now: _blob_drop(blob_id, now[1], now[2] or 40)
 
 
 def _blob_part_id(blob_id, index, group=0):
@@ -101,17 +100,14 @@ def blob_delete(blob_id):
     """Called once the data does not name it. Noted first, so what cannot be deleted now is deleted at a later start (keys_settle)."""
     if not ACCOUNT_ID.fullmatch(blob_id or '') or blob_id in keys_used(_active['data']): return  # another one still has marks for it
     _blob_gone.add(blob_id); _oauth_held.pop(blob_id, None)  # first: a reply still running with it neither uses it nor writes it back
-    key_note(blob_id, blob_size(blob_id))
-    if all([_blob_drop(blob_id, group) for group in (0, 1)]): key_noted(blob_id)
+    pieces = blob_size(blob_id); key_note(blob_id, pieces)
+    if _active.get('dir'): pieces = max(pieces, key_notes(_active['dir']).get(blob_id, 0))
+    if all(_blob_drop(blob_id, group, pieces) for group in (0, 1)): key_noted(blob_id)
 
 
-def _blob_drop(blob_id, group):
-    """True when nothing of it is left."""
-    for index in range(40):
-        part = _blob_part_id(blob_id, index, group)
-        if not secret_get(part): return not secret_unread(part)
-        if not secret_delete(part): return False
-    return True
+def _blob_drop(blob_id, group, pieces):
+    """True when nothing of it is left: each piece was deleted or is surely not there. A piece missing says nothing of the next one."""
+    return all(secret_delete(_blob_part_id(blob_id, index, group)) for index in range(pieces))
 
 
 def _is_local_host(host):
@@ -205,6 +201,7 @@ def oauth_discover(mcp_url):
 
 def oauth_begin(app, record, add=False):
     """Start a sign-in. Returns the page to open in the browser."""
+    if secret_hung(): raise RuntimeError(KEYS_LATER)  # said before the browser opens, not after the user signed in there
     if record.get('transport') != 'http': raise ValueError('只有遠端連接器可以登入。')
     values = connector_values(record); url = keys_in(record['url'], values)  # a key in the address is in the Keychain (connkeys.py)
     if KEY_MARK.search(url): raise RuntimeError(key_gone(record))
@@ -425,6 +422,7 @@ def _google_endpoints():
 
 def google_begin(app, client_id, client_secret, write, add=False):
     """Start signing in to Google. Returns the page to open in the browser. Adding an account reuses the client already saved."""
+    if secret_hung(): raise ValueError(KEYS_LATER)  # said before the browser opens
     if add:
         with app.store.lock: saved = dict(app.store.data['settings'].get('google') or {})
         kept = blob_get(saved.get('secretId')) or {}

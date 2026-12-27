@@ -289,11 +289,53 @@ def keys_settle(store):
     except OSError: pass
 
 
+def _line_shown(text):
+    """A line of a custom CLI without its keys. Where a key of several lines ends cannot be told for sure: the whole field is left out."""
+    put = lambda key, name: '【金鑰】'; out = command_keys_out(text, put)
+    return '【金鑰】' if '\n' in text and (out != text or _script_out(_keys_out(text, put), put) != text or _mark_cut(text)) else out
+
+
+def connector_shown(record):
+    """A connector without its keys. A field of several lines with a key in it is one mark, of a number no key has: it cannot be saved over the settings."""
+    out = connector_hidden(record)[0]; mark = '【已存金鑰%d】' % (max([int(n) for n in KEY_MARK.findall(json.dumps(out, ensure_ascii=False))] + [0]) + 1)
+    def whole(new, old): return mark if isinstance(old, str) and '\n' in old and not KEY_MARK.fullmatch(new) and (new != old or _mark_cut(new)) else new
+    for key in ('command', 'url'):
+        if out.get(key): out[key] = whole(out[key], record.get(key))
+    if out.get('env'): out['env'] = {k: whole(v, record['env'].get(k)) for k, v in out['env'].items()}
+    return out
+
+
+class KeysOut:
+    """What a program prints, line by line, without the keys it was given: whole, each line of one of several lines, and the short
+    lines of it (which alone may be ordinary words) when they stand between the others."""
+    def __init__(self, keys):
+        self.said, self.ones, self.many = [], set(), []; rows = []
+        for key in keys:
+            parts = [x.strip() for x in key.split('\n') if x.strip()]
+            if len(parts) < 2: self.ones.add(key); continue
+            self.ones.update([' '.join(parts), '\\n'.join(parts)] + [x for x in parts if len(x) >= 8]); rows.append(parts)
+        self.ones = sorted(filter(None, self.ones), key=len, reverse=True)
+        self.many = ['\n'.join(map(self._out, parts)) for parts in rows if any(len(x) < 8 for x in parts) and len(''.join(parts)) >= 8]
+
+    def _out(self, line):
+        for key in self.ones: line = line.replace(key, '【金鑰】')
+        return line
+
+    def add(self, line):
+        """The last lines, with this one."""
+        self.said = (self.said + [self._out(line)[:8000]])[-200:]
+        if self.many:
+            text = '\n'.join(self.said)
+            for key in self.many: text = text.replace(key, '【金鑰】')
+            self.said = text.split('\n')
+        return self.said
+
+
 def settings_shown(data):
     """The connectors and custom CLIs without the keys typed into them: for an export, a backup and the page."""
     out = dict(data)
-    if data.get('connectors'): out['connectors'] = [connector_hidden(c)[0] if isinstance(c, dict) else c for c in data['connectors']]
-    if data.get('customProviders'): out['customProviders'] = [{k: command_keys_out(v, lambda key, name: '【金鑰】') if k in CUSTOM_LINES and isinstance(v, str) else v for k, v in c.items()} for c in P.custom_list(data)]
+    if data.get('connectors'): out['connectors'] = [connector_shown(c) if isinstance(c, dict) else c for c in data['connectors']]
+    if data.get('customProviders'): out['customProviders'] = [{k: _line_shown(v) if k in CUSTOM_LINES and isinstance(v, str) else v for k, v in c.items()} for c in P.custom_list(data)]
     return out
 
 
@@ -329,8 +371,8 @@ def custom_open(item, *lines, again=True):
     marks = {n for k in lines if isinstance(item.get(k), str) for n in KEY_MARK.findall(item[k])} if item.get('custom') else ()
     if not marks: return item
     values = blob_get(item.get('private')) or {}
-    if not marks <= set(values) and again:  # the Keychain may only have been locked the last time
-        with _secret_lock: _secret_cache.clear(); _secret_hang[0] = 0.0
+    if not marks <= set(values) and again and not secret_hung():  # the Keychain may only have been locked the last time
+        with _secret_lock: _secret_cache.clear()
         values = blob_get(item.get('private')) or {}
     if not marks <= set(values) and blob_unread(item.get('private')):
         raise RuntimeError('現在讀不到自訂 CLI「%s」的金鑰（鑰匙圈鎖住或沒有回應）。金鑰還在，不用重新設定；請解鎖鑰匙圈，稍後再試。' % (item.get('name') or item.get('id')))
@@ -352,7 +394,12 @@ def custom_keys(provider):
     def read(value):
         try: return ' '.join(shlex.split(value))
         except ValueError: return value.strip('"\'')
-    values = (blob_get((P.spec(_active['data'], provider) or {}).get('private')) or {}).values()
+    item = P.spec(_active['data'], provider) or {}; values = list((blob_get(item.get('private')) or {}).values())
+    if item.get('custom'):  # and those still written out in its lines
+        new, found = custom_hidden(item); values += found.values()
+        for text, now in ((item[k], new[k]) for k in CUSTOM_LINES if isinstance(item.get(k), str) and '\n' in item[k] and new[k] != item[k]):
+            if _key_cut('customProviders', {'args': now}, {'args': text}):  # where the key ends is not known: from its start on, all of it
+                values += ['\n'.join(x.strip(' "\'}],') for x in text[at:].split('\n')) for at in (text.find(v) for v in found.values()) if at >= 0]
     return sorted({x for v in values for x in (v, read(v)) if x}, key=len, reverse=True)
 
 
@@ -385,8 +432,11 @@ _keys_by, _keys_move_lock = threading.local(), threading.Lock()
 
 
 def secret_wait():
-    """How long one call to the Keychain may take: 20 seconds, and in keys_move no longer than what is left of its time."""
-    return max(0.05, min(20, getattr(_keys_by, 'end', float('inf')) - time.monotonic()))
+    """How long one call to the Keychain may take: 20 seconds, and in keys_move and keys_settle no longer than what is left of their
+    time. Once that is over no call is started: it counts as one that did not answer."""
+    left = getattr(_keys_by, 'end', float('inf')) - time.monotonic()
+    if left <= 0: raise subprocess.TimeoutExpired('security', 0)
+    return min(20, left)
 
 
 def keys_move_soon(store): threading.Thread(target=keys_move, args=(store,), daemon=True).start()
@@ -394,7 +444,8 @@ def keys_move_soon(store): threading.Thread(target=keys_move, args=(store,), dae
 
 def keys_move(store, limit=KEYS_MOVE_SECONDS):
     """Each connector and custom CLI with a key in its settings, on its own: the key is written to the Keychain, read back, and only then
-    is the data saved with a mark in its place. Whatever fails, that one stays as it was, still works, and is tried again at the next start."""
+    is the data saved with a mark in its place. Whatever fails, that one stays as it was, still works, and is tried again at the next start.
+    limit is for all of them together. It is passed only by ending the call under way then, and by a save of the data already begun."""
     with _keys_move_lock:
         _keys_by.end = time.monotonic() + limit
         try:
@@ -413,25 +464,27 @@ def _key_move(store, kind, ident):
     for _ in range(3):  # again when it was edited meanwhile
         with store.lock: old = copy.deepcopy(store.data[kind][at()]) if at() is not None else None
         if not old: return True
-        blob = ''
+        blob, late = '', lambda: time.monotonic() >= _keys_by.end
         try:
             if not _KEYS_OF[kind](old)[1]: return True
+            if late(): return False
             known = blob_get(old['private']) if old.get('private') else {}
             new, found = _KEYS_OF[kind](old, known)  # known is None when the Keychain cannot be read: an error, so it stays
             keep = dict(known, **found); pieces = blob_size(old.get('private'))
-            if time.monotonic() >= _keys_by.end or not _key_back(kind, new, keep, old) or _key_cut(kind, new, old): return False
+            if late() or not _key_back(kind, new, keep, old) or _key_cut(kind, new, old): return False
             blob = ID(); blob_set(blob, keep)
             if blob_get(blob) != keep: raise RuntimeError('Keychain')
-        except Exception: blob_delete(blob); return False  # what cannot be deleted now is at the next start (keys_settle)
+        except Exception: late() or blob_delete(blob); return False  # what is not deleted now is at the next start: blob_set noted it (keys_settle)
         with store.lock:
+            if late(): return False
             here = at(); same = here is not None and store.data[kind][here] == old
             if same:
                 if old.get('private'): key_note(old['private'], pieces)
                 rows = store.data[kind]; was = rows[here]; rows[here] = dict(new, private=blob)
                 try: store.save()
                 except Exception: rows[here] = was; return False  # the new item is not deleted here: the data on the disk may already name it (keys_settle)
-        if same: key_noted(blob); blob_delete(old.get('private')); return True
-        blob_delete(blob)
+        if same: key_noted(blob); late() or blob_delete(old.get('private')); return True
+        late() or blob_delete(blob)
     return False
 
 
@@ -443,17 +496,19 @@ def _key_back(kind, new, values, old):
     return back(dict(new, command='')) == dict(old, command='') and back(words(new)) == words(old)
 
 
+def _mark_cut(text):
+    if '\n' not in text or not KEY_MARK.search(text): return False
+    try: words = shlex.split(text)
+    except ValueError: return True  # nobody can say where the key ends
+    return '<<' in text or any('\n' in word and KEY_MARK.search(word) and (not re.fullmatch(r'-\w*c', before) or _mark_cut(word)) for before, word in zip([''] + words, words))
+
+
 def _key_cut(kind, new, old):
     """Whether a mark may stand for only the first line of a key: it is in a word, or a value, that goes on over more lines."""
-    def cut(text):
-        if '\n' not in text or not KEY_MARK.search(text): return False
-        try: words = shlex.split(text)
-        except ValueError: return True  # nobody can say where the key ends
-        return any('\n' in word and KEY_MARK.search(word) and (not re.fullmatch(r'-\w*c', before) or cut(word)) for before, word in zip([''] + words, words))
     def open_quote(text):
         try: shlex.split(text); return False
         except ValueError: return '\n' in text
-    if any(new.get(k) != old.get(k) and (cut(new[k]) or open_quote(old[k])) for k in (('command',) if kind == 'connectors' else CUSTOM_LINES)): return True
+    if any(new.get(k) != old.get(k) and (_mark_cut(new[k]) or open_quote(old[k])) for k in (('command',) if kind == 'connectors' else CUSTOM_LINES)): return True
     return kind == 'connectors' and any('\n' in v and KEY_MARK.search(v) for v in (new.get('env') or {}).values())
 
 

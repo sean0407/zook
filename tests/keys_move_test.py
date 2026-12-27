@@ -25,7 +25,7 @@ class KeysMoveTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(); self.root = Path(self.temp.name); self.keys = self.root / 'keys'; self.keys.mkdir(); (self.root / 'home').mkdir()
         self.env = patch.dict(os.environ, {'ZOOK_SECRETS_DIR': str(self.keys), 'HOME': str(self.root / 'home'), 'ZOOK_SKIP_UPDATE_CHECK': '1', 'ZOOK_NO_INTRO': '1', 'ZOOK_SHELL_ENV': '0', 'ZOOK_SCHEDULE_TICK': '3600', 'PATH': '/usr/bin:/bin', 'ZOOK_CLI_DIRS': ''}); self.env.start()
         self.dirs = patch.object(m.P, 'SEARCH_DIRS', ()); self.dirs.start()  # no AI CLI of this Mac is found
-        self.cli = self.root / 'my-cli'; self.cli.write_text(CLI); self.cli.chmod(0o755); m._secret_cache.clear(); getattr(m, '_secret_hang', [0])[0] = 0.0
+        self.cli = self.root / 'my-cli'; self.cli.write_text(CLI); self.cli.chmod(0o755); m._secret_cache.clear(); m._secret_hang[0] = m._held_wait[0] = 0.0; m._blob_gone.clear(); m._oauth_held.clear()
         self.store = m.Store(self.root / 'data'); self.app = m.App(('127.0.0.1', 0), self.store, self.temp.name, 'token')
         threading.Thread(target=self.app.serve_forever, daemon=True).start()
         cli = shlex.quote(str(self.cli))
@@ -425,6 +425,87 @@ class KeysMoveTest(unittest.TestCase):
             self.store.save(); before = self.disk()
             with self.locked(): self.app._trigger_look('s1', time.time(), {})
             self.assertEqual(self.disk(), before)
+
+    LINES = 'FAKEone-1234\nFAKEtwo-1234\nab'  # a key of several lines, the last one short
+
+    def test_no_line_of_a_key_is_in_a_backup_an_export_or_the_page(self):
+        key = self.LINES.replace('ab', 'FAKEend'); row = dict(id='custom-l', name='L', command='x', args='', model_args='', models=[], install='', login='', status='')
+        shapes = ('x --header "Authorization: Bearer %s"', 'x --token "%s', "x --data '{\"token\": \"%s\"}'", 'cat <<END\nAuthorization: Bearer %s\nEND', 'export MY_TOKEN="%s"; echo ok')
+        self.store.data['customProviders'] = [dict(row, id='custom-%d-%s' % (i, line), **{line: text % key}) for i, text in enumerate(shapes) for line in m.CUSTOM_LINES]
+        self.store.data['connectors'] = [dict(self.old, id='c%d' % i, name='C%d' % i, env={}, command=text % key) for i, text in enumerate(shapes) if i != 1] + [dict(self.old, id='e%d' % i, name='E%d' % i, command='/usr/bin/true', env={name: value % key}) for i, (name, value) in enumerate((('NOTE', 'Authorization: Bearer %s'), ('NOTE', 'MY_TOKEN="%s"'), ('API_KEY', '%s')))]
+        for moved in (False, True):  # those that cannot be moved whole are still written out after the move
+            if moved: m.keys_move(self.store)
+            self.store.save(); name = m.backup_write(self.store, 'manual', self.store.data); path = m.backup_path(self.store, name)
+            for where, text in (('backup', json.dumps(m.backup_read(path), ensure_ascii=False)), ('export', json.dumps(self.req('POST', '/api/export', {})[1], ensure_ascii=False)), ('page', json.dumps(self.req('GET', '/api/state')[1], ensure_ascii=False)), ('list', json.dumps(self.req('GET', '/api/integrations')[1], ensure_ascii=False))):
+                self.assertIn('customProviders' if where != 'list' else 'zook:c0', text); self.assertNotIn('FAKE', text, (where, moved))
+        self.assertIn('FAKE', json.dumps(self.disk()))  # what could not be moved whole still works from the data
+        code, out = self.req('PATCH', '/api/connectors/c0', dict(command=next(x for x in self.req('GET', '/api/integrations')[1]['mcp'] if x['id'] == 'zook:c0')['config']['command'])); self.assertEqual(code, 400, out); self.assertIn('FAKEend', self.store.data['connectors'][0]['command'])  # the form saves nothing over it
+
+    def test_a_key_of_several_lines_is_taken_out_of_what_a_sign_in_prints(self):
+        self.store.data['customProviders'] = [dict(id='custom-l', name='L', command=str(self.cli), args='', model_args='', models=[], install='', status='', login='')]; m._active['data'] = self.store.data
+        def said(login, script, moved=True):
+            self.store.data['customProviders'][0].update(login=login); m.keys_move(self.store); self.assertEqual('private' in self.store.data['customProviders'][0], moved); flow = m.LoginFlow('custom-l', [sys.executable, '-c', script]); flow.proc.wait(20); flow.reader.join(10)
+            for pipe in (flow.proc.stdin, flow.proc.stdout): pipe.close()
+            return flow.view()['log']
+        login = 'x --token "%s"' % self.LINES; whole = repr('before\n' + self.LINES + '\nabout to end'); blob = self.LINES.split('\n')
+        for script in ('print(%s)' % whole, 'import sys; sys.stdout.write(%s.replace("\\n", "\\r\\n"))' % whole, 'print("before"); print("got %s"); print("about to end")' % blob[1], 'print("before", %r); print("about to end")' % ' '.join(blob), 'print("before", repr(%r)); print("about to end")' % self.LINES):
+            log = said(login, script); text = '\n'.join(log); self.assertNotIn('FAKE', text, script); self.assertNotIn('ab', text.replace('about', ''), script); self.assertIn('before', text); self.assertIn('about to end', text)  # a short line alone is ordinary text
+        self.store.data['customProviders'][0].pop('private'); key = self.LINES.replace('ab', 'FAKEend-1234')
+        for shape in ('x --header "Authorization: Bearer %s"', "x --data '{\"token\": \"%s\"}'", 'cat <<END\nAuthorization: Bearer %s\nEND'):  # one that cannot be moved whole: where the key ends is not known
+            self.assertNotIn('FAKE', '\n'.join(said(shape % key, 'print(%r)' % ('before\n' + key + '\nabout to end'), False)), shape)
+        both = m.runtime_module().Redactor({'_private': {'mcp': {'a': {'args': ['one ordinary line\nanother ordinary line']}}, 'secrets': [self.LINES]}})
+        self.assertNotIn('FAKE', both.text('a tool said FAKEtwo-1234')); self.assertEqual(both.text('another ordinary line'), 'another ordinary line')
+
+    def test_every_piece_is_deleted_even_when_the_first_is_gone(self):
+        big = {'1': 'FAKE' + 'x' * 1500}; ident = 'a' * 32; real = m.secret_delete
+        for lost_note in (False, True):
+            m._blob_gone.discard(ident); before = self.kept(); m.blob_set(ident, big); pieces = m.blob_size(ident); self.assertGreater(pieces, 2); second = m._blob_part_id(ident, 1)
+            with patch.object(m, 'secret_delete', lambda x: x != second and real(x)): m.blob_delete(ident)
+            self.assertNotIn(m._blob_part_id(ident, 0), self.kept()); self.assertIn(second, self.kept()); self.assertGreaterEqual(self.notes()[ident], pieces)
+            with patch.object(m, 'secret_delete', lambda x: x != second and real(x)): m.blob_delete(ident)
+            self.assertIn(ident, self.notes())  # still not all gone
+            if lost_note: m.key_noted(ident)
+            m.blob_delete(ident); self.assertEqual((self.kept(), self.notes()), (before, {}))
+
+    def test_moving_them_ends_on_time(self):
+        """Over the limit by no more than ending the one call under way and one save: 0.7 of a second here."""
+        self.store.data['connectors'] = [dict(self.old, id='n%d' % i, name='N%d' % i) for i in range(30)]; self.store.save(); before = copy.deepcopy(self.store.data['connectors']); items = {}
+        def slow(wait):
+            def answer(args, given, timeout):
+                if wait >= timeout: time.sleep(timeout); raise subprocess.TimeoutExpired(args, timeout)
+                time.sleep(wait)
+                if args[1] == '-i': words = shlex.split(given.decode()); items[words[words.index('-a') + 1]] = words[words.index('-w') + 1]; return subprocess.CompletedProcess(args, 0, b'')
+                ident = args[args.index('-a') + 1]; there = ident in items
+                if args[1] == 'delete-generic-password': items.pop(ident, None)
+                return subprocess.CompletedProcess(args, 0 if there else 44, items.get(ident, '').encode())
+            return answer
+        for wait in (0.03, 0.2, 60):
+            self.store.data['connectors'] = copy.deepcopy(before); m._secret_cache.clear(); m._secret_hang[0] = 0.0; calls, how = self.security(slow(wait)); began = time.monotonic()
+            with how[0], how[1], how[2]: m.keys_move(self.store, 1); took = time.monotonic() - began; self.assertLess(took, 1.7, wait)
+            for i, row in enumerate(self.store.data['connectors']): self.assertTrue(row == before[i] or row['private'] and 'FAKE' not in json.dumps(row))
+            self.assertIn(before[-1], self.store.data['connectors'])
+            for ident in {x['private'] for x in self.store.data['connectors'] if x.get('private')}: self.assertIn(m._blob_part_id(ident, 0), items)
+        self.store.data['connectors'] = copy.deepcopy(before[:1]); self.store.data['customProviders'] = []; m._secret_hang[0] = 0.0; real = m.blob_get  # the time is over right after it was read back
+        def last(ident): out = real(ident); m._keys_by.end = time.monotonic() - 1; return out
+        with patch.object(m, 'blob_get', last): m.keys_move(self.store, 5)
+        self.assertEqual(self.store.data['connectors'], before[:1]); self.assertTrue(self.notes())  # what was written is deleted at the next start
+        m.keys_settle(self.store); self.assertEqual((self.kept(), self.notes()), ([], {}))
+
+    def test_only_an_answer_ends_the_wait_for_the_keychain(self):
+        m.keys_move(self.store); m._secret_cache.clear(); asked = []; real = m._secret_read
+        def read(ident): asked.append(ident); return real(ident)
+        with patch.object(m, '_secret_read', read):
+            try:
+                m._secret_hang[0] = until = time.monotonic() + 30
+                for action in ('login', 'install'): code, out = self.req('POST', '/api/accounts/custom-mine/' + action, {}); self.assertEqual(code, 409); self.assertIn('稍後再試', out['error'])
+                with self.assertRaisesRegex(RuntimeError, '稍後再試'): m.P.command_args(m.P.spec(self.store.data, 'custom-mine'), 'f', 'hi', '')
+                with self.assertRaisesRegex(RuntimeError, '稍後再試'): m.blob_set('a' * 32, {'1': 'x'})
+                with self.assertRaisesRegex(RuntimeError, '稍後再試'): m.oauth_begin(self.app, dict(self.web, url='https://svc.example/mcp', env={}))
+                with self.assertRaisesRegex(ValueError, '稍後再試'): m.google_begin(self.app, 'client-12345678', 'secret-12345678', False)
+                self.assertEqual((asked, m._secret_hang[0]), ([], until))
+                m.secret_set('b' * 32, 'FAKEnew-12345678'); self.assertFalse(m.secret_hung())  # written and read back: it answers again
+                m._secret_hang[0] = 0.0; self.works_custom(); self.assertTrue(asked)
+            finally: m._secret_hang[0] = 0.0
 
     def test_a_backup_and_a_restore(self):
         m.keys_move(self.store); name = m.backup_write(self.store, 'manual', self.store.data); self.assertNotIn('FAKE', json.dumps(m.backup_read(m.backup_path(self.store, name))))

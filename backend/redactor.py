@@ -18,12 +18,13 @@ class Redactor:
             elif isinstance(value, str) and (SECRET_KEY.search(key) or key in ('url', 'args')):
                 self._keep(value)
         gather(inventory.get('_private', {}).get('mcp', {}))
-        for value in inventory.get('_private', {}).get('secrets', []): self._keep(value or '')  # from the Keychain (library.py), whatever its variable is called
+        for value in inventory.get('_private', {}).get('secrets', []): self._keep(value or '', lines=True)  # from the Keychain (library.py), whatever its variable is called
         for key, value in os.environ.items():
             if SECRET_KEY.search(key) and len(value) >= 5:
                 self.secrets.add(value)
 
-    def _keep(self, value):
+    def _keep(self, value, lines=False):
+        if lines and '\n' in value: self.secrets.update(x.strip() for x in value.split('\n') if len(x.strip()) >= 8)  # a service may repeat one line of a key
         for one in [value] + re.findall(r'(?i)^(?:bearer|basic|token)\s+(\S+)$', value):  # a service may repeat the key without the word before it
             if len(one) >= 5: self.secrets.add(one)
 

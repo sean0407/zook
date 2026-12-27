@@ -237,7 +237,7 @@ def _secret_forget(account_id):
 def secret_set(account_id, value):
     """Store an API key in the macOS Keychain. The key travels on stdin, never on a command line."""
     _secret_forget(account_id)
-    try: _secret_write(account_id, value)
+    try: _secret_write(account_id, value); _secret_hang[0] = 0.0  # read back too: it answers
     except (OSError, subprocess.TimeoutExpired): secret_delete(account_id); raise RuntimeError('無法把金鑰存進鑰匙圈，請確認磁碟還有空間、鑰匙圈沒有鎖住，再試一次。')
     finally: _secret_forget(account_id)  # again once written: a read made while it was being written may hold the old value
 
@@ -266,7 +266,7 @@ def secret_get(account_id):  # '' also when it cannot be read now: that is not k
     began = time.monotonic(); value = _secret_read(account_id)
     if value is None: return secret_failed(account_id, began)
     with _secret_lock:
-        _secret_failed.discard(account_id)
+        _secret_failed.discard(account_id); _secret_hang[0] = 0.0  # it answered
         if _secret_gen.get(account_id, 0) == gen: _secret_cache[account_id] = value  # not changed while it was read
     return value
 
@@ -423,7 +423,7 @@ class LoginFlow:
     def __init__(self, provider, args, account=None, failure='登入沒有完成。請重試，或在終端機執行登入指令查看詳細訊息。', kind='', done=None):
         self.provider, self.lines, self.state, self.error = provider, [], 'running', ''
         self.failure, self.kind, self.done = failure, kind, done  # done: run once it succeeded, before that is said; kind: 'install' or 'update' for an install flow (#424: what the toast says)
-        self.started = time.time(); self.lock = threading.Lock(); self.keys = custom_keys(provider)  # connkeys.py: taken out of what it prints
+        self.started = time.time(); self.lock = threading.Lock(); self.keys = KeysOut(custom_keys(provider))  # connkeys.py: taken out of what it prints
         self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                      env=provider_env(provider, account), start_new_session=True)
         self.reader = threading.Thread(target=self._read, daemon=True); self.reader.start()
@@ -432,9 +432,8 @@ class LoginFlow:
     def _read(self):
         for raw in iter(self.proc.stdout.readline, b''):
             line = ANSI.sub('', raw.decode('utf-8', 'replace')).strip()
-            for key in self.keys: line = line.replace(key, '【金鑰】')
             if line:
-                with self.lock: self.lines = (self.lines + [line[:8000]])[-40:]
+                with self.lock: self.lines = self.keys.add(line)[-40:]
 
     def _watch(self):
         try: code = self.proc.wait(timeout=LOGIN_TIMEOUT)
@@ -841,7 +840,7 @@ def connector_fields(body, existing=None):
 
 def connector_view(record):
     """What the interface may know about a Zook connector: everything except the secret itself."""
-    record = connector_hidden(record)[0]  # nor one typed into its settings (connkeys.py)
+    record = connector_shown(record)  # nor one typed into its settings (connkeys.py)
     return dict(command=record.get('command', ''), url=record.get('url', ''), env=record.get('env') or {},
                 secretName=record.get('secretName', ''), hasSecret=bool(record.get('secretId')),
                 moreSecrets=[dict(name=k, saved=bool(v)) for k, v in sorted((record.get('moreSecrets') or {}).items())])
