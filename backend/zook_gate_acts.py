@@ -389,6 +389,33 @@ def _line_filled(command, words):
     finally: _LINES.pop(); _FOLDERS[0] = held
 
 
+def _loop_items(command, parts, n, name):
+    """What a for loop around the n-th command gives this variable, when each is plain text or a wildcard inside the folder and nothing
+    else on the line may set it (for f in a b; do … > "$f.txt"; done); [] when that is not sure."""
+    if name in SHELL_OWN or '<<' in command or any(w in MAY_SET or w == '.' for p in parts for w in p) or re.search(r'\bprintf\s+-v|\$\{%s(?!\})' % name, command): return []
+    heads, out = 0, []
+    for k, p in enumerate(parts):
+        p = p[next((i for i, w in enumerate(p) if w not in ('do', 'then', 'else', '{', '!')), len(p)):]
+        if p[:3] != ['for', name, 'in']: continue
+        heads += 1; depth, end = 1, k
+        while depth and end + 1 < len(parts):
+            end += 1; first = next((w for w in parts[end] if w not in ('do', 'then', 'else', '{', '!')), '')
+            depth += (first in ('for', 'while', 'until', 'select', 'repeat', 'foreach')) - (first == 'done')
+        if depth or not k < n < end: continue
+        if not p[3:] or any(w[:1] in ('', '/', '~', '=') or '..' in w or set(w) & set('$`\\{}<>') for w in p[3:]): return []
+        out += p[3:]
+    return out if len(re.findall(r'(?<![\w$-])(?<!\$\{)%s(?!\w)' % name, command)) == heads else []
+
+
+def _each_target(command, parts, n, words):
+    """The files these words name, once for each item of the loops around them; $$ is a number. One not known stays as it is written."""
+    out = [w if isinstance(w, _Literal) else w.replace('$$', '1') for w in words]
+    for name in dict.fromkeys(x for w in out if not isinstance(w, _Literal) for x in re.findall(r'\$\{?([A-Za-z_]\w*)', w)):
+        items = _loop_items(command, parts, n, name); used = re.compile(r'\$\{%s\}|\$%s(?![\w\[:])' % (name, name))
+        if items and len(items) * len(out) <= 1000: out = [x for w in out for x in ([w] if isinstance(w, _Literal) else dict.fromkeys(used.sub(lambda m: i, w) for i in items))]
+    return out
+
+
 def _command_paths(command):
     """Every file or folder a command line names (its words that look like paths, and where it redirects), for holding it to folders.
     A command that cannot be read is outside, and so is a program given on the line itself (python3 -c, a here-document, a pipe)."""
@@ -399,7 +426,8 @@ def _command_paths(command):
     def unseen(w): return not isinstance(w, _Literal) and ('`' in w or any(n not in plain for n in re.findall(r'\$\{?(\w+)', w)) or re.search(r'\$(?!\w|\{\w+\})', w))
     for n, argv in enumerate(parts):
         words, read, written = _redirects(argv); given = words
-        if any(map(unseen, _line_filled(command, read + written))): return unread  # echo x > "$OUT": where it writes is not known here
+        targets = _each_target(command, parts, n, _line_filled(command, read + written))
+        if any(map(unseen, targets)): return unread  # echo x > "$OUT": where it writes is not known here
         words = _start(words); name = os.path.basename(words[0]) if words else ''
         if words and ('$' in words[0] or name in SHELLS | {'eval'}): return unread
         if name in INTERPRETERS or name.startswith('python'):  # its program is on the line, or comes in on its input
@@ -409,7 +437,7 @@ def _command_paths(command):
         if least and ('$' in least[0] or os.path.basename(least[0]) in SHELLS | {'eval'}): return unread
         lead = given[:len(given) - len(words)]
         started = given[1:] if any(b in LAUNCHERS or b in LAUNCH_SUBS for b in (os.path.basename(_program(w)) for w in lead)) else []  # lockf FILE /x/tool: the tool too
-        for w in words[1:] + least[1:] + started + read + written + _line_filled(command, read + written) + [x.split('=', 1)[-1] for x in lead]:
+        for w in words[1:] + least[1:] + started + read + written + targets + [x.split('=', 1)[-1] for x in lead]:
             if w.lower().startswith('file://'): w = _file_url(w)
             if '://' in w: continue
             if name not in ('echo', 'printf') and re.search(r'\$(?!HOME\b|\{HOME\})[\w{]', w): return unread  # where a variable points is not known here
