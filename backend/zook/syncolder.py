@@ -6,13 +6,21 @@ OLDER_UNREAD = 5  # this many of them that cannot be read, and no more are made:
 
 def _says(key, value):
     """What an item says, piece by piece: when every piece is in the version that takes its place, nothing is lost. Every field of sync_clean the user can
-    set is here; one that is empty says nothing. A list is one piece, for its order counts too. Of a conversation each message is a piece, so one that was
+    set is here; one that is empty says nothing. Each is written as JSON, so lists are told apart by
+    their items and order, whatever is in them (_older_shown is for reading only). Of a conversation each message is a piece, so one that was
     only gone on with loses nothing."""
-    kind = key.split(':')[0]; plain = lambda x: '、'.join(x) if isinstance(x, list) else '、'.join('%s=%s' % y for y in sorted(x.items())) if isinstance(x, dict) else '是' if x is True else str(x or '')
+    kind = key.split(':')[0]
     named = dict(chats=(('標題', 'title'),), knowledge=(('標題', 'title'), ('內容', 'content'), ('標籤', 'tags'), ('屬於哪個 Bot', 'botId'), ('來源檔', 'source')), memories=(('記憶', 'content'), ('屬於哪個 Bot', 'botId')),
                  bots=(('名稱', 'name'), ('職稱', 'jobTitle'), ('指示', 'instructions'), ('個性', 'persona'), ('CLI', 'provider'), ('模型', 'model'), ('分組', 'section'), ('釘選', 'pinned'), ('顏色', 'color'), ('造型', 'shape')),
                  settings=(('自訂指示', 'rules'), ('分組', 'sections'), ('備用順序', 'order'), ('備用模型', 'models'))).get(kind, ())
-    return (_words(value.get('messages') or []) if kind == 'chats' else []) + [(label, plain(value.get(k))) for label, k in named if value.get(k)]
+    return (_words(value.get('messages') or []) if kind == 'chats' else []) + [(label, json.dumps(value.get(k), ensure_ascii=False, sort_keys=True)) for label, k in named if value.get(k)]
+
+
+def _older_shown(says):
+    """The same for the user to read: a heading for each field, and quotes round each item of a list."""
+    quoted = lambda x: json.dumps(x, ensure_ascii=False)
+    plain = lambda x: '、'.join(map(quoted, x)) if isinstance(x, list) else '、'.join('%s＝%s' % (quoted(k), quoted(v)) for k, v in sorted(x.items())) if isinstance(x, dict) else '是' if x is True else str(x)
+    return '\n\n'.join('【%s】\n%s' % (label, plain(json.loads(value))) for label, value in says)
 
 
 def _older_talks(store, name):
@@ -61,7 +69,7 @@ def sync_older(store, others, local, skipped):
         return set(names), '%s用的是舊版 Zook，套用它的內容之前要先存備份，但有 %d 份「舊版同步前」備份讀不到，先不套用那台的內容；會再試。請先把每台 Mac 的 Zook 更新到最新版，並確認放備份的磁碟或資料夾可以讀取。確定壞了的，可以到「設定 > 資料控管」刪掉；刪掉後，裡面被取代的內容就找不回來。' % (sync_names(list(names.values())), len(unread))
     for x, (key, says) in lost.items():
         name = (local[key].get('title') if key.startswith('chats:') else '') or sync_name(key, local[key])
-        messages = copy.deepcopy(local[key]['messages']) if any(len(y) == 3 for y in says) else [dict(id=x, role='user', content='\n'.join('%s：%s' % y for y in says), createdAt=NOW())]
+        messages = copy.deepcopy(local[key]['messages']) if any(len(y) == 3 for y in says) else [dict(id=x, role='user', content=_older_shown(says), createdAt=NOW())]
         talks[x] = dict(id=x, title=next(t for t in (name + '（被取代的版本）', name) if len(t) <= 200 or t == name), createdAt=NOW(), updatedAt=NOW(), messages=messages)
     bot = dict(live) if live else dict(id=OLDER_BOT, provider='', model='', enabledSkills=[], enabledMcp=[], allowCommands=True, webSearch=False, isAdmin=False, instructions='', persona='')
     if not live: hold_in(bot)

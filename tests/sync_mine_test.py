@@ -548,5 +548,22 @@ class MineTest(unittest.TestCase):
         with mock.patch.object(self.a.m, 'backup_write', side_effect=self.a.m.BackupTooBig('x')): self.a.sync()
         text = self.a.error(); self.assertIn('找不回來', text); self.assertLess(text.index('每台 Mac 的 Zook 更新到最新版'), text.index('刪掉'))
 
+    def test_lists_are_told_apart_by_their_items(self):
+        m, seen = self.a.m, {}
+        for items in (['研究、工作', '生活'], ['研究', '工作', '生活'], ['研究', '工作、生活'], ['生活', '研究、工作'], ['研究、工作', '生活', ''], ['', '研究、工作', '生活'], ['研究\n工作', '生活'], ['研究', '工作\n生活'], ['"研究"、"工作"', '生活'], ['研究、工作、生活']):
+            for key, value in (('settings:shared', dict(rules='', sections=items)), ('knowledge:k', dict(title='t', content='c', tags=items))):
+                says = m._says(key, value); shown = m._older_shown(says)
+                for other, (theirs, text) in seen.get(key, {}).items(): self.assertTrue(set(says) - set(theirs), (items, other)); self.assertNotEqual(shown, text, (items, other))
+                seen.setdefault(key, {})[tuple(items)] = says, shown
+        self.assertIn('"研究、工作"、"生活"', seen['settings:shared'][('研究、工作', '生活')][1])
+        self.assertNotEqual(m._says('settings:fallbacks', dict(order=['codex'], models=dict(codex='a、claude=b'))), m._says('settings:fallbacks', dict(order=['codex'], models=dict(codex='a', claude='b'))))
+        self.assertEqual(m._says('chats:x:c', dict(title='', messages=[])), [])  # nothing said, nothing to lose
+
+    def test_groups_split_another_way_are_kept(self):
+        def both(sections, tags): self.b.save(lambda d: (d['settings'].update(sections=sections), self.b.item('knowledge', 'k').update(tags=tags))); self.from_older()
+        both(['團隊', '研究、工作', '生活'], ['甲、乙', '丙']); both(['團隊', '研究', '工作', '生活'], ['甲', '乙', '丙']); self.assertEqual(self.a.item('knowledge', 'k')['tags'], ['甲', '乙', '丙'])
+        kept = [x['content'] for name in self.olders(self.a) for b in self.a.m.backup_read(self.a.m.backup_path(self.a.store, name))['bots'] if b['id'] == self.a.m.OLDER_BOT for c in b['chats'] for x in c.get('messages') or b['messages']]
+        self.assertTrue(any('"研究、工作"、"生活"' in x for x in kept)); self.assertTrue(any('"甲、乙"、"丙"' in x for x in kept))
+
 
 if __name__ == '__main__': unittest.main()
