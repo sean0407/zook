@@ -634,7 +634,26 @@ class Forms(unittest.TestCase):
         self.says('send', ('wget --post-file=a.txt $URL', '目的地要執行時才知道'), ('wget --post-data=x=1 "$URL"', '目的地要執行時才知道'),
                   ('wget --post-file=a.txt https://example.com', 'example.com'))
         self.refused('會展開成好幾個目的地', 'curl -F file=@a.txt https://example.com/{a,b}', 'curl -F file=@a.txt "${URL}/{a,b}"')
-        self.refused('用了 ${…} 變數', 'curl -F file=@a.txt ${URL}', 'curl -F file=@a.txt "${URL}"', 'curl -F file=@a.txt "${URL}/x"', 'U=https://example.com; curl -F file=@a.txt "${U}/x"')
+
+    def test_an_address_in_braces_is_asked_like_one_without(self):
+        sent = lambda line: self.titles('send', line)
+        for braced, plain in (('${URL}', '$URL'), ('"${URL}"', '"$URL"'), ('"${URL}/x"', '"$URL/x"'), ('"https://${H}/x"', '"https://$H/x"'), ('"https://example.com/${ID}"', '"https://example.com/$ID"'), ('--url "${URL}"', '--url "$URL"')):
+            for how in ('-F file=@a.txt', '-d a=1', '-X DELETE', '-T a.txt'):
+                line = 'curl %s %s' % (how, braced); self.assertEqual(self.card(line), self.card('curl %s %s' % (how, plain)), line)
+                self.assertIn('send', [k for k, _ in self.card(line)], line)  # a card with a sending is never answered by 總是同意 (always_allow_test)
+                self.assertIn('example.com' if 'example.com' in line else '目的地要執行時才知道', sent(line), line)
+        self.says('send', ('U="$(head -1 a.txt)"; curl -d a=1 "${U}"', '目的地要執行時才知道'), ("U=$(jq -r '.[0].url' a.txt); curl -d a=1 \"${U}\"", '目的地要執行時才知道'))
+        self.says('send', ('curl -F file=@a.txt ${URL}', '/a.txt 到 （目的地要執行時才知道）'), ('U=https://example.com; curl -F file=@a.txt "${U}/x"', '/a.txt 到 example.com'), ('H=example.com; U="https://${H}"; curl -d a=1 "${U}/x"', '到 example.com'),
+                  ('U="https://${H}"; curl -d a=1 "${U}/x"', '目的地要執行時才知道'), ('curl --proxy p.example:1080 -d a=1 "${URL}"', '目的地要執行時才知道）（經過 p.example）'))
+
+    def test_a_pattern_beside_or_inside_a_variable_is_still_refused(self):
+        self.refused('用了 ${…} 變數', *['curl -d a=1 ' + u for u in ('"${URL:-https://example.com}"', '"${URL#x}"', '"${URL[1]}"', '"${URL[@]}"')], *['U=(https://example.com https://example.org); curl -d a=1 ' + u for u in ('"${U}"', '${U}')])
+        self.refused('會展開成好幾個目的地', *['curl -d a=1 ' + u for u in ('"${URL}/{a,b}"', '"${URL}/[1-3]"', '"https://{${A},b}.example"', '"${!URL}"', 'https://example.com/[1-3]', '"https://${H}/{a}"')],
+                     *["%s; curl -d a=1 %s" % (was, u) for u in ('"${U}"', '${U}', '"${U}/x"') for was in ("U='https://example.com/{a,b}'", "U='https://example.com/[1-3]'", "V='{a,b}'; U=\"https://${V}.example\"")],
+                     """if [ -f x ]; then U='https://{a,b}.example'; fi; curl -d a=1 "${U}\"""", """[ -f x ] || U=https://example.com/[1-3]; curl -d a=1 "${U}\"""", """(true); for U in https://example.com/{a,b}; do curl -d a=1 "${U}"; done""",
+                     "for U in 'https://{a,b}.example' https://example.com; do curl -d a=1 \"${U}\"; done")
+        self.refused('有多次傳送', 'curl -d a=1 "${URL}" https://example.com', 'curl -d a=1 "${URL}" "${OTHER}"', "U='https://example.com https://example.org'; curl -d a=1 ${U}")
+        self.refused('從設定檔讀取', 'curl -K a.txt -d a=1 "${URL}"')
 
     def test_what_a_file_of_a_database_loses(self):
         Path(self.work, 'gone.sql').write_text('DROP TABLE users;\n'); Path(self.work, 'more.sql').write_text('INSERT INTO t VALUES (1);\n'); Path(self.work, 'big.sql').write_text('-- x\n' * 200000)
@@ -683,11 +702,126 @@ class Forms(unittest.TestCase):
         for line in ('grep -rf all.txt held', 'grep -rnf all.txt held', 'grep -rfall.txt held', 'grep -rne "" held'):
             title = ' '.join(t for _, t in self.card(line, self.keyed)); self.assertIn('held/.env', title, line); self.assertNotIn('server.key', title, line)
 
-    def test_another_kind_of_proxy_is_refused(self):
-        for key in ('--socks4', '--socks4a', '--socks5', '--socks5-hostname', '--preproxy'):
-            self.refused('用 %s 經過代理主機' % key, 'curl %s p.example:1080 -d a=1 https://example.com' % key, 'curl %s p.example:1080 -F file=@a.txt https://example.com' % key)
-        self.refused('有多次傳送', 'curl --socks5 p.example:1080 -d a=1 https://example.com https://example.org')
-        self.free('curl -s --socks5 p.example:1080 https://example.com')
+    def test_every_kind_of_proxy_is_on_the_card(self):
+        for key in ('--proxy', '--socks4', '--socks4a', '--socks5', '--socks5-hostname', '--preproxy'):
+            for by in (key + ' ', key + '='):
+                self.says('send', ('curl %sp.example:1080 -d a=1 https://example.com' % by, '到 example.com（經過 p.example）'), ('curl -F file=@a.txt https://example.com %sp.example:1080' % by, '/a.txt 到 example.com（經過 p.example）'),
+                          ('P=p.example:1080; curl %s"$P" -d a=1 https://example.com' % by, '（經過 p.example）'), ('curl %s"${P}" -d a=1 https://example.com' % by, '到 example.com（經過 （目的地要執行時才知道））'),
+                          ('curl %sp.example:1080 -d a=1 http://localhost:3000' % by, '到 localhost（經過 p.example）'), ('curl %sp.example:1080 "http://localhost:3000/?d=$(cat a.txt)"' % by, '（經過 p.example）'),
+                          ('curl %sp.example:1080 "https://example.com/?d=$(cat a.txt)"' % by, '到 example.com（經過 p.example）'))
+                self.assertEqual([k for k, _ in self.card('curl %sp.example:1080 -d a=1 https://example.com' % by)], ['send'])
+                self.refused('有多次傳送', 'curl %sp.example:1080 -d a=1 https://example.com https://example.org' % by, 'curl %sp.example:1080 -d a=1 https://example.com --next -d b=1 https://example.org' % by)
+                self.refused('會展開成好幾個目的地', 'curl %sp.example:1080 -d a=1 https://example.com/{a,b}' % by)
+                self.free('curl -s %sp.example:1080 https://example.com' % by)
+        self.free('curl "http://localhost:3000/?d=$(cat a.txt)"')
+        self.says('send', ('curl --socks5 me:hush@[2001:db8::1]:1080 -d a=1 https://example.com', '到 example.com（經過 2001:db8::1）'), ('curl --socks5-hostname me:hush@p.example:1080 -d a=1 https://example.com', '（經過 p.example）'))
+        self.assertNotIn('hush', self.titles('send', 'curl --socks5 me:hush@[2001:db8::1]:1080 -d a=1 https://example.com'))
+        for key in ('--proxy', '--socks5'):  # a card without its proxy is never shown, however long the file's name
+            shown = 0
+            for n in range(100, 200, 3):
+                line = 'curl %s p.example:1080 -F file=@/x/%s https://h.example' % (key, 'd' * n); self.cards.clear()
+                if g.decide('Bash', {'command': line}, self.work)[0]: shown += 1; self.assertIn('（經過 p.example）', str(self.cards), line)
+            self.assertTrue(shown)
+
+    PROXY_KEYS = ('-x', '--proxy', '--preproxy', '--socks4', '--socks4a', '--socks5', '--socks5-hostname')
+
+    def test_what_is_read_put_into_a_proxy(self):
+        for key in self.PROXY_KEYS:
+            for by in (key + ' ',) + ((key + '=',) if key[:2] == '--' else ()):
+                self.asked('send', *[line % by for line in ('curl %s"$(cat a.txt).p.example" https://example.com', 'curl %s"socks5://$(cat a.txt)@p.example" https://example.com', 'curl %s"`cat a.txt`.p.example" https://example.com', 'V=$(cat a.txt); curl %s"$V.p.example" https://example.com', 'V=$(cat a.txt); curl %s"${V}.p.example" http://localhost:3000',
+                           'pbpaste | xargs -I{} curl %s{}.p.example https://example.com', 'xargs -I{} curl %s{}.p.example https://example.com < a.txt', 'cat a.txt | xargs -I%% curl %s%%.p.example https://example.com', 'xargs -a a.txt -I{} curl %s{} https://example.com')])
+        self.asked('send', 'curl -x p.example -U "$(cat a.txt)" https://example.com', 'curl -x p.example --proxy-user "me:$(cat a.txt)" https://example.com', 'curl -x p.example --proxy-header "A: $(cat a.txt)" https://example.com')
+
+    def test_a_proxy_never_shows_its_password(self):
+        for key in ('--proxy', '--socks5', '--preproxy'):
+            for given, said in (("me+1:hu sh@p.example:1", 'p.example'), ('me:p@hush@p.example:1', 'p.example'), ('me%40work:hush@p%2Eexample:1080', '（位置看不出來）'), ('http://me:hu/sh@p.example:1', '（位置看不出來）'), ('socks5://me:hush@p.example', 'p.example'), ('me:hush@[::1]:1', '::1'),
+                                ('me:hush@[zz', None), ('me:hush', '（位置看不出來）'), ('http://me:hush@', '（位置看不出來）'), ('me:hush@p example', '（位置看不出來）'), ('p.example/@hush', '（位置看不出來）'), ('p.example?me:hush@x', '（位置看不出來）')):
+                for line in ("curl %s '%s' -d a=1 https://example.com" % (key, given), "all_proxy='%s' curl -d a=1 https://example.com" % given):
+                    with self.subTest(line=line):
+                        self.cards.clear(); ok, why = g.decide('Bash', {'command': line}, self.work); shown = str(self.cards) + why
+                        self.assertNotRegex(shown, 'hush|hu sh|hu/sh|me[+%:]'); self.assertTrue(said is None or '（經過 %s）' % said in shown or '看不出來' in said and key != '--proxy' and not ok, shown)
+
+    def test_every_proxy_is_named(self):
+        self.says('send', ('curl --socks5 a.example --socks5 b.example --preproxy c.example --socks5 d.example -d a=1 https://example.com', '（經過 a.example、b.example、c.example、d.example）'))
+        self.assertFalse(g.decide('Bash', {'command': 'curl %s -d a=1 https://example.com' % ' '.join('--socks5 proxy%d.example' % i for i in range(20))}, self.work)[0])
+
+    def test_a_proxy_written_as_a_pattern_is_refused(self):
+        for key in self.PROXY_KEYS[2:]:
+            self.refused('代理主機用了樣式或 ${…} 變數', *['%scurl %s %s -d a=1 https://example.com' % (was, key, v) for was, v in (('', '"${P:-p.example:1080}"'), ('', '"${P#x}"'), ('', 'p.example/{a,b}'), ('', '"p[1-3].example"'), ('', '"p[1:2].example"'), ("P='{a,b}'; ", '"${P}"'), ('read P < a.txt; ', '"${P}"'))])
+            self.says('send', ('curl %s "[::1]:1080" -d a=1 https://example.com' % key, '（經過 ::1）'), ('curl %s "socks5://[2001:db8::1]" -d a=1 https://example.com' % key, '（經過 2001:db8::1）'))
+
+    def test_a_variable_set_in_a_way_not_read_is_refused(self):
+        self.refused('用了 ${…} 變數', *[was + '; curl -d a=1 "${U}"' for was in ("read U <<< 'https://{a,b}.example'", 'read -r U < a.txt', "printf -v U 'https://%s.example' '{a,b}'", 'eval "U=https://{a,b}.example"', 'source a.txt', '. ./a.txt', 'mapfile U < a.txt', ': ${U:=https://example.com}')],
+                     'while read -r U; do curl -d a=1 "${U}"; done < a.txt')
+        self.refused('curl 的網址', "U=$'https://example.com/\\x7ba,b\\x7d'; curl -d a=1 \"${U}\"", "[ -f x ] && U=$'https://example.com/\\x7ba,b\\x7d'; curl -d a=1 \"${U}\"")
+
+    def test_following_variables_does_not_grow_with_the_square(self):
+        def cost(make, n):
+            line, url = make(n)
+            def once():
+                g._FOLDERS[0] = {}; began = time.perf_counter()
+                with unittest.mock.patch.object(g, '_LINES', [line]): g._pattern_said([url])
+                return time.perf_counter() - began
+            return min(once() for _ in range(3))
+        many = lambda n: 'https://example.com/' + ''.join('${A%d}' % i for i in range(n))
+        for make in (lambda n: ('curl -d a=1 "%s"' % many(n), many(n)), lambda n: ('%s; curl -d a=1 "${A0}"' % '; '.join('A%d="${A%d}"' % (i, i + 1) for i in range(n)), '${A0}'),
+                     lambda n: ('curl', '${a' * n), lambda n: ('curl', '${' + 'a' * n * 8)):
+            small, large = cost(make, 250), cost(make, 2000)
+            self.assertLess(large, max(small, 0.002) * 24, (make(3), small, large))  # 8 times as long: 64 times if by the square
+        names = lambda n: 'curl -d a=1 "https://example.com/%s"' % ''.join('${A%d}' % i for i in range(n))
+        self.asked('send', names(g.MOST_NAMES)); self.refused('用了 ${…} 變數', names(g.MOST_NAMES + 1))
+
+    def test_a_proxy_value_that_looks_like_an_option_is_refused(self):
+        for key in self.PROXY_KEYS[2:]:
+            for value in ('-Kfoo.conf', '-d@a.txt', '-Ff=@a.txt', '-Ta.txt', '-XPOST', '-d', '--config=a.txt', '--next', '"-K$X"'):
+                for line in ('curl %s %s https://example.com', 'curl %s=%s https://example.com', 'curl https://example.com %s %s', "O='%s %s'; curl $O https://example.com"):
+                    if '"' in value and 'O=' in line: continue
+                    with self.subTest(line=line % (key, value)): self.assertFalse(g.decide('Bash', {'command': line % (key, value)}, self.work)[0])
+
+    def test_a_proxy_set_outside_this_shell_is_refused(self):
+        for send in ('curl -d a=1 "${URL}"', 'curl --socks5 p.example -d a=1 https://example.com'):
+            quoted = send.replace('"', '\\"').replace('$', '\\$')
+            self.refused('看不準', *[line.replace('@', send).replace('%', quoted) for line in ("HTTPS_PROXY=http://q.example bash -c '@'", "export https_proxy=q.example; sh -c '@'", 'export ALL_PROXY=q.example; bash -c "%"', "all_proxy=q.example xargs -n1 sh -c '@' < a.txt", 'read https_proxy < a.txt; @',
+                         'export https_proxy=q.example; unset https_proxy; @', '@; export https_proxy=q.example', "env https_proxy=q.example zsh -c '@'")])
+            self.assertFalse(g.decide('Bash', {'command': "export https_proxy=q.example; eval '%s'" % send}, self.work)[0])
+            self.says('send', ('https_proxy=q.example ' + send, 'q.example）'), ('export https_proxy=q.example; ' + send, 'q.example）'), ("bash -c '%s'" % send, '目的地要執行時才知道' if 'URL' in send else '（經過 p.example）'))
+
+    def test_a_variable_set_outside_this_shell_is_refused(self):
+        self.refused('看不準', """U=https://example.com; bash -c 'curl -d a=1 "${U}"'""", """P=p.example; bash -c 'curl --socks5 "$P" -d a=1 https://example.com'""", '(export https_proxy=q.example); curl -d a=1 "${U}"', 'curl -x -s -d a=1 "${U}"')
+        self.says('send', ("""bash -lc 'U=https://example.com; curl -d a=1 "${U}/x"'""", '到 example.com'))
+
+    def test_an_address_whose_computer_cannot_be_read(self):
+        for url in ('intranet/upload', 'localhost/api', '//host/x', ':8080', ':8080/x', '/x', '?a=1', 'http://', 'me:hush@intranet/upload'):
+            self.refused('看不準', *['curl %s p.example:1080 -d a=1 %s' % (k, url) for k in self.PROXY_KEYS[2:]], 'curl --socks5 p.example -d a=1 --url "%s"' % url, 'U="%s"; curl -d a=1 "${U}"' % url)
+            if 'hush' not in url: self.says('send', ('curl -d a=1 "%s"' % url, '到 （目的地看不出來）'), ('curl --proxy p.example -F f=@a.txt "%s"' % url, '到 （目的地看不出來）（經過 p.example）'))
+        for line in ('curl --socks5 p.example -d a=1 ""', 'curl -d a=1 ""', 'curl -d a=1'):
+            self.cards.clear(); g.decide('Bash', {'command': line}, self.work); self.assertNotRegex(str(self.cards), "到 （經過|到 '")
+        self.says('send', ('curl --socks5=p.example -d a=1 intranet/upload', '到 （目的地看不出來）（經過 p.example）'), ('curl --socks5 p.example -d a=1 intranet', '到 intranet（經過 p.example）'), ('curl --socks5 p.example -d a=1 example.com/x', '到 example.com（經過 p.example）'))
+
+    def test_many_values_out_of_quotes_do_not_read_the_line_again(self):
+        def cost(n):
+            args = ['-H', 'X:$V'] * n + ['-d', 'a=1', '${U}']; line = 'V=1; U=https://example.com; curl ' + ' '.join(args)
+            def once():
+                g._FOLDERS[0] = {}; began = time.perf_counter()
+                with unittest.mock.patch.object(g, '_LINES', [line]): g._curl_unsure(args, line)
+                return time.perf_counter() - began
+            return min(once() for _ in range(3))
+        small, large = cost(500), cost(4000); self.assertLess(large, max(small, 0.002) * 24, (small, large))
+
+    def test_a_variable_out_of_quotes_that_may_be_several_words_is_refused(self):
+        self.refused('看不準', *[was + 'curl -d a=1 ' + u for was in ("U='a.example https://b.example'; ", "U='a.example/*'; ", 'IFS=.; U=a.example; ', "U='a.example?b=1'; ") for u in ('https://${U}', '${U}/x', 'https://${U}/x', '--url=https://${U}', '"https:"//${U}')],
+                     'curl -d a=1 https://${U}', 'curl -d a=1 ${U}/x', *['curl %s p.example -d a=1 %s' % (k, u) for k in ('--proxy', '--socks5') for u in ('${U}', 'https://${U}')], 'curl --socks5 $P -d a=1 https://example.com', 'curl --socks5 p.example -d a=$X https://example.com', 'curl -d a=$X "${U}"', 'https_proxy=q.example curl -d a=1 ${U}')
+        self.says('send', ('U=a.example; curl -d a=1 https://${U}/x', '到 a.example'), ('U=a.example; curl --proxy p.example -d a=1 https://${U}', '到 a.example（經過 p.example）'), ('curl -d "a=$X" "${U}"', '目的地要執行時才知道'), ('curl -d "{\\"a\\":\\"$X\\"}" "${U}"', '目的地要執行時才知道'), ('curl -d "$(date)" "${U}"', '目的地要執行時才知道'))
+
+    def test_a_dollar_no_shell_fills_in_is_not_a_known_proxy(self):
+        for value in ("'${P}'", "'$P'", '\\${P}', '"\\$P"'):
+            for by in ('--proxy ', '--proxy=', '-x ', '-x', '--socks5=', '--socks5 ', '--preproxy ', 'https_proxy='):
+                line = 'P=p.example; ' + ('%s%s curl' if by[0] == 'h' else 'curl %s%s') % (by, value) + ' -d a=1 https://example.com'
+                with self.subTest(line=line):
+                    self.cards.clear(); ok, why = g.decide('Bash', {'command': line}, self.work); self.assertNotIn('p.example', str(self.cards)); self.assertIn('（位置看不出來）' if ok else '看不準', str(self.cards) + why)
+                    if by.startswith(('--s', '--pre')): self.assertFalse(ok)
+        self.refused('看不準', "U=https://example.com; curl -d a=1 '${U}'", 'U=https://example.com; curl -d a=1 \\${U}')
+        self.says('send', ('P=p.example; curl --proxy="$P" -d a=1 https://example.com', '（經過 p.example）'))
 
     def test_a_script_changed_into_something_else_while_the_card_waits(self):
         script = Path(self.work, 'job.sh')

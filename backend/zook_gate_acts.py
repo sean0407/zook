@@ -4,6 +4,7 @@ to another computer, publishing and uploading, a command line handed to a progra
 emptied by the very command that reads it."""
 
 VARIED = '（目的地要執行時才知道）'
+NO_SITE = '（目的地看不出來）'
 
 
 # ---- git and gh
@@ -112,17 +113,88 @@ def _gh(args):
 LOOPBACK = {'localhost', '127.0.0.1', '0.0.0.0', '::1'}
 
 
+def _line_sets():
+    """{NAME: the texts this line puts in it, wherever it does}: read once for all names."""
+    key = ('line sets', tuple(_LINES))
+    if key not in _FOLDERS[0]:
+        held = _FOLDERS[0][key] = {}
+        for m in (m for x in _LINES for m in re.finditer(r"""(?<![\w$])([A-Za-z_]\w*)\+?=("[^"]*"|'[^']*'|[^\s;&|]*)|\bfor\s+(\w+)\s+in\b([^;\n]*)""", x)): held.setdefault(m.group(1) or m.group(3), []).append(m.group(2) or m.group(4) or '')
+    return _FOLDERS[0][key]
+
+
+def _may_hold(name):
+    """What this line may put in NAME, also where it is not sure to; None when it does in a way not read here (an array, read, eval, $'…')."""
+    if _is_array(name) or _sources() or any(re.search(SETS_AGAIN % ((re.escape(name),) * 3), x) for x in _LINES): return None
+    held = _known(name); held = _line_sets().get(name, []) if held is None else held
+    return None if any("$'" in v for v in held) else [v for v in held if '$(' not in v and '`' not in v]
+
+
+MOST_NAMES = 20  # variables followed for one address: more is refused, not followed
+
+
 def _pattern_said(urls):
-    """Why a curl that sends to an address with {} or [] in it is refused: a ${NAME} is no pattern, but where it goes is not known either."""
-    if not any(set(re.sub(r'\$\{\w+[^}]*\}', '', u)) & set('{}[]') for u in urls): return '這個 curl 的網址用了 ${…} 變數，看不出會傳到哪裡'
-    return '這個 curl 的網址是一個樣式（例如 {a,b} 或 [1-3]），會展開成好幾個目的地'
+    """Why a curl that sends to one of these is refused: {} or [] in it may be many addresses (-g can be undone by a later option). ''
+    when there is none: a plain ${NAME} is no pattern, but what this line puts in it may be."""
+    todo, seen, said = [(u, r'\$\{(\w+)\}') for u in urls], set(), ''
+    while todo:
+        text, names = todo.pop(); new = set(re.findall(names, text)) - seen; seen |= new
+        held = [_may_hold(n) for n in new] if len(seen) <= MOST_NAMES else [None]
+        todo += [(v, r'\$\{?(\w+)') for vs in held for v in vs or ()]
+        text = re.sub(r'\$\{\w+\}', '', text)
+        if set(re.sub(r'\$\{\w[^{}]*\}', '', text)) & set('{}[]'): return '這個 curl 的網址是一個樣式（例如 {a,b} 或 [1-3]），會展開成好幾個目的地'
+        if None in held or set(text) & set('{}[]'): said = '這個 curl 的網址用了 ${…} 變數，看不出會傳到哪裡'
+        if len(seen) > MOST_NAMES: break
+    return said
 
 
-def _many_said(args, urls, files):
-    """Why a curl that seems to send several times is refused; the host after one of these options is a proxy, not a second address."""
-    proxy = next((a for a in args if a in ('--socks4', '--socks4a', '--socks5', '--socks5-hostname', '--preproxy')), '')
-    if proxy and len(urls) == 2 and len(files) < 2 and not {'--next', '-:'} & set(args): return '這個 curl 用 %s 經過代理主機，Zook 分不清哪一個是代理、哪一個是目的地' % proxy
+def _proxy_unread(words):
+    """Why a curl that sends through one of these is refused: its proxy is written as a pattern or a ${NAME:-…}; [::1] is an address."""
+    given = [re.sub(r'\[[0-9A-Fa-f.]*:[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*(?:%\w+)?\](?=:\d|/|$)', '', v or '') for k, v in words if k in CURL_PROXIES and k not in ('-x', '--proxy')]
+    return '這個 curl 的代理主機用了樣式或 ${…} 變數，看不出會經過哪裡' if given and _pattern_said(given) else ''
+
+
+def _many_said(urls, files):
     return '一個 curl 指令裡有多次傳送（%d 個目的地、%d 個檔案）' % (len(urls), len(files))
+
+
+def _curl_sends(words):
+    return any(k in CURL_SEND or k in ('-X', '--request') and (v or '').upper() not in ('GET', 'HEAD', '') for k, v in words) or any(k == '--url-query' and re.match(r'[^=@]*@', v or '') or k in ('-H', '--header') and (v or '')[:1] == '@' for k, v in words)
+
+
+UNSURE = '這個 curl 的網址或代理寫法太複雜，看不準會經過哪裡、傳到哪裡'
+
+
+def _bare_names(text):
+    """The variables written out of "…" somewhere in the text; one in '…', or in a "…" that may begin in a comment, is counted too."""
+    def kept(m): return m.group() if m.group()[0] == "'" or '\n' in m.group() and '#' in text else ' '
+    return set(re.findall(r'\$\{?(\w+)', re.sub(r''''[^']*'|"(?:[^"\\]|\\.)*"|\\.''', kept, text, flags=re.S)))
+
+
+def _curl_unsure(args, whole):
+    """Why a curl with a ${NAME} in its address, or with one of the newer proxy options, is refused as it was before those were read: only a
+    form that is plain and sure is asked about. A proxy's value that looks like an option was read as that option: refused, sent or not."""
+    raw, filled = _curl_words(args), _curl_words(_filled(args)); kinds = CURL_PROXIES - {'-x', '--proxy'}
+    through = [v or '' for k, v in raw if k in kinds]
+    if any((v or '')[:1] == '-' for k, v in raw + filled if k in kinds): return UNSURE
+    named = through + [v for k, v in raw if k in ('', '--url') and '${' in v]
+    if not named or not (_curl_sends(raw) or _curl_sends(filled)): return ''
+    by_env = len(_env_proxies())
+    outer = '\n'.join(_LINES[:-1]).replace(_LINES[-1], ' ') if _LINES[1:] else ''  # what another shell sets may not reach this one
+    if any(re.search(r'(?<![\w$])%s\+?=' % n, outer) for v in named for n in set(re.findall(r'\$\{?(\w+)', v))): return UNSURE
+    if any((v or '')[:1] == '-' for k, v in raw + filled if k in CURL_PROXIES) or by_env and '(' in _LINES[-1]: return UNSURE
+    if len(re.findall(r'(?i)_proxy\b', '\n'.join(_LINES))) != by_env: return UNSURE  # set, exported or taken away somewhere else: outside this shell, say
+    if any(isinstance(v, _Literal) or set(re.sub(r'\$\{?\w+\}?', '', v)) & set('$`') or GLUED in v for v in named): return UNSURE
+    if any('$ZOOKSUB' in v or not _varied(x) and _proxy_named(x) == PROXY_UNSEEN for v in through for x in _filled([v]) or ['']): return UNSURE
+    alone = not by_env and not any(k in CURL_PROXIES for k, _ in raw)
+    if (len(named) > len(through) or any(a in kinds for a in _filled(args))) and any(not _varied(x) and (_proxy_named(x) == PROXY_UNSEEN or _proxy_named(x).lower() != _host(x).lower()) for k, v in filled if k in ('', '--url') for x in [v or '']): return UNSURE  # intranet/upload: which computer is not sure
+    bare, resplit = _bare_names(whole), bool(re.search(r'\bIFS\b', '\n'.join(_LINES)))
+    for a in args:  # what is not in quotes may be several words
+        names = [n for n in re.findall(r'\$\{?(\w+)', a) if n in bare]
+        if not names or isinstance(a, _Literal): continue
+        held = [_known(n) for n in names]
+        if resplit or any(re.search(r'[\s*?\[\]]', v) for vs in held for v in vs or ()): return UNSURE
+        if None in held and not (alone and re.fullmatch(r'\$\{\w+\}', a)): return UNSURE
+    return ''
 
 
 def _curl(args, whole):
@@ -130,20 +202,22 @@ def _curl(args, whole):
     its address or a header, sends that too."""
     words = _curl_words(args)
     keys = {k for k, _ in words}
-    sends = any(k in CURL_SEND or k in ('-X', '--request') and (v or '').upper() not in ('GET', 'HEAD', '') for k, v in words)
-    sends = sends or any(k == '--url-query' and re.match(r'[^=@]*@', v or '') or k in ('-H', '--header') and (v or '')[:1] == '@' for k, v in words)
+    sends = _curl_sends(words)
     urls, files = [v for k, v in words if k in ('', '--url')], _curl_files(words)
     if sends and keys & {'-K', '--config'}: return [('split', '這個 curl 指令從設定檔讀取要傳的內容和目的地，看不出會傳幾次、傳到哪裡')]
-    if sends and any(set(u) & set('{}[]') for u in urls):  # curl may turn it into many addresses (host or path); -g can be undone by a later option
-        return [('split', _pattern_said(urls))]
+    if sends and (why := _pattern_said(urls) or _proxy_unread(words)): return [('split', why)]
     if sends and (len(urls) > 1 or len(files) > 1 or '--next' in keys or '-:' in keys):  # several sends in one call: each must be shown on its own
-        return [('split', _many_said(args, urls, files))]
-    where = next((w for w in map(_destination, urls) if w and '$' not in w), VARIED if any('$' in u or GLUED in u for u in urls) else '')
-    if sends: return [_posted(words, files, where or ('' if urls else '網路'), whole)]
-    if urls and all(_host(u) in LOOPBACK for u in urls) and not keys & {'-x', '--proxy', '--resolve', '--connect-to', '--socks5', '--socks5-hostname', '--preproxy'}: return []
+        return [('split', _many_said(urls, files))]
+    where = next((w for w in map(_destination, urls) if w and '$' not in w), VARIED if any('$' in u or GLUED in u for u in urls) else NO_SITE if urls else '')
+    through = '' if _TEXT[0] else _proxied(words)
+    if sends:
+        kind, said = _posted(words, files, where or '網路', whole)
+        return [(kind, said if through in said else said + through)]  # never left out for being long: a card too long is refused
+    if urls and all(_host(u) in LOOPBACK for u in urls) and not keys & (CURL_PROXIES | {'--resolve', '--connect-to'}): return []
     marks = _file_marks('curl')
-    carried = [v for k, v in words if k in ('', '--url', '--url-query', '-H', '--header', '-A', '--user-agent', '-e', '--referer', '-b', '--cookie', '-u', '--user', '--oauth2-bearer', '-Q', '--quote') and v and (_carries(v, whole) or any(m in v and (m != v or k not in ('', '--url')) for m in marks))]
-    return [_hit('send', '到 %s（網址或標頭帶入指令讀出的內容）' % (where or '網路'))] if carried else []
+    told = CURL_PROXIES | {'-U', '--proxy-user', '--proxy-header', '', '--url', '--url-query', '-H', '--header', '-A', '--user-agent', '-e', '--referer', '-b', '--cookie', '-u', '--user', '--oauth2-bearer', '-Q', '--quote'}
+    carried = [v for k, v in words if k in told and v and (_carries(v, whole) or any(m in v and (m != v or k not in ('', '--url')) for m in marks))]
+    return [_hit('send', '到 %s%s（網址或標頭帶入指令讀出的內容）' % (where or '網路', through))] if carried else []
 
 
 def _wget(args, whole):
