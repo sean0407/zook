@@ -494,5 +494,59 @@ class MineTest(unittest.TestCase):
         had = {x['name'] for x in self.b.m.backup_list(self.b.store)}
         with self.broken(self.b, 'safety'): self.b.sync(); self.b.sync(); self.assertIn('還原前', self.b.error())
         self.assertEqual({x['name'] for x in self.b.m.backup_list(self.b.store)}, had); self.rounds(4); self.is_a(); self.assertEqual(self.safeties(self.b), 5)
+    def unreadable(self, mac, *names):
+        real, paths = mac.m.backup_read, {str(mac.m.backup_path(mac.store, n)) for n in names}
+        def read(path):
+            if str(path) in paths: raise PermissionError(errno.EACCES, 'not now')
+            return real(path)
+        return mock.patch.object(mac.m, 'backup_read', side_effect=read)
+
+    def test_a_backup_that_cannot_be_read_now_is_never_trimmed(self):
+        for n in range(4): self.note(self.b, '甲%d' % n); self.from_older()
+        only = max(self.olders(self.a), key=lambda n: self.a.m.backup_path(self.a.store, n).stat().st_mtime_ns)
+        for name in set(self.olders(self.a)) - {only}: self.a.m.backup_path(self.a.store, name).unlink()
+        self.a.open()
+        with self.unreadable(self.a, only):
+            for n in range(8): self.note(self.b, '乙%d' % n); self.from_older(); self.assertFalse(self.a.error())
+            self.assertIn(only, self.olders(self.a)); self.assertLessEqual(len(self.olders(self.a)), self.a.m.BACKUP_KEEP['older'] + 2)
+        self.note(self.b, '丙'); self.from_older(); newest = max(self.olders(self.a), key=lambda n: self.a.m.backup_path(self.a.store, n).stat().st_mtime_ns)
+        text = json.dumps(self.a.m.backup_read(self.a.m.backup_path(self.a.store, newest)), ensure_ascii=False)
+        for word in ['好的', '甲0', '甲2', '甲3', '乙0', '乙7']: self.assertIn(word, text)  # read again, and carried on
+        for n in range(5): self.note(self.b, '丁%d' % n); self.from_older()
+        self.assertIn('甲2', self.kept_words(self.a, 'older'))
+
+    def test_damaged_ones_stay_for_the_user_and_there_is_an_end_to_it(self):
+        folder = self.a.m.backup_home(self.a.store); bad = [folder / ('zook-older-2026010%d-000000.json.gz' % n) for n in range(1, 6)]
+        for path in bad[:4]: path.write_bytes(b'broken')
+        for n in range(8): self.note(self.b, '甲%d' % n); self.from_older()
+        self.assertEqual(self.a.item('knowledge', 'k')['content'], '甲7'); self.assertTrue(all(p.exists() for p in bad[:4])); self.assertLessEqual(len(self.olders(self.a)), 4 + self.a.m.BACKUP_KEEP['older'] + 1)
+        bad[4].write_bytes(b'broken'); self.note(self.b, '乙'); self.from_older(); had = self.olders(self.a); self.from_older()
+        self.assertEqual(self.a.item('knowledge', 'k')['content'], '甲7'); self.assertIn('5 份', self.a.error()); self.assertIn('找不回來', self.a.error()); self.assertEqual(self.olders(self.a), had)
+        bad[4].unlink(); self.from_older(); self.assertEqual(self.a.item('knowledge', 'k')['content'], '乙'); self.assertFalse(self.a.error())
+
+    def test_a_name_given_to_a_conversation_is_kept_too(self):
+        title = lambda mac, text: mac.save(lambda d: mac.bot('x')['chats'][0].update(title=text))
+        self.unsent(self.a, '好的'); title(self.a, '客戶確認的最終報價'); self.a.sync(); title(self.b, '別的名字'); self.from_older()
+        self.assertEqual(self.a.bot('x')['chats'][0]['title'], '別的名字'); self.assertIn('客戶確認的最終報價', self.kept_words(self.a, 'older'))
+        count = len(self.olders(self.a)); self.b.add('x', '接著說'); self.from_older(); self.assertEqual(len(self.olders(self.a)), count)
+
+    def test_every_field_the_user_can_set_counts(self):
+        m, big = self.a.m, '字' * 5
+        bot = dict({k: 'red' for k in m.SYNC_BOT_TEXT}, provider='codex', model='gpt', pinned=True, createdAt='')
+        items = {'bots:x': bot, 'chats:x:c': dict(title=big, kind='', createdAt='', updatedAt='', messages=[dict(id='1', role='user', content=big)]),
+                 'knowledge:k': dict(title=big, content=big, botId='x', tags=['a', 'b'], source='a.txt', createdAt='', updatedAt=''), 'memories:m': dict(content=big, botId='x', createdBy='user', createdAt='', origin='bot'),
+                 'settings:shared': dict(rules=big, sections=['a', 'b']), 'settings:fallbacks': dict(order=['codex', 'claude'], models=dict(codex='gpt'))}
+        for key, value in items.items():
+            clean = m.sync_clean(key, value); self.assertIsNotNone(clean, key)
+            for field, was in clean.items():
+                if field in ('createdAt', 'updatedAt', 'kind', 'createdBy', 'origin', 'fixedModel'): continue  # not set by the user
+                for other in ([was[::-1], was[:1]] if isinstance(was, list) and field != 'messages' else [[]] if field == 'messages' else [{}] if isinstance(was, dict) else [False] if was is True else ['別的']):
+                    self.assertTrue(set(m._says(key, clean)) - set(m._says(key, dict(clean, **{field: other}))), (key, field, other))
+
+    def test_a_full_backup_says_first_what_loses_nothing(self):
+        self.note(self.b, '甲'); self.b.sync(); self.as_older(self.b)
+        with mock.patch.object(self.a.m, 'backup_write', side_effect=self.a.m.BackupTooBig('x')): self.a.sync()
+        text = self.a.error(); self.assertIn('找不回來', text); self.assertLess(text.index('每台 Mac 的 Zook 更新到最新版'), text.index('刪掉'))
+
 
 if __name__ == '__main__': unittest.main()

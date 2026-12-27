@@ -498,15 +498,16 @@ def _backup_whole(store, name):
     except Exception: return False  # whatever a damaged file raises
 
 
-def sync_backup(store, kind, data, what, label=''):
+def sync_backup(store, kind, data, what, label='', only=None):
     """Lock held. A backup made before syncing takes the place of something: written, then read back at once as a restore would. Returns (its name, '')
-    or ('', what to tell the user: which backup, why, and what to do). One that cannot be put back does not stay, and only one that can lets older ones go."""
+    or ('', what to tell the user: which backup, why, and what to do). One that cannot be put back does not stay, and only one that can lets older ones go
+    (only: no others than these, backup_trim)."""
     try: name = backup_write(store, kind, data, label, trim=False)
-    except BackupTooBig: return '', SYNC_NO_BACKUP % (what, '資料太大，超過一份備份的上限', dict(sync='請刪掉那台和這台不用的對話或知識。', older='請把那台的 Zook 更新到最新版，或到「設定 > 資料控管」刪掉不用的「舊版同步前」備份。').get(kind, '請刪掉這台不用的對話或知識。'))
+    except BackupTooBig: return '', SYNC_NO_BACKUP % (what, '資料太大，超過一份備份的上限', dict(sync='請刪掉那台和這台不用的對話或知識。', older='請先把每台 Mac 的 Zook 更新到最新版，就不用再存這種備份。如果要到「設定 > 資料控管」刪掉「舊版同步前」備份，請注意：刪掉後，裡面被取代的內容就找不回來。').get(kind, '請刪掉這台不用的對話或知識。'))
     except OSError as exc:
         full = exc.errno in (errno.ENOSPC, errno.EDQUOT)
         return '', SYNC_NO_BACKUP % (what, '這台 Mac 的磁碟滿了' if full else '寫不進這台 Mac 的備份資料夾', '請清出一些空間。' if full else '請到「設定 > 資料控管」確認備份位置還在、可以寫入。')
-    if _backup_whole(store, name): backup_trim(store, kind, (name,)); return name, ''
+    if _backup_whole(store, name): backup_trim(store, kind, (name,), only); return name, ''
     path = backup_path(store, name)
     try:
         if path: path.unlink()

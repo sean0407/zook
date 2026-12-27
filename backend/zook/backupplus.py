@@ -139,14 +139,15 @@ def backup_label_clean(label):
 def backup_keep(store, kind): return backup_settings(store)['keep'] if kind == 'auto' else BACKUP_KEEP[kind]
 
 
-def backup_trim(store, kind, held=()):
+def backup_trim(store, kind, held=(), only=None):
     """Lock held. Drop the oldest copies of one kind, in every folder, beyond what is kept; never those in held. What was here before a restore, and what
-    以這台為準 made so far, stay until that round is done (sync.py)."""
+    以這台為準 made so far, stay until that round is done (sync.py).
+    only: the ones that may go, besides those in held; any other neither goes nor counts (syncolder.py)."""
     data = getattr(store, 'data', None); sync = (data.get('sync') if isinstance(data, dict) else None) or {}; found = {}
     if kind == 'sync' and sync.get('mine'): return
     for folder in reversed(backup_folders(store)):
         for p in folder.glob('zook-%s-*' % kind):
-            if BACKUP_NAME.fullmatch(p.name) and not p.is_symlink(): found[p.name] = p
+            if BACKUP_NAME.fullmatch(p.name) and not p.is_symlink() and (only is None or p.name in only or p.name in held): found[p.name] = p
     for old in sorted(found, key=backup_stamp)[:-backup_keep(store, kind)]:
         if old in held or old in (sync.get('before'), sync.get('own')): continue
         try: found[old].unlink()
