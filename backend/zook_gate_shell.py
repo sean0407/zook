@@ -160,6 +160,7 @@ def _read_folders():
                     if any(re.search(r'\bCDPATH\s*\+?=', x) for x in _LINES): return None  # set on this very line: where it leads is not known here
                     if any('/%s/' % os.path.normpath(where).strip('/') in s.rstrip('/') + '/' for d in SECRET_DIRS + CREDENTIALS + _accounts_folder() for s in (d, _real(d))): return None
                     more += [os.path.normpath(os.path.join(f, _expand(c) or '.', where)) for c in os.environ.get('CDPATH', '').split(':') for f in found]
+                if isinstance(rest[0] if rest else '', _Single) and _cds() == 1: more = [_filled_in(x, os.path.normpath(_abs_single(rest[0]))) for x in more]
                 found = list(dict.fromkeys(found + more))
                 if len(found) > 40: return None  # too many to follow: not known
             elif len(words) == 1 and not set(words[0]) & set('$`*?[]{}\\') and os.path.isabs(_expand(words[0])) and os.path.isdir(_expand(words[0])):
@@ -249,7 +250,7 @@ def _resolved(path, depth=0):
                 for one in [v] + (v.split() if re.search(r'\s', v) else []): out += _resolved(re.sub(r'\$\{?%s\}?' % n, lambda m: one, p), depth + 1) or [None]
         return None if None in out else [path] + out
     folders = [] if not p or os.path.isabs(p) else None if p.startswith('~') else _folders()  # ~-, ~+: the folder before, or now
-    found = None if folders is None else [path] + [os.path.join(f, p) for f in folders]
+    found = None if folders is None else [path] + [_filled_in(os.path.join(f, p), os.path.join(f.said, p)) if isinstance(f, _Filled) else os.path.join(f, p) for f in folders]
     return found and found + [m for x in found[1:] or [p] if set(x) & set('*?[') for y in glob.glob(_expand(x)) for m in ([y] if type(_found(y)) is str else [_found(y), y])]
 
 

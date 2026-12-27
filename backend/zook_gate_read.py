@@ -491,16 +491,33 @@ def _elsewhere(f):
     return any(re.match(r'-C|--(?:chdir|directory|cwd|cd|dir|prefix)(?:=|$)', w) for w in raw[:len(raw) - len(_start(raw))])
 
 
+def _cd_as_written(where):
+    """Where the command runs, for the card, when where is what a cd's folder in '…' or after \\ would be filled in: as it is written, when
+    that is the line's only cd; None when it cannot be told."""
+    if where is None or where == _CWD[0] or not _PLAIN[0]: return where
+    odd, one = [], None
+    for f in _AT:
+        if 'odd' not in f: f['odd'] = [w for p in f['parts'] for s in [_start(_redirects(p)[0])] if s[:1] and s[0] in ('cd', 'pushd', 'chdir') for w in s[1:] if isinstance(w, _Literal) and (isinstance(w, _Single) or f is _AT[0])]
+        odd += f['odd']
+    if not odd: return where
+    if len(odd) == 1 and isinstance(odd[0], _Single) and _cds() == 1: one = _Found(os.path.normpath(_abs_single(odd[0])))
+    return one
+
+
+def _cds():
+    return sum(len(CD_WORDS.findall(x)) for x in _LINES)
+
+
 def _placed(paths):
     """The paths as the command being read finds them, after the line's cds: what the card names is what is changed."""
     out = []
     moved = bool(_AT) and _elsewhere(_AT[-1])
     for p in paths:
-        if _AT and isinstance(p, _Single): where = None if moved else _here(); out.append(_Unplaced(p) if where is None and not os.path.isabs(p) else _Single(os.path.join(where or '/', p))); continue
+        if _AT and isinstance(p, _Single): where = None if moved else _cd_as_written(_here()); out.append(_Unplaced(p) if where is None and not os.path.isabs(p) else _Single(os.path.join(where or '/', p))); continue
         home = str(p).startswith('~') and any(re.search(r'(?<![\w$])HOME=', x) for x in _LINES)
         if not _AT or not p or '://' in p or set(p) & set('$`') or os.path.isabs(_expand(p)) and not home: out.append(p); continue
-        where = None if home or moved else _here()
-        out.append(_Unplaced(p) if where is None else p if where == _CWD[0] else os.path.join(where, _expand(p)))
+        where = None if home or moved else _cd_as_written(_here())
+        out.append(_Unplaced(p) if where is None else p if where == _CWD[0] else (_Found if isinstance(where, _Found) else str)(os.path.join(where, _expand(p))))
     return out
 
 
