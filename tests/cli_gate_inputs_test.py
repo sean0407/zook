@@ -273,7 +273,7 @@ class Inputs(unittest.TestCase):
         return subprocess.run([sys.executable, '-c', code], input=json.dumps(event), capture_output=True, text=True, timeout=seconds, cwd=str(self.work))
 
     def test_reading_too_long_is_a_refusal(self):
-        (self.work / 'long.sh').write_text('cat $x\n' * 3000)
+        (self.work / 'long.sh').write_text('echo ' + '$(echo ' * 60 + 'x' + ')' * 60)  # one inside another: read many times over
         done = self.program('pass', {'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'tool_input': {'command': 'bash long.sh'}, 'cwd': str(self.work)}, 15)
         self.assertEqual(done.returncode, 2); self.assertTrue(done.stderr.strip())  # exit 2 with a reason: every CLI refuses
 
