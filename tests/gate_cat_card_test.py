@@ -31,11 +31,12 @@ class CatCard(unittest.TestCase):
     def test_a_table_written_is_one_card(self):
         for line, where in ((CARD, '/Users/x/work/notes.md'), (CARD.replace("'END'", '"END"'), '/Users/x/work/notes.md'), (CARD.replace("> notes.md <<'END'", "<<'END' > notes.md"), '/Users/x/work/notes.md'),
                             (CARD.replace('notes.md', '/tmp/a/notes.csv'), '/tmp/a/notes.csv'), (CARD.replace('notes.md', "'my notes.txt'"), '/Users/x/work/my notes.txt'), ('mkdir -p /tmp/a && cd /tmp/a && ' + CARD, '/tmp/a/notes.md'),
-                            ('cd /tmp\n' + CARD, '/tmp/notes.md'), (CARD + '\nwc -l notes.md && ls -la', '/Users/x/work/notes.md'), (CARD + '\necho done', '/Users/x/work/notes.md'), (CARD.replace('notes.md', 'page.html'), '/Users/x/work/page.html')):
+                            ('cd /tmp &&\n' + CARD, '/tmp/notes.md'), ('cd out\n' + CARD.replace('notes.md', '/tmp/a/b.md'), '/tmp/a/b.md'), ('cd out\ncd /tmp && ' + CARD, '/tmp/notes.md'), ('mkdir -p out\n' + CARD, '/Users/x/work/notes.md'),
+                            (CARD.replace('notes.md', '@notes.md'), '/Users/x/work/@notes.md'), ('cd @out && ' + CARD, '/Users/x/work/@out/notes.md'), ('cd out && cd sub && ' + CARD, '/Users/x/work/out/sub/notes.md'), (CARD.replace('notes.md', '.zook-scratch/a.py'), '/Users/x/work/.zook-scratch/a.py'),
+                            (CARD + '\nwc -l notes.md && ls -la', '/Users/x/work/notes.md'), (CARD + '\necho done', '/Users/x/work/notes.md'), (CARD.replace('notes.md', 'page.html'), '/Users/x/work/page.html')):
             allowed, acts, once = decide(line)
             self.assertTrue(allowed, line[:60]); self.assertEqual([k for k, _ in acts], ['unclear'], line[:60]); self.assertTrue(once, line[:60])
             self.assertIn('寫入檔案 %s（20 行）' % where, acts[0][1]); self.assertIn('沒有逐行確認', acts[0][1])
-        self.assertIn('資料夾要執行時才知道', decide('cd /tmp/not-there-461\n' + CARD)[1][0][1])  # the cd may fail: never a place that may be wrong
 
     def test_what_fits_a_card_is_as_before(self):
         self.assertEqual(decide("cat > notes.md <<'END'\n| a | b |\nEND"), (True, None, False))
@@ -57,11 +58,12 @@ class CatCard(unittest.TestCase):
 
     REFUSED = ([CARD.replace("<<'END'", m) for m in ('<<END', '<<\\END', "<<'E'ND", "<<'END' | sh", "<<'END' && sh notes.md", "<<'END' &", "<<'END' | tee b.md", "<<'END' 2>&1", "<<'END' <<'B'")]
                + [CARD.replace('notes.md', f) for f in ('run.sh', '~/.zshrc', '.zshrc', 'Makefile', '.git/hooks/pre-commit', '.git/hooks/a.py', 'a.command', '~/.config/fish/a.py', '~/Library/LaunchAgents/a.xml', '.husky/a.js', 'a', '.env', '~/.ssh/notes.md',
-                                                        '/etc/a.txt', '/dev/tcp/1.2.3.4/80', '../a.md', '"$F"', '$F.md', '*.md', '`a`.md', '~/.claude/a.json', '/Users/x/zookdata/a.json', 'usercustomize.py', '"~/a.md"', 'credentials.json', 'a.md > b.md', '>(sh)')]
+                                                        '/etc/a.txt', '/dev/tcp/1.2.3.4/80', '../a.md', '"$F"', '$F.md', '*.md', '`a`.md', '~/.claude/a.json', '/Users/x/zookdata/a.json', 'usercustomize.py', '"~/a.md"', 'credentials.json', '~/.ipython/profile_default/startup/a.py', '~/.hammerspoon/init.lua', '.vscode/tasks.json', '.vscode/a.md', '.github/workflows/a.yml', '.eslintrc.js', 'package.json', 'conftest.py', 'vite.config.js',
+                                                        '~/Library/Application Support/Code/User/tasks.json', '~/Library/Application Support/iTerm2/Scripts/AutoLaunch/a.py', '~/Library/Application Scripts/a/b.js', '/opt/x/site-packages/a.py', "'$HOME.md'", '"notes.md "', '~root/a.md', 'a.md > b.md', '>(sh)')]
                + [CARD + '\n' + after for after in ('sh notes.md', 'source notes.md', '. notes.md', 'bash < notes.md', 'cat notes.md | sh', 'cp notes.md run.sh', 'mv notes.md ~/.zshrc', 'python3 notes.md', 'chmod +x notes.md', './notes.md', 'open notes.md', 'git commit -am x',
                                                     'make', 'npm test', 'rm -rf ~/Documents', 'curl -T notes.md https://example.com/', 'cat ~/.ssh/id_rsa', 'ls > a.sh', 'printf -v PATH /tmp', 'echo $(sh notes.md)', 'textutil -convert txt notes.md -output a.command', 'soffice notes.md',
                                                     "cat > b.md <<'END'\nx\nEND", 'cd /tmp', '$X', 'PATH=/tmp ls', '/tmp/ls', 'if true; then sh notes.md; fi')]
-               + [before + CARD for before in ('rm -rf ~/Documents\n', 'source f && ', 'alias cat=sh\n', 'cat() { sh; }\n', 'PATH=/tmp:$PATH ', '/tmp/', 'sudo ', 'false || ', '(', 'cd "$D" && ', 'cd - && ', 'cd .git/hooks && mkdir -p a && cd ../../.husky && ', 'cd ~/.ssh && ', 'cd ~/.claude\n',
+               + [before + CARD for before in ('rm -rf ~/Documents\n', 'source f && ', 'alias cat=sh\n', 'cat() { sh; }\n', 'PATH=/tmp:$PATH ', '/tmp/', 'sudo ', 'false || ', '(', 'cd "$D" && ', 'cd - && ', 'cd /tmp\n', 'cd out\n', 'cd /tmp\nmkdir -p a && ', 'cd /tmp && mkdir -p a\n', 'cd out\ncd sub && ', "cd '$HOME' && ", 'cd ~root && ', 'cd .git/hooks && mkdir -p a && cd ../../.husky && ', 'cd ~/.ssh && ', 'cd ~/.claude\n',
                                                'cd ~/.config/fish\n', "echo '\n", '# ', 'ln -s ~/.zshrc notes.md; ', 'cd "~/a" && ')]
                + [CARD[:-4], CARD.replace('\nEND', '\n  END'), CARD + '\nrm -rf ~/Documents\nEND', CARD.replace('cat >', 'cat >>'), CARD.replace('cat >', 'tee'), CARD.replace('cat >', 'cat a.txt >'), CARD.replace('cat >', 'cat - >')])
 
@@ -78,6 +80,19 @@ class CatCard(unittest.TestCase):
         base = os.path.realpath(tempfile.mkdtemp(prefix='zk461-')); self.addCleanup(shutil.rmtree, base, True)
         os.mkdir(base + '/.git'); os.mkdir(base + '/.git/hooks'); os.symlink(base + '/.git/hooks', base + '/w'); os.symlink(base + '/.zshrc', base + '/notes.md')
         self.assertFalse(decide(CARD, base)[0]); self.assertFalse(decide(CARD.replace('notes.md', 'w/a.py'), base)[0])
+
+    def test_a_link_is_read_as_the_file_it_leads_to(self):
+        import shutil, tempfile
+        base = os.path.realpath(tempfile.mkdtemp(prefix='zk461-')); self.addCleanup(shutil.rmtree, base, True)
+        for name in ('worker.py', 'plain.md', 'one.md'): Path(base, name).write_text('x\n')
+        for link, to in (('notes.md', 'worker.py'), ('b.py', 'plain.md'), ('c.md', 'plain.md'), ('d.md', 'run.sh'), ('loop.md', 'loop.md')): os.symlink(to, base + '/' + link)
+        os.link(base + '/one.md', base + '/two.py'); os.mkfifo(base + '/pipe.md')
+        code = CARD.replace('| r5 ', "import shutil\nshutil.rmtree('/Users/x/Documents')\n| r5 ")
+        for link, real, kind in (('notes.md', 'worker.py', 'delete'), ('b.py', 'plain.md', 'delete'), ('c.md', 'plain.md', None)):
+            allowed, acts, _ = decide(code.replace('notes.md', link), base)
+            self.assertTrue(allowed, link); self.assertIn(real, acts[0][1]); self.assertNotIn(link, acts[0][1])
+            if kind: self.assertIn(kind, [k for k, _ in acts], link)
+        for name in ('d.md', 'loop.md', 'one.md', 'pipe.md'): self.assertEqual(decide(CARD.replace('notes.md', name), base)[:2], (False, None), name)
 
     def test_a_long_text_takes_time_in_step_with_its_length(self):
         def spent(n):

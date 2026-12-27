@@ -274,7 +274,7 @@ def _one_text(command, found):
     plus one; when what the text does cannot be read, exactly what main found. Every key main found stays (an Excel formula's
     '=$B2<$C2' too: only its words are plain, in command_boundaries)."""
     read = _program_texts(command)
-    note = read and _NOTE[0] and not PROGRAM_FILE.search(read[1][0][1])  # a page, a list, a table: its words are no program's
+    note = read and _NOTE[0] and not any(PROGRAM_FILE.search(f) for f in (read[1][0][1], _NOTE[0]))  # a page, a list, a table: its words are no program's
     hits, runs = ([], False) if note else (read and _code_hits(read[1])) or (None, False)
     if hits is None: return found, ''  # its text not read: every key main found stays
     lean, texts = read
@@ -301,13 +301,22 @@ LEAD_ALONE = re.compile(r'''[ \t]*(?:(?:cd|mkdir[ \t]+-p)[ \t]+(?:[\w./~@+,:=-]+
 
 PLAIN_CAT = re.compile(LEAD_LINE.pattern + r"""cat[ \t]*(?:>[ \t]*(?P<f>[\w./~@+,:-]+|'[^'\n]*'|"[^"$`\\\n]*")[ \t]*<<-?[ \t]*(?:'[\w.-]+'|"[\w.-]+")|<<-?[ \t]*(?:'[\w.-]+'|"[\w.-]+")[ \t]*>[ \t]*(?P<g>[\w./~@+,:-]+|'[^'\n]*'|"[^"$`\\\n]*"))[ \t]*""")
 LOOKS = {'echo', 'printf', 'ls', 'pwd', 'true', 'file', 'wc', 'stat', 'du', 'mdls', 'shasum', 'md5'}  # after a file written: only these of AROUND, which open it for nothing else
-RUN_LATER = re.compile(r'(?i)/(?:\.git|\.husky|\.config|\.ssh|Launch(?:Agents|Daemons))(?:/|$)')
+RUN_LATER = re.compile(r"""(?i)/\.(?!(?:zook-scratch|scratch|cache/ai-scratch)/)|/Library/(?:Launch(?:Agents|Daemons)|Application Scripts|Services|Scripts|StartupItems|Python)/|/(?:AutoLaunch|(?:site|dist)-packages|Code/User)/
+|/(?:package\.json|(?:tasks|launch)\.json|conftest\.py|(?:site|user)customize\.py|[^/]*\.config\.[a-z]+)$""".replace('\n', ''))  # run or read by something else later: .git, .vscode, .ipython, .hammerspoon …
+
+
+def _plain_place(word):
+    """A folder or file as the shell reads this one word, an @ before it kept (_expand takes it off, for curl); None when it is not plain."""
+    mark = word[:1] if word[:1] in ('"', "'") else ''
+    name = word[1:-1] if mark else word
+    if not name or name != name.strip() or set(name) & set('$`\\\'"') or name[0] in '-+' or name[0] == '~' and (mark or name[1:2] not in ('', '/')): return None
+    return os.path.expanduser(name) if name[0] == '~' else name
 
 
 def _written_alone(command, home):
     """The file, for the card, when the line does nothing but write it, one plain file, with cat > f <<'END' (its marker in quotes) and look at
-    it (#461): before it only blank lines, cd and mkdir -p; after it only LOOKS, never redirected; and it is no key, setting, hook or check, in
-    whichever folder of the line. '' when not."""
+    it (#461): before it only blank lines, cd and mkdir -p; after it only LOOKS, never redirected; and it is no key, setting, hook or check, nor
+    run by something later. '' when not, and when the folder or the file it leads to is not known for sure."""
     lines = command.split('\n'); at = next((n for n, x in enumerate(lines) if '<<' in x), -1)
     m = PLAIN_CAT.fullmatch(lines[at]) if at >= 0 else None
     if not m or lines[at].count('<<') != 1 or any(not LEAD_ALONE.fullmatch(x) for x in lines[:at]): return ''
@@ -318,16 +327,20 @@ def _written_alone(command, home):
         if set(line) & set('<>'): return ''
         for part in _split(line)[0]:
             if part[0] not in LOOKS or part[0] == 'printf' and any(w[:2] == '-v' for w in part[1:]): return ''
-    named, places = m.group('f') or m.group('g'), [home or os.getcwd()]  # each folder the cds before it may have led to: any of them, as one may fail
-    lead = '\n'.join(lines[:at] + [LEAD_LINE.match(lines[at]).group()])
-    moves = [x.group(1) for x in re.finditer(r"""(?:^|&&)[ \t]*cd[ \t]+([\w./~@+,:=-]+|'[^'\n]*'|"[^"$`\\\n]*")""", lead, re.M)]
-    if len(moves) > 5 or any(re.match(r"""[-+]|['"][-+~]""", x) or _expand(x)[:1] == '~' for x in moves + [named]): return ''  # cd -, '~/a' in quotes: another folder
-    if os.environ.get('CDPATH') and any(not re.match(r"""['"]?(?:/|~|\.)""", x) for x in moves): return ''
-    for one in moves: places += [os.path.join(p, _expand(one)) for p in places]
-    for full in {os.path.normpath(os.path.join(p, _expand(named))) for p in places}:
-        if any(check(full) for check in (_secret_path, _guard_path, _system_path)) or any(RUN_LATER.search(x) for x in (full, os.path.realpath(full))): return ''
-    sure = not moves or os.path.isabs(_expand(named)) or os.path.isdir(places[-1]) or all(x.rstrip().endswith('&&') for x in lines[:at] if x.strip())
-    return os.path.normpath(os.path.join(places[-1], _expand(named))) if sure else _Unplaced(named.strip('\'"'))  # cd out⏎cat …: it may have stayed where it was
+    named, place, lead = _plain_place(m.group('f') or m.group('g')), home or os.getcwd(), '\n'.join(lines[:at] + [LEAD_LINE.match(lines[at]).group()])
+    if named is None: return ''
+    moved = False
+    for chain in re.sub(r'&&\s*', '&& ', lead).split('\n'):
+        if moved: place = ''  # cd out⏎cat …: it may have stayed where it was; only && makes sure that the cd worked
+        for one in re.findall(r"""(?:^|&&)[ \t]*cd[ \t]+([\w./~@+,:=-]+|'[^'\n]*'|"[^"$`\\\n]*")""", chain):
+            to = _plain_place(one); moved = True
+            if to is None or os.environ.get('CDPATH') and not to.startswith(('/', '.')): return ''
+            place = os.path.join(place, to) if place or os.path.isabs(to) else ''
+    if not place and not os.path.isabs(named): return ''
+    full = os.path.normpath(os.path.join(place, named)); real = os.path.realpath(full)  # a link: what is written is the file it leads to
+    if not WRITTEN.fullmatch(os.path.basename(real)) or os.path.islink(real) or os.path.exists(real) and (not os.path.isfile(real) or os.stat(real).st_nlink > 1): return ''
+    if any(check(x) for x in (full, real) for check in (_secret_path, _guard_path, _system_path, RUN_LATER.search)): return ''
+    return re.sub(r'^/private(?=/(?:tmp|var)/)', '', real)
 
 
 def _merged_card(tool, data, home):
