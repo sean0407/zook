@@ -1,0 +1,213 @@
+# -*- coding: utf-8 -*-
+"""Whether Zook's check ran, for a Claude reply that was going on when Zook closed and is taken up when it opens again, and for one
+that ends without an answer (out of time, too long). The fake Claude is live_gate_test's, which runs the hook Zook gave it."""
+import json, os, subprocess, sys, tempfile, threading, time, unittest
+from pathlib import Path
+from unittest import mock
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import background_test, live_gate_test
+from live_gate_test import SERVER, load
+
+# early: waits before its tool, as it otherwise waits after it. word: what its hook was given, for the test to look for. big: a very long answer.
+FAKE = live_gate_test.FAKE.replace("""    if flag('notool'): said""", """    open(os.path.join(here, 'word'), 'w').write(os.environ.get('ZOOK_GATE_NONCE', ''))
+    if flag('early'):
+        open(os.path.join(here, 'holding'), 'w').close()
+        while flag('early'): time.sleep(0.02)
+    if flag('notool'): said""", 1).replace("""    if claude: out({'type': 'result', 'result': said""", """    if flag('big'):
+        for _ in range(12): out({'type': 'system', 'subtype': 'x', 'text': 'x' * 1000000})
+    if claude: out({'type': 'result', 'result': said""", 1)
+assert FAKE.count("flag('early')") == 2 and FAKE.count("flag('big')") == 1
+
+
+class TakenUp(live_gate_test.LiveGateTest):
+    limits = ''
+    for name in dir(live_gate_test.LiveGateTest):
+        if name.startswith('test_'): locals()[name] = None  # only what is set up there
+    del name
+
+    def setUp(self):
+        self.more = {'ZOOK_RESUME_DELAY': '0.2'}; slow = live_gate_test.SLOW.replace('m.main()', self.limits + 'm.main()')
+        with mock.patch.dict(os.environ, self.more), mock.patch.multiple(live_gate_test, FAKE=FAKE, SLOW=slow): super().setUp()
+        self.args, self.env = self.proc.args, dict(os.environ, HOME=str(self.home), PATH=str(self.root / 'bin') + os.pathsep + '/usr/bin:/bin', ZOOK_CLI_DIRS=str(self.root / 'bin'), ZOOK_SKIP_UPDATE_CHECK='1', ZOOK_NO_INTRO='1',
+            ZOOK_SCHEDULE_TICK='3600', ZOOK_SHELL_ENV='0', ZOOK_SECRETS_DIR=str(self.root / 'secrets'), ZOOK_CLAUDE_MANAGED_DIR=str(self.root / 'policy'), ZOOK_CLAUDE_MDM='[]', **self.more)
+        self.env.pop('CLAUDE_CONFIG_DIR', None)
+
+    def tearDown(self):
+        self.flags(); (self.root / 'bin/early').unlink(missing_ok=True)
+        self.proc.terminate(); self.proc.wait(timeout=20); self.proc.stdout.close(); background_test.end_leftovers(self.root); self.temp.cleanup()
+
+    def flags(self, *on):
+        super().flags(*on)
+        for name in ('early', 'big', 'short', 'broken'):
+            path = self.root / 'bin' / name; path.write_text('') if name in on else path.unlink(missing_ok=True)
+
+    def until(self, true):
+        end = time.time() + 60
+        while not true():
+            self.assertLess(time.time(), end); time.sleep(0.03)
+
+    def close(self, hard=False): (self.proc.kill if hard else self.proc.terminate)(); self.proc.wait(timeout=20); self.proc.stdout.close()
+
+    def open(self):
+        self.proc = subprocess.Popen(self.args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=self.env)
+        ready = json.loads(self.proc.stdout.readline()); self.port, self.token = ready['port'], ready['token']
+
+    def through(self, bot, *flags, added='', meanwhile=None, away=False, hard=False, closed=None):
+        """One message, with Zook closed and opened again in the middle of its reply: (what it said, how many records of a missing check it left).
+        away: the reply goes on, and ends, while Zook is closed."""
+        was = len(self.records()); self.flags(*flags); job = self.send(bot); self.until(lambda: (self.root / 'bin/holding').exists())
+        if added: self.assertTrue(self.req('POST', '/api/chat', {'botId': bot, 'content': added}).get('interjected'))
+        if meanwhile: meanwhile()
+        self.close(hard)
+        go = lambda: [(self.root / 'bin' / name).unlink(missing_ok=True) for name in ('hold', 'early')]
+        if away: go(); time.sleep(2.5)
+        if closed: closed(job)
+        self.open(); go(); self.until(self.ended(job)); done = self.req('GET', '/api/jobs/' + job)
+        self.assertEqual(done['status'], 'completed', done.get('error')); self.assertTrue(self.saved(job).get('adopted'))
+        return done['content'], len(self.records()) - was
+
+    def ready(self, keep=True):
+        if not keep: self.req('PATCH', '/api/settings', {'keepCli': False})
+        bot = self.bot('claude'); self.ask(bot); self.assertEqual(self.ask(bot)[:2], ('allow', 'full')); return bot
+
+    def test_checked_before_zook_closed(self):
+        for keep in (True, False):
+            with self.subTest(keep=keep):
+                bot = self.ready(keep); self.assertEqual(self.through(bot, 'hold'), ('allow', 0)); self.assertEqual(self.ask(bot)[1], 'full')
+                self.assertEqual(self.through(bot, 'hold', hard=True), ('allow', 0)); self.assertEqual(self.ask(bot)[1], 'full')  # a crash too
+
+    def test_a_tool_used_only_after_it_was_taken_up(self):
+        for keep in (True, False):
+            with self.subTest(keep=keep):
+                bot = self.ready(keep); self.assertEqual(self.through(bot, 'early'), ('allow', 0)); self.assertEqual(self.ask(bot)[1], 'full')
+                self.assertEqual(self.through(bot, 'early', 'nohook'), ('unchecked', 1)); self.assertEqual(self.ask(bot)[1], 'workspace')
+
+    def test_not_checked_before_zook_closed(self):
+        bot = self.ready(); self.assertEqual(self.ask(bot), ('allow', 'full', True, 0))  # what the reply before left does not count for this one
+        self.assertEqual(self.through(bot, 'hold', 'nohook'), ('unchecked', 1)); self.assertEqual(self.ask(bot)[1], 'workspace')
+
+    def test_a_message_added_before_zook_closed(self):
+        for away in (False, True):
+            with self.subTest(away=away):
+                bot = self.ready(); self.assertEqual(self.through(bot, 'hold', added='補充：改短一點', away=away), ('allow\n\nallow', 0)); self.assertEqual(self.ask(bot)[1], 'full')
+                self.assertEqual(self.through(bot, 'hold', 'nohook-added', added='補充：改短一點', away=away), ('allow\n\nunchecked', 1)); self.assertEqual(self.ask(bot)[1], 'workspace')
+
+    def test_without_the_key_or_the_file_it_counts_as_not_checked(self):
+        for lose in (lambda: (self.root / 'secrets/runner-key').write_text('another'), lambda: self.mark().unlink()):
+            bot = self.ready(); self.assertEqual(self.through(bot, 'hold', meanwhile=lose), ('allow', 1)); self.assertEqual(self.ask(bot)[1], 'workspace')
+
+    def test_it_does_not_give_back_what_was_taken_back_meanwhile(self):
+        one, two = self.ready(), self.bot('claude'); self.ask(two)
+        def other():
+            (self.root / 'bin/nohook').write_text(''); self.until(self.ended(self.send_added(two))); self.assertEqual(len(self.records()), 1); (self.root / 'bin/nohook').unlink()
+        self.assertEqual(self.through(one, 'hold', meanwhile=other)[0], 'allow'); self.assertEqual((self.ask(one)[1], self.ask(one)[1]), ('workspace', 'full'))
+
+    def send_added(self, bot): return self.req('POST', '/api/chat', {'botId': bot, 'content': '補充'})['jobId']  # the fake does not wait in this one
+
+    def test_a_record_that_names_another_replys_file_is_not_taken(self):
+        bot = self.ready(keep=False); other = self.mark().name  # an earlier reply's file, with its own check in it
+        def swap(job):
+            path = self.root / 'data/swarmr.json'; data = json.loads(path.read_text(encoding='utf-8')); gate = next(j for j in data['jobs'] if j['id'] == job)['runner']['gate']
+            self.assertNotEqual(gate[0], other); gate[0] = other; path.write_text(json.dumps(data), encoding='utf-8')
+        self.assertEqual(self.through(bot, 'hold', 'nohook', closed=swap), ('unchecked', 1)); self.assertEqual(self.ask(bot)[1], 'workspace')
+
+    def test_the_word_is_kept_nowhere_but_the_mark(self):
+        bot = self.ready(); self.flags('hold')
+        job = self.send(bot); self.until(lambda: (self.root / 'bin/holding').exists()); word = (self.root / 'bin/word').read_text(); self.assertGreaterEqual(len(word), 32)
+        self.assertIn('gate', self.saved(job)['runner'])
+        for path in (self.root / 'data').rglob('*'):
+            if path.is_file() and path.parent.name != 'claude-gate': self.assertNotIn(word.encode(), path.read_bytes(), path)
+        self.assertNotIn(word, subprocess.run(['/bin/ps', '-axww', '-o', 'command='], capture_output=True, text=True).stdout)
+        self.assertNotIn('"runner"', json.dumps(self.req('GET', '/api/state?full=1')['jobs']))
+
+    def test_a_kept_antigravity_taken_up(self):
+        bot = self.bot('antigravity'); self.ask(bot); self.assertEqual(self.through(bot, 'hold'), ('allow', 0)); self.assertEqual(self.through(bot, 'hold', 'nohook'), ('unchecked', 1))
+
+
+class WithoutAnAnswer(TakenUp):
+    limits = """
+class Quiet(float):  # asked anew each time: a reply is out of time once bin/short is there
+    __le__ = lambda self, now: now >= (3 if os.path.exists(here + '/short') else 900)
+m.reply_quiet = lambda kind, job: Quiet(8); m.MAX_CLI_OUTPUT = 5000000; after = m.claude_gate_after
+def broken(*a, **k):
+    if os.path.exists(here + '/broken'): raise KeyError('x')
+    return after(*a, **k)
+m.claude_gate_after = broken
+"""
+    for name in dir(TakenUp):
+        if name.startswith('test_'): locals()[name] = None
+    del name
+
+    def failed(self, bot, *flags):
+        was = len(self.records()); self.flags(*flags); job = self.send(bot); 'big' in flags or self.until(lambda: (self.root / 'bin/holding').exists())
+        (self.root / 'bin/short').write_text(''); self.until(self.ended(job)); (self.root / 'bin/short').unlink(); done = self.req('GET', '/api/jobs/' + job); self.flags()
+        self.assertEqual(done['status'], 'failed'); return done['error'], len(self.records()) - was  # known by the time it shows as failed
+
+    def test_out_of_time(self):
+        for keep in (True, False):
+            with self.subTest(keep=keep):
+                bot = self.ready(keep)
+                error, more = self.failed(bot, 'hold'); self.assertIn('逾時', error); self.assertEqual((more, self.ask(bot)[1]), (0, 'full'))
+                error, more = self.failed(bot, 'early'); self.assertIn('逾時', error); self.assertEqual((more, self.ask(bot)[1]), (0, 'full'))  # no tool yet: nothing to check
+                error, more = self.failed(bot, 'hold', 'nohook'); self.assertIn('逾時', error); self.assertEqual((more, self.ask(bot)[1]), (1, 'workspace'))
+
+    def test_too_long(self):
+        for keep in (True, False):
+            with self.subTest(keep=keep):
+                bot = self.ready(keep); error, more = self.failed(bot, 'big'); self.assertIn('大小限制', error); self.assertEqual((more, self.ask(bot)[1]), (0, 'full'))
+                error, more = self.failed(bot, 'big', 'nohook'); self.assertIn('大小限制', error); self.assertEqual((more, self.ask(bot)[1]), (1, 'workspace'))
+
+
+    def test_the_look_itself_fails(self):
+        bot = self.ready(); error, more = self.failed(bot, 'hold', 'broken'); self.assertIn('逾時', error); self.assertEqual((more, self.ask(bot)[1]), (1, 'workspace'))
+        bot = self.ready(); self.assertEqual(self.ask(bot, 'broken')[0::3], ('allow', 1)); self.assertEqual(self.ask(bot)[1], 'workspace')
+
+
+class EndTest(unittest.TestCase):
+    def store(self, m, tmp):
+        return type('S', (), dict(lock=threading.RLock(), dir=Path(tmp), data={'settings': {}, 'bots': [], 'claudeGate': {}}, find=lambda *a: {'status': 'running'}))()
+
+    def test_taking_it_back_fails_too(self):
+        m = load()
+        class Stuck(dict):
+            def __setitem__(self, *a): raise KeyError('x')
+        with tempfile.TemporaryDirectory() as tmp:
+            store, env = self.store(m, tmp), {'CLAUDE_CONFIG_DIR': '/x'}; store.data['claudeGate'] = Stuck({'/x': True}); self.assertTrue(m.claude_gate_seen(store, env))
+            job = {'gateTaken': m.claude_gate_taken(store, env)}
+            with mock.patch.object(m, 'claude_gate_after', side_effect=KeyError('x')), mock.patch.object(m, 'log_activity', side_effect=KeyError('x')): m.claude_gate_end(store, 'j', [(env, ['x', 'w', 0])], None)
+            self.assertFalse(m.claude_gate_seen(store, env)); self.assertTrue(m.claude_gate_moved(store, env, job))  # also for one already made ready
+            store.data['claudeGate'] = {}; mark = Path(tmp) / 'mark'; mark.write_text('w:tool\n'); m.claude_gate_after(store, env, [str(mark), 'w', 0], True); self.assertTrue(m.claude_gate_seen(store, env))  # seen checking again
+            store.data['claudeGate'] = 'x'; self.assertFalse(m.claude_gate_seen(store, env))
+
+    def test_a_kept_cli_whose_mark_cannot_be_looked_at_is_not_used_again(self):
+        m = load(); cli = m.LiveCli(('b', 'c'), ['/bin/sleep', '30'], tempfile.gettempdir(), dict(os.environ), 'm', 'live-x', 't')
+        try:
+            turn = cli.begin('j', 'x', 1000, None, ['x', 'w', 0, {'calls': {}, 'tools': {}, 'first': True}])
+            with mock.patch.object(m, 'gate_lines', side_effect=KeyError('x')): cli.end(turn)
+            self.assertTrue(cli.spoiled)
+        finally: cli.close(5)
+
+    def test_the_key_is_read_without_holding_everyone_up(self):
+        m = load(); held = []
+        with tempfile.TemporaryDirectory() as tmp:
+            store = self.store(m, tmp); real = m.bg_key
+            def key(s): held.append(store.lock._is_owned()); return real(s)
+            with mock.patch.object(m, 'bg_key', key): m.claude_gate_env(store, {}, ['Read'], 'full', Path(tmp), Path(tmp))
+        self.assertTrue(held); self.assertFalse(any(held))
+
+    def test_once_and_whatever_happens(self):
+        m = load(); calls = []; store = self.store(m, '/')
+        m.claude_gate_after = lambda store, env, gate, used, stopped=False: calls.append((gate, used, stopped))
+        line = json.dumps({'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'id': 'a', 'name': 'Bash', 'input': {'command': 'ls'}}]}}).encode() + b'\n'
+        class Out:
+            def __init__(self, out): self.out = out
+            def result(self):
+                if self.out is None: raise RuntimeError('x')
+                return self.out, b''
+        for pipes, used in ((Out(line), True), (Out(b''), False), (Out(None), True), (None, False)):  # what cannot be read counts as used
+            due = [({}, 'g')]; m.claude_gate_end(store, 'j', due, pipes); m.claude_gate_end(store, 'j', due, pipes)
+            self.assertEqual(calls, [('g', used, False)]); calls.clear()
+        m.claude_gate_end(store, 'j', [], None); self.assertEqual(calls, [])
+
+
+if __name__ == '__main__': unittest.main()
