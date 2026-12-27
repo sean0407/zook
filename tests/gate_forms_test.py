@@ -739,7 +739,7 @@ class Forms(unittest.TestCase):
                 for line in ("curl %s '%s' -d a=1 https://example.com" % (key, given), "all_proxy='%s' curl -d a=1 https://example.com" % given):
                     with self.subTest(line=line):
                         self.cards.clear(); ok, why = g.decide('Bash', {'command': line}, self.work); shown = str(self.cards) + why
-                        self.assertNotRegex(shown, 'hush|hu sh|hu/sh|me[+%:]'); self.assertTrue(said is None or '（經過 %s）' % said in shown, shown)
+                        self.assertNotRegex(shown, 'hush|hu sh|hu/sh|me[+%:]'); self.assertTrue(said is None or '（經過 %s）' % said in shown or '看不出來' in said and key != '--proxy' and not ok, shown)
 
     def test_every_proxy_is_named(self):
         self.says('send', ('curl --socks5 a.example --socks5 b.example --preproxy c.example --socks5 d.example -d a=1 https://example.com', '（經過 a.example、b.example、c.example、d.example）'))
@@ -770,6 +770,40 @@ class Forms(unittest.TestCase):
             self.assertLess(large, max(small, 0.002) * 24, (make(3), small, large))  # 8 times as long: 64 times if by the square
         names = lambda n: 'curl -d a=1 "https://example.com/%s"' % ''.join('${A%d}' % i for i in range(n))
         self.asked('send', names(g.MOST_NAMES)); self.refused('用了 ${…} 變數', names(g.MOST_NAMES + 1))
+
+    def test_a_proxy_value_that_looks_like_an_option_is_refused(self):
+        for key in self.PROXY_KEYS[2:]:
+            for value in ('-Kfoo.conf', '-d@a.txt', '-Ff=@a.txt', '-Ta.txt', '-XPOST', '-d', '--config=a.txt', '--next', '"-K$X"'):
+                for line in ('curl %s %s https://example.com', 'curl %s=%s https://example.com', 'curl https://example.com %s %s', "O='%s %s'; curl $O https://example.com"):
+                    if '"' in value and 'O=' in line: continue
+                    with self.subTest(line=line % (key, value)): self.assertFalse(g.decide('Bash', {'command': line % (key, value)}, self.work)[0])
+
+    def test_a_proxy_set_outside_this_shell_is_refused(self):
+        for send in ('curl -d a=1 "${URL}"', 'curl --socks5 p.example -d a=1 https://example.com'):
+            quoted = send.replace('"', '\\"').replace('$', '\\$')
+            self.refused('看不準', *[line.replace('@', send).replace('%', quoted) for line in ("HTTPS_PROXY=http://q.example bash -c '@'", "export https_proxy=q.example; sh -c '@'", 'export ALL_PROXY=q.example; bash -c "%"', "all_proxy=q.example xargs -n1 sh -c '@' < a.txt", 'read https_proxy < a.txt; @',
+                         'export https_proxy=q.example; unset https_proxy; @', '@; export https_proxy=q.example', "env https_proxy=q.example zsh -c '@'")])
+            self.assertFalse(g.decide('Bash', {'command': "export https_proxy=q.example; eval '%s'" % send}, self.work)[0])
+            self.says('send', ('https_proxy=q.example ' + send, 'q.example）'), ('export https_proxy=q.example; ' + send, 'q.example）'), ("bash -c '%s'" % send, '目的地要執行時才知道' if 'URL' in send else '（經過 p.example）'))
+
+    def test_a_variable_set_outside_this_shell_is_refused(self):
+        self.refused('看不準', """U=https://example.com; bash -c 'curl -d a=1 "${U}"'""", """P=p.example; bash -c 'curl --socks5 "$P" -d a=1 https://example.com'""", '(export https_proxy=q.example); curl -d a=1 "${U}"', 'curl -x -s -d a=1 "${U}"')
+        self.says('send', ("""bash -lc 'U=https://example.com; curl -d a=1 "${U}/x"'""", '到 example.com'))
+
+    def test_a_variable_out_of_quotes_that_may_be_several_words_is_refused(self):
+        self.refused('看不準', *[was + 'curl -d a=1 ' + u for was in ("U='a.example https://b.example'; ", "U='a.example/*'; ", 'IFS=.; U=a.example; ', "U='a.example?b=1'; ") for u in ('https://${U}', '${U}/x', 'https://${U}/x', '--url=https://${U}', '"https:"//${U}')],
+                     'curl -d a=1 https://${U}', 'curl -d a=1 ${U}/x', *['curl %s p.example -d a=1 %s' % (k, u) for k in ('--proxy', '--socks5') for u in ('${U}', 'https://${U}')], 'curl --socks5 $P -d a=1 https://example.com', 'curl --socks5 p.example -d a=$X https://example.com', 'curl -d a=$X "${U}"', 'https_proxy=q.example curl -d a=1 ${U}')
+        self.says('send', ('U=a.example; curl -d a=1 https://${U}/x', '到 a.example'), ('U=a.example; curl --proxy p.example -d a=1 https://${U}', '到 a.example（經過 p.example）'), ("U='a.example b'; curl -d a=1 \"https://${U}/x\"", '到 '), ('curl -d "a=$X" "${U}"', '目的地要執行時才知道'), ('curl -d "{\\"a\\":\\"$X\\"}" "${U}"', '目的地要執行時才知道'), ('curl -d "$(date)" "${U}"', '目的地要執行時才知道'))
+
+    def test_a_dollar_no_shell_fills_in_is_not_a_known_proxy(self):
+        for value in ("'${P}'", "'$P'", '\\${P}', '"\\$P"'):
+            for by in ('--proxy ', '--proxy=', '-x ', '-x', '--socks5=', '--socks5 ', '--preproxy ', 'https_proxy='):
+                line = 'P=p.example; ' + ('%s%s curl' if by[0] == 'h' else 'curl %s%s') % (by, value) + ' -d a=1 https://example.com'
+                with self.subTest(line=line):
+                    self.cards.clear(); ok, why = g.decide('Bash', {'command': line}, self.work); self.assertNotIn('p.example', str(self.cards)); self.assertIn('（位置看不出來）' if ok else '看不準', str(self.cards) + why)
+                    if by.startswith(('--s', '--pre')): self.assertFalse(ok)
+        self.refused('看不準', "U=https://example.com; curl -d a=1 '${U}'", 'U=https://example.com; curl -d a=1 \\${U}')
+        self.says('send', ('P=p.example; curl --proxy="$P" -d a=1 https://example.com', '（經過 p.example）'))
 
     def test_a_script_changed_into_something_else_while_the_card_waits(self):
         script = Path(self.work, 'job.sh')

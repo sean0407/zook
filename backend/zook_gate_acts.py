@@ -156,13 +156,51 @@ def _many_said(urls, files):
     return '一個 curl 指令裡有多次傳送（%d 個目的地、%d 個檔案）' % (len(urls), len(files))
 
 
+def _curl_sends(words):
+    return any(k in CURL_SEND or k in ('-X', '--request') and (v or '').upper() not in ('GET', 'HEAD', '') for k, v in words) or any(k == '--url-query' and re.match(r'[^=@]*@', v or '') or k in ('-H', '--header') and (v or '')[:1] == '@' for k, v in words)
+
+
+UNSURE = '這個 curl 的網址或代理寫法太複雜，看不準會經過哪裡、傳到哪裡'
+
+
+def _bare_names(text):
+    """The variables written out of "…" somewhere in the text; one in '…', or in a "…" that may begin in a comment, is counted too."""
+    def kept(m): return m.group() if m.group()[0] == "'" or '\n' in m.group() and '#' in text else ' '
+    return set(re.findall(r'\$\{?(\w+)', re.sub(r''''[^']*'|"(?:[^"\\]|\\.)*"|\\.''', kept, text, flags=re.S)))
+
+
+def _curl_unsure(args, whole):
+    """Why a curl with a ${NAME} in its address, or with one of the newer proxy options, is refused as it was before those were read: only a
+    form that is plain and sure is asked about. A proxy's value that looks like an option was read as that option: refused, sent or not."""
+    raw, filled = _curl_words(args), _curl_words(_filled(args)); kinds = CURL_PROXIES - {'-x', '--proxy'}
+    through = [v or '' for k, v in raw if k in kinds]
+    if any((v or '')[:1] == '-' for k, v in raw + filled if k in kinds): return UNSURE
+    named = through + [v for k, v in raw if k in ('', '--url') and '${' in v]
+    if not named or not (_curl_sends(raw) or _curl_sends(filled)): return ''
+    by_env = len(_env_proxies())
+    outer = '\n'.join(_LINES[:-1]).replace(_LINES[-1], ' ') if _LINES[1:] else ''  # what another shell sets may not reach this one
+    if any(re.search(r'(?<![\w$])%s\+?=' % n, outer) for v in named for n in set(re.findall(r'\$\{?(\w+)', v))): return UNSURE
+    if any((v or '')[:1] == '-' for k, v in raw + filled if k in CURL_PROXIES) or by_env and '(' in _LINES[-1]: return UNSURE
+    if len(re.findall(r'(?i)_proxy\b', '\n'.join(_LINES))) != by_env: return UNSURE  # set, exported or taken away somewhere else: outside this shell, say
+    if any(isinstance(v, _Literal) or set(re.sub(r'\$\{?\w+\}?', '', v)) & set('$`') or GLUED in v for v in named): return UNSURE
+    if any('$ZOOKSUB' in v or not _varied(x) and _proxy_named(x) == PROXY_UNSEEN for v in through for x in _filled([v]) or ['']): return UNSURE
+    alone = not by_env and not any(k in CURL_PROXIES for k, _ in raw)
+    bare = _bare_names(whole)
+    for a in args:  # what is not in quotes may be several words
+        names = [n for n in re.findall(r'\$\{?(\w+)', a) if n in bare]
+        if not names or isinstance(a, _Literal): continue
+        held = [_known(n) for n in names]
+        if re.search(r'\bIFS\b', '\n'.join(_LINES)) or any(re.search(r'[\s*?\[\]]', v) for vs in held for v in vs or ()): return UNSURE
+        if None in held and not (alone and re.fullmatch(r'\$\{\w+\}', a)): return UNSURE
+    return ''
+
+
 def _curl(args, whole):
     """What a curl command sends, and where to; one that only fetches, but puts what a command printed or a variable not known here into
     its address or a header, sends that too."""
     words = _curl_words(args)
     keys = {k for k, _ in words}
-    sends = any(k in CURL_SEND or k in ('-X', '--request') and (v or '').upper() not in ('GET', 'HEAD', '') for k, v in words)
-    sends = sends or any(k == '--url-query' and re.match(r'[^=@]*@', v or '') or k in ('-H', '--header') and (v or '')[:1] == '@' for k, v in words)
+    sends = _curl_sends(words)
     urls, files = [v for k, v in words if k in ('', '--url')], _curl_files(words)
     if sends and keys & {'-K', '--config'}: return [('split', '這個 curl 指令從設定檔讀取要傳的內容和目的地，看不出會傳幾次、傳到哪裡')]
     if sends and (why := _pattern_said(urls) or _proxy_unread(words)): return [('split', why)]

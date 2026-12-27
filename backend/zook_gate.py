@@ -648,6 +648,7 @@ def _argv_boundaries(argv, whole, depth):
         found.append(_hit('send', '%s到 %s' % (('檔案 %s ' % _names(local)) if local else '', '、'.join(dict.fromkeys(_host(a) for a in plain if _remote(a) or name in ('sftp', 'ftp'))) or '其他電腦')))
     closer = {'curl': _curl, 'wget': _wget}.get(name) or (_copies_out if name in COPY_OUT else None)
     if closer: found = before + _stricter(found[len(before):], _either(closer, args, name if name in COPY_OUT else whole))
+    if name == 'curl' and not any(k == 'split' for k, _ in found) and (why := _curl_unsure(args, whole)): found.append(('split', why))
     found += _more_acts(name, args, plain, whole, depth, found)
     if name in CONNECT and plain: found.append(_connected(name, args, plain))
     if name in MAIL_COMMANDS: found.append(_mailed(name, args, plain))

@@ -159,6 +159,11 @@ def _launched(name, args, again=False):
 
 
 # ---- a program's own options
+def _as_written(word, value):
+    """A part of a word, still known to have been in quotes as the word was."""
+    return type(word)(value) if isinstance(word, (_Literal, _Quoted)) else value
+
+
 def _curl_words(args):
     """Each option curl is given, as (option, value or None), and each address as ('', address), in order: a short option's value may be
     the rest of its word (-d@file, -sFfile=@x) or the next word."""
@@ -166,13 +171,13 @@ def _curl_words(args):
     while i < len(args):
         a = args[i]; i += 1
         if a.startswith('--'):
-            key, has, value = a.partition('=')
+            key, has, value = a.partition('='); value = _as_written(a, value)
             if not has and (key in CURL_VALUED or key == '--url'): value = args[i] if i < len(args) else ''; i += 1
             out.append((key, value))
         elif a.startswith('-') and a != '-':
             for k, letter in enumerate(a[1:], 2):
                 if letter not in CURL_LETTERS: out.append(('-' + letter, None)); continue
-                value = a[k:]
+                value = _as_written(a, a[k:])
                 if not value: value = args[i] if i < len(args) else ''; i += 1
                 out.append(('-' + letter, value)); break
         else: out.append(('', a))

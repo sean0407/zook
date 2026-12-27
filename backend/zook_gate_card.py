@@ -511,12 +511,23 @@ def _rsync_gone(args, source):
 PROXIES = {'http_proxy', 'https_proxy', 'all_proxy'}
 
 
+PROXY_UNSEEN = '（位置看不出來）'
+
+
 def _proxy_named(value):
     """The computer a proxy's value names: never its name and password, nor the value itself when no computer can be read from it."""
+    if isinstance(value, _Literal): return PROXY_UNSEEN  # '${P}' is not what P holds
     if _varied(value): return VARIED
     rest = re.sub(r'^[A-Za-z][\w+.-]*://', '', value); site = re.split(r'[/?#\\]', rest)[0]
     m = None if '@' in rest[len(site):] else re.fullmatch(r'(?:\[([0-9A-Fa-f:.]+)(?:%\w+)?\]|([\w.-]+))(?::\d*)?', site.rsplit('@', 1)[-1])
-    return m and (m.group(1) or m.group(2)) or '（位置看不出來）'
+    return m and (m.group(1) or m.group(2)) or PROXY_UNSEEN
+
+
+def _env_proxies():
+    """The proxies set on the line being read, up to this command."""
+    f, n = _at()
+    if f is None or not _LINES or 'proxy' not in _LINES[-1].lower(): return []
+    return [_as_written(w, m.group(2)) for p in f['parts'][:n + 1] for w in p for m in [ASSIGN.fullmatch(w)] if m and m.group(1).lower() in PROXIES and m.group(2)]
 
 
 def _proxied(words=()):
@@ -526,9 +537,7 @@ def _proxied(words=()):
         if key in CURL_PROXIES: said.append(value or '')
         elif key == '--resolve': turned.append((value or '').split(':', 2)[-1])
         elif key == '--connect-to': turned.append(((value or '').split(':') + [''] * 4)[2])
-    f, n = _at()
-    if f is not None and _LINES and 'proxy' in _LINES[-1].lower():
-        said += [m.group(2) for p in f['parts'][:n + 1] for m in map(ASSIGN.fullmatch, p) if m and m.group(1).lower() in PROXIES and m.group(2)]
+    said += _env_proxies()
     if not said and not turned: return ''
     named = lambda v: next((VARIED if _varied(x) else _host(x) or x for x in _filled([v])), '')
     return ('（經過 %s）' % '、'.join(dict.fromkeys(_proxy_named(x) for v in said for x in _filled([v])[:1] or [''])) if said else '') + ('（實際連到 %s）' % _few(map(named, turned)) if any(turned) else '')
