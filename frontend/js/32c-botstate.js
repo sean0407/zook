@@ -36,7 +36,7 @@
   const troubleBadge = b => { const t = botTrouble(b); return t ? ` <span class="trouble-badge" title="${esc(troubleText(t, botProvider(b), b.fallbacks, b.nextBackup ?? ''))}">${esc(t.tag)}</span>` : ''; };
   // #405: a Bot Zook held in (its model was changed by 管理員, another Mac or a backup) asks before every step; one button gives them all the whole Mac back.
   const heldBanner = b => { if (!b.localLimit) return ''; const n = state.data.bots.filter(x => x.localLimit).length; return `<div class="trouble-banner held-banner" role="status">這個 Bot 只限工作資料夾、動手前先問${n > 1 ? `（共 ${n} 個 Bot 這樣）` : ''}。<button type="button" class="text-btn" data-action="release-held">恢復整台 Mac</button></div>`; };
-  const troubleBanner = b => { const t = botTrouble(b); return t ? `<div class="trouble-banner" role="status">${esc(troubleText(t, botProvider(b), b.fallbacks, b.nextBackup ?? ''))}</div>` : ''; };
+  const troubleBanner = b => { const t = botTrouble(b); return t ? `<div class="trouble-banner" role="status">${esc(troubleText(t, botProvider(b), b.fallbacks, b.nextBackup ?? ''))}${t.kind === 'login' ? ` <button type="button" class="text-btn" data-action="usage-card" data-id="${esc(botProvider(b) + (b.account ? '::' + b.account : ''))}">去登入</button>` : ''}</div>` : ''; };
   // The Bot form: 模型與帳號 and 備用模型 as chosen in the form, before it is saved.
   function formTroubleText(form, choice) {
     const [p, a] = String(choice || '').split('::'), id = p || state.data.settings.provider || 'codex';

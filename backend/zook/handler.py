@@ -901,7 +901,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, target.read_bytes(), mimetypes.guess_type(str(target))[0] or 'application/octet-stream')
             return self.error(404, '找不到資源。')
         except ValueError as exc: return self.error(400, str(exc))
-        except (OSError, TypeError, KeyError): return self.error(500, '處理要求時發生錯誤。')
+        except (OSError, TypeError, KeyError) as exc: return self.error(500, not_saved(self.command, parts, exc))  # chatfiles.py
     do_GET = dispatch; do_POST = dispatch; do_PATCH = dispatch; do_DELETE = dispatch
 
 
