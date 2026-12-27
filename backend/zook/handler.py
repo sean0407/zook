@@ -334,9 +334,10 @@ class Handler(BaseHTTPRequestHandler):
                 with store.lock: return self.respond(200, mobile_schedules(store))
             if len(parts) == 4 and parts[:3] == ['api', 'mobile', 'schedules'] and self.command == 'POST':
                 try:
-                    with store.lock: device_still(store, self.device); mobile_schedule_action(store, parts[3], self.body().get('action')); return self.respond(200, {'ok': True})
+                    with store.lock: device_still(store, self.device); mobile_schedule_action(store, parts[3], self.body().get('action'))
                 except LookupError as exc: return self.error(404, str(exc))
                 except ValueError as exc: return self.error(400, str(exc))
+                return self.respond(200, {'ok': True})
             if path == '/api/mobile/photos' and self.command == 'POST':
                 if not mobile_photo_allowed(self.server, (self.device or {}).get('id', '')): return self.error(429, '照片傳得太頻繁，請稍後再試。')
                 try: return self.respond(201, mobile_photo(store, self.body(), self.device))
@@ -346,9 +347,10 @@ class Handler(BaseHTTPRequestHandler):
                     with store.lock:
                         device_still(store, self.device); bot = store.find('bots', parts[3])
                         if not bot: return self.error(404, '找不到機器人。')
-                        store.lock.watch(taken_back(self.command, parts)); mobile_chat_switch(store, bot, self.body()); return self.respond(200, {'ok': True})
+                        store.lock.watch(taken_back(self.command, parts)); mobile_chat_switch(store, bot, self.body())
                 except ValueError as exc: return self.error(400, str(exc))
                 except RuntimeError as exc: return self.error(409, str(exc))
+                return self.respond(200, {'ok': True})
             if self.command == 'GET' and path == '/api/mobile/settings':
                 inventory = inventory_for(store)   # reads files; never under the store lock
                 with store.lock: view = mobile_settings(store, inventory)
@@ -409,7 +411,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.body(); return self.respond(200, self.detect_usage())
             if path == '/api/quota/auto' and self.command == 'POST':  # 自動偵測, also from a paired phone
                 every = self.body().get('every')
-                with store.lock: device_still(store, self.device); return self.respond(200, set_usage_detect(store, every))
+                with store.lock: device_still(store, self.device); chosen = set_usage_detect(store, every)
+                return self.respond(200, chosen)
             if path == '/api/quota/auto' and self.command == 'GET': return self.respond(200, usage_detect_status(self.server))  # an open usage page asks whether to read again
             if path == '/api/quota/claude/refresh' and self.command == 'POST':
                 self.body()

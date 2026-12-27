@@ -171,6 +171,26 @@ class MobileDecide(unittest.TestCase):
         self.assertEqual(kept(), []); self.assertEqual(self.req('/api/mobile/photos', {'data': 'eA=='}, device=OTHER)[0], 400); self.assertEqual(kept(), [])
         status, out = self.req('/api/mobile/photos', photo, device=OTHER); self.assertEqual((status, kept()), (201, [out['id']])); self.assertEqual(m.upload_meta(self.store, out['id'])['size'], 53)
 
+    def test_a_phone_slow_to_take_its_answer_holds_up_nothing(self):
+        self.store.data['schedules'] = [dict(id='s1', name='x', content='x', botId=self.bot['id'], on=True, kind='daily', time='09:00')]; m.ensure_chats(self.bot); real = m.Handler.respond
+        for path, body in (('/api/mobile/schedules/s1', {'action': 'pause'}), ('/api/mobile/bots/%s/chats' % self.bot['id'], {'new': True}), ('/api/quota/auto', {'every': 15})):
+            writing, read, said = threading.Event(), threading.Event(), []
+            def slow(handler, *a, **k): writing.set(); read.wait(10); return real(handler, *a, **k)
+            with mock.patch.object(m.Handler, 'respond', slow):
+                phone = threading.Thread(target=lambda: said.append(self.req(path, body)[0])); phone.start()
+                try:
+                    self.assertTrue(writing.wait(10), path); self.assertTrue(self.lock_free(), path)
+                finally: read.set(); phone.join(10)
+            self.assertEqual(said, [200], path)
+        self.assertFalse(self.store.data['schedules'][0]['on'])
+
+    def lock_free(self):
+        """The Mac's own work gets Zook's data within a second."""
+        got = threading.Event()
+        def take():
+            with self.store.lock: got.set()
+        threading.Thread(target=take, daemon=True).start(); return got.wait(1)
+
     def test_a_decision_opened_again_is_not_answered_from_an_old_screen(self):
         item = self.gate(); old = self.view()['gates'][0]['mark']; self.assertEqual(len(old), 32); self.assertEqual(self.view()['gates'][0]['mark'], old)
         item.update(status='timeout'); item.update(status='pending', since=9e9 + 1)  # 重試 on the Mac: the same id, asked again (taskcheck.py)
