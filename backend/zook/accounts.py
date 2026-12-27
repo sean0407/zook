@@ -231,7 +231,7 @@ def _secret_file(account_id):
 
 def _secret_forget(account_id):
     """Drop a cached value, and keep a read that started before this from putting the old value back (secret_get)."""
-    with _secret_lock: _secret_cache.pop(account_id, None); _secret_gen[account_id] = _secret_gen.get(account_id, 0) + 1
+    with _secret_lock: _secret_cache.pop(account_id, None); _secret_failed.discard(account_id); _secret_gen[account_id] = _secret_gen.get(account_id, 0) + 1
 
 
 def secret_set(account_id, value):
@@ -258,27 +258,30 @@ def _secret_write(account_id, value):
 _secret_cache, _secret_gen, _secret_lock = {}, {}, threading.Lock()  # Keychain lookups are slow; a value is read once per run and refreshed when it changes.
 
 
-def secret_get(account_id):
+def secret_get(account_id):  # '' also when it cannot be read now: that is not kept, and secret_unread tells the two apart (connkeys.py)
     with _secret_lock:
         if account_id in _secret_cache: return _secret_cache[account_id]
+        if secret_hung(): _secret_failed.add(account_id); return ''
         gen = _secret_gen.get(account_id, 0)
-    value = _secret_read(account_id)
+    began = time.monotonic(); value = _secret_read(account_id)
+    if value is None: return secret_failed(account_id, began)
     with _secret_lock:
+        _secret_failed.discard(account_id)
         if _secret_gen.get(account_id, 0) == gen: _secret_cache[account_id] = value  # not changed while it was read
     return value
 
 
-def _secret_read(account_id):
+def _secret_read(account_id):  # '' when there is no such item, None when it cannot be read
     if not ACCOUNT_ID.fullmatch(account_id or ''): return ''
     file = _secret_file(account_id)
     if file:
         try: return file.read_text().strip()
-        except OSError: return ''
+        except OSError as exc: return '' if isinstance(exc, FileNotFoundError) else None
     try:
         p = subprocess.run(['/usr/bin/security', 'find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', account_id, '-w'],
                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=secret_wait())
-    except (OSError, subprocess.TimeoutExpired): return ''
-    return p.stdout.decode('utf-8', 'replace').strip() if p.returncode == 0 else ''
+    except (OSError, subprocess.TimeoutExpired): return None
+    return p.stdout.decode('utf-8', 'replace').strip() if p.returncode == 0 else '' if p.returncode == 44 else None
 
 
 def secret_delete(account_id):

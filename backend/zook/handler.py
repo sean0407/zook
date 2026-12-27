@@ -173,13 +173,13 @@ class Handler(BaseHTTPRequestHandler):
                     st['hiddenProviders'] = [x for x in st.get('hiddenProviders') or [] if x != provider]; self.server.store.save()
                 return self.respond(200, {'ok': True})
             if action == 'remove':
-                store = self.server.store; private = ''
+                store = self.server.store; private = (P.spec(store.data, provider) or {}).get('private') or ''; pieces = {private: blob_size(private)}
                 with store.lock:
                     if provider in P.DEFAULT_ADDED: return self.error(409, '內建的 Codex 和 Claude 不能移除。')
                     users = [b['name'] for b in store.data['bots'] if b.get('provider') == provider]
                     if users or store.data['settings'].get('provider') == provider:
                         return self.error(409, '還有 Bot 或預設設定在使用這個提供者：' + ('、'.join(users) or '預設模型') + '。請先改用其他提供者。')
-                    if provider.startswith(P.CUSTOM_PREFIX): private = (P.spec(store.data, provider) or {}).get('private'); store.data['customProviders'] = [c for c in P.custom_list(store.data) if c['id'] != provider]
+                    if provider.startswith(P.CUSTOM_PREFIX): private = (P.spec(store.data, provider) or {}).get('private') or ''; private and key_note(private, pieces.get(private, 40)); store.data['customProviders'] = [c for c in P.custom_list(store.data) if c['id'] != provider]
                     else:
                         st = store.data['settings']; st['hiddenProviders'] = list(dict.fromkeys((st.get('hiddenProviders') or []) + [provider]))
                         st['addedProviders'] = [x for x in st.get('addedProviders') or P.DEFAULT_ADDED if x != provider]
@@ -562,8 +562,10 @@ class Handler(BaseHTTPRequestHandler):
                         on, test = connector_first_test(store, 'zook:' + record['id'], waiting=True)  # on for every Bot only once it worked (#303)
                         return self.respond(201, dict(id='zook:' + record['id'], name=record['name'], on=on, test=test))
                     if existing and self.command == 'DELETE':
+                        going = {x: blob_size(x) for x in connector_blob_ids(existing) + [existing.get('private')] if x}
                         with store.lock:
                             existing = next((c for c in store.data['connectors'] if c['id'] == existing['id']), existing)  # as it is now: an edit may have replaced its keys
+                            for blob in filter(None, connector_blob_ids(existing) + [existing.get('private')]): key_note(blob, going.get(blob, 40))  # before the data stops naming them (keys_settle)
                             store.data['connectors'] = [c for c in store.data['connectors'] if c['id'] != existing['id']]; connector_touch(existing['id'])
                             st = store.data['settings']; st['sharedMcp'] = [x for x in st.get('sharedMcp') or [] if x != 'zook:' + existing['id']]
                             store.save()

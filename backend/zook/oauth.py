@@ -31,9 +31,9 @@ def key_note(ident, pieces=0):
 def key_noted(ident):
     """The data on the disk names this id now: an earlier version of Zook, which may not know where, does not delete it at its start."""
     with _notes_lock:
-        notes = key_notes(_active['dir'])
+        folder = _active.get('dir'); notes = key_notes(folder) if folder else {}
         if notes.pop(ident, None) is None: return
-        try: _write_whole(_active['dir'] / KEY_NOTES, json.dumps(notes))
+        try: _write_whole(folder / KEY_NOTES, json.dumps(notes)) if notes else (folder / KEY_NOTES).unlink()
         except OSError: pass
 
 
@@ -84,16 +84,26 @@ def blob_get(blob_id):
     return None
 
 
+def blob_size(blob_id):
+    """How many pieces to note before it is deleted (key_note)."""
+    now = _blob_group(blob_id) if ACCOUNT_ID.fullmatch(blob_id or '') else None
+    return (now[2] or 40) if now else 40
+
+
 def blob_delete(blob_id):
-    if not ACCOUNT_ID.fullmatch(blob_id or ''): return
-    for group in (0, 1): _blob_drop(blob_id, group)
+    """Called once the data does not name it. Noted first, so what cannot be deleted now is deleted at a later start (keys_settle)."""
+    if not ACCOUNT_ID.fullmatch(blob_id or '') or blob_id in keys_used(_active['data']): return  # another one still has marks for it
+    key_note(blob_id, blob_size(blob_id))
+    if all([_blob_drop(blob_id, group) for group in (0, 1)]): key_noted(blob_id)
 
 
 def _blob_drop(blob_id, group):
+    """True when nothing of it is left."""
     for index in range(40):
         part = _blob_part_id(blob_id, index, group)
-        if not secret_get(part): break
-        secret_delete(part)
+        if not secret_get(part): return not secret_unread(part)
+        if not secret_delete(part): return False
+    return True
 
 
 def _is_local_host(host):
@@ -189,7 +199,7 @@ def oauth_begin(app, record, add=False):
     """Start a sign-in. Returns the page to open in the browser."""
     if record.get('transport') != 'http': raise ValueError('只有遠端連接器可以登入。')
     values = connector_values(record); url = keys_in(record['url'], values)  # a key in the address is in the Keychain (connkeys.py)
-    if KEY_MARK.search(url): raise RuntimeError(KEY_GONE)
+    if KEY_MARK.search(url): raise RuntimeError(key_gone(record))
     meta = oauth_discover(url)
     named = urllib.parse.unquote(meta['resource'])  # goes into the address the browser opens
     if any(urllib.parse.unquote(key) in named for key in values.values()): raise RuntimeError('這個連接器的網址裡有金鑰，登入時會被帶進瀏覽器，所以沒有開始登入。請用「編輯」把網址改成不含金鑰的，再登入。')

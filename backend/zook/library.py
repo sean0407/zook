@@ -159,7 +159,7 @@ def inventory_for(store, tokens=True, testing=''):
             config['noCredentials'] = 'Authorization' not in config['headers']  # nothing to be refused: it has simply never been signed in
         values = connector_values(record); keys += values.values()  # typed into its settings (connkeys.py)
         waiting = connector_open(config, values)
-        if waiting: config['missingKey'] = KEY_GONE  # never started or reached with a mark in place of its key (runtime.py)
+        if waiting: config['missingKey'] = key_gone(record)  # never started or reached with a mark in place of its key (runtime.py)
         waiting = waiting or bool(record.get('secretName')) and not secret  # brought in from a pack: the key has not been pasted yet
         for key, sid in (record.get('moreSecrets') or {}).items():
             value = secret_get(sid) if sid else ''; keys.append(value)
@@ -167,7 +167,7 @@ def inventory_for(store, tokens=True, testing=''):
             elif not value: waiting = True
         data['_private']['mcp'][ident] = config
         data['mcp'].insert(3 + own.index(record), {'id': ident, 'name': record['name'], 'source': 'zook', 'transport': record['transport'], 'status': 'configured',
-                            'editable': True, 'config': connector_view(record), 'needsKey': waiting, 'icon': catalog_icon_for_url(record.get('url')) if record['transport'] == 'http' else None,
+                            'editable': True, 'config': connector_view(record), 'needsKey': waiting, 'keyLater': waiting and keys_unread(record), 'icon': catalog_icon_for_url(record.get('url')) if record['transport'] == 'http' else None,
                             'canLogin': record['transport'] == 'http' and not record.get('secretName') and not secret,
                             'signedIn': bool(record.get('oauth')) and not oauth_needs_login(store, record['id']),
                             'needsLogin': bool(record.get('oauth')) and oauth_needs_login(store, record['id']), 'accounts': oauth_accounts(record)})

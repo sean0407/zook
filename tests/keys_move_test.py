@@ -25,7 +25,7 @@ class KeysMoveTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(); self.root = Path(self.temp.name); self.keys = self.root / 'keys'; self.keys.mkdir(); (self.root / 'home').mkdir()
         self.env = patch.dict(os.environ, {'ZOOK_SECRETS_DIR': str(self.keys), 'HOME': str(self.root / 'home'), 'ZOOK_SKIP_UPDATE_CHECK': '1', 'ZOOK_NO_INTRO': '1', 'ZOOK_SHELL_ENV': '0', 'ZOOK_SCHEDULE_TICK': '3600', 'PATH': '/usr/bin:/bin', 'ZOOK_CLI_DIRS': ''}); self.env.start()
         self.dirs = patch.object(m.P, 'SEARCH_DIRS', ()); self.dirs.start()  # no AI CLI of this Mac is found
-        self.cli = self.root / 'my-cli'; self.cli.write_text(CLI); self.cli.chmod(0o755); m._secret_cache.clear()
+        self.cli = self.root / 'my-cli'; self.cli.write_text(CLI); self.cli.chmod(0o755); m._secret_cache.clear(); getattr(m, '_secret_hang', [0])[0] = 0.0
         self.store = m.Store(self.root / 'data'); self.app = m.App(('127.0.0.1', 0), self.store, self.temp.name, 'token')
         threading.Thread(target=self.app.serve_forever, daemon=True).start()
         cli = shlex.quote(str(self.cli))
@@ -164,7 +164,9 @@ class KeysMoveTest(unittest.TestCase):
     def security(self, answer):
         """The real way to the Keychain with `security` itself replaced: nothing of this Mac's Keychain is read or changed."""
         calls = []
+        real = subprocess.run
         def run(args, input=None, timeout=None, **more):
+            if args[0] == str(self.cli): return real(args, input=input, timeout=timeout, **more)
             assert args[0] == '/usr/bin/security', args
             calls.append((args, timeout)); self.assertNotIn('FAKE', json.dumps(args)); return answer(args, input, timeout)
         return calls, (patch.object(m, '_secret_file', lambda ident: None), patch.object(m.subprocess, 'run', run), patch.object(m, 'KEYCHAIN_SERVICE', 'zook-test'))
@@ -240,6 +242,69 @@ class KeysMoveTest(unittest.TestCase):
         self.assertEqual(self.kept(), kept)
         self.assertEqual(self.req('POST', '/api/accounts/custom', self.form(args='-p {prompt}', model_args='', install='', login='', status=''))[0], 201)
         self.assertEqual(len(self.kept()), 2); self.assertNotIn('private', self.store.data['customProviders'][0])
+
+    def test_a_mark_stays_in_the_line_its_key_was_in(self):
+        self.store.data['customProviders'][0].update(login='echo hi', status='echo hi'); m.keys_move(self.store); before = copy.deepcopy(self.store.data['customProviders'])
+        for line in ('login', 'status', 'install', 'model_args'):
+            code, out = self.req('POST', '/api/accounts/custom', self.form(**{line: 'echo --token 【已存金鑰1】'})); self.assertEqual(code, 400, line); self.assertIn('重新設定金鑰', out['error'])
+        self.assertEqual(self.store.data['customProviders'], before)
+        self.assertEqual(self.req('POST', '/api/accounts/custom', self.form(args='--api-key 【已存金鑰1】 -p {prompt}'))[0], 201)
+
+    def test_a_keychain_that_could_not_be_read_is_asked_again(self):
+        """Locked, refused or too slow is not the same as no such item: nothing is kept, and nobody is asked to paste a key again."""
+        m.keys_move(self.store); how, asked = [36], []
+        def answer(args, given, timeout):
+            asked.append(args); ident = args[args.index('-a') + 1]; file = self.keys / ident
+            if how[0] == 'slow': raise subprocess.TimeoutExpired(args, timeout)
+            return subprocess.CompletedProcess(args, how[0] or (0 if file.exists() else 44), file.read_bytes() if not how[0] and file.exists() else b'')
+        fake = self.security(answer)[1]; m._secret_cache.clear()
+        with fake[0], fake[1], fake[2]:
+            for state in (36, 'slow', 128):
+                how[0] = state; m._secret_cache.clear(); one = next(x for x in self.req('GET', '/api/integrations')[1]['mcp'] if x['id'] == 'zook:old')
+                self.assertTrue(one['needsKey'] and one['keyLater'], state); self.assertEqual(self.req('POST', '/api/mcp/zook:old/test', {})[1]['error'], m.KEY_LATER); self.assertIn('稍後再試', self.provider()['issue'])
+                code, out = self.req('PATCH', '/api/connectors/old', {'name': 'Again'}); self.assertEqual((code, out.get('error')), (409, m.KEY_LATER))
+                self.assertEqual(self.req('POST', '/api/connectors/web/login', {})[1]['error'], m.KEY_LATER)
+                how[0] = 0; one = next(x for x in self.req('GET', '/api/integrations')[1]['mcp'] if x['id'] == 'zook:old'); self.assertFalse(one['needsKey'] or one['keyLater'], state); self.assertEqual(self.provider()['issue'], '')
+            how[0] = 44; m._secret_cache.clear(); one = next(x for x in self.req('GET', '/api/integrations')[1]['mcp'] if x['id'] == 'zook:old')
+            self.assertEqual((one['needsKey'], one['keyLater']), (True, False)); self.assertIn('重新設定金鑰', self.provider()['issue'])
+
+    def test_a_keychain_that_hangs_is_waited_for_once(self):
+        m.keys_move(self.store); m._secret_cache.clear(); asked = []
+        def answer(args, given, timeout): asked.append(args); time.sleep(1.1); raise subprocess.TimeoutExpired(args, timeout)
+        fake = self.security(answer)[1]
+        try:
+            with fake[0], fake[1], fake[2]: m.inventory_for(self.store); self.assertEqual(len(asked), 1)
+        finally: m._secret_hang[0] = 0.0
+
+    def test_keys_that_could_not_be_deleted_are_deleted_later(self):
+        m.keys_move(self.store); gone = {self.store.data['customProviders'][0]['private'], self.store.data['connectors'][0]['private']}; real = m._secret_read
+        with patch.object(m, 'secret_delete', lambda ident: False), patch.object(m, '_secret_read', lambda ident: None): m._secret_cache.clear(); self.removed()
+        self.assertEqual((len(self.kept()), set(self.notes())), (3, gone)); m.keys_settle(m.Store(self.root / 'data')); self.assertEqual((len(self.kept()), self.notes()), (1, {}))
+
+    def test_zook_ending_while_they_are_deleted_leaves_none(self):
+        m.keys_move(self.store); m._secret_cache.clear()
+        with patch.object(m, 'blob_delete', lambda ident: None): self.removed()  # it ended right after the data was saved
+        self.assertEqual(len(self.kept()), 3); m.keys_settle(m.Store(self.root / 'data')); self.assertEqual(len(self.kept()), 1)
+
+    def removed(self): self.assertEqual([self.req('POST', '/api/accounts/custom-mine/remove', {})[0], self.req('DELETE', '/api/connectors/old')[0]], [200, 200])
+
+    def test_a_key_another_one_still_uses_is_not_deleted(self):
+        m.keys_move(self.store); self.store.data['customProviders'].append(dict(self.store.data['customProviders'][0], id='custom-two', name='Two')); self.store.data['connectors'].append(dict(self.store.data['connectors'][0], id='two', name='Two')); self.store.save()
+        self.removed(); m.keys_settle(self.store); self.assertEqual(len(self.kept()), 3); m._secret_cache.clear()
+        self.assertIn(ARG, m.P.command_args(m.P.spec(self.store.data, 'custom-two'), 'f', 'hi', '')[0]); self.assertEqual(m.inventory_for(self.store)['_private']['mcp']['zook:two']['args'][1], 'FAKEcmd-12345678')
+
+    def test_a_key_of_several_lines_is_moved_whole_or_not_at_all(self):
+        lines = 'FAKEone-1234\nFAKEtwo-1234\nFAKEthree-12'
+        for text in ('export MY_TOKEN="%s"; echo ok', "export MY_TOKEN='%s' && echo ok", 'x --api-key "%s" --port 3', "bash -c 'x --token \"%s\"\necho ok'", 'x --token="%s"\necho ok'):
+            row = dict(id='custom-l', name='L', command='x', args='', model_args='', models=[], install=text % lines, login='', status=''); self.store.data['customProviders'] = [copy.deepcopy(row)]; m.keys_move(self.store)
+            now = self.store.data['customProviders'][0]; self.assertNotIn('FAKE', json.dumps(now), text); self.assertIn('ok' if 'ok' in text else '--port 3', now['install']); self.assertEqual(m.custom_open(dict(now, custom=True), 'install')['install'], row['install'])
+        for text in ('x --header "Authorization: Bearer %s"', 'x --token "%s', 'bash -c "x --token=\\"%s\\""', "x --data '{\"token\": \"%s\"}'"):
+            row = dict(id='custom-l', name='L', command='x', args='', model_args='', models=[], install=text % lines, login='', status=''); self.store.data['customProviders'] = [copy.deepcopy(row)]; m.keys_move(self.store)
+            now = self.store.data['customProviders'][0]
+            if now != row: self.assertNotIn('FAKE', json.dumps(now), text); self.assertEqual(m.custom_open(dict(now, custom=True), 'install')['install'], row['install'])
+        for change in (dict(command="/usr/bin/true --api-key '%s'" % lines), dict(env={'NOTE': 'MY_TOKEN="%s"' % lines}), dict(env={'NOTE': 'Authorization: Bearer ' + lines}), dict(command='/usr/bin/true --header "Authorization: Bearer %s"' % lines)):
+            row = dict(self.old, env={}, command='/usr/bin/true'); row.update(change); self.store.data['connectors'] = [copy.deepcopy(row)]; m.keys_move(self.store); now = self.store.data['connectors'][0]
+            if now != row: self.assertNotIn('FAKE', json.dumps(now), change)
 
     def test_removing_a_custom_cli_deletes_its_keys(self):
         m.keys_move(self.store); self.assertEqual(self.req('POST', '/api/accounts/custom-mine/remove', {})[0], 200); self.assertEqual((self.store.data['customProviders'], len(self.kept())), ([], 2))
