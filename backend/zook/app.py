@@ -679,7 +679,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 kept = live_turn(self, job, provider, kind, args, cli_cwd, env, resume, prompt, feed)
                 proc = kept or bg_popen(self, job, args, cli_cwd, env, stdin_prompt, kind)  # under a runner when it may go on while Zook is closed (background.py)
                 kept = kept or bg_turn(proc, kind, feed, job, gate_before); proc = kept or proc  # a kept CLI's reply taken up after a restart
-                if kind == 'claude' and gate_before: gate_due.append((env, getattr(kept, 'gate', None) or gate_before))  # looked at however this ends (gate.py)
+                if gate_before: gate_due.append((env, getattr(kept, 'gate', None) or gate_before, kind))  # looked at however this ends (gate.py)
                 self.processes[job_id] = proc; note_cli_pid(store, job_id, proc, binary)  # resume.py
             bg_ready(self, proc)  # its runner's report is waited for with the lock let go (#290, background.py)
             with store.lock: stall_switch(store, job, provider, (account or {}).get('id', ''), model)  # a stalled part: said once its backup has really started, a runner's too (stall.py)
@@ -727,8 +727,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             if parsed['quota']: self.record_quota(provider, parsed['quota'], account['id'] if account else '')
             if resume and proc.returncode != 0 and session_lost((stderr or b'').decode('utf-8', 'replace')):
                 with store.lock: job['resumeGone'] = True
-            claude_gate_end(store, job_id, gate_due, web=parsed.get('web') or [])
-            checked = cli_gate and cli_gate_after(store, kind, getattr(kept, 'gate', None) or gate_before, cli_used_tools(kind, output.decode('utf-8', errors='replace')) or any(str(w.get('name') or '').startswith('native_') for w in parsed.get('web') or []))
+            checked = gate_end(store, job_id, gate_due, output=output, parsed=parsed)
             if native and (native_acted(kind, output.decode('utf-8', errors='replace')) or checked == 'did'):
                 with store.lock: job['mayHaveActed'] = True  # these CLIs do not always report what their tools did when they fail
             parsed['web'] = (parsed.get('web') or []) + feature_events(kind, output.decode('utf-8', errors='replace'), features, cli_cwd, started_at)
@@ -747,7 +746,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                     job = store.find('jobs', job_id)
                     if job:
                         job.setdefault('toolCalls', []).extend(native_record(job, w) for w in parsed['web'][:max(80, len(acts))])  # who allowed it, and whether it worked
-            if kind == 'antigravity' and not parsed['content'] and not job.get('taskReported') and classify_error((stderr or b'').decode('utf-8', 'replace')) == 'quota': parsed['isError'] = True  # nothing said, and why is only in its error output
+            if kind == 'antigravity' and not parsed['content'] and not job.get('taskReported') and classify_error(parsed['error'] + '\n' + (stderr or b'').decode('utf-8', 'replace')) == 'quota': parsed['isError'] = True  # nothing said, and why is only beside its answer
             if proc.returncode != 0 or parsed['isError']:
                 # What the CLI itself reported: its error field and its error output. For a CLI whose output Zook cannot take apart,
                 # the end of that output, but only when its error output says nothing known (Gemini: is empty). The Bot's own words in a structured reply are never searched for error phrases.
@@ -802,7 +801,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             self.live_fails = self.__dict__.get('live_fails', 0) + 1
             with store.lock: (store.find('jobs', job_id) or {})['liveOff'] = True; again = True  # nothing was written or done: this one message goes the usual way
         except (OSError, RuntimeError, ValueError) as exc:
-            claude_gate_end(store, job_id, gate_due, locals().get('pipes'))  # before it shows as failed: the next message may come at once
+            gate_end(store, job_id, gate_due, locals().get('pipes'))  # before it shows as failed: the next message may come at once
             with store.lock:
                 job = store.find('jobs', job_id)
                 message = str(exc) if isinstance(exc, RuntimeError) else '無法啟動 CLI。'
@@ -811,7 +810,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 elif job and job['status'] == 'running':
                     fail_reply(store, job, failed_after(job, message))
         finally:
-            claude_gate_end(store, job_id, gate_due, locals().get('pipes'))
+            gate_end(store, job_id, gate_due, locals().get('pipes'))
             with store.lock: partial_end(job_id, (store.find('jobs', job_id) or {}).get('status') == 'running')  # under the lock, like 停止 (cancel_job); only now: the words stay on screen until the reply is marked finished, or another model starts
             with store.lock:
                 self.processes.pop(job_id, None); progress_end(job_id)

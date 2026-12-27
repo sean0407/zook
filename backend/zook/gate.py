@@ -158,8 +158,8 @@ def claude_gate_env(store, env, tools, scope, root, workspace, files=(), group_b
     word = bg_secret(store, 'gate', name, '')  # outside the lock: the first time, Zook's key is read from the Keychain
     with store.lock:
         taken = (job or {}).get('gateTaken', claude_gate_taken(store, env))
-        if known and not claude_gate_seen(store, env) and claude_gate_key(env) in (store.data.get('claudeGate') or {}): taken = None  # maybe taken back after this reply started: it never gives it again
-    gate = [str(folder / name), word, start, {'taken': taken, 'first': first}]
+    if known: taken = None  # maybe taken back after this reply started: it never gives it
+    gate = [str(folder / name), word, start, dict(taken=taken, first=first, again=bool(known))]
     env['ZOOK_GATE_MARK'], env['ZOOK_GATE_NONCE'] = gate[0], gate[1]
     if tools and scope != 'full': env['ZOOK_GATE_ROOTS'] = json.dumps([str(root), str(workspace)])
     if 'Bash' in tools and scope != 'full': env['ZOOK_GATE_SHELL'] = '1'  # commands too, with every path in them inside those folders
@@ -220,21 +220,36 @@ def claude_gate_after(store, env, gate, used_tools, stopped=False):
     return ran
 
 
-def claude_gate_end(store, job_id, due, pipes=None, web=None):
-    """claude_gate_after, once for a Claude CLI that was started (due: [(env, gate)], emptied here), however its reply ends. web: what its
-    whole output showed. Without it (out of time, too long, an error), that is worked out from what was read; what cannot be read counts as used.
-    Never raises: when the look itself fails, the whole Mac is taken back and the reply ends as it would have."""
-    if not due: return
-    env, gate = due.pop(); more = False
-    if web is None:
-        try: output = pipes.result()[0] if pipes else b''; more = len(output) > MAX_CLI_OUTPUT; web = parse_cli_output('claude', output.decode('utf-8', 'replace')).get('web')
-        except Exception: more = True
+def gate_end(store, job_id, due, pipes=None, output=None, parsed=None):
+    """claude_gate_after or cli_gate_after, once for a CLI that was started (due: [(env, gate, kind)], emptied here), however its reply ends.
+    output, parsed: its whole output, as it came and read. Without them (out of time, too long, an error) what was read so far is looked at; what cannot be read counts
+    as used, and such a reply never gives the whole Mac. Never raises: when the look itself fails, it counts as not checked and the
+    reply ends as it would have. Returns what the look saw."""
+    if not due: return None
+    env, gate, kind = due.pop()
     try:
+        more, whole = False, parsed is not None; info = gate[3] if len(gate) > 3 else {}
+        try:
+            if not whole: output = b''; output = pipes.result()[0] if pipes else b''
+            more = len(output) > MAX_CLI_OUTPUT and kind in PLAN_KINDS
+            if not whole: parsed = parse_cli_output(kind if kind in PLAN_KINDS else 'plain', output.decode('utf-8', 'replace'))
+        except Exception: more = True
+        web = (parsed or {}).get('web') or []
+        if kind != 'claude':
+            text = output.decode('utf-8', 'replace')
+            began = not whole and kind == 'codex' and re.search(r'"type":\s*"(?:command_execution|file_change)"', text)  # one that had not come back
+            return cli_gate_after(store, kind, gate, bool(more or began or cli_used_tools(kind, text) or any(str(w.get('name') or '').startswith('native_') for w in web)))
+        if not whole: info['taken'] = None
+        if 'calls' not in info and (not whole or info.get('again')):  # started for this one reply: each call has to have its own check, as with a kept one
+            info.update(calls={'': True} if more else {}, tools={}, first=True)
+            for line in output.split(b'\n'): gate_calls(info, line)
         with store.lock: stopped = (store.find('jobs', job_id) or {}).get('status') == 'cancelled'
-        claude_gate_after(store, env, gate, more or any(w.get('_ref') for w in web or []), stopped=stopped)
+        return claude_gate_after(store, env, gate, more or any(w.get('_ref') for w in web), stopped=stopped)
     except Exception as exc:
-        print('Claude 的安全檢查紀錄讀取失敗，當作沒有執行：%r' % exc, file=sys.stderr, flush=True)
-        claude_gate_shut(store, env)
+        print('%s 的安全檢查紀錄讀取失敗，當作沒有執行：%r' % (kind, exc), file=sys.stderr, flush=True)
+        try: claude_gate_shut(store, env) if kind == 'claude' else cli_gate_missed(store, kind)
+        except Exception: pass
+        return False
 
 
 def claude_gate_shut(store, env):
@@ -343,7 +358,11 @@ def cli_gate_after(store, kind, gate, used_tools):
     Returns what gate_ran saw, the only sign of a tool from a CLI whose output does not show them (Gemini)."""
     try: ran = gate_ran(gate)
     except Exception: ran = False  # it cannot be told: said below as not checked, and the reply ends as it would have
-    if ran or not used_tools: return ran
+    if not ran and used_tools: cli_gate_missed(store, kind)
+    return ran
+
+
+def cli_gate_missed(store, kind):
     name = {'codex': 'Codex', 'grok': 'Grok', 'antigravity': 'Antigravity'}.get(kind, kind)
     with store.lock:
         log_activity(store, 'tool', '%s 用了內建工具，但這一次 Zook 的安全檢查沒有執行（可能被管理政策或 CLI 的設定關掉），刪除、對外送出這類動作沒有先問。' % name, by='Zook')

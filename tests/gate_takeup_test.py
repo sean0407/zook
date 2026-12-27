@@ -82,6 +82,10 @@ class TakenUp(live_gate_test.LiveGateTest):
                 bot = self.ready(keep); self.assertEqual(self.through(bot, 'early'), ('allow', 0)); self.assertEqual(self.ask(bot)[1], 'full')
                 self.assertEqual(self.through(bot, 'early', 'nohook'), ('unchecked', 1)); self.assertEqual(self.ask(bot)[1], 'workspace')
 
+    def test_one_of_two_tools_not_checked(self):
+        for keep in (True, False):
+            with self.subTest(keep=keep): bot = self.ready(keep); self.assertEqual(self.through(bot, 'hold', 'second'), ('allow', 1)); self.assertEqual(self.ask(bot)[1], 'workspace')
+
     def test_not_checked_before_zook_closed(self):
         bot = self.ready(); self.assertEqual(self.ask(bot), ('allow', 'full', True, 0))  # what the reply before left does not count for this one
         self.assertEqual(self.through(bot, 'hold', 'nohook'), ('unchecked', 1)); self.assertEqual(self.ask(bot)[1], 'workspace')
@@ -154,9 +158,21 @@ m.claude_gate_after = broken
     def test_too_long(self):
         for keep in (True, False):
             with self.subTest(keep=keep):
-                bot = self.ready(keep); error, more = self.failed(bot, 'big'); self.assertIn('大小限制', error); self.assertEqual((more, self.ask(bot)[1]), (0, 'full'))
+                bot = self.ready(keep); error, more = self.failed(bot, 'big'); self.assertIn('大小限制', error); self.assertEqual((more, self.ask(bot)[1]), (0, 'full') if keep else (1, 'workspace'))  # started for one reply: what it did after the cut is not known
+                self.ask(bot)
                 error, more = self.failed(bot, 'big', 'nohook'); self.assertIn('大小限制', error); self.assertEqual((more, self.ask(bot)[1]), (1, 'workspace'))
 
+
+    def test_one_of_two_tools_not_checked(self):
+        bot = self.ready(keep=False); error, more = self.failed(bot, 'hold', 'second'); self.assertIn('逾時', error); self.assertEqual((more, self.ask(bot)[1]), (1, 'workspace'))
+
+    def test_a_reply_without_an_answer_never_gives_the_mac(self):
+        self.req('PATCH', '/api/settings', {'keepCli': False}); bot = self.bot('claude'); error, more = self.failed(bot, 'hold'); self.assertIn('逾時', error)
+        self.assertEqual((more, self.ask(bot)[1], self.ask(bot)[1]), (0, 'workspace', 'full'))
+
+    def test_antigravity_too(self):
+        bot = self.bot('antigravity')
+        for flags, more in ((('hold',), 0), (('hold', 'nohook'), 1), (('big',), 0), (('big', 'nohook'), 1)): self.assertEqual(self.failed(bot, *flags)[1], more, flags)
 
     def test_the_look_itself_fails(self):
         bot = self.ready(); error, more = self.failed(bot, 'hold', 'broken'); self.assertIn('逾時', error); self.assertEqual((more, self.ask(bot)[1]), (1, 'workspace'))
@@ -174,7 +190,7 @@ class EndTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             store, env = self.store(m, tmp), {'CLAUDE_CONFIG_DIR': '/x'}; store.data['claudeGate'] = Stuck({'/x': True}); self.assertTrue(m.claude_gate_seen(store, env))
             job = {'gateTaken': m.claude_gate_taken(store, env)}
-            with mock.patch.object(m, 'claude_gate_after', side_effect=KeyError('x')), mock.patch.object(m, 'log_activity', side_effect=KeyError('x')): m.claude_gate_end(store, 'j', [(env, ['x', 'w', 0])], None)
+            with mock.patch.object(m, 'claude_gate_after', side_effect=KeyError('x')), mock.patch.object(m, 'log_activity', side_effect=KeyError('x')): m.gate_end(store, 'j', [(env, ['x', 'w', 0], 'claude')], None)
             self.assertFalse(m.claude_gate_seen(store, env)); self.assertTrue(m.claude_gate_moved(store, env, job))  # also for one already made ready
             store.data['claudeGate'] = {}; mark = Path(tmp) / 'mark'; mark.write_text('w:tool\n'); m.claude_gate_after(store, env, [str(mark), 'w', 0], True); self.assertTrue(m.claude_gate_seen(store, env))  # seen checking again
             store.data['claudeGate'] = 'x'; self.assertFalse(m.claude_gate_seen(store, env))
@@ -186,6 +202,21 @@ class EndTest(unittest.TestCase):
             with mock.patch.object(m, 'gate_lines', side_effect=KeyError('x')): cli.end(turn)
             self.assertTrue(cli.spoiled)
         finally: cli.close(5)
+
+    def test_the_other_clis_are_looked_at_once_too(self):
+        m = load(); codex = lambda state, kind, **more: json.dumps({'type': 'item.' + state, 'item': dict({'id': 'i', 'type': kind}, **more)})
+        grok = json.dumps({'type': 'tool_call', 'toolName': 'write', 'rawInput': {}}); agy = json.dumps({'event': 'step_update', 'step_update': {'step_type': 'tool', 'tool_name': 'view_file'}})
+        with tempfile.TemporaryDirectory() as tmp:
+            store = self.store(m, tmp); mark = Path(tmp) / 'mark'; said = []
+            with mock.patch.object(m, 'log_activity', side_effect=lambda store, kind, text, by='': said.append(text)):
+                for kind, out, line, records in (('codex', codex('started', 'command_execution', command='ls'), '', 1), ('codex', codex('started', 'command_execution', command='ls'), 'w:tool\n', 0), ('codex', codex('completed', 'file_change', changes=[]), '', 1),
+                                                 ('codex', codex('started', 'mcp_tool_call'), '', 0), ('codex', codex('completed', 'agent_message', text='{"type": "command_execution"}'), '', 0), ('grok', grok, '', 1), ('grok', grok, 'w:tool\n', 0),
+                                                 ('antigravity', agy, '', 1), ('antigravity', '', '', 0), ('generic', 'done', '', 0), ('generic', 'done', 'w:did\n', 0), ('grok', None, '', 1)):
+                    mark.write_text(line); said.clear(); due = [({}, [str(mark), 'w', 0, {'taken': 0}], kind)]
+                    pipes = mock.Mock(**({'result.side_effect': KeyError('x')} if out is None else {'result.return_value': (out.encode() + b'\n', b'')}))
+                    for _ in range(2): m.gate_end(store, 'j', due, pipes)
+                    self.assertEqual(len(said), records, (kind, out, line))
+            with mock.patch.object(m, 'cli_gate_after', side_effect=KeyError('x')), mock.patch.object(m, 'log_activity', side_effect=KeyError('x')): m.gate_end(store, 'j', [({}, [str(mark), 'w', 0], 'grok')], None)
 
     def test_the_key_is_read_without_holding_everyone_up(self):
         m = load(); held = []
@@ -205,9 +236,9 @@ class EndTest(unittest.TestCase):
                 if self.out is None: raise RuntimeError('x')
                 return self.out, b''
         for pipes, used in ((Out(line), True), (Out(b''), False), (Out(None), True), (None, False)):  # what cannot be read counts as used
-            due = [({}, 'g')]; m.claude_gate_end(store, 'j', due, pipes); m.claude_gate_end(store, 'j', due, pipes)
-            self.assertEqual(calls, [('g', used, False)]); calls.clear()
-        m.claude_gate_end(store, 'j', [], None); self.assertEqual(calls, [])
+            due = [({}, ['g', 'w', 0, {'taken': 0}], 'claude')]; m.gate_end(store, 'j', due, pipes); m.gate_end(store, 'j', due, pipes)
+            self.assertEqual([(gate[0], gate[3]['taken'], *more) for gate, *more in calls], [('g', None, used, False)]); calls.clear()
+        m.gate_end(store, 'j', [], None); self.assertEqual(calls, [])
 
 
 if __name__ == '__main__': unittest.main()

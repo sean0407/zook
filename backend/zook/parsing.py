@@ -92,6 +92,7 @@ def parse_cli_output(provider, text, model=''):
         if d is None: out.update(dict(isError=True, error=told) if told else dict(unparsable=True)); return out
         out['content'] = str(d.get('response') or '').strip()
         if d.get('status') != 'SUCCESS': out['isError'] = True; out['error'] = (str(d.get('error') or out['content'])[:2000] + '\n' + told).strip()
+        elif not out['content']: out['error'] = told  # it said nothing: app.py tells a used-up quota by this
         # The result's figures are the whole conversation's so far (every earlier message too); each finished step's are its own.
         steps, said = {}, {}
         for o in objs:

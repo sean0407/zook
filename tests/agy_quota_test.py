@@ -21,7 +21,8 @@ for line in sys.stdin:
     if not how: out(dict(event='result', result=dict(status='SUCCESS', response='ok', conversation_id='c1'))); continue
     def say():
         time.sleep(how.get('late', 0)); os.write(how.get('to', 2), (how['said'] + chr(10)).encode())
-    if how.get('result'):
+    if how.get('first'): say(); out(dict(event='result', result=dict(how['result'], conversation_id='c1')))
+    elif how.get('result'):
         out(dict(event='result', result=dict(how['result'], conversation_id='c1'))); say()
     elif how.get('late'):
         os.close(1); say()  # its answer's pipe ends first
@@ -58,7 +59,7 @@ class Quota(unittest.TestCase):
     def test_every_way_it_is_told(self):
         both = ERROR + '\n' + CODE; empty = dict(status='SUCCESS', response=''); failed = dict(status='ERROR', error='agent execution terminated')
         ways = dict(both=dict(said=both), cut=dict(said=ERROR), code_only=dict(said=CODE), late=dict(said=both, late=0.6), late_cut=dict(said=ERROR, late=0.6), stdout=dict(said=both, to=1), stdout_cut=dict(said=ERROR, to=1),
-                    ends_well=dict(said=both, code=0), in_result=dict(said='', result=dict(status='ERROR', error=ERROR[7:])), after_result=dict(said=both, late=0.4, result=failed), stays=dict(said=ERROR, late=0.4, result=failed, stays=True), empty=dict(said=both, late=0.4, result=empty))
+                    ends_well=dict(said=both, code=0), in_result=dict(said='', result=dict(status='ERROR', error=ERROR[7:])), after_result=dict(said=both, late=0.4, result=failed), stays=dict(said=ERROR, late=0.4, result=failed, stays=True), empty=dict(said=both, late=0.4, result=empty), stdout_empty=dict(said=both, to=1, first=True, result=empty), stdout_empty_stays=dict(said=ERROR, to=1, first=True, result=empty, stays=True))
         wrong = {}
         for name, how in ways.items():
             (self.root / 'bin/how').write_text(json.dumps(how))
