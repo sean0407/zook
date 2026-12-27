@@ -52,7 +52,7 @@ class MobileDecide(unittest.TestCase):
     def test_the_plan_is_shown_and_confirmed(self):
         plan = self.view()['plan']; first, second = plan['tasks']
         self.assertEqual((first['title'], first['who'], first['does'], first['spec'], first['doneWhen'], first['cut']), ('工作 1', self.bot['name'], '會改檔案', '寫好第 1 段', '有三個重點', False))
-        self.assertEqual(second['does'], '會對外動作'); self.assertFalse(second['cut']); self.assertEqual(second['spec'], '字' * 6000); self.assertTrue(plan['whole'])
+        self.assertEqual(second['does'], '會對外動作'); self.assertFalse(second['cut']); self.assertEqual(second['spec'], '字' * 6000); self.assertIsNone(plan['blocked'])
         self.assertEqual(self.confirm(), (200, {'ok': True})); self.assertTrue(all(t['confirmed'] for t in self.run['tasks'])); self.assertEqual(self.poked, ['g1'])
         self.assertIsNone(self.view()['plan']); self.assertEqual(self.req('/api/groups/g1/tasks/confirm', dict(tasks=['t1', 't2'], mark=plan['mark']))[0], 409)  # sent again
 
@@ -66,10 +66,44 @@ class MobileDecide(unittest.TestCase):
 
     def test_a_plan_not_shown_whole_is_confirmed_only_on_the_mac(self):
         for name, tasks in (('one long task', [self.task(1, spec='字' * 6001)]), ('long together', [self.task(n, spec='字' * 6000) for n in range(1, 7)]), ('a long condition', [self.task(1, doneWhen='字' * 6001)]), ('a long title', [self.task(1, title='字' * 40000)])):
-            self.run.update(tasks=tasks, awaitingConfirm=True); plan = self.view()['plan']; self.assertFalse(plan['whole'], name)
+            self.run.update(tasks=tasks, awaitingConfirm=True); plan = self.view()['plan']; self.assertEqual(plan['blocked'], '內容較長，請到 Mac 上看完再確認。', name)
             self.assertLessEqual(sum(len(str(v)) for t in plan['tasks'] for v in t.values()), m.MOBILE_PLAN + 100 * len(tasks), name)
             status, out = self.confirm(); self.assertEqual((status, '請到 Mac 上' in out['error']), (409, True), name); self.assertFalse(any(t['confirmed'] for t in self.run['tasks']), name)
             self.assertEqual(self.req('/api/groups/g1/tasks/confirm', dict(tasks=[t['id'] for t in tasks]), device=None)[0], 200, name)
+
+    def test_every_word_and_field_of_the_plan_is_in_its_mark(self):
+        first = self.view()['plan']; body = dict(tasks=['t1', 't2'], mark=first['mark']); was = self.bot['name']; self.bot['name'] = '新名字'
+        self.assertEqual(self.req('/api/groups/g1/tasks/confirm', body)[0], 409); self.assertEqual(self.view()['plan']['tasks'][0]['who'], '新名字'); self.bot['name'] = was
+        self.assertEqual(self.view()['plan']['mark'], first['mark']); t = self.run['tasks'][0]
+        for k, v in dict(kind='code', changes='none', deps=[2], gate='q9', check=True, parent=2, depth=2, decisions=[['選哪個', 'A']], redo='重寫').items():
+            before = dict(t); t[k] = v; self.assertEqual(self.req('/api/groups/g1/tasks/confirm', body)[0], 409, k); t.clear(); t.update(before)
+        t['status'] = 'pending'; self.assertEqual(self.req('/api/groups/g1/tasks/confirm', body)[0], 200)  # only its turn in the line
+
+    def test_what_cannot_be_told_is_confirmed_only_on_the_mac(self):
+        for changes in ('teleport', '', None, ['files'], 'missing'):
+            t = self.run['tasks'][0]; t['changes'] = changes
+            if changes == 'missing': del t['changes']
+            plan = self.view()['plan']; self.assertEqual((plan['tasks'][0]['does'], plan['blocked']), ('看不出會做什麼', '看不出會做什麼，請到 Mac 上確認。'), changes)
+            self.assertEqual(self.confirm()[0], 409, changes); self.assertFalse(any(x['confirmed'] for x in self.run['tasks']))
+        self.assertEqual(self.req('/api/groups/g1/stop', {'mark': plan['mark']})[0], 200); self.assertEqual(self.group['status'], 'idle')
+
+    def test_the_plans_stop_ends_only_the_plan_shown(self):
+        self.run['tasks'][0]['spec'] = '字' * 7000; mark = self.view()['plan']['mark']; stop = lambda body, device=PHONE: self.req('/api/groups/g1/stop', body, device=device)[0]
+        for wrong in ('0' * 32, None, ''): self.assertEqual(stop({'mark': wrong}), 409, wrong)
+        self.run['id'] = 'next'; self.assertEqual(stop({'mark': mark}), 409); self.assertEqual((self.group['status'], self.run['status']), ('running', 'running'))  # a later round
+        self.run['awaitingConfirm'] = False; self.assertEqual(stop({'mark': mark}), 409); self.assertEqual(self.group['status'], 'running'); self.run['awaitingConfirm'] = True
+        now = self.view()['plan']['mark']; real = m.remote_device
+        def once(*a): found = real(*a); self.store.data['remoteDevices'] = [d for d in self.store.data['remoteDevices'] if d['id'] != PHONE]; return found
+        with mock.patch.object(m, 'remote_device', side_effect=once): self.assertEqual(stop({'mark': now}), 401)
+        self.assertEqual(self.group['status'], 'running'); self.assertEqual(stop({'mark': now}, OTHER), 200); self.assertEqual((self.group['status'], self.run['status']), ('idle', 'stopped'))  # a long plan too
+
+    def test_an_older_phones_stop_is_as_before(self):
+        self.assertEqual(self.req('/api/groups/g1/stop', {})[0], 200); self.assertEqual(self.group['status'], 'idle')
+
+    def test_a_pause_says_why(self):
+        self.pause(why='主持人 小美 一直在其他對話中工作，討論先停在這裡；等它有空，在 Mac 上按「繼續」再往下做。')
+        self.assertEqual(self.view()['resume']['text'], '主持人 小美 一直在其他對話中工作，討論先停在這裡。'); self.assertEqual(self.req('/api/groups/g1/continue', {'runId': 'r1'})[0], 202)
+        self.group['paused'] = dict(runId='r1'); self.assertIn('回合上限', self.view()['resume']['text'])
 
     def test_a_decision_is_made_from_its_options(self):
         item = self.gate(); shown = self.view()['gates']; self.assertEqual([(g['id'], g['question'], g['options'], g['note']) for g in shown], [('q1', '用哪個方案？', ['A 方案', 'B 方案'], '等這個決定的工作：1')])
@@ -79,7 +113,10 @@ class MobileDecide(unittest.TestCase):
 
     def test_go_on_after_ten_rounds(self):
         self.gate(kind='checkpoint', options=[m.TASK_GO_ON, m.TASK_ENOUGH], tasks=[]); self.run['checkpoint'] = dict(state='asked', gate='q1')
-        self.assertIn('繼續', self.view()['gates'][0]['note']); self.assertEqual(self.req('/api/groups/g1/gates/q1', {'answer': m.TASK_GO_ON})[0], 200); self.assertEqual(self.run['checkpoint']['state'], 'going')
+        shown = self.view()['gates'][0]; self.assertEqual(shown['options'], [m.TASK_GO_ON]); self.assertIn('要結束請到 Mac 上選', shown['note'])
+        for answer in (m.TASK_ENOUGH, '別的', None): self.assertEqual(self.req('/api/groups/g1/gates/q1', {'answer': answer})[0], 403, answer)  # it ends the run: on the Mac only
+        self.assertEqual((self.run['gates'][0]['status'], self.run['checkpoint']['state']), ('pending', 'asked')); self.assertIn('手機上可以選「繼續」', m.task_board_text(self.store, self.run))
+        self.assertEqual(self.req('/api/groups/g1/gates/q1', {'answer': m.TASK_GO_ON})[0], 200); self.assertEqual(self.run['checkpoint']['state'], 'going')
 
     def test_continue_only_what_is_on_the_screen(self):
         self.pause(); self.assertEqual(self.view()['resume']['runId'], 'r1')
@@ -117,7 +154,7 @@ class MobileDecide(unittest.TestCase):
     def test_a_question_answered_on_the_mac_is_seen(self):
         asked = [dict(id='k%d' % i, question='問' * 500, answer='答' * 2000) for i in range(12)]; one = dict(id='m1', role='assistant', content='好', createdAt=m.NOW(), status='completed', botId=self.bot['id'])
         out = m.mobile_message(dict(one, asked=asked), {}); self.assertEqual(len(out['asked']), m.MAX_QUESTIONS)
-        self.assertTrue(all(len(q['question']) <= 500 and len(q['answer']) <= 601 for q in out['asked'])); self.assertTrue(out['asked'][-1]['answer'].endswith('…'))
+        self.assertTrue(all(len(q['question']) <= 500 and len(q['answer']) <= 600 for q in out['asked'])); self.assertTrue(out['asked'][-1]['answer'].endswith('…'))
         self.assertEqual(m.mobile_message(dict(one, asked=[dict(id='k', question='幾點？', answer='三點', by='x')]), {})['asked'], [dict(id='k', question='幾點？', answer='三點')])
         self.assertNotIn('asked', m.mobile_message(one, {}))
         for broken in ('x', {}, [None, 5, dict(id='k'), dict(id=1, question='a', answer='b'), dict(id='k', question='a', answer='')]): self.assertNotIn('asked', m.mobile_message(dict(one, asked=broken), {}), broken)

@@ -8,7 +8,7 @@ func read<T: Decodable>(_ at: Int) -> T {
 }
 
 let now: GroupConversation = read(1), older: GroupConversation = read(2), quiet: GroupConversation = read(3), bot: BotConversation = read(4)
-guard let plan = now.awaiting?.plan, plan.mark.count == 32, plan.whole, plan.tasks.map(\.id) == ["t1"], plan.tasks[0].does == "會改檔案", !plan.tasks[0].cut else { fail("the plan") }
+guard let plan = now.awaiting?.plan, plan.mark.count == 32, plan.blocked == nil, plan.tasks.map(\.id) == ["t1"], plan.tasks[0].does == "會改檔案", !plan.tasks[0].cut else { fail("the plan") }
 guard now.awaiting?.gates.map(\.options) == [["A", "B"]], now.awaiting?.resume == nil else { fail("the decision") }
 guard older.awaiting == nil else { fail("an older Mac sends nothing to decide") }
 guard let empty = quiet.awaiting, empty.plan == nil, empty.gates.isEmpty, empty.resume?.runId == "r1" else { fail("the pause") }
