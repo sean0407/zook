@@ -181,10 +181,8 @@ def _glob_why(found):
 
 
 def _marked(text):
-    """The text holds the mark for what $( … ) prints (GLUED), which _without_inner sets apart by spaces; a file may be named like it."""
-    if GLUED not in text or not _LINES: return False
-    line = _LINES[0]
-    return GLUED not in line or bool(re.search(r'\$\(|`', line) and re.search(r'(?:^|[\s/])%s(?:$|[\s/])' % GLUED, text))
+    """The text holds the mark for what $( … ) prints (GLUED), not a file named like it: such a name is on the line as it is typed."""
+    return GLUED in text and bool(_LINES) and ('$ZOOKSUB' in text or next(x for x in text.split('/') if GLUED in x).strip(' "\'') not in _LINES[0])
 
 
 def _where_plain(path):

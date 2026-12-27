@@ -99,6 +99,33 @@ class GatePerms(unittest.TestCase):
         for line in ('cat ~/.ssh/id_glued_key', 'cat ~/.ssh/id_glued_key; echo $(date)', 'cat ~/.ssh/_glued_'):
             self.assertIn(line.split(';')[0][4:], ' '.join(t for _, t in gate.command_boundaries(line)), line)
 
+    def test_a_longer_name_than_home_is_not_home(self):
+        for line in ('chmod -R 755 "$HOME_DIR"', 'chmod -R 755 $HOME2', 'chmod -R 755 "$TMPDIR_BACKUP/a"', 'chmod -R 755 ${HOME_DIR}', 'D="$HOME_DIR"; chmod -R 755 "$D"', 'D=$HOME_DIR/a; chmod -R 755 "$D/b"',
+                     'cd $HOME_DIR && chmod -R 755 .', 'cd "$HOME2"; chmod -R 755 sub'):
+            self.asked(line); self.assertNotIn('$', ' '.join(system(line)), line)
+        self.asked('HOME_DIR=~/Documents; chmod -R 755 "$HOME_DIR"', '~/Documents')
+        for line in ('HOME_DIR=sub; chmod -R 755 "$HOME_DIR"', 'chmod -R 755 $HOME/Code/app', 'echo $HOME_DIR; chmod -R 755 sub'): self.assertEqual(system(line), [], line)
+
+    def test_a_mode_of_digits_after_a_minus(self):
+        for line in ('gchmod -R -0444 ~/Documents', 'gchmod -R -0444 ~/Documents sub', 'gchmod -0444 -R sub ~/Documents', 'chmod -R -a "everyone deny write" ~/Documents'): self.asked(line, '~/Documents')
+        self.assertEqual(system('gchmod -R -0444 sub'), [])
+
+    def test_a_place_ended_by_what_a_command_prints_is_one_place(self):
+        for line in ('chmod -R 755 ~/Documents/$(cat x)', 'chmod -R 755 ~/Documents/$(cat x)/', 'chmod -R 755 ~/Documents/`cat x`/a', 'chmod -R 755 "~/Documents/$(cat x)"'):
+            found = system(line)
+            self.assertEqual(found, ['改系統設定 更改 「~/Documents/」底下指令執行時才知道的位置 和裡面所有檔案的權限'], line)
+        self.asked('chmod -R 755 ~/Documents/$(cat x) ~/Documents', '底下指令執行時才知道的位置、~/Documents ')
+        self.asked('chmod -R 755 a$(cat x)/ /', '指令執行時才知道的位置、/ ')
+        self.asked('chmod -R 755 _glued_ ~/Music a$(cat x)', '/_glued_', '~/Music', '指令執行時才知道的位置')
+        for line in ('cat ~/.ssh/_glued_; echo $(date)', 'cat ~/.ssh/my_glued_; echo `date`'):
+            self.assertIn(line.split(';')[0][4:], ' '.join(t for _, t in gate.command_boundaries(line)), line)
+
+    def test_after_a_sure_cd_its_folder_is_named_first(self):
+        gate._CWD[0] = FAKE
+        self.assertEqual(system('cd Code/app && chmod -R u+w *'), ['改系統設定 更改 ~/Code/app/*（起始位置的 ~/* 也可能受影響） 和裡面所有檔案的權限'])
+        self.assertEqual(system('cd Documents && chmod -R u+w .'), ['改系統設定 更改 ~/Documents（起始位置的 家目錄 也可能受影響） 和裡面所有檔案的權限'])
+        self.assertEqual(system('cd ~ && chmod -R u+w *'), ['改系統設定 更改 ~/* 和裡面所有檔案的權限'])
+
     def test_every_launcher_folder_order_and_way_to_write_it(self):
         launchers = ('', 'env A=1 ', 'nice -n 5 ', 'arch -arch arm64 ', 'arch -arm64 ', 'sudo ', 'sudo -n -u me ', 'timeout 5 ', 'env nice -n 5 ')
         orders = ('chmod -R 755 %s', 'chmod 755 -R %s', 'chmod 755 %s -R', 'chmod -vR -- 755 %s', 'chown -R me:staff %s', 'chown -R $(id -u):$(id -g) %s', 'gchmod -R --reference a.txt %s', 'chmod -R -w %s')
@@ -156,7 +183,7 @@ class GatePerms(unittest.TestCase):
             for _ in range(3):
                 start = time.perf_counter(); gate._wide_perms('chmod', args); best = min(best, time.perf_counter() - start)
             return best
-        for make in (lambda n: ['-R', '777', '*' * n + 'a'], lambda n: ['-R', '777', '?' * n + 'a'], lambda n: ['-' + 'N' * n + '1', '-R', 'a'], lambda n: ['-' + 'R' * n + '1', '-R', 'a']):
+        for make in (lambda n: ['-R', '777', '*' * n + 'a'], lambda n: ['-R', '777', '?' * n + 'a'], lambda n: ['-' + 'N' * n + '1', '-R', 'a'], lambda n: ['-' + 'R' * n + '1', '-R', 'a'], lambda n: ['-R', '${' + '{' * n, 'a'], lambda n: ['-R', '${a}' * n, 'a']):
             self.assertLess(took(make, 32000), 9 * took(make, 8000) + 0.01, make(3))  # 4 times as long: about 4 times, not 16
 
 
