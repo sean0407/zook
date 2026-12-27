@@ -12,7 +12,7 @@ SCRATCH_PART = re.compile(r'(?i)(?:^|/)\.zook-scratch(?:/|$)')
 def _in_scratch(path):
     """A path that is named as, or really is (after links), in a Bot's scratch folder; the folder itself counts."""
     if SCRATCH_PART.search(path): return True
-    real = os.path.realpath(path)
+    real = _found(os.path.realpath(path))
     folder = os.environ.get('ZOOK_SCRATCH', '')
     return bool(SCRATCH_PART.search(real)) or bool(folder) and _under(real, [folder])
 

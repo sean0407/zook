@@ -49,6 +49,7 @@ _HELD = [False]  # a reply held to folders: $HOME_DIR/a is outside them, as if i
 
 
 def _expand(path):
+    if isinstance(path, _Found): return path
     path = str(path or '').strip().strip('"\'')
     if path.startswith('@'): path = path[1:]  # curl's @file
     if path.startswith('~'): path = os.path.expanduser(path)
@@ -68,7 +69,7 @@ _LINES = []  # the command line being read, and the ones around it (bash -c, $( 
 
 def _abs(path):
     p = _expand(path)
-    return p if os.path.isabs(p) else os.path.join(_CWD[0], p)
+    return p if os.path.isabs(p) else type(p)(os.path.join(_CWD[0], p))
 
 
 def _under(path, folders):

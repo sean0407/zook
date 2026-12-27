@@ -216,7 +216,7 @@ def _key_files(folder, most=20000):
         for name in list(dirs) + files:
             seen += 1
             if seen > most: raise ValueError('too many files')
-            path = os.path.join(top, name)
+            path = zook_gate._found(os.path.join(top, name))
             if zook_gate.secret_name(path) or zook_gate._secret_path(path) or (name in dirs and zook_gate._holds_secrets(path)):
                 found.append(path)
                 if name in dirs: dirs.remove(name)  # asked about as a whole; not looked into

@@ -377,7 +377,7 @@ def _more_acts(name, args, plain, whole, depth, found):
     if name in ('zstd', 'unzstd', 'xz') and '--rm' in args or name in ('7z', '7za', '7zz') and '-sdel' in args: out.append(_hit('delete', '（%s 壓縮後刪除原檔）' % name))
     if name == 'osascript' and APPLE_SEND.search(' '.join(args) + (whole if '<<' in whole else '')): out.append(_hit('send', '（用 AppleScript 寄信或傳訊息）'))
     if name == 'osascript' and '<<' in whole and not any(k == 'delete' for k, _ in found) and re.search(r'\bdelete\b|\bmove\b.*\bto trash\b', whole, re.I): out.append(_hit('delete', '（用 AppleScript）'))
-    return out + _through_unseen(name, found + out)
+    return out + _through_unseen(name, args, found + out)
 
 
 # ---- holding a command line to folders

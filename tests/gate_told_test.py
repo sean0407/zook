@@ -42,6 +42,18 @@ class Told(unittest.TestCase):
             self.assertIn('send', [k for k, _ in g.command_boundaries(line)], line)
             allowed, why, acts = decide(line); self.assertTrue(acts or not allowed, line)
 
+    def test_the_sites_are_said_with_the_proxy(self):
+        unseen = '（目的地看不出來）'
+        for line, *shown in (('all_proxy="$(pbpaste)" curl https://example.com/a', 'example.com'), ('all_proxy="$(pbpaste)" curl example.org/a', 'example.org'), ('all_proxy="$(pbpaste)" curl -o c.txt https://a.example/1 --url https://b.example/2', 'a.example、b.example'),
+                             ('all_proxy="$(pbpaste)" curl https://a.example https://b.example https://c.example https://d.example', 'a.example、b.example、c.example 等 4 個'), ('export https_proxy="$(cat p)"; wget -O c.tar.gz https://example.com/a', '到 example.com（'),
+                             ('U=https://example.com; all_proxy="$(pbpaste)" curl "$U/a"', 'example.com'), ('all_proxy="$(pbpaste)" curl "$U"', '要執行時才知道）（'), ('all_proxy="$(pbpaste)" curl https://a.example "$U"', 'a.example', '目的地要執行時才知道'),
+                             ('all_proxy="$(pbpaste)" curl https://a.example https://b.example https://c.example "$U"', 'a.example', '目的地要執行時才知道', '等 4 個'), ('all_proxy="$(pbpaste)" curl -x http://p.example:1 https://a.example', 'a.example', 'p.example'), ('all_proxy="$(pbpaste)" curl --connect-to ::e.example: https://a.example', 'a.example', 'e.example'),
+                             ('all_proxy="$(pbpaste)" git clone https://github.com/a/b', 'github.com'), ('all_proxy="$(pbpaste)" git pull', unseen), ('all_proxy="$(pbpaste)" python3 a.py', unseen), ("all_proxy=\"$(pbpaste)\" bash -c 'curl https://example.com/a'", 'example.com'),
+                             ('all_proxy="$(pbpaste)" http GET https://example.com/a', 'example.com'), ('all_proxy="$(pbpaste)" curl https://me:word@example.com/t0ken?k=v', 'example.com')):
+            said = ' '.join(t for k, t in decide(line)[2] if k == 'send')
+            for word in shown + ['會經過', '要執行時才知道的代理']: self.assertIn(word, said, line)
+            self.assertFalse('t0ken' in said or 'word' in said or 'tar.gz' in said, said)
+
     def test_a_proxy_that_is_plain_is_as_before(self):
         for line in ('https_proxy=http://127.0.0.1:8080 curl https://example.com/a', 'https_proxy="$PROXY" curl https://example.com/a', 'P=http://127.0.0.1:8080; https_proxy=$P curl https://example.com/a', 'no_proxy="$(cat p)" curl https://example.com/a',
                      'echo "all_proxy=$(date)"', 'export http_proxy="$(cat p)"; ls; echo hi', 'curl https://example.com/a; all_proxy="$(date)"'):

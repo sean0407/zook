@@ -250,7 +250,7 @@ def _resolved(path, depth=0):
         return None if None in out else [path] + out
     folders = [] if not p or os.path.isabs(p) else None if p.startswith('~') else _folders()  # ~-, ~+: the folder before, or now
     found = None if folders is None else [path] + [os.path.join(f, p) for f in folders]
-    return found and found + [m for x in found[1:] or [p] if set(x) & set('*?[') for m in glob.glob(_expand(x))]
+    return found and found + [m for x in found[1:] or [p] if set(x) & set('*?[') for y in glob.glob(_expand(x)) for m in ([y] if type(_found(y)) is str else [_found(y), y])]
 
 
 def _secret_any(path, unsure=True):

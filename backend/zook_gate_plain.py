@@ -185,6 +185,14 @@ def _marked(text):
     return GLUED in text and bool(_LINES) and ('$ZOOKSUB' in text or next(x for x in text.split('/') if GLUED in x).strip(' "\'') not in _LINES[0])
 
 
+class _Found(str):
+    """A path the disk gave (a link followed, a wildcard's match, a folder's list): its $, ` or ~ is a letter of the name, never read again."""
+
+
+def _found(path):
+    return _Found(path) if set(path) & set('$`~\'"') or path != path.strip() or path[:1] == '@' else path
+
+
 def _where_plain(path):
     """Where a file is, whole, in plain words (#234): a variable set on the same line is shown as what it holds, one set elsewhere says
     so; this Bot's own folders and the Mac's temporary folder are named, not spelled out; a linked folder on the way is followed."""
@@ -192,6 +200,7 @@ def _where_plain(path):
         head = str(path).strip('"\'').split(GLUED)[0].rpartition('/')[0]
         return ('「%s/」底下' % mid(head, 60) if head and not set(head) & set('$`') else '') + '指令執行時才知道的位置'
     if isinstance(path, _Unplaced): return '「%s」（資料夾要執行時才知道）' % mid(str(path).strip('"\''), 60)
+    if isinstance(path, _Found): return _place_said(path)
     text = str(path or '').strip('"\'').replace('\\$', '$')  # \$ inside sh -c "…" is a $ once the inner shell reads it
     if '$' in text or '`' in text:
         known = None if '$ZOOKSUB' in text else _resolve(text)  # what $( … ) prints is not known here
@@ -204,7 +213,11 @@ def _where_plain(path):
         text = known
     if text.lower().startswith('file://'): text = _file_url(text)
     elif '://' in text: return _host(text) or '網址'
-    full = os.path.normpath(_abs(text))
+    return _place_said(_abs(text))
+
+
+def _place_said(full):
+    full = os.path.normpath(full)
     full = os.path.join(os.path.realpath(os.path.dirname(full)), os.path.basename(full)) if os.path.basename(full) else full
     home = next((h for h in (HOME, os.path.realpath(HOME)) if full == h or full.startswith(h + os.sep)), '')
     if home and full == home: return '家目錄'
