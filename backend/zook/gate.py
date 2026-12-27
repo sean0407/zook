@@ -150,18 +150,24 @@ def claude_gate_env(store, env, tools, scope, root, workspace, files=(), group_b
 
 def gate_ran(gate):
     """gate is [mark file, this CLI's word, how much of the file was read before]: only new lines with this CLI's own word prove its
-    hook checked a tool since (the start of a CLI alone proves nothing). 'did' when Gemini's hook let more than reading through."""
+    hook checked a tool since (the start of a CLI alone proves nothing). 'did' when Gemini's hook let more than reading through.
+    A kept Claude's reply (live.py) also has [3], the calls of checked tools in its output, each with whether it ran: then every call that
+    ran must have left its own line, so neither an earlier reply's late line nor another call's stands in for it."""
+    if gate[2] is None: return False  # where this reply's lines start is not known
     try:
-        with open(gate[0], 'rb') as f: f.seek(gate[2]); new = f.read(1 << 20)
+        with open(gate[0], 'rb') as f: f.seek(gate[2]); new = f.read(1 << 24)
     except OSError: new = b''
     gate[2] += len(new)
-    seen = new.split(b'\n')
+    seen = set(new.split(b'\n'))
+    if len(gate) > 3:
+        calls = dict(gate[3]); left = {c for c in calls if ('%s:tool:%s' % (gate[1], c)).encode() in seen}
+        return bool(left) and all(c in left for c, ran in calls.items() if ran)
     return 'did' if (gate[1] + ':did').encode() in seen else (gate[1] + ':tool').encode() in seen
 
 
 def claude_gate_after(store, env, gate, used_tools):
     """After a Claude reply: a built-in tool that ran without its hook leaving the mark means the hook did not run: the whole Mac is taken back."""
-    ran = gate_ran(gate)
+    ran = gate_ran(gate); used_tools = used_tools or len(gate) > 3 and any(dict(gate[3]).values())
     with store.lock:
         seen = store.data.setdefault('claudeGate', {}); key = claude_gate_key(env)
         if ran: seen[key] = True

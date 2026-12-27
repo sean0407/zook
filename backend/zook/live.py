@@ -145,7 +145,7 @@ class LiveTurn:
         self.cli, self.limit, self.on_output, self.out, self.done, self.finished, self.last = cli, limit, on_output, bytearray(), threading.Event(), False, time.monotonic()
         self.pid = cli.proc.pid; self.echoed = False; self.prompt = prompt; self.unclaimed = False  # an answer came that cannot be told to be this one's
         self.added, self.pending, self.answers, self.kept_bytes = 0, [], [], 0  # messages added during the reply; those the CLI has not read yet; each answer
-        self.gate = live_gate(getattr(cli, 'gate', None))  # before the message is sent: only what its hook writes from here on is this reply's
+        self.gate = live_gate(getattr(cli, 'gate', None), cli.kind)  # before the message is sent: only what its hook writes from here on is this reply's
 
     def heard(self, said, sent):
         """Whether the message the CLI repeated is the one sent. Antigravity does not repeat the text, only that it read one."""
@@ -169,6 +169,7 @@ class LiveTurn:
         if kind == 'user':
             with self.cli.lock:
                 if self.pending and self.heard(said, self.pending[0]): self.pending.pop(0)  # a message added during the reply has been read
+        if self.gate and len(self.gate) > 3 and not self.finished: gate_calls(self.gate[3], line)
         if len(self.out) <= self.limit: self.out += line
         if self.on_output:
             try: self.on_output(line)
@@ -215,16 +216,34 @@ class LiveTurn:
     def lost(self): return not self.finished and not self.out
 
 
-def live_gate(gate):
+def live_gate(gate, kind=''):
     """This reply's own copy of its CLI's mark (gate.py gate_ran), read from where the file ends now: what an earlier reply left there
     says nothing about this one. A copy, so the next reply never moves it. The file is made new when it was cleared away
-    (claude_gate_env, a day after it was last written); touched here, so that does not happen in the middle of this reply."""
+    (claude_gate_env, a day after it was last written); touched here, so that does not happen in the middle of this reply.
+    Claude names each tool call the same in its hook's event and in its output, so its reply also keeps the calls it made (gate_calls).
+    Antigravity's output does not name them: its reply is told by where the file ended alone."""
     if not gate: return None
     try: os.utime(gate[0])
     except OSError: pass
     try: size = os.path.getsize(gate[0])
-    except OSError: size = 0  # no tool was checked yet, or it was cleared away
-    return [gate[0], gate[1], size]
+    except FileNotFoundError: size = 0  # no tool was checked yet, or it was cleared away
+    except OSError: size = None  # it may hold earlier replies' lines: nothing in it counts for this one
+    return [gate[0], gate[1], size] + ([{}] if kind == 'claude' else [])
+
+
+def gate_calls(calls, line):
+    """Note the calls of the tools Zook's hook checks in one line of Claude's output, a helper's too: {its id: whether it ran}. One Claude
+    turned away before any hook (an edit of a file it has not read, a missing field) or that has no result yet did not run."""
+    if b'"tool_use"' not in line and b'"tool_result"' not in line: return
+    try: value = json.loads(line)
+    except ValueError: return
+    message = value.get('message') if isinstance(value, dict) else None
+    for block in message.get('content') or [] if isinstance(message, dict) and isinstance(message.get('content'), list) else []:
+        if not isinstance(block, dict): continue
+        if value.get('type') == 'assistant' and block.get('type') == 'tool_use' and block.get('name') in CLAUDE_GATED_TOOLS.split('|'): calls.setdefault(str(block.get('id')), False)
+        elif value.get('type') == 'user' and block.get('type') == 'tool_result' and str(block.get('tool_use_id')) in calls:
+            said = block.get('content'); said = said[0].get('text') if isinstance(said, list) and said and isinstance(said[0], dict) else said
+            calls[str(block.get('tool_use_id'))] = not (block.get('is_error') is True and str(said or '').startswith('<tool_use_error>'))
 
 
 def user_text(line):

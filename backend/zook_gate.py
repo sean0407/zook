@@ -906,14 +906,16 @@ def _verdict(tool, data, home):
 _TOOL_USE = ['']
 
 
-def _mark(what):
+def _mark(what, call=None):
     """Leave Zook a sign that this hook really runs in this very CLI: the random word Zook gave this CLI when it started
-    (ZOOK_GATE_NONCE), added to its file (ZOOK_GATE_MARK). Nothing else knows the word, so no other Bot or program can leave it."""
+    (ZOOK_GATE_NONCE), added to its file (ZOOK_GATE_MARK). Nothing else knows the word, so no other Bot or program can leave it.
+    call: the CLI's own name for this tool call, on a line after it, so the call can be found again in what the CLI wrote (live.py)."""
     mark, nonce = os.environ.get('ZOOK_GATE_MARK'), os.environ.get('ZOOK_GATE_NONCE')
     if not mark or not nonce: return
     try:
         fd = os.open(mark, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0), 0o600)
-        try: os.write(fd, ('%s:%s\n' % (nonce, what)).encode())
+        named = '%s:%s:%s\n' % (nonce, what, call) if isinstance(call, str) and re.fullmatch(r'[\w-]{1,100}', call, re.A) else ''
+        try: os.write(fd, ('%s:%s\n%s' % (nonce, what, named)).encode())
         finally: os.close(fd)
     except OSError: pass
 
@@ -927,7 +929,7 @@ def main():
         event = json.loads(raw.decode('utf-8'))
         if not isinstance(event, dict): raise ValueError('not an object')
         if event.get('hook_event_name') == 'SessionStart': _mark('start'); return 0  # only that Claude started: not that a tool was checked
-        _mark('tool')
+        _mark('tool', event.get('tool_use_id'))
         data = event.get('tool_input') if isinstance(event.get('tool_input'), dict) else {}
         _TOOL_USE[0] = str(event.get('tool_use_id') or '')[:100]  # so the record of this call can say the user allowed it
         allowed, why = decide(event.get('tool_name'), data, str(event.get('cwd') or ''))
