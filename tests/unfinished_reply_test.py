@@ -22,6 +22,7 @@ for line in plan['out']: print(line if isinstance(line, str) else json.dumps(lin
 if plan.get('wait'): open(os.path.join(here, 'waiting'), 'w').write(name); time.sleep(60)
 sys.stderr.write(plan.get('err') or ''); sys.exit(plan.get('code') or 0)
 '''
+SHORT = '完整報告：第一章營收成長 12%，第二章成本下降，第三章建議先補貨。'
 LONG = '分析結果：' + '第一季成長，第二季持平。' * 30
 QUOTA, TOO_LONG = 'You have hit your usage limit.', 'context_length_exceeded: input is too long'
 
@@ -68,6 +69,30 @@ class ReadingTest(unittest.TestCase):
         parsed = M.parse_cli_output('claude', lines({'type': 'assistant', 'parent_tool_use_id': 't', 'message': {'content': [{'type': 'text', 'text': LONG}, {'type': 'tool_use', 'id': 'x', 'name': 'Read', 'input': {}}]}},
                                                     {'type': 'result', 'result': '好了。', 'is_error': False}))
         self.assertEqual(M.whole_reply(parsed), ('好了。', False))  # what a helper it started said is not the reply
+
+    def test_a_short_report_before_the_last_action_is_kept(self):
+        def told(text, end='已記住。'):
+            outputs = dict(
+                codex=lines(codex_says(text), codex_runs('completed'), codex_says(end), CODEX_DONE), grok=lines(grok_says(text), grok_uses('write'), grok_says(end), GROK_END),
+                claude=lines({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': text}, {'type': 'tool_use', 'id': 't', 'name': 'Write', 'input': {}}]}}, {'type': 'result', 'result': end, 'is_error': False}),
+                cursor=lines({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': text}]}}, {'type': 'tool_call', 'subtype': 'started', 'call_id': 'c', 'tool_call': {'writeToolCall': {'args': {}}}},
+                             {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': end}]}}, {'type': 'result', 'subtype': 'success', 'result': 'x'}),
+                antigravity=lines({'event': 'step_update', 'step_update': {'step_index': 1, 'step_type': 'agent_response', 'text_delta': text}}, {'event': 'step_update', 'step_update': {'step_index': 2, 'step_type': 'tool', 'state': 'DONE', 'tool_name': 'write_to_file'}},
+                                  {'event': 'result', 'result': {'status': 'SUCCESS', 'response': end}}))
+            return {kind: M.whole_reply(M.parse_cli_output(kind, text)) for kind, text in outputs.items()}
+        for text in (SHORT, SHORT + '我來幫你記住這份報告。', '先說結論：A 方案每月省 3,200 元，B 方案要多等兩週，建議選 A 方案並在月底前簽約。',
+                     'Revenue grew 12% in the first quarter, costs fell 4%, and stock runs out in May. Order two hundred units.'):
+            for kind, said in told(text).items(): self.assertEqual(said, (text + '\n\n已記住。', False), (kind, text))
+        for text in ('我來看一下專案的結構，然後我會讀設定檔，再確認測試有沒有通過。', '好的，讓我先查看資料夾裡的檔案，接著我會整理成表格給你。',
+                     "I'll look at the files first, then check the configuration and run the tests.", 'Let me read the report. Now I will write the summary file.'):
+            for kind, said in told(text).items(): self.assertEqual(said, ('已記住。', False), (kind, text))
+        for said in told(SHORT, LONG).values(): self.assertEqual(said, (LONG, False))  # a long ending is the answer itself
+
+    def test_the_error_at_the_end_of_plain_output_is_told_from_the_reply(self):
+        for reply, error in ((SHORT, ''), (SHORT, 'Error: boom'), (SHORT + '\n\n第二段', 'Error: Not logged in\nRun mycli login to continue.'), ('', 'You have hit your usage limit.'),
+                             (SHORT, 'Traceback (most recent call last):\n  File "x.py", line 1, in <module>\nValueError: boom'), ('', '{\n  "error": {\n    "message": "Rate limit reached"\n  }\n}'),
+                             ('條款寫著 usage limit 為每月 100 次，若顯示 not logged in 請重新整理', ''), ('Error: 這是範例裡的一行\n' + SHORT, ''), ('Error: 範例\n重點：\n  - 第一點\n  - 第二點', ''), ('Error: 範例\n  - 第一點\n  - 第二點', ''), (SHORT, 'mycli: error: connection refused')):
+            said, failure = M.plain_parts((reply + '\n' + error).strip()); self.assertEqual((said, bool(failure)), (reply, bool(error)), (reply, error)); self.assertTrue(failure.endswith(error[-20:]))
 
     def test_an_ending_without_words_uses_what_came_before(self):
         parsed = M.parse_cli_output('grok', lines(grok_says('答案是 42。'), grok_uses('write'), GROK_END))

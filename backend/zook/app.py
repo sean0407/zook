@@ -747,9 +747,9 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             if proc.returncode != 0 or parsed['isError']:
                 with store.lock: keep_words(job, parsed, kind in PLAN_KINDS)
                 # What the CLI itself reported: its error field and its error output. For a CLI whose output Zook cannot take apart,
-                # the end of that output, but only when its error output says nothing known (Gemini: is empty, its output is the reply). The Bot's own words in a structured reply are never searched for error phrases.
+                # the error that output ends with (carry.py), but only when its error output says nothing known (Gemini: is empty). The Bot's own words in a structured reply are never searched for error phrases.
                 said = (stderr or b'').decode('utf-8', errors='replace')
-                reported = parsed['error'] + '\n' + said[-6000:] + ('' if kind in PLAN_KINDS or said.strip() and (provider == 'gemini' or classify_error(said[-6000:]) != 'unknown') else '\n' + output.decode('utf-8', errors='replace')[-3000:])
+                reported = parsed['error'] + '\n' + said[-6000:] + ('' if kind in PLAN_KINDS or said.strip() and (provider == 'gemini' or classify_error(said[-6000:]) != 'unknown') else '\n' + plain_failure(parsed, proc.returncode))
                 if kind == 'antigravity' and antigravity_error(parsed['error'], said): raise RuntimeError(antigravity_error(parsed['error'], said))
                 if kind == 'cursor' and cursor_error(parsed['error'] + '\n' + said[-3000:]):
                     with store.lock: job['errorKind'] = 'quota' if '額度' in cursor_error(parsed['error'] + '\n' + said[-3000:]) else 'auth'
@@ -799,6 +799,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             with store.lock:
                 job = store.find('jobs', job_id)
                 message = str(exc) if isinstance(exc, RuntimeError) else '無法啟動 CLI。'
+                if job and job['status'] == 'running' and 'pipes' in locals() and provider.startswith(P.CUSTOM_PREFIX): job['mayHaveActed'] = True  # it ran, and Zook cannot see what it did: never done again by itself
                 if job and job['status'] == 'running' and (not final or job.get('resumeGone') or (job.get('errorKind') == 'context' and not job.get('compactTried') and can_compact(store, job))): self.attempt_errors[job_id] = message
                 elif job and job['status'] == 'running':
                     fail_reply(store, job, failed_after(job, message))

@@ -207,6 +207,13 @@ if m == 'rate': fail('Error: Rate limit reached. Please try again in 1.2s.')
 if m == 'crash': fail('Segmentation fault', 139)
 if m == 'words': fail('Segmentation fault', 139, '條款寫著 usage limit 為每月 100 次，若顯示 not logged in 請重新整理')
 if m == 'stdout': fail('warning: an option is deprecated', 1, 'Error: Not logged in')
+if m == 'partial': fail(' ', 1, '報告寫到一半，共有三個重點。')
+if m == 'partial-error': fail('', 1, '報告寫到一半，共有三個重點。\nError: Rate limit reached')
+if m == 'about': fail('', 1, '條款寫著 usage limit 為每月 100 次，若顯示 not logged in 請重新整理')
+if m in ('killed', 'shell-killed'):
+    print('Error: Not logged in', flush=True)
+    if m == 'killed': os.kill(os.getpid(), 9)
+    sys.exit(137)
 if m == 'badkey': fail('ApiError: API_KEY_INVALID')
 if m == 'silent': print(json.dumps({'type': 'turn.completed', 'usage': {}})); sys.exit(0)
 if name == 'codex': print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'codex 回答'}}))
@@ -305,6 +312,20 @@ class ReplyTest(unittest.TestCase):
         self.assertEqual(self.ask(bot=bot)['errorKind'], 'auth')  # a warning beside it says nothing
         self.mode(mine='rate')
         self.assertEqual(self.ask(bot=bot)['errorKind'], 'rate')
+
+    def test_a_cli_without_error_output_is_not_taken_for_signed_out(self):
+        cli = self.root / 'bin/mine'; cli.write_text(CLI, encoding='utf-8'); cli.chmod(0o755)
+        item = self.req('POST', '/api/accounts/custom', {'name': 'Mine', 'command': 'mine'})[1]
+        for name, provider in (('gemini', 'gemini'), ('mine', item['id'])):
+            bot = self.req('POST', '/api/bots', {'name': name, 'provider': provider})[1]
+            words = '報告寫到一半，共有三個重點。'
+            for mode, kind, kept in (('about', 'unknown', '條款寫著 usage limit 為每月 100 次，若顯示 not logged in 請重新整理'), ('killed', 'unknown', ''), ('shell-killed', 'unknown', ''),
+                                     ('partial', 'unknown', words), ('partial-error', 'rate', words)):
+                with self.subTest(name=name, mode=mode):
+                    self.mode(**{name: mode}); job = self.ask(bot=bot)
+                    message = next(b for b in self.req('GET', '/api/state')[1]['bots'] if b['id'] == bot['id'])['messages'][-1]
+                    self.assertEqual((job['status'], job['errorKind'], message['content']), ('failed', kind, kept)); self.assertNotIn('尚未登入', job['error'])
+                    self.assertEqual(message.get('note'), '這則回覆可能沒有完成' if kept else None)
 
     def test_an_empty_answer_is_said_in_plain_words(self):
         self.mode(codex='silent')

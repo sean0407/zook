@@ -7,6 +7,11 @@ CUT_NOTE = '較早的對話太長，這次沒有全部帶給模型'
 OPEN_NOTE = '這則回覆可能沒有完成'
 NO_BACKUP = '前面可能已做過動作，所以沒有換備用模型。'
 LONG_WORDS = 200  # characters: a text this long before the last action is part of the answer, not 「我先看看檔案」
+SHORT_WORDS = 24  # and a shorter one, when this much of it says something (told_much) and its ending is short
+# A clause that only says what comes next, and a line of plain output that reports a failure instead of answering.
+ON_THE_WAY = re.compile(r"(?i)(?:好的?|了解|收到|沒問題|ok(?:ay)?|sure|got it)?\s*(?:(?:現在|接下來|接著|然後)(?:我|會|再|先|來|要|去)|(?:讓|由)我|我(?:現在|接下來|接著|這就)?(?:先|來|再|會|要|去|將|把|幫|正在|看|讀|查)|先(?!說|講)|再|正在|(?:first|next|now|then|and)?\s*(?:i['’]?(?:ll|m)\b|i (?:will|am|need|want)\b|let me\b|let['’]s\b)|(?:and )?then\b)")
+ERROR_LINE = re.compile(r'''(?i)[\s\[{"']*(?:[\w./-]+:\s*)?(?:(?:fatal|unexpected|[a-z]*)\s?(?:error|exception)\b|fatal:|panic:|traceback \(most recent|failed to\b|cannot\b|could not\b|unable to\b|something went wrong|segmentation fault|發生錯誤|錯誤[：:])''')
+CJK = re.compile('[\u3400-\u9fff]')
 # Built-in tools that only look, by the names the CLIs use. Anything else, a name not known too, may have changed something.
 LOOK_TOOLS = frozenset(('read', 'read_file', 'view_file', 'list_dir', 'list_directory', 'grep', 'grep_search', 'glob', 'find_by_name', 'web_search', 'search_web', 'web_fetch', 'read_url_content',
                         'readtoolcall', 'lstoolcall', 'greptoolcall', 'globtoolcall', 'semsearchtoolcall', 'readlintstoolcall', 'websearchtoolcall', 'webfetchtoolcall'))
@@ -90,12 +95,38 @@ def redo_added(store, job, messages, removed):
 def direct_reply(job): return bool(job.get('chatId')) and not job.get('groupId') and not job.get('internal')
 
 
+def told_much(text):
+    """Whether a short text says enough to be part of the answer: what is left without the clauses that only say what comes next."""
+    rest = ''.join(x for x in re.split(r'[，。！？；、\n!?;]+|[,.](?=\s|$)', text) if not ON_THE_WAY.match(x.strip()))
+    return sum(1 if CJK.match(c) else .5 for c in rest if c.isalnum()) >= SHORT_WORDS
+
+
+def plain_parts(text):
+    """(what it answered, the error it ended with or ''): the output of a CLI Zook cannot take apart. The error is looked for only at
+    the end, from its first line on; a line of the answer that only mentions a limit or a sign-in (Chinese words around it) is not one."""
+    rows = str(text or '').split('\n'); at, plain = len(rows), 0
+    for i in range(len(rows) - 1, -1, -1):
+        row = rows[i]
+        if ERROR_LINE.match(row) or len(row) <= 300 and not CJK.search(row) and classify_error(row) != 'unknown': at = i
+        elif CJK.search(row) and 'File "' not in row: break
+        elif row[:1].isspace() or not any(c.isalnum() for c in row): continue  # a step of a traceback, a bracket, an empty line
+        elif plain == 3: break
+        else: plain += 1  # what it says to do about it
+    said = '\n'.join(rows[:at]).strip()
+    return said if any(c.isalnum() for c in said) else '', '\n'.join(rows[at:]).strip()
+
+
+def plain_failure(parsed, code):
+    """What the ordinary output of such a CLI says about why it failed. One ended by a signal (128 + n through a shell) did not say."""
+    return '' if code < 0 or 128 < code < 160 else plain_parts(parsed['content'])[1]
+
+
 def whole_reply(parsed):
-    """(content, whether it may be unfinished): what the CLI said last, after every long text it said before an action, in order;
+    """(content, whether it may be unfinished): what the CLI said last, after every text it said before an action that is part of the answer, in order;
     when it ended without a word after its last action, what it said before that."""
     last = parsed['content']; earlier = [x.strip() for x in parsed.get('earlier') or [] if x.strip()]
     end, parts = last or (earlier[-1] if earlier else ''), []
-    for text in [x for x in earlier if len(x) >= LONG_WORDS]:
+    for text in [x for x in earlier if len(x) >= LONG_WORDS or len(end) < LONG_WORDS and told_much(x)]:
         if text in end or any(text in x for x in parts): continue  # said again in full: once
         parts = [x for x in parts if x not in text] + [text]
     return '\n\n'.join(parts + [end]), bool(parsed.get('open') or earlier and not last)
@@ -110,8 +141,9 @@ def reply_notes(app, job, message, unfinished):
 
 def keep_words(job, parsed, readable):
     """Lock held, before a try ends as failed: what it had answered is kept with the words on screen (stream.py), so it is not lost."""
+    if not readable: parsed = dict(parsed, content=plain_parts(parsed['content'])[0])  # Gemini and the user's own CLIs
     failure = parsed['content'] == parsed['error'].strip()  # what the CLI said about the failure is not part of the reply
-    said = whole_reply(dict(parsed, content='') if failure else parsed)[0] if direct_reply(job) and readable else ''
+    said = whole_reply(dict(parsed, content='') if failure else parsed)[0] if direct_reply(job) else ''
     if not said: return
     slot = PARTIALS.setdefault(job['id'], dict(text='', messageId=job.get('messageId')))
     if len(said) > len(slot.get('text') or ''): slot['text'] = said[:MAX_PARTIAL]
