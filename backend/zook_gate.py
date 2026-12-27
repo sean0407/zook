@@ -185,7 +185,7 @@ def _where_before(path):
 
 def _names(paths):
     if not _PLAIN[0] or _REMOTE[0]: return '、'.join(dict.fromkeys(_where(p) for p in paths if p))
-    return '、'.join(_where(p) for p in {(p, isinstance(p, _Tilde)): p for p in paths if p}.values())  # one line per file named, even when two read alike
+    return '、'.join(said for _, said in dict.fromkeys((p, _where(p)) for p in paths if p))  # one line per file named, even when two read alike, and one for each place the same letters mean ('$F' and "$F")
 
 
 def _word(text):

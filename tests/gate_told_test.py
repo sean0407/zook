@@ -241,6 +241,10 @@ class NamesWithADollar(unittest.TestCase):
                 line = "echo '%s%s'; rm '%s'%s" % (name, end.strip('"'), name, end); said = self.said('Bash', {'command': line})
                 self.assertIn('變數指到的位置', said, line); self.assertNotIn('USER', said, line)
         self.assertIn('~/a$B', self.said('Bash', {'command': "echo '~/a$B'; rm '~/a$B'"}))
+        for name in ('~/a$B-', 'a$B-'):  # both on one card: each is said, whichever comes first
+            filled, letters = "'%s'\"$USER.txt\"" % name, "'%s$USER.txt'" % name
+            for line in ('rm -f %s %s' % (filled, letters), 'rm -f %s %s' % (letters, filled)):
+                said = dict(decide(line)[2])['delete']; self.assertIn('變數指到的位置', said, line); self.assertIn(name + '$USER.txt', said, line)
 
     def test_a_cd_in_quotes_is_as_one_to_a_variable(self):
         for line in ("cd 'a$HOME'/ && rm b", "mkdir -p 'a$HOME' && cd 'a$HOME' && cat id_rsa"): self.assertNotIn('家目錄', self.said('Bash', {'command': line}), line)
