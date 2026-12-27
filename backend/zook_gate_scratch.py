@@ -12,7 +12,7 @@ SCRATCH_PART = re.compile(r'(?i)(?:^|/)\.zook-scratch(?:/|$)')
 def _in_scratch(path):
     """A path that is named as, or really is (after links), in a Bot's scratch folder; the folder itself counts."""
     if SCRATCH_PART.search(path): return True
-    real = os.path.realpath(path)
+    real = _found(os.path.realpath(path))
     folder = os.environ.get('ZOOK_SCRATCH', '')
     return bool(SCRATCH_PART.search(real)) or bool(folder) and _under(real, [folder])
 
@@ -39,6 +39,7 @@ def _line_folders(whole):
         if words[0] == 'popd': return None
         if words[0] in ('cd', 'pushd', 'chdir'):
             rest = [w for w in words[1:] if not re.fullmatch(r'-[LPe@]+', w)]
+            if any(map(_not_filled, rest)): return None
             where = _cd_word(whole, rest[0]) if rest else '~'  # D="/work"; cd "$D" (#416)
             if where == '-' or set(where) & set('$`*?[]{}\\'): return None
             where = _expand(where)

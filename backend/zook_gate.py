@@ -49,6 +49,7 @@ _HELD = [False]  # a reply held to folders: $HOME_DIR/a is outside them, as if i
 
 
 def _expand(path):
+    if isinstance(path, _Found): return path
     path = str(path or '').strip().strip('"\'')
     if path.startswith('@'): path = path[1:]  # curl's @file
     if path.startswith('~'): path = os.path.expanduser(path)
@@ -68,7 +69,7 @@ _LINES = []  # the command line being read, and the ones around it (bash -c, $( 
 
 def _abs(path):
     p = _expand(path)
-    return p if os.path.isabs(p) else os.path.join(_CWD[0], p)
+    return p if os.path.isabs(p) else type(p)(os.path.join(_CWD[0], p))
 
 
 def _under(path, folders):
@@ -91,7 +92,7 @@ def _accounts_folder():
 def _secret_path(path):
     if not isinstance(path, str) or not path.strip(): return False
     if (os.path.normpath(_abs(path)) + os.sep).startswith(os.path.join(HOME, '.grok', 'bin') + os.sep): return False  # the program itself, not its sign-in
-    return _under(path, SECRET_DIRS + CREDENTIALS + _accounts_folder()) or secret_name(path) or _secret_new(path)  # ~/.s?h/id_* (#439), /System/Volumes/Data/Users/… (#441)
+    return _under(path, SECRET_DIRS + CREDENTIALS + _accounts_folder()) or secret_name(path) or _secret_new(path) or isinstance(path, _Single) and _secret_path(_Found(_abs_single(path)))  # ~/.s?h/id_* (#439), /System/Volumes/Data/Users/… (#441)
 
 
 ATTACHED = re.compile(r'^[0-9A-Za-z]{8}-(.+)$')  # an attachment is kept as 「8 characters of its id」-「the name it was uploaded with」
@@ -294,6 +295,7 @@ def _split(command):
     hidden = not set(command) & set('\\`') and "$'" not in command and '$(' not in command and not re.search('[\ue000-\ue0ff]', command)
     plain = command
     if '$' in command and set(command) & set("'\\"): command = _literal_dollars(command)
+    whole = _names_whole(plain) if IN_SINGLE in command else ()
     if hidden:  # ; | & ( ) < > in quotes are text, not where a command ends ('|')
         out, quote = [], ''
         for c in command:
@@ -318,7 +320,7 @@ def _split(command):
         else:
             w = re.sub('[\ue000-\ue0ff]', lambda m: chr(ord(m.group()) - 0xE000), w) if hidden else w  # the text in quotes as it was
             if _MARKED[0] == 'words': w = re.sub('[\ue200-\ue2ff]', lambda m: chr(ord(m.group()) - 0xE200), w)
-            current.append(_Literal(w.replace(IN_QUOTES, '$').replace(IN_SINGLE, '$')) if IN_SINGLE in w else _Quoted(w.replace(IN_QUOTES, '$')) if quoted and IN_QUOTES in w else w)
+            current.append(_literal(w, whole) if IN_SINGLE in w else _Quoted(w.replace(IN_QUOTES, '$')) if quoted and IN_QUOTES in w else w)
     _PIPED[0], _JOINS[0] = piped, joins + [mark]  # which simple commands read what the one before them writes (… | bash)
     return parts, clear
 
@@ -760,24 +762,26 @@ def boundaries(tool, data, home=''):
     _CWD[0] = home or os.getcwd()
     if low in SHELL_TOOLS or (isinstance(data.get('command'), str) and low not in READ_TOOLS | WRITE_TOOLS):
         return command_boundaries(data.get('command') or '')
-    paths = [_abs(x) for p in _paths(data) for x in dict.fromkeys([p, _file_url(p) if p.lower().startswith('file://') else p])]  # file:///…/.ssh/config too (#441)
-    if low == 'delete': return [_hit('delete', _names(paths) or '檔案')] + ([_hit('guard', '刪除 ' + _names([p for p in paths if _guard_path(p)]))] if any(_guard_path(p) for p in paths) else [])
+    as_is = {}  # a path with a $: where it is as written, which no shell fills in. Both places are checked, the one as written is named
+    paths = [_unfilled(x, as_is) for p in _paths(data) for x in dict.fromkeys([p, _file_url(p) if p.lower().startswith('file://') else p])]  # file:///…/.ssh/config too (#441)
+    either = lambda check, p: check(p) or p in as_is and check(as_is[p])
+    names = lambda ps: _names([as_is.get(p, p) if _PLAIN[0] else p for p in ps])
+    if low == 'delete': return [_hit('delete', names(paths) or '檔案')] + ([_hit('guard', '刪除 ' + names([p for p in paths if either(_guard_path, p)]))] if any(either(_guard_path, p) for p in paths) else [])
     if low == 'glob' and isinstance(data.get('pattern'), str):  # file:///…/.ssh/* as the file it names too (#494)
-        base, pat = paths[0] if paths else _CWD[0], data['pattern']
-        paths += [x if os.path.isabs(_expand(x)) else os.path.join(base, x) for x in dict.fromkeys([pat] + ([_file_url(pat), urllib.parse.unquote(re.sub(r'(?i)^file://[^/]*', '', pat))] if pat.lower().startswith('file://') else []))]  # ? is a wildcard, not a query
+        paths += _glob_places(paths, data['pattern'], as_is)
     found = []
-    secret = [p for p in paths if _secret_path(p)]
-    if secret: found.append(_hit('secret', '%s %s' % ('讀取' if low in READ_TOOLS else '修改', _names(secret))))
-    if low in ('grep', 'semanticsearch', 'codebasesearch', 'filesearch') and not any(_secret_main(_abs(p)) for p in _paths(data)) and any(_holds_any(p) for p in (paths or [_CWD[0]])):
-        found.append(_hit('secret', '（搜尋 %s，範圍包含%s）' % (_names([p for p in (paths or [_CWD[0]]) if _holds_any(p)]), _kept_in(paths or [_CWD[0]]))))
+    secret = [p for p in paths if either(_secret_path, p)]
+    if secret: found.append(_hit('secret', '%s %s' % ('讀取' if low in READ_TOOLS else '修改', names(secret))))
+    if low in ('grep', 'semanticsearch', 'codebasesearch', 'filesearch') and not any(_secret_main(_abs(p)) for p in _paths(data)) and any(either(_holds_any, p) for p in (paths or [_CWD[0]])):
+        found.append(_hit('secret', '（搜尋 %s，範圍包含%s）' % (names([p for p in (paths or [_CWD[0]]) if either(_holds_any, p)]), _kept_in(paths + list(as_is.values()) or [_CWD[0]]))))
     if low == 'grep' and not found:
         _FOLDERS[0] = {}
-        found += _keys_hit(_tool_keys(data, paths or [_CWD[0]], data.get('output_mode') in ('files_with_matches', 'count') or tool == 'Grep' and 'output_mode' not in data))
+        found += _keys_hit(_tool_keys(data, paths + list(as_is.values()) or [_CWD[0]], data.get('output_mode') in ('files_with_matches', 'count') or tool == 'Grep' and 'output_mode' not in data))
     if low in WRITE_TOOLS:
         for p in paths:
-            if _guard_path(p): found.append(_hit('guard', '修改 ' + _names([p])))
-            elif _system_path(p): found.append(_hit('system', '修改 ' + _names([p])))
-            if _emptied(p, data, low): found.append(_hit('delete', '清空 %s 的內容' % _names([p])))
+            if either(_guard_path, p): found.append(_hit('guard', '修改 ' + names([p])))
+            elif either(_system_path, p): found.append(_hit('system', '修改 ' + names([p])))
+            if either(lambda x: _emptied(x, data, low), p): found.append(_hit('delete', '清空 %s 的內容' % names([p])))
     return found
 
 
@@ -844,13 +848,14 @@ def outside_roots(tool, data, home=''):
         if os.environ.get('ZOOK_GATE_SHELL') != '1' or not isinstance(roots, list): return ['（指令）']
         named = _command_paths(data.get('command') or '')
         return [p for p in named if p.startswith('（') or not _under(p, [str(r) for r in roots if isinstance(r, str) and r])]
-    paths = [_abs(p) for p in _paths(data)]
+    as_is = {}
+    paths = [_unfilled(p, as_is) for p in _paths(data)]
     if low == 'glob' and isinstance(data.get('pattern'), str):  # file:///…/.ssh/* as the file it names too (#494)
-        base, pat = paths[0] if paths else _CWD[0], data['pattern']
-        paths += [x if os.path.isabs(_expand(x)) else os.path.join(base, x) for x in dict.fromkeys([pat] + ([_file_url(pat), urllib.parse.unquote(re.sub(r'(?i)^file://[^/]*', '', pat))] if pat.lower().startswith('file://') else []))]  # ? is a wildcard, not a query
+        paths += _glob_places(paths, data['pattern'], as_is)
+    paths += as_is.values()
     if low in ('grep', 'glob', 'ls', 'listdir', 'list_dir') and not paths: paths = [_CWD[0]]  # its default: where it started
     if not paths and low not in READ_TOOLS | WRITE_TOOLS | {'delete'}: return []
-    return [p for p in (paths or ['（沒有路徑）']) if not (isinstance(roots, list) and _under(re.split(r'[*?\[{]', p)[0] or '/', [str(r) for r in roots if isinstance(r, str) and r]))]
+    return [p for p in (paths or ['（沒有路徑）']) if not (isinstance(roots, list) and _under(type(p)(re.split(r'[*?\[{]', p)[0] or '/'), [str(r) for r in roots if isinstance(r, str) and r]))]
 
 
 def held_refusal(away):

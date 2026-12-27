@@ -3,7 +3,7 @@
 instead of being refused as twenty actions. Only that: one plain file, its marker in quotes, nothing before it but cd and mkdir -p and
 nothing after it but a look. What was found besides (delete, send, a key) stays on the card, more than ten is still refused, and it is
 never answered by 「總是同意」. Nothing here is run: the lines are only read."""
-import os, sys, time, unittest, unittest.mock
+import os, shutil, sys, tempfile, time, unittest, unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -100,6 +100,17 @@ class CatCard(unittest.TestCase):
             self.assertTrue(allowed, link); self.assertIn(real, acts[0][1]); self.assertNotIn(link, acts[0][1])
             if kind: self.assertIn(kind, [k for k, _ in acts], link)
         for name in ('d.md', 'loop.md', 'one.md', 'pipe.md'): self.assertEqual(decide(CARD.replace('notes.md', name), base)[:2], (False, None), name)
+
+    def test_a_name_on_the_disk_is_never_read_again_as_a_variable(self):
+        base = os.path.realpath(tempfile.mkdtemp(prefix='zook-cat-')); self.addCleanup(shutil.rmtree, base, True)
+        os.mkdir(base + '/$HOME'); Path(base, 'plain.md').write_text('x')
+        for n, name in enumerate(('$HOME.md', '`a`.md', '$HOME/a.md', '~a.md', "it's.md", 'a*.md', 'a\nb.md')):
+            os.symlink(name, base + '/l%d.md' % n); self.assertEqual(decide(CARD.replace('notes.md', 'l%d.md' % n), base)[:2], (False, None), name)
+        self.assertEqual(decide(CARD, base + '/$HOME')[:2], (False, None))
+        os.symlink('plain.md', base + '/l.md'); self.assertIn('plain.md', decide(CARD.replace('notes.md', 'l.md'), base)[1][0][1])
+        base += '/vendor'; os.mkdir(base)  # not looked into from above, by a test that searches the temporary folder meanwhile
+        for name in ('a$HOME.pem', "b'c.pem"): Path(base, name).write_text('x')
+        for line in ('cat a*', 'grep -r x .', 'cat b*'): self.assertIn('b\'c.pem' if 'b*' in line else 'a$HOME.pem', ' '.join(t for _, t in decide(line, base)[1]), line)
 
     def test_a_long_text_takes_time_in_step_with_its_length(self):
         def spent(n):

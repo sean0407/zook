@@ -13,7 +13,7 @@ def google_private_file(path, own=()):
     """Asked before it is attached to a draft: a key or sign-in by the gate's own judgement, a hidden file or folder (~/.zsh_history,
     ~/.config/…), anything in ~/Library (other apps' data, the Keychain) or Zook's own data, or a name that says so. Read before links
     and after. A file the user gave in the chat (the Bot's attachments folder, `own`) is not counted as Zook's data."""
-    try: full = os.path.realpath(_expand(path))
+    try: full = _found(os.path.realpath(_expand(path)))
     except (OSError, ValueError): return True
     data = os.environ.get('ZOOK_DATA_DIR', '')
     for one in {_expand(path), full}:

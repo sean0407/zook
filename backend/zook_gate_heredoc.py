@@ -332,6 +332,7 @@ def _written_alone(command, home):
     end = next((k for k, x in enumerate(lines) if (x.lstrip('\t') if m.group(2) or m.group(5) else x) == word), None)
     if end is None or any(not LOOKS.fullmatch(x) for x in lines[end + 1:]): return ''
     full = os.path.normpath(os.path.join(place, named)); real = os.path.realpath(full)  # a link: what is written is the file it leads to
+    if re.search(r'''[$`\\'"*?\[\]{}\x00-\x1f\x7f]|/~|\s$''', full + real) or GLUED in real: return ''  # the card would read it otherwise than the disk does
     if not WRITTEN.fullmatch(os.path.basename(real)) or os.path.islink(real) or os.path.exists(real) and (not os.path.isfile(real) or os.stat(real).st_nlink > 1): return ''
     if any(check(x) for x in (full, real) for check in (_secret_path, _guard_path, _system_path, RUN_LATER.search)): return ''
     return re.sub(r'^/private(?=/(?:tmp|var)/)', '', real)

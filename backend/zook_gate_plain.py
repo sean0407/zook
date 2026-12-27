@@ -185,6 +185,21 @@ def _marked(text):
     return GLUED in text and bool(_LINES) and ('$ZOOKSUB' in text or next(x for x in text.split('/') if GLUED in x).strip(' "\'') not in _LINES[0])
 
 
+class _Found(str):
+    """A path the disk gave (a link followed, a wildcard's match, a folder's list): its $, ` or ~ is a letter of the name, never read again."""
+
+
+def _found(path):
+    return _Found(path) if set(path) & set('$`~\'"') or path != path.strip() or path[:1] == '@' else path
+
+
+def _unfilled(path, as_is):
+    """_abs of a file tool's path; one with a $ or ` is also put in as_is, under it: the place no shell has read (~ alone is the home folder)."""
+    full = _abs(path)
+    if set(path) & set('$`') and '://' not in path and not isinstance(path, _Found): as_is[full] = _Found(os.path.join(_CWD[0], os.path.expanduser(path) if path[:1] == '~' else path))
+    return full
+
+
 def _where_plain(path):
     """Where a file is, whole, in plain words (#234): a variable set on the same line is shown as what it holds, one set elsewhere says
     so; this Bot's own folders and the Mac's temporary folder are named, not spelled out; a linked folder on the way is followed."""
@@ -192,6 +207,8 @@ def _where_plain(path):
         head = str(path).strip('"\'').split(GLUED)[0].rpartition('/')[0]
         return ('「%s/」底下' % mid(head, 60) if head and not set(head) & set('$`') else '') + '指令執行時才知道的位置'
     if isinstance(path, _Unplaced): return '「%s」（資料夾要執行時才知道）' % mid(str(path).strip('"\''), 60)
+    if isinstance(path, _Found): return _place_said(path)
+    if isinstance(path, _Single): return _place_said(_abs_single(path))
     text = str(path or '').strip('"\'').replace('\\$', '$')  # \$ inside sh -c "…" is a $ once the inner shell reads it
     if '$' in text or '`' in text:
         known = None if '$ZOOKSUB' in text else _resolve(text)  # what $( … ) prints is not known here
@@ -204,7 +221,32 @@ def _where_plain(path):
         text = known
     if text.lower().startswith('file://'): text = _file_url(text)
     elif '://' in text: return _host(text) or '網址'
-    full = os.path.normpath(_abs(text))
+    return _quoted_home(_abs(text)) or _place_said(_abs(text))
+
+
+TILDE_QUOTED = re.compile(r"""['"\\]~|(?<![^\s=:;&|()<>'"\\])~[\w.-]*['"\\][/\w]""")  # "~/a", '~', \\~/a, ~"/a"
+AS_NAMED = {'rm', 'mv', 'cp', 'cat', 'echo', 'printf', 'tee', 'touch', 'mkdir', 'rmdir', 'ln', 'trash', 'unlink'}  # they take a name as it is; ssh, npm or a program may read ~ themselves
+
+
+def _quoted_home(full):
+    """What the card says of a place under a ~ written in quotes, which is a letter of the name: the file of that name when it is sure, else
+    that it is known only when the line runs; None when no such word leads there. What is asked is still found by the home folder."""
+    full = os.path.normpath(full); f, n = _at()
+    for line in _LINES:
+        own = _no_heredocs(line); line = line if _shell_runs(own) else own  # a program's text may read ~ itself (expanduser)
+        for m in TILDE_QUOTED.finditer(line):
+            word = re.match(r'~[^\s;&|<>()]*', re.sub(r"""['"\\]""", '', line[m.start():m.start() + 1000])).group()
+            lead = os.path.normpath(os.path.expanduser(re.split(r'[*?\[{$`]', word)[0]))
+            if not full.startswith(lead): continue
+            named = '~' + full[len(HOME):] if full.startswith(HOME) else word
+            start = _start(_redirects(f['parts'][n])[0]) if f else []
+            sure = len(_LINES) == 1 and not READ_AGAIN.search(line) and '~' not in QUOTED.sub('', line) and '$' not in line and HOME not in line and re.search(r'(?:^|[\s>])([\'"])' + re.escape(named) + r'/?\1(?=$|[\s;&|<>()])', line)
+            where = _here() if sure and (not start or start[0] in AS_NAMED) and f and not _elsewhere(f) else None
+            return _place_said(os.path.join(where, named)) if where else '「%s」（資料夾要執行時才知道）' % mid(named, 60)
+
+
+def _place_said(full):
+    full = os.path.normpath(full)
     full = os.path.join(os.path.realpath(os.path.dirname(full)), os.path.basename(full)) if os.path.basename(full) else full
     home = next((h for h in (HOME, os.path.realpath(HOME)) if full == h or full.startswith(h + os.sep)), '')
     if home and full == home: return '家目錄'

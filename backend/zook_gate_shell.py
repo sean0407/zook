@@ -153,6 +153,7 @@ def _read_folders():
             stack += {'pushd': 1, 'popd': -1}.get(words[0] if words else '', 0)
             if words[:1] in (['cd'], ['pushd'], ['chdir']):
                 rest = [w for w in words[1:] if not re.fullmatch(r'-[LPeq@]+|--', w)]
+                if any(map(_not_filled, rest)): return None
                 where = _expand(_cd_word(line, rest[0])) if rest else HOME
                 if len(rest) > 1 or where[:1] in ('-', '+', '', '~') or set(where) & set('$`*?[]{}\\'): return None  # ~-: the folder before
                 more = [x for f in found for x in (os.path.normpath(os.path.join(f, where)), _real(os.path.join(f, where)))]  # cd -P: links first
@@ -250,7 +251,7 @@ def _resolved(path, depth=0):
         return None if None in out else [path] + out
     folders = [] if not p or os.path.isabs(p) else None if p.startswith('~') else _folders()  # ~-, ~+: the folder before, or now
     found = None if folders is None else [path] + [os.path.join(f, p) for f in folders]
-    return found and found + [m for x in found[1:] or [p] if set(x) & set('*?[') for m in glob.glob(_expand(x))]
+    return found and found + [m for x in found[1:] or [p] if set(x) & set('*?[') for y in glob.glob(_expand(x)) for m in ([y] if type(_found(y)) is str else [_found(y), y])]
 
 
 def _secret_any(path, unsure=True):

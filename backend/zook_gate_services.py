@@ -88,7 +88,7 @@ def _sql_places(word):
     """Where the file may be: in the folder the command runs in when the line's cds tell it, in each it may run in when not."""
     here, p = _here(), _expand(word)
     if os.path.isabs(p) or set(p) & set('$`{') or GLUED in p or here is None: return _resolved(word) or [word]
-    p = os.path.join(here, p); return list(dict.fromkeys([p, os.path.normpath(p)])) + (glob.glob(p) if set(p) & set('*?[') else [])  # a folder the line makes first is not there yet
+    p = os.path.join(here, p); return list(dict.fromkeys([p, os.path.normpath(p)])) + (list(map(_found, glob.glob(p))) if set(p) & set('*?[') else [])  # a folder the line makes first is not there yet
 
 
 def _sql_files(name, args, whole):
@@ -248,7 +248,7 @@ def _wide_hits(path, places):
     counts as it is written, not only by what it matches now (~/Documents/* is all of Documents)."""
     hits = [x for x in _resolved(path) if _wide(x, places) and not _system_path(x)]
     matched = {m for x in hits if set(x) & set('*?[') for m in glob.glob(_expand(x))}  # ~/* is named, not also each folder it matches
-    return _once([x if set(x) & set('*?[') or os.path.normpath(_abs(x)).lower() in places else _real(_abs(x)) for x in hits if x not in matched])  # a link: where it leads
+    return _once([x if set(x) & set('*?[') or os.path.normpath(_abs(x)).lower() in places else _found(_real(_abs(x))) for x in hits if x not in matched])  # a link: where it leads
 
 
 def _handed_on(raw, args):

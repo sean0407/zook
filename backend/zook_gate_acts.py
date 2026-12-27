@@ -222,7 +222,7 @@ def _curl(args, whole):
 
 def _wget(args, whole):
     values, addresses = _wget_words(args); marks = _file_marks('wget')
-    if any(a.startswith(WGET_SEND) for a in args): return [_hit('send', '到 %s' % (VARIED if '$' in _url_hosts(args) else _url_hosts(args) or (VARIED if any(map(_varied, addresses)) else '網路')))]
+    if any(a.startswith(WGET_SEND) for a in args): return [_wget_sent(args, '到 %s' % (VARIED if '$' in _url_hosts(args) else _url_hosts(args) or (VARIED if any(map(_varied, addresses)) else '網路')))]
     told = addresses + values.get('U', []) + [a for i, a in enumerate(args) if re.match(r'--(?:header|user-agent|referer|user|password|http-user|http-password)\b', a) or i and args[i - 1] in ('--header', '--user-agent', '--referer', '--user', '--password')]
     if all(_host(u) in LOOPBACK for u in addresses) or not any(_carries(v, whole) or any(m in v and m != v for m in marks) for v in told): return []
     return [_hit('send', '到 %s（網址或標頭帶入指令讀出的內容）' % (_url_hosts(addresses) or VARIED))]
@@ -377,7 +377,7 @@ def _more_acts(name, args, plain, whole, depth, found):
     if name in ('zstd', 'unzstd', 'xz') and '--rm' in args or name in ('7z', '7za', '7zz') and '-sdel' in args: out.append(_hit('delete', '（%s 壓縮後刪除原檔）' % name))
     if name == 'osascript' and APPLE_SEND.search(' '.join(args) + (whole if '<<' in whole else '')): out.append(_hit('send', '（用 AppleScript 寄信或傳訊息）'))
     if name == 'osascript' and '<<' in whole and not any(k == 'delete' for k, _ in found) and re.search(r'\bdelete\b|\bmove\b.*\bto trash\b', whole, re.I): out.append(_hit('delete', '（用 AppleScript）'))
-    return out + _through_unseen(name, found + out)
+    return out + _through_unseen(name, args, found + out)
 
 
 # ---- holding a command line to folders
