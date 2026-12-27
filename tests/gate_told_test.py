@@ -234,6 +234,14 @@ class NamesWithADollar(unittest.TestCase):
         for line in ("cd '~/%s' && rm a b c d" % far, 'cd "~/%s" && rm a b c d' % far, "cd '$HOME/%s' && rm a b c d" % far, "D='~/%s'; cd \"$D\" && rm a b c d" % far, 'HOME=/x; cd ~/%s && rm a b c d' % far): self.assertFalse(decide(line)[0], line)
         self.assertTrue(decide("cd '~/%s' && rm a b" % far)[0])
 
+    def test_the_same_letters_elsewhere_on_the_line_say_nothing_of_a_word(self):
+        """A $ that is filled in stays one, also when the line writes the same letters in '…' before it."""
+        for name in ('~/a$B-', 'a$B-', './a$B-', '/x/a$B-'):
+            for end in ('"$USER.txt"', '$USER.txt', '"${USER}.txt"'):
+                line = "echo '%s%s'; rm '%s'%s" % (name, end.strip('"'), name, end); said = self.said('Bash', {'command': line})
+                self.assertIn('變數指到的位置', said, line); self.assertNotIn('USER', said, line)
+        self.assertIn('~/a$B', self.said('Bash', {'command': "echo '~/a$B'; rm '~/a$B'"}))
+
     def test_a_cd_in_quotes_is_as_one_to_a_variable(self):
         for line in ("cd 'a$HOME'/ && rm b", "mkdir -p 'a$HOME' && cd 'a$HOME' && cat id_rsa"): self.assertNotIn('家目錄', self.said('Bash', {'command': line}), line)
         for cd, var in (("cd '~/x'", 'cd "$X"'), ('cd "~/x"', 'cd "$X"'), ("cd '$NOPE/x'", 'cd "$NOPE/x"'), ('cd \\~/x', 'cd "$X"')):
