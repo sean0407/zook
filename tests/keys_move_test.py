@@ -499,6 +499,34 @@ class KeysMoveTest(unittest.TestCase):
         same(); m.keys_settle(self.store); m._secret_cache.clear(); self.assertEqual(m.inventory_for(self.store)['_private']['mcp']['zook:n0']['args'][1], 'FAKEcmd-12345678'); self.assertEqual(self.notes(), {})
         m.keys_move(self.store); self.moved()
 
+    def test_what_could_not_be_moved_is_said_within_the_time_or_at_the_next_start(self):
+        """Nothing is written once the time is over, and yet a Keychain that hangs at every start does not keep it from being said."""
+        real = m._lock_by; saves = []; save = self.store.save
+        def late(store):  # the lock is had, but the time ran out just then
+            if not self.store.data['settings'].get('keysMoveTold') and tried: m._keys_by.end = time.monotonic() - 1; return self.store.lock
+            return real(store)
+        tried = []
+        def fails(*a): tried.append(a); return False
+        with patch.object(m, '_lock_by', late), patch.object(m, '_key_move', fails), patch.object(self.store, 'save', lambda *a, **k: saves.append(a) or save(*a, **k)): m.keys_move(self.store, 5)
+        self.assertEqual((saves, self.notices(), self.store.data['settings'].get('keysMoveTold')), ([], [], None))
+        ends = []; told = m._keys_told
+        def hangs(*a): time.sleep(max(0, m._keys_by.end - time.monotonic())); return False  # every call takes all the time there is
+        with patch.object(m, '_key_move', hangs), patch.object(m, '_keys_told', lambda *a: (ends.append(time.monotonic()), told(*a))): began = time.monotonic(); m.keys_move(self.store, 1)
+        self.assertLess(ends[0] - began, 1); self.assertEqual(len(self.notices()), 1); self.assertTrue(self.disk()['settings']['keysMoveTold'])
+
+    def test_a_key_in_use_is_never_deleted_whatever_became_of_its_note(self):
+        real, save, over = m.key_noted, self.store.save, []
+        def slow(*a, **k): save(*a, **k); over.append(1); m._keys_by.end = time.monotonic() - 1  # the save ends after the time is over
+        with patch.object(self.store, 'save', slow): m.keys_move(self.store, 5)
+        self.assertEqual((len(over), self.notes()), (1, {}))  # its note is taken back all the same
+        with patch.object(m, 'key_noted', lambda ident: None): m.keys_move(self.store)  # or it is not: Zook ended there, or the disk was full
+        self.moved(); used = {x['private'] for x in self.store.data['connectors'] + self.store.data['customProviders']}; self.assertTrue(set(self.notes()) and set(self.notes()) <= used); kept, notes = self.kept(), self.notes()
+        for _ in range(2):  # at the next starts
+            fresh = m.Store(self.root / 'data'); m._secret_cache.clear(); m.keys_settle(fresh); self.assertEqual(self.kept(), kept); self.works(fresh)
+        m._write_whole(self.root / 'data/keys-writing.json', json.dumps(notes)); m._secret_cache.clear()
+        with patch.object(m, '_secret_read', lambda ident: None): m.keys_settle(m.Store(self.root / 'data'))
+        self.assertEqual((self.kept(), self.notes()), (kept, notes)); [m.blob_delete(x) for x in used]; self.assertEqual(self.kept(), kept)
+
     def test_every_piece_is_deleted_even_when_the_first_is_gone(self):
         big = {'1': 'FAKE' + 'x' * 1500}; ident = 'a' * 32; real = m.secret_delete
         for lost_note in (False, True):

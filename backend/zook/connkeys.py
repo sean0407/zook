@@ -451,7 +451,7 @@ def keys_move(store, limit=KEYS_MOVE_SECONDS):
     limit is for all of them together. It is passed only by ending the call under way then, and by a write to the disk already begun
     (the note or the data): that is not broken off."""
     with _keys_move_lock:
-        _keys_by.end = time.monotonic() + limit
+        whole = time.monotonic() + limit; _keys_by.end = whole - min(2, limit / 10)  # the rest is kept for saying what was not moved, or a Keychain that hangs at every start would leave none for it
         try:
             with _lock_by(store): todo = [(kind, x['id'], x.get('name')) for kind in _KEYS_OF for x in store.data.get(kind) or [] if isinstance(x, dict) and isinstance(x.get('id'), str)]
             left, stopped = [], False
@@ -459,8 +459,10 @@ def keys_move(store, limit=KEYS_MOVE_SECONDS):
                 stopped = time.monotonic() >= _keys_by.end
                 if stopped: break  # the others are for the next start
                 if not _key_move(store, kind, ident): left.append(str(name or '沒有名稱'))
+            _keys_by.end = whole
             if left or not stopped:
-                with _lock_by(store): _keys_told(store, left, stopped)
+                with _lock_by(store):
+                    if time.monotonic() < _keys_by.end: _keys_told(store, left, stopped)  # else at the next start
         except KeyLater: pass  # the data was in use all that time: the next start tries again
         finally: del _keys_by.end
 
@@ -503,6 +505,8 @@ def _key_move(store, kind, ident):
                 rows = store.data[kind]; was = rows[here]; rows[here] = dict(new, private=blob)
                 try: store.save()
                 except Exception: rows[here] = was; return False  # the new item is not deleted here: the data on the disk may already name it (keys_settle)
+        # The limit does not hold for this one necessary end: once the data names the new item its note is taken back, also when the save
+        # took the rest of the time. (Were it not, keys_settle still looks in the data first and deletes nothing that is in use.)
         if same: key_noted(blob); late() or blob_delete(old.get('private')); return True
         late() or blob_delete(blob)
     return False
