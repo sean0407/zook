@@ -670,6 +670,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             with store.lock:
                 job = store.find('jobs', job_id)
                 if not job or job['status'] != 'running' or self.__dict__.get('no_starts'): return  # Zook closing: left to bg_closing (background.py)
+                if kind == 'claude' and claude_gate_moved(store, env, job): raise GateMoved()  # gate.py
                 started_at = time.time()
                 if streaming: partial_start(job)
                 progress_start(job_id, kind)  # progress.py
@@ -724,7 +725,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             if parsed['quota']: self.record_quota(provider, parsed['quota'], account['id'] if account else '')
             if resume and proc.returncode != 0 and session_lost((stderr or b'').decode('utf-8', 'replace')):
                 with store.lock: job['resumeGone'] = True
-            if kind == 'claude' and 'ZOOK_GATE_MARK' in env: claude_gate_after(store, env, getattr(kept, 'gate', None) or gate_before, any(w.get('_ref') for w in parsed.get('web') or []))
+            if kind == 'claude' and 'ZOOK_GATE_MARK' in env: claude_gate_after(store, env, getattr(kept, 'gate', None) or gate_before, any(w.get('_ref') for w in parsed.get('web') or []), stopped=now_job.get('status') == 'cancelled')
             checked = cli_gate and cli_gate_after(store, kind, getattr(kept, 'gate', None) or gate_before, cli_used_tools(kind, output.decode('utf-8', errors='replace')) or any(str(w.get('name') or '').startswith('native_') for w in parsed.get('web') or []))
             if native and (native_acted(kind, output.decode('utf-8', errors='replace')) or checked == 'did'):
                 with store.lock: job['mayHaveActed'] = True  # these CLIs do not always report what their tools did when they fail
@@ -793,6 +794,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                     if options: (find_message(store.find('bots', job['botId']), job['messageId']) or {})['options'] = options
                     if isinstance(kept, LiveTurn) and (kept.pending or kept.__dict__.get('unsure')): add_note(find_message(store.find('bots', job['botId']), job['messageId']), '回覆途中補充的訊息它沒有讀到，請再傳一次。' if kept.pending else '回覆途中補充的訊息，Zook 關閉前不確定它有沒有讀到；回覆沒提到的話，請再傳一次。')
                     store.save()
+        except GateMoved: again = True
         except LiveLost:
             self.live_fails = self.__dict__.get('live_fails', 0) + 1
             with store.lock: (store.find('jobs', job_id) or {})['liveOff'] = True; again = True  # nothing was written or done: this one message goes the usual way
