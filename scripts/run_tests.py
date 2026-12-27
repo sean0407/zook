@@ -4,6 +4,8 @@
     /usr/bin/python3 scripts/run_tests.py            # all of tests/*_test.py
     /usr/bin/python3 scripts/run_tests.py -j 4       # at most 4 files at once
     /usr/bin/python3 scripts/run_tests.py intro_test gate_test
+    /usr/bin/python3 scripts/run_tests.py --shard 1/4         # the first of 4 parts, as on GitHub: every machine splits the same way
+    /usr/bin/python3 scripts/run_tests.py --weights-from *.log  # update tests/shard_weights.json from the logs of those parts
 
 Each test file runs in a process of its own (its own temporary folders and its own Zook servers on free ports), so files do
 not share anything, and is loaded exactly as `unittest discover -s tests` always loaded it. The longest files start first.
@@ -16,6 +18,8 @@ import argparse, concurrent.futures, json, os, pathlib, re, signal, subprocess, 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 TIMES = ROOT / 'tests' / '.times.json'  # how long each file took last time, so the longest start first (not committed)
+WEIGHTS = ROOT / 'tests' / 'shard_weights.json'  # seconds per file on GitHub (committed), so --shard splits the same everywhere
+DEFAULT_WEIGHT = 13.0  # seconds for a file not in it yet: about the average
 FILE_TIMEOUT = 900  # seconds one test file may take
 # Switches a caller may have in its own environment that would change what a test checks; each test sets what it needs.
 CLEAR_ENV = ('ZOOK_NO_INTRO',)
@@ -88,25 +92,62 @@ def run_one(name):
     return dict(name=name, ok=ok, ran=ran, skipped=skipped, seconds=time.monotonic() - started, output=text + ('\n（%s）' % why if why else ''))
 
 
-def load_times():
-    try: past = json.loads(TIMES.read_text(encoding='utf-8'))
+def load_times(path=None):
+    try: past = json.loads((path or TIMES).read_text(encoding='utf-8'))
     except (OSError, ValueError): return {}
     if not isinstance(past, dict): return {}
     return {k: float(v) for k, v in past.items() if isinstance(k, str) and isinstance(v, (int, float)) and not isinstance(v, bool)}
+
+
+def load_weights():
+    return {k: v for k, v in load_times(WEIGHTS).items() if 0 < v < float('inf')}
+
+
+def split(names, count, weights):
+    """The files in `count` parts that take about as long: the longest first, each to the part with the least so far."""
+    parts, loads = [[] for _ in range(count)], [0.0] * count
+    for name in sorted(names, key=lambda n: (-weights.get(n, DEFAULT_WEIGHT), n)):
+        i = min(range(count), key=lambda k: (loads[k], k))
+        parts[i].append(name); loads[i] += weights.get(name, DEFAULT_WEIGHT)
+    return parts
+
+
+def weights_from(logs, every):
+    """Take the 「秒數」 lines of --shard runs into the weights file; a file in none of the logs keeps the weight it had."""
+    found = {}
+    for log in logs:
+        try: text = pathlib.Path(log).read_text(encoding='utf-8', errors='replace')
+        except OSError as e: print('讀不到 %s：%s' % (log, e.strerror), file=sys.stderr); return 2
+        found.update((n, float(s)) for n, s in re.findall(r'(?:^|\s)秒數 (\w+) (\d+\.\d+)\s*$', text, re.M))
+    found = {n: max(s, 0.1) for n, s in found.items() if n in every}
+    if not found: print('這些記錄裡沒有每檔秒數。', file=sys.stderr); return 2
+    kept = {n: s for n, s in load_weights().items() if n in every}
+    WEIGHTS.write_text(json.dumps(dict(kept, **found), indent=0, sort_keys=True) + '\n', encoding='utf-8')
+    print('已更新 %d 個檔案的秒數（全部 %d 個）。' % (len(found), len(every))); return 0
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('names', nargs='*', help='test files to run (without .py); all of them when left out')
     ap.add_argument('-j', type=int, default=0, help='files at once (default: the number of processors, at most 8)')
+    ap.add_argument('--shard', metavar='I/N', help='run only part I of N')
+    ap.add_argument('--weights-from', nargs='+', metavar='LOG', help='update the seconds per file from these logs, and run nothing')
     args = ap.parse_args()
+    shard = re.fullmatch(r'([0-9]{1,4})/([0-9]{1,4})', args.shard or '')
+    if args.shard is not None and not (shard and 1 <= int(shard.group(1)) <= int(shard.group(2))): ap.error('--shard 要寫成 1/4 這樣')
+    if bool(args.names) + (args.shard is not None) + bool(args.weights_from) > 1: ap.error('測試檔名、--shard、--weights-from 只能用一種')
     every = sorted(p.stem for p in (ROOT / 'tests').glob('*_test.py'))
+    if args.weights_from: return weights_from(args.weights_from, every)
     unknown = [n for n in args.names if n not in every]
     if unknown: print('找不到這些測試檔：' + ', '.join(unknown), file=sys.stderr); return 2
     names = list(args.names or every)
     if not names: print('沒有任何測試檔。', file=sys.stderr); return 2
     past = load_times()
-    names.sort(key=lambda n: -past.get(n, 30.0))  # the longest first, so one slow file does not finish last on its own
+    if shard:
+        names = split(every, int(shard.group(2)), load_weights())[int(shard.group(1)) - 1]  # already the longest first
+        print('第 %s 份：%d 個檔案，全部共 %d 個' % (args.shard, len(names), len(every)), flush=True)
+        if not names: print('這一份沒有任何測試檔。', file=sys.stderr); return 1
+    else: names.sort(key=lambda n: -past.get(n, 30.0))  # the longest first, so one slow file does not finish last on its own
     workers = args.j or max(2, min(8, os.cpu_count() or 2))
     started = time.monotonic(); results, flaky = [], []
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
@@ -126,6 +167,8 @@ def main():
         with os.fdopen(fd, 'w', encoding='utf-8') as f: json.dump(dict(past, **{r['name']: round(r['seconds'], 1) for r in results}), f, indent=0)
         os.replace(temp, str(TIMES))  # whole, so two runs at once never leave half a file
     except OSError: pass
+    if shard:
+        for r in results: print('秒數 %s %.1f' % (r['name'], r['seconds']))  # for --weights-from
     failed = [r['name'] for r in results if not r['ok']]
     total, skipped = sum(r['ran'] for r in results), sum(r['skipped'] for r in results)
     slowest = sorted(results, key=lambda r: -r['seconds'])[:5]
