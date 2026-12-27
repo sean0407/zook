@@ -132,6 +132,15 @@
   };
   // Several Macs kept alike through a folder they all see.
   const SYNC_JOIN = [{id: 'replace', name: '換成同步資料夾的內容', hint: '這台現有的 Bot、對話、知識和記憶會先備份再移除'}, {id: 'merge', name: '兩邊合併', hint: '這台現有的資料也會出現在其他 Mac；內容不同時以同步資料夾為準，停止同步後只在這台改過的除外'}];
+  const SYNC_MINE = {id: 'mine', name: '以這台還原後的內容為準', hint: '其他 Mac 上較新的版本也會被取代'};  // only after a restore
+  // restored: when a backup was put back here, or ''. 以這台為準 is chosen beforehand only within a week of that.
+  function syncJoinForm(found, restored) {
+    const names = found.others.map(o => o.name).join('、'), age = Date.now() - Date.parse(restored), recent = age > -864e5 && age <= 7 * 864e5;
+    const joins = SYNC_JOIN.filter(j => found.others.length || j.id !== 'replace'), choices = restored ? [SYNC_MINE, ...joins] : joins;
+    const there = [names ? `這個資料夾已有其他 Mac 的資料：${esc(names)}。` : '', found.unread ? '有其他 Mac 的資料還讀不到，可能還在下載。' : names ? '' : '這個資料夾裡沒有讀到其他 Mac 的資料。'].join('');
+    const told = restored ? `<p class="muted small">這台${isNaN(age) ? '' : '在 ' + esc(formatDate(restored)) + ' '}還原過備份。選「以這台還原後的內容為準」時，第一次同步兩邊都有的資料都用這台的，其他 Mac 較新的版本也會被取代；只有其他 Mac 才有的會留著，內容不同的對話另存副本。之後照一般規則同步。</p><p class="muted small">請先把每台 Mac 的 Zook 更新到最新版，蓋掉前才會先備份。</p>` : '';
+    return `<form id="sync-form" data-folder="${esc(found.folder)}"><div class="modal-body"><p class="muted">${there}</p><div class="field">這台 Mac 現有的資料${dropdown('join', restored ? recent ? 'mine' : 'merge' : 'replace', choices, '', '這台 Mac 現有的資料')}</div>${told}</div><div class="modal-foot"><button type="button" class="secondary" data-action="close-modal">取消</button><button class="primary">開始同步</button></div></form>`;
+  }
   function syncSection() {
     const s = state.sync;
     const note = '<p class="muted small settings-note">選一個每台 Mac 都看得到的資料夾（例如 iCloud 雲碟）。只同步你自己的 Mac：Bot、對話、知識、記憶和自訂指示；密碼、登入、連接器、權限、群組和檔案留在各自的 Mac。排程只在建立它的 Mac 執行；名稱、內容和時間會放進同步資料夾，讓其他 Mac 看得到，但不能改、不能執行。</p>';
@@ -150,8 +159,8 @@
         const picked = (await post('choose-folder')).path;
         if (!picked) return;
         const found = await post('sync/check', {folder: picked});
-        if (!found.others.length) { state.sync = await post('sync', {folder: found.folder, join: 'merge'}); render(true); toast('已開始同步'); return; }
-        modal('加入同步', `<form id="sync-form" data-folder="${esc(found.folder)}"><div class="modal-body"><p class="muted">這個資料夾已有其他 Mac 的資料：${esc(found.others.map(o => o.name).join('、'))}。</p><div class="field">這台 Mac 現有的資料${dropdown('join', 'replace', SYNC_JOIN, '', '這台 Mac 現有的資料')}</div></div><div class="modal-foot"><button type="button" class="secondary" data-action="close-modal">取消</button><button class="primary">開始同步</button></div></form>`);
+        if (!found.others.length && !state.sync?.restored) { state.sync = await post('sync', {folder: found.folder, join: 'merge'}); render(true); toast('已開始同步'); return; }
+        modal('加入同步', syncJoinForm(found, state.sync?.restored));
       }
       if (el.dataset.up === 'sync-now') { el.disabled = true; state.sync = await post('sync/now'); await refresh(); toast(state.sync.lastError || '已同步'); }
       if (el.dataset.up === 'sync-stop' && await ask({title: '停止同步？', lines: ['這台 Mac 的資料會留著，只是不再和其他 Mac 同步。'], ok: '停止同步'})) { state.sync = await post('sync', {}, 'DELETE'); render(true); toast('已停止同步'); }
@@ -165,7 +174,7 @@
   document.addEventListener('submit', async e => {
     if (e.target.id !== 'sync-form') return;
     e.preventDefault();
-    try { state.sync = await post('sync', {folder: e.target.dataset.folder, join: new FormData(e.target).get('join')}); closeModal(); await refresh(); toast('已開始同步'); }
+    try { state.sync = await post('sync', {folder: e.target.dataset.folder, join: new FormData(e.target).get('join')}); closeModal(); await refresh(); toast(state.sync.lastError || '已開始同步'); }
     catch (err) { toast(err.message); }
   });
 
@@ -206,7 +215,7 @@
       p.back.length ? `備份裡有、現在已刪除的 ${backupNames(p.back)} 會回來，權限先收窄為只限工作資料夾、先問。` : '',
       p.hasFiles ? '這份含檔案：只補回現在不見的檔案，不覆蓋現有檔案。' : '這份不含檔案，現有的附件和產出不受影響。',
       '還原前的資料會另存一份「還原前」備份，想反悔就還原那一份。',
-      p.syncOn ? '多台 Mac 同步會先停止。之後重新開啟時，內容不同的項目會換成同步資料夾的版本，蓋掉剛還原的。' : '',
+      p.syncOn ? '多台 Mac 同步會先停止。之後重新開啟時，要選「以這台還原後的內容為準」，第一次同步才不會換成其他 Mac 的版本。' : '',
       busyNames ? `${busyNames}正在回覆。按「停止後還原」會先停止它們。` : ''];
     // Stopping and restoring are one request (backupplus.py), so a message waiting in line cannot start in between. The button shows
     // 還原中… meanwhile. Something that started answering after this was shown is asked about once more, now with its name.
@@ -226,7 +235,7 @@
       done.held?.length ? `<p>${esc(backupNames(done.held))}的權限先收窄為只限工作資料夾、先問。要放寬請在 Bot 的「編輯設定」改。</p>` : '',
       skillsLost(done.skillsLost), connectorsTold(done),
       done.filesPending ? '<p>正在補回備份裡不見的檔案，完成後會通知。</p>' : '',
-      done.syncStopped ? '<p class="muted">多台 Mac 同步已停止。到設定重新開啟時，內容不同的項目會換成同步資料夾的版本，蓋掉剛還原的；想留著還原的內容，先不要開啟。</p>' : '',
+      done.syncStopped ? '<p class="muted">多台 Mac 同步已停止。到設定重新開啟時，要選「以這台還原後的內容為準」，第一次同步才不會換成其他 Mac 的版本。</p>' : '',
       '<p class="muted">想回到還原前的樣子：在備份清單找「還原前」那一份，按「還原」。</p>'].join('');
     modal('已還原', `<div class="modal-body">${body}</div>`, '<div class="modal-foot"><button class="primary" data-action="close-modal">知道了</button></div>');
     if (done.filesPending) backupWatch();
@@ -251,7 +260,7 @@
     if (r.chatsOnly) return modal(chats ? '有對話無法讀取' : '有訊息沒有存到', `<div class="modal-body">${lost}</div>`, done);
     const kept = r.chatsKept ? '對話內容各自存在自己的檔案裡，沒有受影響；' : '';
     const what = r.backup ? `${kept}Bot 清單、設定、排程等已改用 ${esc(formatDate(r.backupAt))} 的備份，那之後對它們的變動沒有保留。` : r.chatsKept ? '找不到可用的備份，所以 Bot 清單與設定從全新的狀態開始。原本的對話檔案沒有刪除，留在 Zook 的資料夾裡。' : '找不到可用的備份，所以從全新的狀態開始。';
-    modal('資料檔無法讀取', `<div class="modal-body"><p>Zook 的資料檔損壞了。${what}</p>${r.adopted > 0 ? `<p class="muted">有 ${Number(r.adopted)} 個備份之後才開始的對話，已經放回原本的 Bot。</p>` : ''}${lost}${skillsLost(r.skillsLost)}${connectorsTold(r)}${r.kept ? `<p class="muted">損壞的檔案沒有刪除，改名為 <code>${esc(r.kept)}</code>，留在 Zook 的資料夾裡。</p>` : ''}${r.backup ? '<p class="muted">多台 Mac 同步如果原本開著，已經先停止，確認資料後再到設定重新開啟。</p>' : ''}</div>`, done);
+    modal('資料檔無法讀取', `<div class="modal-body"><p>Zook 的資料檔損壞了。${what}</p>${r.adopted > 0 ? `<p class="muted">有 ${Number(r.adopted)} 個備份之後才開始的對話，已經放回原本的 Bot。</p>` : ''}${lost}${skillsLost(r.skillsLost)}${connectorsTold(r)}${r.kept ? `<p class="muted">損壞的檔案沒有刪除，改名為 <code>${esc(r.kept)}</code>，留在 Zook 的資料夾裡。</p>` : ''}${r.backup ? '<p class="muted">多台 Mac 同步如果原本開著，已經先停止，確認資料後再到設定重新開啟，選「以這台還原後的內容為準」。</p>' : ''}</div>`, done);
   }
   document.addEventListener('click', async e => {
     if (!e.target.closest?.('[data-up="recovery-ok"]')) return;

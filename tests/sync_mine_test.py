@@ -1,0 +1,340 @@
+# -*- coding: utf-8 -*-
+"""以這台為準: after a backup was put back, switching syncing on again can keep what was put back instead of the folder's newer versions.
+What only another Mac has stays, a conversation that differs is kept as a copy, and it is offered only after a restore."""
+import errno, json, os, re, shutil, subprocess, tempfile, time, unittest
+from pathlib import Path
+from unittest import mock
+
+from sync_keep_test import Mac
+
+JS = (Path(__file__).resolve().parents[1] / 'frontend/js/39-upkeep.js').read_text(encoding='utf-8')
+NODE = shutil.which('node')
+
+
+class MineTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup); self.root = Path(temp.name).resolve()
+        self.folder = self.root / 'cloud'; self.folder.mkdir()
+        self.a, self.b = Mac(self.root, 'a', self.folder), Mac(self.root, 'b', self.folder)
+        self.addCleanup(lambda: [mac.app.server_close() for mac in (self.a, self.b)])
+        self.a.new_bot('x'); self.a.new_bot('kept')
+        self.a.save(lambda d: (d['knowledge'].append(dict(id='k', title='筆記', content='好的', botId='', tags=[], createdAt='', updatedAt='')),
+                               d['memories'].append(dict(id='m', content='好的記憶', botId='x', createdBy='user', createdAt='')),
+                               d['settings'].update(rules='好的規則', sections=['團隊'])))
+        self.assertTrue(self.a.join()['on']); self.assertTrue(self.b.join('replace')['on']); self.rounds()
+        self.assertNotEqual(self.a.store.data['sync']['deviceId'], self.b.store.data['sync']['deviceId'])
+        self.backup = self.a.m.backup_write(self.a.store, 'manual', self.a.store.data)
+
+    def rounds(self, n=3):
+        for _ in range(n): self.a.sync(); self.b.sync()
+
+    def spoil(self):
+        """On B, after the backup: everything A will put back is changed, and there is something new."""
+        def bad(d):
+            d['knowledge'][0].update(content='壞的'); d['memories'][0].update(content='壞的記憶'); d['settings'].update(rules='壞的規則', sections=['團隊', 'B 的分組'])
+            self.b.bot('x').update(instructions='壞的指示')
+            d['knowledge'].append(dict(id='only-b', title='只有 B', content='B 的', botId='', tags=[], createdAt='', updatedAt=''))
+        self.b.save(bad); self.b.add('x', '之後說的'); self.b.new_bot('only'); self.rounds()
+        self.assertEqual(self.a.item('knowledge', 'k')['content'], '壞的')
+
+    def restore(self):
+        with self.a.store.lock: self.a.m.backup_restore(self.a.app, self.backup)
+        self.assertFalse(self.a.m.sync_view(self.a.store)['on'])
+
+    def safeties(self, mac): return len([x for x in mac.m.backup_list(mac.store) if x['kind'] == 'safety'])
+
+    def is_a(self, *macs):
+        for mac in macs or (self.a, self.b):
+            self.assertEqual(mac.item('knowledge', 'k')['content'], '好的', mac.name)
+            self.assertEqual(mac.item('memories', 'm')['content'], '好的記憶')
+            self.assertEqual(mac.store.data['settings']['rules'], '好的規則')
+            self.assertEqual(mac.bot('x')['instructions'], '')
+            self.assertEqual(mac.item('knowledge', 'only-b')['content'], 'B 的')
+            self.assertIsNotNone(mac.bot('only')); self.assertIn('B 的分組', mac.store.data['settings']['sections'])
+            said = mac.said('x')
+            self.assertEqual(sorted(said, key=len), [['一', '二'], ['一', '二', '之後說的']], mac.name)
+            chats = mac.bot('x')['chats']
+            self.assertEqual(said[[c['id'] for c in chats].index('x-c')], ['一', '二'])  # the conversation itself is as it was put back
+
+    def test_both_macs_end_with_what_was_put_back(self):
+        self.spoil(); self.restore()
+        self.assertTrue(self.a.m.sync_view(self.a.store)['restored'])
+        before = self.safeties(self.a), self.safeties(self.b)
+        self.assertTrue(self.a.join('mine')['on']); self.is_a(self.a)
+        self.rounds(4); self.is_a()
+        self.assertEqual((self.safeties(self.a), self.safeties(self.b)), (before[0] + 1, before[1] + 1))  # each what it had itself, once
+        self.assertEqual([len(self.theirs(m)) for m in (self.a, self.b)], [1, 0])  # and A also what B had
+        self.assertFalse(self.a.m.sync_view(self.a.store)['restored']); self.assertNotIn('mine', self.a.store.data['sync'])
+        self.assertFalse(any(self.a.sync()[k] or self.b.sync()[k] for k in ('took', 'conflicts')))  # settled
+        self.b.save(lambda d: d['knowledge'][0].update(content='更晚的')); self.rounds()
+        self.assertEqual(self.a.item('knowledge', 'k')['content'], '更晚的')  # from now on newer wins again
+
+    def test_only_offered_after_a_restore(self):
+        self.a.leave()
+        with self.assertRaises(ValueError): self.a.join('mine')
+        self.assertFalse(self.a.m.sync_view(self.a.store)['on'])
+        self.restore(); self.a.join('merge')
+        self.assertFalse(self.a.m.sync_view(self.a.store)['restored']); self.a.leave()
+        with self.assertRaises(ValueError): self.a.join('mine')
+
+    def test_joining_as_before_after_a_restore_takes_the_folder(self):
+        self.spoil(); self.restore(); self.a.join('merge'); self.rounds()
+        self.assertEqual(self.a.item('knowledge', 'k')['content'], '壞的'); self.assertEqual(self.b.item('knowledge', 'k')['content'], '壞的')
+
+    def test_offered_after_a_damaged_data_file(self):
+        self.spoil(); self.a.leave()
+        (self.root / 'a' / 'backups').mkdir(exist_ok=True); self.a.store.path.write_text('{broken', encoding='utf-8'); self.a.open()
+        self.assertTrue(self.a.store.data['settings'].get('recovered'))
+        self.assertTrue(self.a.m.sync_view(self.a.store)['restored'])
+
+    def test_a_restore_that_did_not_happen_offers_nothing(self):
+        with mock.patch.object(self.a.m, '_write_whole', side_effect=OSError(errno.ENOSPC, 'full')), self.assertRaises(ValueError), self.a.store.lock:
+            self.a.m.backup_restore(self.a.app, self.backup)
+        self.assertFalse(self.a.m.sync_view(self.a.store)['restored'])
+
+    def test_deleted_elsewhere(self):
+        self.b.save(lambda d: d['knowledge'].append(dict(id='new', title='新', content='新', botId='', tags=[], createdAt='', updatedAt=''))); self.rounds()
+        c = Mac(self.root, 'c', self.folder); self.addCleanup(lambda: c.app.server_close()); c.join('replace')  # off from here on: its file still has everything
+        self.b.drop('x'); self.b.save(lambda d: (d.update(memories=[]), d.update(knowledge=[]))); self.rounds()
+        self.assertIsNone(self.a.bot('x')); self.restore(); self.a.join('mine')
+        for _ in range(3): self.a.sync(); self.b.sync(); c.sync()
+        for mac in (self.a, self.b, c):
+            self.assertEqual(mac.said('x'), [['一', '二']], mac.name); self.assertEqual(mac.item('knowledge', 'k')['content'], '好的')
+            self.assertEqual(mac.item('memories', 'm')['content'], '好的記憶'); self.assertIsNone(mac.item('knowledge', 'new'))
+
+    def test_cut_short_and_done_again_ends_the_same(self):
+        for at in ('data', 'marks'):
+            with self.subTest(at):
+                if at == 'marks': self.setUp()
+                self.spoil(); self.restore()
+                real, calls = (self.a.store.save if at == 'data' else self.a.m.sync_marks_save), []
+                class Crash(BaseException): pass
+                def cut(*args, **more):
+                    calls.append(1)
+                    if at == 'data' or len(calls) == 2: raise Crash()
+                    return real(*args, **more)
+                with self.a.store.lock: self.assertIsNone(self.a.m.sync_join(self.a.store, str(self.folder), False, True))
+                with mock.patch.object(*((self.a.store, 'save') if at == 'data' else (self.a.m, 'sync_marks_save')), side_effect=cut), self.assertRaises(Crash): self.a.sync()
+                self.a.open()  # only what is on disk
+                self.assertEqual('mine' in self.a.store.data['sync'], at == 'data')
+                self.rounds(4); self.is_a()
+
+    def test_a_full_disk_does_not_forget_it(self):
+        self.spoil(); self.restore()
+        with self.a.store.lock: self.a.m.sync_join(self.a.store, str(self.folder), False, True)
+        with mock.patch.object(self.a.store, 'save', side_effect=OSError(errno.ENOSPC, 'full')): self.assertTrue(self.a.sync()['error'])
+        self.assertTrue(self.a.store.data['sync']['mine']); self.b.sync(); self.assertEqual(self.b.item('knowledge', 'k')['content'], '壞的')
+        self.rounds(4); self.is_a()
+
+    def test_the_other_mac_takes_nothing_before_it_kept_its_own(self):
+        self.spoil(); self.restore(); self.a.join('mine')
+        with mock.patch.object(self.b.m, 'backup_write', side_effect=OSError(errno.ENOSPC, 'full')): self.assertIn('還原前', self.b.sync()['error'])
+        self.assertEqual(self.b.item('knowledge', 'k')['content'], '壞的')
+        self.rounds(4); self.is_a()
+
+    def test_a_schedule_conversation_that_was_still_empty_keeps_the_others_words(self):
+        self.a.save(lambda d: self.a.bot('x')['chats'].append(dict(id='s', kind='schedule', title='排程', createdAt='', updatedAt='', messages=[])))
+        self.backup = self.a.m.backup_write(self.a.store, 'manual', self.a.store.data); self.rounds()
+        self.b.save(lambda d: next(c for c in self.b.bot('x')['chats'] if c['id'] == 's').update(messages=[dict(id='s1', role='user', content='排程說的')])); self.rounds()
+        self.restore(); self.a.join('mine'); self.rounds()
+        for mac in (self.a, self.b): self.assertIn(['排程說的'], mac.said('x'))
+
+    def test_what_a_mac_allows_is_never_widened(self):
+        self.b.save(lambda d: (self.b.bot('x').update(permission='ask', localLimit=True, gateFull=False, syncedModel=True), d['memories'][0].update(origin='bot'))); self.rounds()
+        limits = {k: self.b.bot('x').get(k) for k in self.b.m.LOCAL_GRANTS}
+        self.restore(); self.a.join('mine'); self.rounds(4)
+        self.assertEqual({k: self.b.bot('x').get(k) for k in self.b.m.LOCAL_GRANTS}, limits)
+        for mac in (self.a, self.b): self.assertTrue(mac.bot('x').get('syncedModel')); self.assertEqual(mac.item('memories', 'm')['origin'], 'bot')
+
+    def test_a_fast_clock_that_only_deletes_is_told(self):
+        self.b.clock.ahead = 3 * 86400; self.b.drop('x'); self.b.sync(); self.a.sync()
+        self.assertIsNotNone(self.a.bot('x')); self.assertIn('時鐘', self.a.error())
+        self.b.clock.ahead = 0
+
+    def third(self):
+        c = Mac(self.root, 'c', self.folder); self.addCleanup(lambda: c.app.server_close()); c.join('replace'); self.rounds(1); return c
+
+    def theirs(self, mac): return [x['name'] for x in mac.m.backup_list(mac.store) if x['kind'] == 'sync']
+    def file(self, mac): return self.folder / ('zook-sync-%s.json' % mac.store.data['sync']['deviceId'])
+    def note(self, mac, text): mac.save(lambda d: mac.item('knowledge', 'k').update(content=text))
+    def words(self, mac): return sum(mac.said('x'), [])
+
+    def test_a_copy_that_was_not_written_is_made_again(self):
+        self.spoil(); self.restore(); real = self.a.store._chat_write
+        def write(key, rel, messages):
+            if any(m['content'] == '之後說的' for m in messages): raise OSError(errno.ENOSPC, 'full')
+            return real(key, rel, messages)
+        with mock.patch.object(self.a.store, '_chat_write', side_effect=write): self.a.join('mine')
+        self.assertTrue(self.a.error()); self.a.open(); self.rounds(4); self.is_a()
+
+    def test_words_deleted_elsewhere_do_not_come_back_as_a_copy(self):
+        c = self.third(); self.b.add('x', '刪掉的話'); self.b.sync(); c.sync(); self.a.sync()  # C is away from here on
+        self.b.save(lambda d: self.b.m.sync_remove(self.b.store, 'chats:x:x-c')); self.rounds(); self.assertNotIn('刪掉的話', self.words(self.a))
+        self.restore(); self.a.join('mine'); self.rounds()
+        for _ in range(3): c.sync(); self.a.sync(); self.b.sync()
+        for mac in (self.a, self.b, c): self.assertEqual([t for t in mac.said('x') if t], [['一', '二']], mac.name)
+
+    def test_two_macs_put_back_are_each_kept_from(self):
+        c = self.third(); self.note(self.b, '乙的舊筆記'); self.rounds(); c.sync(); old = self.b.m.backup_write(self.b.store, 'manual', self.b.store.data)
+        self.note(self.b, '新筆記'); self.rounds(); c.sync(); self.backup = self.a.m.backup_write(self.a.store, 'manual', self.a.store.data)
+        self.a.clock.ahead = 3600; self.restore(); self.a.join('mine')
+        before, stale = self.safeties(c), self.file(c).read_bytes(); c.sync(); self.assertEqual(self.safeties(c), before + 1)
+        self.note(c, '丙剛改的'); c.sync()
+        now, ahead = self.file(c).read_bytes(), self.file(self.a).read_bytes()  # B is put back before either file reached it
+        self.file(c).write_bytes(stale); self.file(self.a).unlink()
+        with self.b.store.lock: self.b.m.backup_restore(self.b.app, old)
+        self.b.join('mine'); self.file(c).write_bytes(now); self.file(self.a).write_bytes(ahead)
+        c.sync(); self.assertEqual(c.item('knowledge', 'k')['content'], '乙的舊筆記'); self.assertEqual(self.safeties(c), before + 2)
+        for _ in range(4): self.a.sync(); self.b.sync(); c.sync()
+        self.assertEqual(self.safeties(c), before + 2)  # known now: not once a round
+
+    def test_the_same_moment_on_two_macs_ends_alike(self):
+        c = self.third(); self.note(self.b, '乙的'); self.rounds(); c.sync(); old = self.b.m.backup_write(self.b.store, 'manual', self.b.store.data)
+        c.clock.ahead = 7200; self.note(c, '丙的'); c.sync(); self.rounds()
+        self.restore(); self.a.join('mine'); hidden = self.file(self.a).read_bytes(); self.file(self.a).unlink()
+        with self.b.store.lock: self.b.m.backup_restore(self.b.app, old)
+        self.b.join('mine'); self.file(self.a).write_bytes(hidden)
+        for _ in range(4): self.a.sync(); self.b.sync(); c.sync()
+        self.assertEqual(len({m.item('knowledge', 'k')['content'] for m in (self.a, self.b, c)}), 1)
+
+    def test_once_saved_it_is_not_done_again(self):
+        for again in (False, True):
+            with self.subTest(restarted=again):
+                if again: self.setUp()
+                self.spoil(); self.restore(); real, calls = self.a.m.sync_marks_save, []
+                with self.a.store.lock: self.a.m.sync_join(self.a.store, str(self.folder), False, True)
+                def cut(*args):
+                    calls.append(1)
+                    if len(calls) > 1: raise OSError(errno.ENOSPC, 'full')
+                    return real(*args)
+                with mock.patch.object(self.a.m, 'sync_marks_save', side_effect=cut): self.assertTrue(self.a.sync()['error'])
+                if again: self.a.open()
+                time.sleep(0.03); self.note(self.b, '失敗之後改的'); self.b.sync(); self.rounds(4)
+                for mac in (self.a, self.b): self.assertEqual(mac.item('knowledge', 'k')['content'], '失敗之後改的')
+
+    def test_every_different_conversation_is_kept(self):
+        c = self.third(); c.add('x', '丙說的'); c.sync(); time.sleep(0.01); stay = self.file(c).read_bytes(); self.file(c).unlink()
+        self.b.add('x', '乙說的'); self.b.sync(); self.file(c).write_bytes(stay)  # C does not come back
+        self.restore(); self.a.join('mine'); self.assertIn('乙說的', self.words(self.a)); self.assertIn('丙說的', self.words(self.a))
+        self.rounds(); c.sync(); self.rounds(); c.sync()
+        for mac in (self.a, self.b, c): self.assertEqual(sorted(mac.said('x'), key=str), sorted([['一', '二'], ['一', '二', '乙說的'], ['一', '二', '丙說的']], key=str), mac.name)
+
+    def test_a_message_changed_in_place_is_kept(self):
+        self.b.save(lambda d: self.b.bot('x')['messages'][1].update(content='二，改過')); self.rounds()
+        self.restore(); self.a.join('mine'); self.rounds()
+        for mac in (self.a, self.b): self.assertEqual(sorted(mac.said('x')), [['一', '二'], ['一', '二，改過']])
+
+    def test_what_every_other_mac_had_can_be_put_back(self):
+        self.spoil(); self.restore(); self.a.join('mine'); self.is_a(self.a)
+        names = self.theirs(self.a); self.assertEqual(len(names), 1)
+        with self.a.store.lock: self.a.m.backup_restore(self.a.app, names[0])
+        self.assertEqual(self.a.item('knowledge', 'k')['content'], '壞的'); self.assertEqual(self.a.bot('x')['instructions'], '壞的指示'); self.assertEqual(self.a.said('x'), [['一', '二', '之後說的']])
+        self.assertEqual(self.a.store.data['settings']['rules'], '壞的規則'); self.assertIsNotNone(self.a.bot('only'))
+
+    def test_nothing_happens_until_every_other_mac_is_read_and_kept(self):
+        self.spoil(); self.restore(); whole = self.file(self.b).read_bytes(); self.file(self.b).write_bytes(whole[:200])
+        self.a.join('mine'); self.assertIn('讀不到', self.a.error()); self.assertFalse(self.file(self.a).exists())
+        self.file(self.b).unlink(); away = self.folder / ('.' + self.file(self.b).name + '.icloud'); away.write_text('x'); self.a.sync(); self.assertIn('讀不到', self.a.error())
+        away.unlink(); self.file(self.b).write_bytes(whole)
+        with mock.patch.object(self.a.m, 'backup_write', side_effect=OSError(errno.ENOSPC, 'full')): self.assertIn('還原前', self.a.sync()['error'])
+        self.assertFalse(self.file(self.a).exists()); self.rounds(4); self.is_a()
+
+    @unittest.skipUnless(NODE, 'needs node')
+    def test_the_choice_is_shown_before_anything_is_taken(self):
+        def draw(found, days):
+            at = '' if days is None else time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - days * 86400))
+            parts = [re.search(p, JS, re.S | re.M).group(0) for p in (r'^  const SYNC_JOIN = .*?$', r'^  const SYNC_MINE = .*?$', r'^  function syncJoinForm\(.*?^  }$')]
+            stubs = "const esc = String, formatDate = x => 'DATE'; const dropdown = (n, v, o) => '[' + v + '|' + o.map(x => x.id).join() + ']';"
+            return subprocess.run([NODE, '-e', stubs + '\n'.join(parts) + ';console.log(syncJoinForm(%s, %s))' % (json.dumps(found), json.dumps(at))], capture_output=True, text=True, check=True).stdout
+        b = dict(folder='/c', others=[dict(name='B')], unread=0)
+        self.assertIn('[mine|mine,replace,merge]', draw(b, 1)); self.assertIn('更新到最新版', draw(b, 1)); self.assertIn('DATE', draw(b, 1))
+        self.assertIn('[merge|mine,replace,merge]', draw(b, 8)); self.assertIn('DATE', draw(b, 8))
+        self.assertIn('沒有讀到', draw(dict(b, others=[]), 1)); self.assertIn('[mine|mine,merge]', draw(dict(b, others=[]), 1))
+        self.assertIn('還讀不到', draw(dict(b, others=[], unread=1), 1))
+        self.assertIn('if (!found.others.length && !state.sync?.restored)', JS)
+
+    def ask_mine(self):
+        with self.a.store.lock: self.a.m.sync_join(self.a.store, str(self.folder), False, True)
+
+    def test_no_backup_of_the_round_is_dropped(self):
+        self.spoil(); self.restore(); first = [x['name'] for x in self.a.m.backup_list(self.a.store) if x['kind'] == 'safety'][0]; whole = json.loads(self.file(self.b).read_text())
+        for n in range(11): whole['device']['name'] = 'Mac %d' % n; (self.folder / ('zook-sync-%016x.json' % (n + 1))).write_text(json.dumps(whole))
+        self.ask_mine()
+        with mock.patch.object(self.a.m, 'sync_mine', side_effect=RuntimeError('stopped')), self.assertRaises(RuntimeError): self.a.sync()
+        made = self.theirs(self.a); self.assertEqual(len(made), 12)
+        for name in made[:2]: self.a.m.backup_path(self.a.store, name).unlink()
+        self.a.m.backup_path(self.a.store, made[2]).write_bytes(b'broken'); self.a.open()
+        self.assertFalse(self.a.sync().get('error')); labels = self.a.m.backup_labels(self.a.store)
+        good = {labels.get(name) for name in self.theirs(self.a) if self.a.m._backup_whole(self.a.store, name)}; self.assertEqual(len(good), 12, good)
+        self.assertEqual(sorted(set(made[3:]) - set(self.theirs(self.a))), []); self.assertTrue(self.a.m._backup_whole(self.a.store, first)); self.assertNotIn('batch', self.a.store.data['sync'])
+
+    def test_what_was_here_before_the_restore_outlives_many_tries(self):
+        self.spoil(); self.restore(); first = [x['name'] for x in self.a.m.backup_list(self.a.store) if x['kind'] == 'safety'][0]
+        whole = self.file(self.b).read_bytes(); self.file(self.b).write_bytes(b'{')
+        for _ in range(12):
+            self.ask_mine(); self.a.sync(); self.assertTrue(self.a.m._backup_whole(self.a.store, self.a.store.data['sync']['own'])); self.a.leave()
+        self.assertTrue(self.a.m.backup_path(self.a.store, first)); self.file(self.b).write_bytes(whole); self.a.join('mine'); self.rounds(4); self.is_a()
+
+    def test_another_macs_data_is_never_put_back_by_itself(self):
+        self.spoil(); self.restore(); self.a.join('mine'); self.assertEqual(len(self.theirs(self.a)), 1)
+        newest = self.a.m.backup_path(self.a.store, self.theirs(self.a)[0]); later = time.time() + 5; os.utime(newest, (later, later))
+        self.a.store.path.write_text('{broken', encoding='utf-8'); self.a.open()
+        self.assertTrue(self.a.store.data['settings'].get('recovered')); self.assertEqual(self.a.item('knowledge', 'k')['content'], '好的')
+
+    def test_a_reply_that_began_while_waiting_puts_the_round_off(self):
+        self.spoil(); self.restore(); whole = self.file(self.b).read_bytes(); self.file(self.b).write_bytes(b'{'); self.a.join('mine')
+        job = dict(id='j', botId='x', chatId='x-c', status='running'); self.a.store.data['jobs'].append(job); self.file(self.b).write_bytes(whole)
+        self.assertIn('回覆', self.a.sync()['error']); self.assertTrue(self.a.store.data['sync']['mine']); self.assertFalse(self.file(self.a).exists())
+        self.a.store.data['jobs'].remove(job); self.rounds(4); self.is_a()
+
+    def test_a_file_with_a_part_that_cannot_be_kept_stops_it(self):
+        self.spoil(); self.restore(); whole = json.loads(self.file(self.b).read_text()); good = self.file(self.b).read_bytes(); whole['device']['name'] = '家裡的 Mac'
+        chat = next(e for k, e in whole['items'].items() if k == 'chats:x:x-c')
+        for key, entry in (('chats:ghost:c', dict(chat)), ('knowledge:odd', dict(t=time.time(), v=dict(title='壞筆記', content=5))), ('bots:x', dict(whole['items']['bots:x'], t='soon'))):
+            with self.subTest(key):
+                self.file(self.b).write_text(json.dumps(dict(whole, items=dict(whole['items'], **{key: entry}))))
+                if key == 'chats:ghost:c': self.a.join('mine')
+                else: self.a.sync()
+                self.assertIn('家裡的 Mac', self.a.error()); self.assertIn('不完整', self.a.error()); self.assertEqual(self.theirs(self.a), []); self.assertTrue(self.a.store.data['sync']['mine'])
+        self.file(self.b).write_bytes(good); self.rounds(4); self.is_a()
+
+    def test_more_than_the_others_can_read_is_not_sent(self):
+        self.spoil(); big = lambda item: dict(id=item, title=item, content='字' * 30000, botId='', tags=[], createdAt='', updatedAt='')
+        self.b.save(lambda d: d['knowledge'].append(big('big-b'))); self.b.sync(); self.restore(); self.a.save(lambda d: d['knowledge'].append(big('big-a')))
+        with mock.patch.object(self.a.m, 'MAX_SYNC_FILE', 150000):
+            self.a.join('mine'); self.assertIn('100 MB', self.a.error()); self.assertTrue(self.a.store.data['sync']['mine']); self.assertFalse(self.file(self.a).exists())
+            self.assertIsNone(self.a.item('knowledge', 'big-b')); self.assertEqual(self.a.said('x'), [['一', '二']])  # nothing half done is left for the next save
+            self.a.save(lambda d: None); self.a.open()
+        self.rounds(4); self.is_a()
+        before = self.file(self.b).read_bytes()
+        with mock.patch.object(self.b.m, 'MAX_SYNC_FILE', 150000): self.note(self.b, '太大之後'); self.assertIn('100 MB', self.b.sync()['error'])
+        self.assertEqual(self.file(self.b).read_bytes(), before); self.rounds(); self.assertEqual(self.a.item('knowledge', 'k')['content'], '太大之後')
+
+    def test_exactly_the_same_moment_ends_alike_on_three_macs(self):
+        c = self.third(); self.note(self.b, '乙的'); self.b.save(lambda d: self.b.bot('x')['messages'][1].update(content='乙回的')); self.rounds(); c.sync(); old = self.b.m.backup_write(self.b.store, 'manual', self.b.store.data)
+        c.clock.ahead = 7200; self.note(c, '丙的'); c.save(lambda d: c.bot('x')['messages'][1].update(content='丙回的')); c.sync(); self.rounds()
+        with mock.patch.object(self.a.m.secrets, 'token_hex', side_effect=['a' * 16, 'a' * 8 + 'b' * 8]):
+            self.restore(); self.a.join('mine'); hidden = self.file(self.a).read_bytes(); self.file(self.a).unlink()
+            with self.b.store.lock: self.b.m.backup_restore(self.b.app, old)
+            self.b.join('mine')
+        self.file(self.a).write_bytes(hidden)
+        self.assertEqual(*[json.loads(self.file(m).read_text())['items']['knowledge:k']['t'] for m in (self.a, self.b)])
+        for _ in range(5): c.sync(); self.b.sync(); self.a.sync()
+        self.assertEqual(len({m.item('knowledge', 'k')['content'] for m in (self.a, self.b, c)}), 1)
+        self.assertEqual(*[sorted(m.said('x')) for m in (self.a, self.b)]); self.assertEqual(*[sorted(m.said('x')) for m in (self.a, c)])
+        self.assertIn(['一', '丙回的'], self.a.said('x'))
+        self.assertFalse(any(m.sync()['took'] for m in (self.a, self.b, c)))
+
+    def test_a_new_round_is_told_however_many_there_were(self):
+        many = ['%012x%016x' % (1000 + n, n) for n in range(1200)]; self.a.store.data['sync']['bases'] = list(many); self.b.store.data['sync']['bases'] = list(many)
+        self.spoil(); self.restore(); self.a.join('mine'); before = self.safeties(self.b); self.b.sync(); self.assertEqual(self.safeties(self.b), before + 1)
+        self.rounds(4); self.is_a(); self.assertEqual(self.safeties(self.b), before + 1)
+        self.assertEqual(self.a.store.data['sync']['bases'], self.b.store.data['sync']['bases']); self.assertLessEqual(len(self.a.store.data['sync']['bases']), 200)
+
+    def test_no_second_copy_of_the_same_words(self):
+        self.b.add('x', '之後說的'); self.b.save(lambda d: self.b.bot('x')['chats'].append(dict(id='same', title='已有的副本', createdAt='', updatedAt='', messages=[dict(m) for m in self.b.bot('x')['messages']]))); self.rounds()
+        self.restore(); self.a.join('mine'); self.rounds()
+        for mac in (self.a, self.b): self.assertEqual(sorted(mac.said('x'), key=len), [['一', '二'], ['一', '二', '之後說的']])
+
+
+if __name__ == '__main__': unittest.main()

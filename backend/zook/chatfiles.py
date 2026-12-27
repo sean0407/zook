@@ -362,7 +362,7 @@ def chats_from_backups(store, damaged):
     current = {key: messages for key, rel, messages, _ in chat_conversations(store.data)}
     for backup in backup_list(store) if wanted else []:
         path = backup_path(store, backup['name'])
-        if backup['kind'] == 'file' or not path or backup_too_big(path): continue
+        if backup['kind'] in ('file', 'sync') or not path or backup_too_big(path): continue
         try: old = backup_check(backup_read(path))
         except (OSError, ValueError, UnicodeError, RecursionError, EOFError, KeyError, _zipfile.BadZipFile): continue
         for key, rel, messages, _ in chat_conversations(old):
