@@ -331,9 +331,9 @@ class TaskRuns:
                     attempt.update(state='failed', outcome='failed', summary=('回報交了 %s，但群組檔案裡找不到。原本的回報：%s' % ('、'.join(gone), attempt.get('summary') or ''))[:600])
                     task_failed_attempt(task, '你回報交了 %s，但群組檔案裡找不到，可能沒有存成功。把檔案存到群組檔案後再回報。' % '、'.join(gone), job)
                     if group: group['messages'].append(dict(id=ID(), role='system', createdAt=NOW(), content='%s 回報交了 %s，但群組檔案裡找不到；%s' % (
-                        task_member_name(store, task['assignee']), '、'.join(gone), '先退回給它補存，補好才請別家驗收。' if task['status'] == 'ready' else '沒有請別家驗收。' + (task.get('note') or ''))))
+                        task_member_name(store, task['assignee']), '、'.join(gone), '先退回給它補存' + ('。' if group_unchecked(group) else '，補好才請別家驗收。') if task['status'] == 'ready' else ('' if group_unchecked(group) else '沒有請別家驗收。') + (task.get('note') or ''))))
                 elif attempt['state'] == 'reported' and attempt.get('outcome') == 'succeeded':
-                    task['status'] = 'verifying'; task['verify'] = dict(state='waiting', need=task_files_kept(store, group, turn['msg'], attempt, task_member_name(store, task['assignee'])) if group else {}); task.pop('missingFiles', None)  # checked by a member of another vendor next
+                    task.pop('missingFiles', None); task_to_check(store, group, task, dict(state='waiting', need=task_files_kept(store, group, turn['msg'], attempt, task_member_name(store, task['assignee']))), looked=True)  # checked by a member of another vendor next
                 else: task_failed_attempt(task, attempt.get('summary') or '沒有完成', job)
             if group: task_board_update(store, group)
             store.save()

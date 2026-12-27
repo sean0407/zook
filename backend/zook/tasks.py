@@ -151,6 +151,7 @@ def task_board_text(store, run):
         a = t['attempts'][-1] if t.get('attempts') else {}
         said = t.get('question') if t['status'] == 'asked' else a.get('reason') if t['status'] == 'blocked' else (a.get('summary') or (t.get('note') if t.get('acceptedCut') else '')) if t['status'] in ('done', 'failed') else \
             '；'.join(task_clip(x, 160) for x in (a.get('summary') if task_handed_in(t) else '', t.get('note')) if x)  # what it handed in and why it waits: each its own room
+        if (t.get('verify') or {}).get('state') == 'skipped' and t['status'] == 'done': said = '；'.join(x for x in (said, NO_CHECK_NOTE) if x)
         lines.append('%s %d. %s — %s（%s）%s' % ('✓' if t['status'] == 'done' else '·', t['n'], t['title'], task_member_name(store, t['assignee']) if store else '',
                                                  task_state_word(t), '\n   ' + task_clip(said, 330) if said else ''))
         if t.get('why') or t.get('basis'): lines.append('   派工依據：' + (t.get('why') or t['basis']))
@@ -212,7 +213,7 @@ def task_stop(store, group):
     for t in run.get('tasks') or []:
         if t.get('parent') and t.get('staged'): task_handoff_abort(run, t['parent'])  # its member's turn is being stopped
     for t in run.get('tasks') or []:
-        if t.get('status') == 'verifying': t['verify'] = verify_again(t); t['note'] = '工作本身已經回報完成，重試只會重新驗收。'  # stopped during its check
+        if t.get('status') == 'verifying': t['verify'] = verify_again(t); t['note'] = task_reported_note(group)  # stopped during its check
         if t.get('status') == 'review': t['status'] = 'stuck'  # its result can still be accepted
         if t.get('status') not in TASK_SETTLED: t['status'] = 'cancelled'
         t.pop('staged', None)
@@ -234,11 +235,11 @@ def task_recover(group, store=None):
         if t.get('status') not in TASK_SETTLED or t.get('status') == 'review': t['before'] = t.get('status')
         if t.get('parent') and t.get('staged'): task_handoff_abort(run, t['parent'])  # its member's turn was cut short
     for t in run.get('tasks') or []:
-        if t.get('status') == 'verifying': t['status'] = 'unknown'; t['verify'] = verify_again(t); t['note'] = '工作本身已經回報完成，重試只會重新驗收。'
+        if t.get('status') == 'verifying': t['status'] = 'unknown'; t['verify'] = verify_again(t); t['note'] = task_reported_note(group)
         elif t.get('status') == 'running':
             t['status'] = 'unknown'
             last = (t.get('attempts') or [{}])[-1]
-            if last.get('state') == 'reported' and last.get('outcome') == 'succeeded': t['note'] = '工作本身已經回報完成，重試只會重新驗收。'
+            if last.get('state') == 'reported' and last.get('outcome') == 'succeeded': t['note'] = task_reported_note(group)
             elif last.get('state') != 'reported': t.update(cut=True, note=TASK_CUT_NOTE)  # #285: it may have done part of it; the user retries it or accepts what is there
         elif t.get('status') == 'review': t['status'] = 'stuck'  # its result can still be accepted
         elif t.get('status') not in TASK_SETTLED: t['status'] = 'cancelled'
@@ -342,6 +343,7 @@ def task_host_prompt(store, group, run, bot, kind):
         if any(str(t.get('note') or '').startswith(TASK_OUTWARD_NOTES) for t in run['tasks']): lines.append('\n' + TASK_SUMMARY_NOTE)
         return head + user + '\n' + '\n'.join(lines) + '\n\n處理完就結束這一輪，不要等待；還在進行的工作有結果時 Zook 會再叫醒你。\n' + TASK_HOST_TOOLS
     if kind == 'plan':
+        unchecked = group_unchecked(group)
         rules = ['先判斷：使用者明確要大家分工時，照他的意思建立工作。沒有要求分工、而且簡單到你自己一次就能答好時，才直接回答，不要建立工作。',
                  TASK_BOUNDARY_RULE,
                  '需要分工時：' + TASK_HOST_TOOLS,
@@ -349,9 +351,10 @@ def task_host_prompt(store, group, run, bot, kind):
                  '「怎樣算完成」要寫成可以檢查的條件，例如「列出 3 個景點，每個附一句理由」。',
                  '交給最適合的成員，一項工作一位；不要自己做成員的工作。互不相關的工作會同時進行。',
                  '你自己也可以接其中一項（assignee 寫你自己的名稱「%s」）：先把成員的工作建立好，主持人最多接一項，不要把工作都留給自己。成員正在忙也照樣派給他，Zook 會等他有空再開始。' % bot['name'],
-                 '要等別的工作做完才能開始的，在 after 填那些工作的編號；Zook 會把它們的回報交給這項工作。只在真的需要前面的結果時才填，其餘讓它們同時進行。查核或驗收別人成果的工作，先建立被查的工作再建立它；Zook 會讓查核等所有製作的工作交件後才開始，查核只能讀。',
+                 '要等別的工作做完才能開始的，在 after 填那些工作的編號；Zook 會把它們的回報交給這項工作。只在真的需要前面的結果時才填，其餘讓它們同時進行。' + ('' if unchecked else '查核或驗收別人成果的工作，先建立被查的工作再建立它；Zook 會讓查核等所有製作的工作交件後才開始，查核只能讀。'),
                  'Zook 會依成員的額度覆核你的指派；額度不夠時會改派，並告訴你改了什麼。',
                  'changes 寫這項工作會動到什麼：none（只讀、只查資料）、files（會建立或修改檔案）、external（會對外動作，例如寄信）。寫 none 的工作會在只能讀的狀態下進行。',
+                 '這個群組設定不驗收：成員回報完成、說交的檔案也在，就算完成，Zook 不會請人驗收。使用者沒有要求時，不要另外建立查核或驗收的工作。連續三次沒完成就停下來交給使用者。' if unchecked else
                  '每項工作完成後，Zook 會請另一家模型的成員依「怎樣算完成」驗收；沒通過會帶著意見重做，連續三次沒完成就停下來交給使用者。',
                  '使用者可能要先確認你的分工才會開始；這不需要你處理。真的有方向要使用者拍板（例如要選哪個方案），用 zook_task_gate，只讓相關的工作等。',
                  '建立好就簡短告訴使用者你怎麼分工，然後結束這一輪。不要等待、不要查詢進度；有結果時 Zook 會再叫醒你。']

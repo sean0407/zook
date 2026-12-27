@@ -1,4 +1,4 @@
-# 任務引擎, checking and deciding: every finished task is checked by a member of another vendor, a task that does not finish is
+# 任務引擎, checking and deciding: every finished task is checked by a member of another vendor (unless 驗收方式 is 不驗收), a task that does not finish is
 # tried again with what went wrong (three times at most, then it waits for the user), the host can ask the user to decide
 # something (only the tasks that depend on it wait), and new tasks wait for the user's 「照這個做」. Loaded by backend/server.py into one shared namespace; TaskChecks is mixed into App.
 TASK_FAILS = 3          # tries in a row before a task stops and waits for the user
@@ -257,7 +257,7 @@ def task_route(handler, store, group, parts):
             task.update(status='done', note=TASK_CUT_ACCEPTED if cut else '你看過後接受了結果（沒有經過另一家驗收）。'); task['verify'] = dict(task.get('verify') or {}, state='accepted'); task.pop('reviewSince', None)
             if cut: task.update(acceptedCut=True, acceptedAt=NOW()); task.pop('resumed', None)
         elif reported and (task.get('verify') or {}).get('verdict') != 'fail':
-            task.update(status='verifying', verify=verify_again(task)); task.pop('note', None)  # the work is done: only the check runs again
+            task.pop('note', None); task_to_check(store, group, task, verify_again(task))  # the work is done: only the check runs again
         else:
             # A new series: the count starts again, the history stays. What waits for it waits again.
             task.update(status='pending' if task.get('deps') or task.get('gate') else 'ready', failures=0, confirmed=True if task['attempts'] else task.get('confirmed', True)); task.pop('note', None)  # never started: it still needs 「照這個做」
@@ -359,7 +359,7 @@ class TaskChecks:
                     work = next((a for a in reversed(task['attempts']) if a.get('state') == 'reported'), {})
                     task_failed_attempt(task, '%s 驗收沒有通過：%s' % (who, check.get('reasons') or ''), store.find('jobs', work.get('jobId')) if work.get('jobId') else None)
                 elif len(check.get('tried', [])) < 1:  # no verdict: once more, with another member when there is one
-                    task['verify'] = dict(state='waiting', tried=check.get('tried', []) + [check['bot']], need=check.get('need') or {})
+                    task_to_check(store, group, task, dict(state='waiting', tried=check.get('tried', []) + [check['bot']], need=check.get('need') or {}))
                 else: check['state'] = 'missing'; task['status'] = 'stuck'; task['note'] = '驗收兩次都沒有完成（最後是 %s），停下來等你決定。工作本身已經回報完成。' % who
             if group: task_board_update(store, group)
             store.save()

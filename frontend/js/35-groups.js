@@ -78,7 +78,8 @@
     const families = members.map(botFamily), one = members.length >= 2 && families.every(f => f && f === families[0]);
     const el = form.querySelector('[data-group-problem]'), hint = form.querySelector('[data-group-hint]');
     if (el) { el.textContent = problem; el.hidden = !problem; }
-    const words = [one && mode === 'auto' ? `成員都是 ${providerShort(families[0])}，沒有跨家驗收：結果要你自己看，或加一位別家的 Bot。` : '', mode === 'auto' && form.elements.checkMode?.value !== 'pick' ? '「自動」討論方式會另外請別家成員驗收每一項工作，不受「驗收方式」影響（指定查核員除外）。' : '', splitNoHost(form, mode, host, members)].filter(Boolean).join(' ');
+    const unchecked = form.elements.checkMode?.value === 'none';
+    const words = [one && mode === 'auto' && !unchecked ? `成員都是 ${providerShort(families[0])}，沒有跨家驗收：結果要你自己看，或加一位別家的 Bot。` : '', mode === 'auto' && unchecked ? '成員交出後就算完成，不另外驗收，結果要你自己看；說交了卻找不到的檔案，仍會請它補存。' : mode === 'auto' && form.elements.checkMode?.value !== 'pick' ? '「自動」討論方式會另外請別家成員驗收每一項工作；「驗收方式」只有「不驗收」和「指定查核員」會影響它。' : '', splitNoHost(form, mode, host, members)].filter(Boolean).join(' ');
     if (hint) { hint.textContent = words; hint.hidden = !words; }
     const check = form.querySelector('[data-check-hint]'), said = mode === 'auto' ? '' : checkHint(form, ids, host || '');
     if (check) { check.textContent = said; check.hidden = !said; }
@@ -240,7 +241,7 @@
       '在下方說出要完成的事，例如「整理這三份報價，做成一張比較表」。',
       `${esc(hostName)} 會把工作拆成幾項，列在對話裡的「任務板」：每項寫明誰負責、做到哪裡，最上面的「下一步」會說要不要你做什麼。`,
       '工作排好後，要你按「照這個做」才會開始；不想做就按「不要，停止」。',
-      '成員各自做，交出後由別家的模型驗收；全部完成後主持人整理結果。'
+      `成員各自做，${checkModeOf(g) === 'none' ? '交出後就算完成，不另外驗收' : '交出後由別家的模型驗收'}；全部完成後主持人整理結果。`
     ] : [
       `目前的討論方式是「${esc(opt.name)}」：${esc(opt.hint)}。`,
       host ? `主持人是 ${esc(host.name)}，負責開場分派、收斂討論和總結。` : '沒有設主持人：按上方群組名稱可以指定一位。',
