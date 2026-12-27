@@ -97,9 +97,9 @@ class Command(unittest.TestCase):
 
 class Workflow(unittest.TestCase):
     def test_parts_match_the_matrix(self):
-        unit = job('unit'); total = re.search(r'run_tests\.py --shard \$\{\{ matrix\.shard \}\}/(\d+)\s*$', unit, re.M)
-        self.assertTrue(total); self.assertEqual(shards(), list(range(1, int(total.group(1)) + 1)))
-        self.assertIn('fail-fast: false', unit); self.assertNotIn('continue-on-error', unit)
+        self.assertIn('run_tests.py --shard ${{ matrix.shard }}/${{ strategy.job-total }}\n', job('unit'))  # the number of parts follows the matrix
+        self.assertEqual(shards(), list(range(1, len(shards()) + 1)))
+        self.assertIn('fail-fast: false', job('unit')); self.assertNotIn('continue-on-error', job('unit'))
 
     def test_required_check_needs_every_part(self):
         gate = job('test')
