@@ -309,6 +309,91 @@ class KeysMoveTest(unittest.TestCase):
     def test_removing_a_custom_cli_deletes_its_keys(self):
         m.keys_move(self.store); self.assertEqual(self.req('POST', '/api/accounts/custom-mine/remove', {})[0], 200); self.assertEqual((self.store.data['customProviders'], len(self.kept())), ([], 2))
 
+    # ---- 「讀不到」 is never taken for 「沒有」
+    def locked(self): m._secret_cache.clear(); return patch.object(m, '_secret_read', lambda ident: None)
+    def one(self, ident): return next(x for x in m.inventory_for(self.store)['mcp'] if x['id'] == ident)
+
+    def signed_in(self, life=3600):
+        """A connector and Google, both signed in and in use."""
+        tokens = dict(access='FAKEaccess-1', refresh='FAKErefresh-1', expiresAt=time.time() + life, life=3600, secret=''); info = dict(clientId='client', tokenEndpoint='https://svc.example/token', local=False)
+        for ident in ('a' * 32, 'b' * 32): m.blob_set(ident, tokens)
+        url = 'https://svc.example/mcp'; self.store.data['connectors'] = [dict(self.web, url=url, oauth=dict(info, secretId='a' * 32, url=url, resource=url))]
+        self.store.data['settings'].update(google=dict(info, secretId='b' * 32, email='me@example.com'), sharedMcp=['zook:web', m.GOOGLE_ID]); self.store.save()
+
+    def test_a_sign_in_that_cannot_be_read_is_not_signed_out(self):
+        self.signed_in(); before, kept = self.disk(), self.kept(); record = self.store.data['connectors'][0]
+        with self.locked():
+            self.assertEqual((m.oauth_access(self.store, record), m.google_access(self.store)), ('', '')); found = m.inventory_for(self.store)
+            for ident in ('zook:web', m.GOOGLE_ID):
+                one = next(x for x in found['mcp'] if x['id'] == ident); self.assertTrue(one['needsKey'] and one['keyLater'], ident); self.assertFalse(one['needsLogin'] or one.get('needsSetup'), ident)
+                self.assertEqual(m.runtime_module().test_connection(ident, found)['error'], m.KEY_LATER)
+            with self.assertRaisesRegex(ValueError, '稍後再試'): m.google_begin(self.app, '', '', False, add=True)
+        self.assertEqual((self.disk(), self.kept()), (before, kept)); self.assertEqual((m.oauth_access(self.store, record), m.google_access(self.store)), ('FAKEaccess-1', 'FAKEaccess-1'))  # and works again by itself
+        self.assertFalse(self.one('zook:web')['keyLater'] or self.one(m.GOOGLE_ID).get('keyLater'))
+        for file in self.keys.iterdir(): file.unlink()
+        m._secret_cache.clear(); m.oauth_access(self.store, record); m.google_access(self.store)  # surely gone: this one is a sign-out
+        self.assertTrue(self.store.data['connectors'][0]['oauth']['needsLogin'] and self.store.data['settings']['google']['needsLogin'])
+
+    def test_renewed_tokens_are_kept_until_the_keychain_takes_them(self):
+        answers = lambda *a, form=None, **k: (200, {}, dict(access_token='FAKEaccess-2', refresh_token='FAKErefresh-2', expires_in=3600)) if form['refresh_token'] == 'FAKErefresh-1' else (400, {}, {'error': 'invalid_grant'})
+        for broken in ('reads', 'writes'):
+            self.signed_in(life=60); before = self.disk(); record = self.store.data['connectors'][0]; now = [False]; read, write = m._secret_read, m._secret_write
+            def answer(*a, **k): now[0] = True; m._secret_cache.clear() if broken == 'reads' else None; return answers(*a, **k)  # it is locked while the service answers
+            def writes(ident, value):
+                if now[0]: raise OSError('locked')
+                write(ident, value)
+            with patch.object(m, '_oauth_request', answer), patch.object(m, '_secret_read', lambda ident: None if now[0] and broken == 'reads' else read(ident)), patch.object(m, '_secret_write', writes):
+                for _ in range(2): self.assertEqual(m.oauth_access(self.store, record), 'FAKEaccess-2', broken)
+                self.assertEqual(self.disk(), before)
+            m._secret_cache.clear(); self.assertEqual(m.blob_get('a' * 32)['refresh'], 'FAKErefresh-1')  # nothing was written over
+            self.assertEqual(m.oauth_access(self.store, record), 'FAKEaccess-2'); m._secret_cache.clear(); self.assertEqual(m.blob_get('a' * 32)['refresh'], 'FAKErefresh-2', broken)
+        self.signed_in(life=60)
+        def leaves(*a, **k): m.blob_delete('c' * 32); self.store.data['connectors'][0].pop('oauth'); m.blob_delete('a' * 32); return answers(*a, **k)
+        with patch.object(m, '_oauth_request', leaves): self.assertEqual(m.oauth_access(self.store, copy.deepcopy(self.store.data['connectors'][0])), '')  # signed out meanwhile: not brought back
+        self.assertIsNone(m.blob_get('a' * 32))
+
+    def test_a_value_half_of_which_cannot_be_read_is_not_written_over(self):
+        ident = 'a' * 32; m.blob_set(ident, dict(v=1)); old = m._secret_read(m._blob_part_id(ident, 0, 0)); m.blob_set(ident, dict(v=2)); m.secret_set(m._blob_part_id(ident, 0, 0), old)  # Zook ended before the old one was deleted
+        kept = {p.name: p.read_text() for p in self.keys.iterdir()}; self.store.data['settings']['note'] = ident; self.store.save(); m.key_note(ident, 1); real = m._secret_read
+        m._secret_cache.clear()
+        with patch.object(m, '_secret_read', lambda x: None if x == m._blob_part_id(ident, 0, 1) else real(x)):
+            self.assertIsNone(m.blob_get(ident)); self.assertTrue(m.blob_unread(ident))  # the older value is not taken for it
+            with self.assertRaises(RuntimeError): m.blob_set(ident, dict(v=3))
+            m.keys_settle(self.store); self.assertEqual(self.notes(), {ident: 1})
+        self.assertEqual({p.name: p.read_text() for p in self.keys.iterdir()}, kept); m._secret_cache.clear(); self.assertEqual(m.blob_get(ident), dict(v=2))
+
+    def test_a_key_from_the_form_that_cannot_be_read_starts_nothing(self):
+        for key in 'cd': m.secret_set(key * 32, 'FAKEform-12345678')
+        base = dict(self.old, command='/usr/bin/true', env={})
+        self.store.data['connectors'] = [dict(base, id='main', name='M', secretName='API_KEY', secretId='c' * 32), dict(base, id='more', name='N', moreSecrets={'OTHER_KEY': 'd' * 32}), dict(self.web, id='head', name='H', url='https://svc.example/mcp', secretId='c' * 32)]
+        self.store.data['settings']['gmail'] = dict(address='me@example.com', secretId='c' * 32); self.store.save(); before = self.disk()
+        with self.locked():
+            found = m.inventory_for(self.store)
+            for ident in ('zook:main', 'zook:more', 'zook:head', m.GMAIL_ID):
+                one = next(x for x in found['mcp'] if x['id'] == ident); self.assertTrue(one['needsKey'] and one['keyLater'], ident); self.assertFalse(one.get('needsSetup'), ident)
+                self.assertEqual(found['_private']['mcp'][ident]['missingKey'], m.KEY_LATER, ident)
+                with patch('subprocess.Popen', side_effect=AssertionError('started')): self.assertEqual(m.runtime_module().test_connection(ident, found)['error'], m.KEY_LATER, ident)
+        self.assertEqual(self.disk(), before); m._secret_cache.clear(); found = m.inventory_for(self.store)
+        for ident in ('zook:main', 'zook:more', 'zook:head', m.GMAIL_ID): self.assertNotIn('missingKey', found['_private']['mcp'][ident])
+
+    def test_an_account_whose_key_cannot_be_read_is_not_added_again(self):
+        m.secret_set('e' * 32, 'FAKEaccount-12345678'); account = dict(id='e' * 32, provider='codex', name='Work', type='key'); self.store.data['accounts'] = [account]; self.store.save()
+        with self.locked():
+            with self.assertRaises(RuntimeError) as seen: m.provider_env('codex', account)
+            self.assertIn('稍後再試', str(seen.exception)); self.assertNotIn('重新新增', str(seen.exception)); self.assertEqual(m.account_view(account)['status'], 'unknown')
+        m._secret_cache.clear(); self.assertEqual(m.account_view(account)['status'], 'logged_in'); self.assertIn('FAKEaccount-12345678', m.provider_env('codex', account).values())
+        m.secret_delete('e' * 32); self.assertEqual(m.account_view(account)['status'], 'not_logged_in')
+        with self.assertRaisesRegex(RuntimeError, '重新新增'): m.provider_env('codex', account)
+
+    def test_a_mail_schedule_waits_for_the_keychain(self):
+        self.signed_in(); m.secret_set('c' * 32, 'FAKEgmail-12345678'); bot = self.store.data['bots'][0]['id']; st = self.store.data['settings']
+        self.store.data['schedules'] = [dict(id='s1', botId=bot, on=True, trigger='mail', content='x', mailState={'uid': 5})]
+        for gmail in (None, dict(address='me@example.com', secretId='c' * 32)):
+            if gmail: st['gmail'] = gmail
+            self.store.save(); before = self.disk()
+            with self.locked(): self.app._trigger_look('s1', time.time(), {})
+            self.assertEqual(self.disk(), before)
+
     def test_a_backup_and_a_restore(self):
         m.keys_move(self.store); name = m.backup_write(self.store, 'manual', self.store.data); self.assertNotIn('FAKE', json.dumps(m.backup_read(m.backup_path(self.store, name))))
         self.assertEqual(self.req('POST', '/api/backups/%s/restore' % name, {})[0], 200); self.works(); self.moved()

@@ -314,7 +314,7 @@ def provider_env(provider, account=None):
             settings.write_text(json.dumps({'security': {'auth': {'selectedType': 'gemini-api-key'}}}), encoding='utf-8')
     if account.get('type') == 'key':
         key = secret_get(account['id'])
-        if not key: raise RuntimeError('找不到帳號「%s」的 API 金鑰，請到「各模型使用量」頁重新新增。' % account.get('name', ''))
+        if not key: raise RuntimeError(('暫時讀不到帳號「%s」的 API 金鑰（鑰匙圈鎖住或沒有回應）。金鑰還在，請解鎖鑰匙圈，稍後再試。' if secret_unread(account['id']) else '找不到帳號「%s」的 API 金鑰，請到「各模型使用量」頁重新新增。') % account.get('name', ''))
         for name in ACCOUNT_KEYS.get(provider, ()): env[name] = key
     return env
 
@@ -324,7 +324,7 @@ def account_view(account):
     provider = account['provider']
     item = dict(id=account['id'], name=account['name'], type=account['type'], status='unknown', method='', plan='', email='', workspace='')
     if account['type'] == 'key':
-        item.update(status='logged_in' if secret_get(account['id']) else 'not_logged_in', method='API 金鑰')
+        item.update(status='logged_in' if secret_get(account['id']) else 'unknown' if secret_unread(account['id']) else 'not_logged_in', method='API 金鑰')
         return item
     full = account_status(provider, account)
     item.update({k: full.get(k, '') for k in ('status', 'method', 'plan', 'email', 'workspace')})

@@ -134,6 +134,13 @@ def _marker(texts, known=()):
     return put, found
 
 
+KEYS_LATER = '現在讀不到鑰匙圈（鎖住或沒有回應），這次沒有動作。原本的金鑰和登入都還在；請解鎖鑰匙圈，稍後再試。'
+
+
+class KeyLater(RuntimeError):
+    """The Keychain could not be read just now: never taken for a key that is not there."""
+
+
 def connector_hidden(record, known=()):
     """(the connector with a mark where a key is, {number: key}). Nothing is saved. Numbers go on after the ones in the settings and in
     known. The keys are only those written out in the record: ones already in the Keychain have a mark, and connector_values reads them."""
@@ -269,7 +276,8 @@ def keys_settle(store):
     _keys_by.end = time.monotonic() + KEYS_SETTLE_SECONDS; late = lambda: time.monotonic() >= _keys_by.end
     for ident, pieces in notes.items():
         if ident in used:
-            now = _blob_group(ident) if pieces and not late() else None
+            try: now = _blob_group(ident) if pieces and not late() else None
+            except KeyLater: now = None
             if late() or pieces and not now: left[ident] = pieces; continue  # the Keychain cannot be read now
             parts = [_blob_part_id(ident, i, 1 - now[1]) for i in range(pieces)]
         else: parts = [_blob_part_id(ident, i, group) for group in (0, 1) for i in range(pieces)] or [ident]
