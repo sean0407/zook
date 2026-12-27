@@ -1,5 +1,5 @@
-# Connectors keep no key in the data: a key typed into the command, the address or an environment variable goes to the Keychain and
-# the data has a mark, 【已存金鑰1】, in its place. Also what must happen once when asked for several times together.
+# Connectors and custom CLIs keep no key in the data: a key typed into the command, the address or an environment variable goes to the
+# Keychain and the data has a mark, 【已存金鑰1】, in its place. What an earlier version left written out is moved once (keys_move). Also what must happen once when asked for several times together.
 # Loaded by backend/server.py into one shared namespace.
 _flow_lock = threading.Lock()
 
@@ -120,20 +120,27 @@ def command_keys_out(command, put):
     return text if same else ' '.join(w if re.fullmatch(r'[\w@%+=:,./【】-]+', w) else shlex.quote(w) for w in out)
 
 
-def connector_hidden(record, known=()):
-    """(the connector with a mark where a key is, {number: key}). Nothing is saved. Numbers go on after the ones in the settings and in
-    known. The keys are only those written out in the record: ones already in the Keychain have a mark, and connector_values reads them."""
-    out, found, numbers = copy.deepcopy(record), {}, {}
-    for key in ('command', 'url'):
-        if not isinstance(out.get(key) or '', str): out[key] = ''  # one odd record must not stop the page or a backup
-    if out.get('env'): out['env'] = {str(k): str(v) for k, v in out['env'].items()} if isinstance(out['env'], dict) else {}
-    env = out.get('env') or {}
-    texts = [out.get('command') or '', out.get('url') or ''] + list(env.values())
+def _marker(texts, known=()):
+    """(put, found): put(key) gives the mark that stands for a key and notes it in found, {number: key}. Numbers go on after the ones in
+    the texts and in known."""
+    found, numbers = {}, {}
     last = max([int(n) for text in texts for n in KEY_MARK.findall(text)] + [int(n) for n in known] + [0])
     def put(value, name=''):
         if not value or KEY_MARK.search(value): return value
         number = numbers.setdefault(value, str(last + len(numbers) + 1)); found[number] = value
         return '【已存金鑰%s】' % number
+    return put, found
+
+
+def connector_hidden(record, known=()):
+    """(the connector with a mark where a key is, {number: key}). Nothing is saved. Numbers go on after the ones in the settings and in
+    known. The keys are only those written out in the record: ones already in the Keychain have a mark, and connector_values reads them."""
+    out = copy.deepcopy(record)
+    for key in ('command', 'url'):
+        if not isinstance(out.get(key) or '', str): out[key] = ''  # one odd record must not stop the page or a backup
+    if out.get('env'): out['env'] = {str(k): str(v) for k, v in out['env'].items()} if isinstance(out['env'], dict) else {}
+    env = out.get('env') or {}
+    put, found = _marker([out.get('command') or '', out.get('url') or ''] + list(env.values()), known)
     if out.get('command'): out['command'] = command_keys_out(out['command'], put)
     if out.get('url'): out['url'] = _keys_out(out['url'], put)
     if env: out['env'] = {k: put(v) if key_named(k) and not _key_plain(v, k) else _script_out(_keys_out(v, put), put) for k, v in env.items()}
@@ -220,17 +227,20 @@ def connector_copy_save(store, name, config, ident):
 
 def keys_settle(store):
     """At the start, before anything else uses the Keychain: what was being written there when Zook ended (oauth.py, key_note) and
-    nothing uses is deleted. One that cannot be deleted now is tried again at the next start."""
+    nothing uses is deleted. One that cannot be deleted now is tried again at the next start, and so is what is left when the Keychain
+    has not answered for KEYS_SETTLE_SECONDS: opening never waits longer for it."""
     path, notes = store.dir / KEY_NOTES, key_notes(store.dir)
     if store.data['settings'].get('recovered'): notes = {}  # the data is an older copy: a key it does not name may still be wanted
-    used, left = json.dumps([store.data.get(k) for k in ('settings', 'connectors', 'accounts')]), {}
+    used, left = json.dumps([store.data.get(k) for k in ('settings', 'connectors', 'accounts', 'customProviders')]), {}
+    _keys_by.end = time.monotonic() + KEYS_SETTLE_SECONDS; late = lambda: time.monotonic() >= _keys_by.end
     for ident, pieces in notes.items():
         if ident in used:
-            now = _blob_group(ident) if pieces else None
-            if pieces and not now: left[ident] = pieces; continue  # the Keychain cannot be read now
+            now = _blob_group(ident) if pieces and not late() else None
+            if late() or pieces and not now: left[ident] = pieces; continue  # the Keychain cannot be read now
             parts = [_blob_part_id(ident, i, 1 - now[1]) for i in range(pieces)]
         else: parts = [_blob_part_id(ident, i, group) for group in (0, 1) for i in range(pieces)] or [ident]
-        if not all([secret_delete(x) for x in parts]): left[ident] = pieces
+        if not all([not late() and secret_delete(x) for x in parts]): left[ident] = pieces
+    del _keys_by.end
     try:
         if left: _write_whole(path, json.dumps(left))
         elif path.exists(): path.unlink()
@@ -249,7 +259,7 @@ CUSTOM_LINES = ('args', 'model_args', 'install', 'login', 'status')
 
 
 def custom_no_key(item, old):
-    """A custom CLI is saved as it is typed, so a key is not taken there. What was already saved may stay as it is."""
+    """A custom CLI gets its keys on its command line, where other programs can see them, so a new one is not taken. What was already saved may stay as it is."""
     found = []
     def look(value, name):
         if not re.match(r'["\']?(?:[/~.`]|\$\(|https?:)', value): found.append(value)
@@ -257,3 +267,141 @@ def custom_no_key(item, old):
     for key in CUSTOM_LINES:
         if item.get(key) != (old or {}).get(key): command_keys_out(item.get(key) or '', look)
     if found: raise ValueError('指令或參數裡有金鑰，沒有儲存。請先在終端機用這個 CLI 自己的方式登入或設定金鑰，再把金鑰從這裡拿掉。')
+
+
+def custom_hidden(item, known=()):
+    """(the custom CLI with a mark where a key is, {number: key}). A key is kept just as it is written in its line, quotes and all, so the
+    line with the keys put back is the very same text, whatever then reads it (shlex, or bash for the install command)."""
+    out = dict(item); lines = [k for k in CUSTOM_LINES if isinstance(item.get(k), str)]
+    put, found = _marker([item[k] for k in lines], known)
+    def seen(text): left = []; command_keys_out(text, lambda value, name: left.append(value) or value); return sorted(left, key=len, reverse=True)
+    for key in lines:
+        if not seen(item[key]): continue
+        out[key] = _script_out(_keys_out(item[key], put), put)
+        for value in seen(out[key]): out[key] = out[key].replace(value, put(value))
+    return out, found
+
+
+def custom_open(item, *lines, again=True):
+    """The custom CLI with its keys back in the lines named. Raises RuntimeError when one is missing: a mark is never used in its place."""
+    marks = {n for k in lines if isinstance(item.get(k), str) for n in KEY_MARK.findall(item[k])} if item.get('custom') else ()
+    if not marks: return item
+    values = blob_get(item.get('private')) or {}
+    if not marks <= set(values) and again:  # the Keychain may only have been locked the last time
+        with _secret_lock: _secret_cache.clear()
+        values = blob_get(item.get('private')) or {}
+    if not marks <= set(values):
+        raise RuntimeError('讀不到自訂 CLI「%s」的金鑰（不在這台 Mac，或鑰匙圈鎖住了）。請重新設定金鑰：在終端機用這個 CLI 自己的方式設定，再到「編輯設定」把【已存金鑰%s】拿掉。' % (item.get('name') or '', min(marks - set(values), key=int)))
+    return dict(item, **{k: keys_in(item[k], values) for k in lines if isinstance(item.get(k), str)})
+
+
+P.OPEN_KEYS[0] = custom_open
+
+
+def custom_key_issue(item):
+    try: custom_open(item, *CUSTOM_LINES, again=False); return ''
+    except RuntimeError as exc: return str(exc)
+
+
+def custom_keys(provider):
+    """The keys kept for this custom CLI, as they are written and as a shell reads them, longest first."""
+    def read(value):
+        try: return ' '.join(shlex.split(value))
+        except ValueError: return value.strip('"\'')
+    values = (blob_get((P.spec(_active['data'], provider) or {}).get('private')) or {}).values()
+    return sorted({x for v in values for x in (v, read(v)) if x}, key=len, reverse=True)
+
+
+def custom_save(store, body):
+    """A custom CLI added or edited in the window. A mark stands for a key it already has; a new key is not taken (custom_no_key)."""
+    with store.lock: before = copy.deepcopy(P.spec(store.data, str(body.get('id'))) or {})
+    values = (blob_get(before.get('private')) or {}) if any(isinstance(body.get(k), str) and body[k].strip() != before.get(k) for k in CUSTOM_LINES) else {}
+    with store.lock:
+        item = P.validate_custom(body, set(P.CATALOG) | {c['id'] for c in P.custom_list(store.data)}); old = P.spec(store.data, item['id']) or {}
+        for key in CUSTOM_LINES:  # a form opened before the keys were moved sends the line with its key
+            if values and old.get('private') == before.get('private') and item[key] == keys_in(old.get(key) or '', values): item[key] = old[key]
+        custom_no_key(item, old)
+        marks = lambda x: {n for k in CUSTOM_LINES for n in KEY_MARK.findall(x.get(k) or '')}
+        if marks(item) - marks(old): raise ValueError('找不到【已存金鑰%s】，請把它拿掉再儲存。' % min(marks(item) - marks(old), key=int))
+        private, was = old.get('private') or '', store.data['customProviders']
+        store.data['customProviders'] = [c for c in P.custom_list(store.data) if c['id'] != item['id']] + [dict(item, private=private) if private and marks(item) else item]
+        try: store.save()
+        except Exception: store.data['customProviders'] = was; raise
+    if private and not marks(item): blob_delete(private)
+    return item
+
+
+# ---- Keys an earlier version left written out in the data: moved once, at the start or after a restore, in the background.
+KEYS_MOVE_SECONDS, KEYS_SETTLE_SECONDS = 20, 5
+_keys_by, _keys_move_lock = threading.local(), threading.Lock()
+
+
+def secret_wait():
+    """How long one call to the Keychain may take: 20 seconds, and in keys_move no longer than what is left of its time."""
+    return max(0.05, min(20, getattr(_keys_by, 'end', float('inf')) - time.monotonic()))
+
+
+def keys_move_soon(store): threading.Thread(target=keys_move, args=(store,), daemon=True).start()
+
+
+def keys_move(store, limit=KEYS_MOVE_SECONDS):
+    """Each connector and custom CLI with a key in its settings, on its own: the key is written to the Keychain, read back, and only then
+    is the data saved with a mark in its place. Whatever fails, that one stays as it was, still works, and is tried again at the next start."""
+    with _keys_move_lock:
+        _keys_by.end = time.monotonic() + limit
+        try:
+            with store.lock: todo = [(kind, x['id'], x.get('name')) for kind in _KEYS_OF for x in store.data.get(kind) or [] if isinstance(x, dict) and isinstance(x.get('id'), str)]
+            left = [str(name or '沒有名稱') for kind, ident, name in todo if not _key_move(store, kind, ident)]
+        finally: del _keys_by.end
+        with store.lock: _keys_told(store, left)
+
+
+_KEYS_OF = dict(connectors=connector_hidden, customProviders=custom_hidden)
+
+
+def _key_move(store, kind, ident):
+    """True when no key is left written out in this one."""
+    at = lambda: next((i for i, x in enumerate(store.data.get(kind) or []) if isinstance(x, dict) and x.get('id') == ident), None)
+    for _ in range(3):  # again when it was edited meanwhile
+        with store.lock: old = copy.deepcopy(store.data[kind][at()]) if at() is not None else None
+        if not old: return True
+        blob = ''
+        try:
+            if not _KEYS_OF[kind](old)[1]: return True
+            known = blob_get(old['private']) if old.get('private') else {}
+            new, found = _KEYS_OF[kind](old, known)  # known is None when the Keychain cannot be read: an error, so it stays
+            keep = dict(known, **found)
+            if time.monotonic() >= _keys_by.end or not _key_back(kind, new, keep, old): return False
+            blob = ID(); blob_set(blob, keep)
+            if blob_get(blob) != keep: raise RuntimeError('Keychain')
+        except Exception: blob_delete(blob); return False  # what cannot be deleted now is at the next start (keys_settle)
+        with store.lock:
+            here = at(); same = here is not None and store.data[kind][here] == old
+            if same:
+                rows = store.data[kind]; was = rows[here]; rows[here] = dict(new, private=blob)
+                try: store.save()
+                except Exception: rows[here] = was; return False  # the new item is not deleted here: the data on the disk may already name it (keys_settle)
+        if same: key_noted(blob); blob_delete(old.get('private')); return True
+        blob_delete(blob)
+    return False
+
+
+def _key_back(kind, new, values, old):
+    """Whether the settings with the keys put back are what they were."""
+    def back(x): return keys_in(x, values) if isinstance(x, str) else [back(y) for y in x] if isinstance(x, list) else {k: back(v) for k, v in x.items()} if isinstance(x, dict) else x
+    if kind != 'connectors': return back(new) == old
+    words = lambda x: shlex.split(x.get('command') or '')  # a command may have been written again with other quotes
+    return back(dict(new, command='')) == dict(old, command='') and back(words(new)) == words(old)
+
+
+def _keys_told(store, left):
+    """Lock held. Said once, until it has worked."""
+    st = store.data['settings']
+    if bool(left) == bool(st.get('keysMoveTold')): return
+    if left:
+        st['keysMoveTold'] = True; text = '「%s」%s的舊金鑰還沒搬進鑰匙圈。照常可以用，下次打開 Zook 會再試。' % (left[0][:40], '等 %d 項' % len(left) if len(left) > 1 else '')
+        log_activity(store, 'setting', text, by='Zook'); app = getattr(store, 'notice_app', None)
+        if app is not None: app.notify('舊金鑰還沒搬進鑰匙圈', text, 'page', 'activity', '', always=True)
+    else: st.pop('keysMoveTold')
+    try: store.save()
+    except Exception: pass  # tried again by itself (chatfiles.py, save_again)

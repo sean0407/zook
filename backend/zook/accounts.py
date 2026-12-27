@@ -250,7 +250,7 @@ def _secret_write(account_id, value):
         with os.fdopen(fd, 'w') as f: f.write(value)
         return
     command = 'add-generic-password -U -s %s -a %s -w %s\n' % (shlex.quote(KEYCHAIN_SERVICE), account_id, shlex.quote(value))
-    p = subprocess.run(['/usr/bin/security', '-i'], input=command.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+    p = subprocess.run(['/usr/bin/security', '-i'], input=command.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=secret_wait())  # connkeys.py
     if p.returncode != 0 or _secret_read(account_id) != value:
         secret_delete(account_id); raise RuntimeError('無法把 API 金鑰存進鑰匙圈。')
 
@@ -276,7 +276,7 @@ def _secret_read(account_id):
         except OSError: return ''
     try:
         p = subprocess.run(['/usr/bin/security', 'find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', account_id, '-w'],
-                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=secret_wait())
     except (OSError, subprocess.TimeoutExpired): return ''
     return p.stdout.decode('utf-8', 'replace').strip() if p.returncode == 0 else ''
 
@@ -292,7 +292,7 @@ def secret_delete(account_id):
         except OSError: return False
         return True
     try: p = subprocess.run(['/usr/bin/security', 'delete-generic-password', '-s', KEYCHAIN_SERVICE, '-a', account_id],
-                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=secret_wait())
     except (OSError, subprocess.TimeoutExpired): return False
     return p.returncode in (0, 44)  # 44: no such item
 
@@ -338,6 +338,7 @@ def account_status(provider, account=None):
     item = dict(id=provider, name=s.get('name', provider), installed=bool(path), status='not_installed' if not path else 'unknown', method='', plan='', email='',
                 kind=s.get('kind', ''), custom=bool(s.get('custom')), tools=bool(s.get('tools')), path=path or '', loginNote=s.get('login_note', ''))
     if not path: return item
+    if s.get('custom'): item['keyIssue'] = custom_key_issue(s)  # connkeys.py
     try:
         if s.get('kind') == 'grok':
             p = subprocess.run([path, 'models'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=15)
@@ -366,8 +367,9 @@ def account_status(provider, account=None):
             if s.get('signed_in_file'):  # only whether the CLI has signed in; the file is never opened
                 signed_in = os.path.exists(os.path.expanduser(s['signed_in_file'])) or bool(env.get('GEMINI_API_KEY'))
                 item.update(status='logged_in' if signed_in else 'not_logged_in', method='Google 帳號' if signed_in else '')
+            elif item.get('keyIssue'): pass  # not run with a mark in place of its key
             elif s.get('status'):
-                p = subprocess.run(shlex.split(s['status']), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+                p = subprocess.run(shlex.split(custom_open(s, 'status')['status']), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
                 item['status'] = 'logged_in' if p.returncode == 0 else 'not_logged_in'
             else: item['status'] = 'installed'
         elif provider == 'claude':
@@ -418,7 +420,7 @@ class LoginFlow:
     def __init__(self, provider, args, account=None, failure='登入沒有完成。請重試，或在終端機執行登入指令查看詳細訊息。', kind='', done=None):
         self.provider, self.lines, self.state, self.error = provider, [], 'running', ''
         self.failure, self.kind, self.done = failure, kind, done  # done: run once it succeeded, before that is said; kind: 'install' or 'update' for an install flow (#424: what the toast says)
-        self.started = time.time(); self.lock = threading.Lock()
+        self.started = time.time(); self.lock = threading.Lock(); self.keys = custom_keys(provider)  # connkeys.py: taken out of what it prints
         self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                      env=provider_env(provider, account), start_new_session=True)
         self.reader = threading.Thread(target=self._read, daemon=True); self.reader.start()
@@ -427,6 +429,7 @@ class LoginFlow:
     def _read(self):
         for raw in iter(self.proc.stdout.readline, b''):
             line = ANSI.sub('', raw.decode('utf-8', 'replace')).strip()
+            for key in self.keys: line = line.replace(key, '【金鑰】')
             if line:
                 with self.lock: self.lines = (self.lines + [line[:8000]])[-40:]
 
@@ -706,7 +709,7 @@ def login_args(provider, method):
             hit = next((argv for m, _, argv in s['login'] if m == method), None)
             if not hit: raise ValueError('登入方式無效。')
             return [path] + hit
-        if s.get('login'): return shlex.split(s['login'])
+        if s.get('login'): return shlex.split(custom_open(s, 'login')['login'])
         raise RuntimeError('這個 CLI 沒有設定登入指令。')
     if provider == 'claude':
         if method not in ('claudeai', 'console'): raise ValueError('登入方式無效。')
@@ -758,7 +761,7 @@ def install_args(provider):
     if not s.get('install'): raise RuntimeError('這個提供者沒有設定安裝指令。')
     if s.get('requires') and not P.find_binary(s['requires']):
         raise RuntimeError('需要先安裝 %s 才能安裝這個 CLI。' % {'npm': 'Node.js（npm）'}.get(s['requires'], s['requires']))
-    return ['/bin/bash', '-lc', s['install']]
+    return ['/bin/bash', '-lc', custom_open(s, 'install')['install']]
 
 
 def logout_args(provider):

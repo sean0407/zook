@@ -28,6 +28,15 @@ def key_note(ident, pieces=0):
         except OSError: pass  # saving the data will say so
 
 
+def key_noted(ident):
+    """The data on the disk names this id now: an earlier version of Zook, which may not know where, does not delete it at its start."""
+    with _notes_lock:
+        notes = key_notes(_active['dir'])
+        if notes.pop(ident, None) is None: return
+        try: _write_whole(_active['dir'] / KEY_NOTES, json.dumps(notes))
+        except OSError: pass
+
+
 def blob_set(blob_id, value):
     """Keep a small dictionary in the Keychain. Its pieces are in one of two groups: a new value goes into the group not in use, first
     piece last, and only then is the old group deleted, so a write that fails leaves what was there."""
