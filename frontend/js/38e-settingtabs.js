@@ -34,7 +34,7 @@
   }
   document.addEventListener('change', async e => {
     if (e.target.dataset.noticeLevel === undefined) return;
-    try { state.data.settings = await post('settings', noticeBody(e.target.value), 'PATCH'); } catch (err) { toast(err.message); render(true); }
+    try { state.data.settings = await post('settings', noticeBody(e.target.value), 'PATCH'); } catch (err) { toast(err.message); render(true); refresh().catch(() => {}); }
   });
 
   // 個人化: 自訂指示 (原「固定規則」), 能力 (上網 and 內建瀏覽器 are one switch), 記憶 (no page of its own any more).
@@ -47,7 +47,7 @@
     if (!web && !image) return;
     const st = state.data.settings, on = e.target.checked;
     const body = web ? {webSearch: on, features: {...(st.features || {}), browser: on}} : {features: {...(st.features || {}), image: on}};
-    try { state.data.settings = await post('settings', body, 'PATCH'); } catch (err) { e.target.checked = !on; toast(err.message); }
+    try { state.data.settings = await post('settings', body, 'PATCH'); } catch (err) { e.target.checked = !on; toast(err.message); refresh().catch(() => {}); }
   });
   function memoryList() {  // a plain list (#298): the Bots keep it; 刪除 was there before and stays
     const mems = [...(state.data.memories || [])].reverse();
@@ -91,5 +91,5 @@
   document.addEventListener('change', async e => {
     if (e.target.dataset.backupAuto === undefined) return;
     const v = e.target.value, backup = v === 'off' ? {auto: false} : {auto: true, every: v};
-    try { state.data.settings = await post('settings', {backup}, 'PATCH'); await loadUpkeep('settings'); } catch (err) { toast(err.message); render(true); }
+    try { state.data.settings = await post('settings', {backup}, 'PATCH'); await loadUpkeep('settings'); } catch (err) { toast(err.message); render(true); refresh().catch(() => {}); }
   });

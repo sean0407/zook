@@ -86,6 +86,13 @@ class Words(unittest.TestCase):
         self.assertIn('data-id="claude::a&quot;1"', account); self.assertNotIn('<button', out); self.assertEqual(none, '')
         self.assertIn("case 'usage-card':", ALL)
 
+    def test_a_switch_shows_what_it_really_is_after_a_failed_save(self):
+        a = ALL.index('    const web = e.target.dataset.webAccess'); handler = ALL[a:ALL.index('\n  });', a)]
+        out = run("let real = false; const said = [], state = {data: {settings: {features: {}}}}, toast = t => said.push(t), box = {dataset: {imageOn: ''}, checked: true};\n"
+                  "const post = async () => { real = true; throw Error('已經改了'); }, refresh = async () => { box.checked = real; };\n"
+                  "(async e => {" + handler + "\n})({target: box}).then(() => setTimeout(() => console.log(JSON.stringify([box.checked, said])), 10));")
+        self.assertEqual(out, [True, ['已經改了']])
+
     def test_every_icon_has_a_line_about_where_it_came_from(self):
         folder = ROOT / 'frontend/icons'; rows = re.findall(r'(?m)^\| `([^`]+)` \|', (folder / 'SOURCES.md').read_text(encoding='utf-8'))
         self.assertEqual(sorted(rows), sorted(p.name for p in folder.glob('*.png')))
