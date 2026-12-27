@@ -90,11 +90,24 @@ def claude_gate_seen(store, env):
     return (store.data.get('claudeGate') or {}).get(claude_gate_key(env)) is True
 
 
+def claude_gate_taken(store, env):
+    """Lock held. How many times the whole Mac was taken back in this Claude setup since Zook started. A reply keeps the number it started
+    with: one that started before the last time cannot give it back when it ends later."""
+    return store.__dict__.setdefault('claude_gate_takes', {}).get(claude_gate_key(env), 0)
+
+
+def claude_gate_moved(store, env, job):
+    """Lock held, just before the reply is sent. The whole Mac was taken back since its access was decided: decided again (app.py)."""
+    return job.get('gateTaken') != claude_gate_taken(store, env)
+
+
 def claude_scope(store, provider, bot, scope, root, workspace, job=None):
     """(scope, folder) for a Claude reply: the whole Mac only once its hook was seen checking a tool in this Claude setup. Until then
     the reply keeps every built-in tool, Bash too (job['gateProbe']), held to its workspace by the gate: the first tool it uses
     leaves the mark, and the next reply has the whole Mac."""
-    with store.lock: seen = claude_gate_seen(store, provider_env(provider, bot_account(bot, provider)))
+    with store.lock:
+        env = provider_env(provider, bot_account(bot, provider)); seen = claude_gate_seen(store, env)
+        if job is not None: job['gateTaken'] = claude_gate_taken(store, env)  # what this was decided on; the reply keeps it to its end
     if scope != 'full' or seen: return scope, root
     if job is not None: job['gateProbe'] = True
     return 'workspace', workspace
@@ -135,7 +148,8 @@ def claude_gate_env(store, env, tools, scope, root, workspace, files=(), group_b
         try:
             if time.time() - old.stat().st_mtime > 86400: old.unlink()
         except OSError: pass
-    gate = [str(folder / secrets.token_hex(12)), secrets.token_hex(16), 0]
+    with store.lock: taken = (job or {}).get('gateTaken', claude_gate_taken(store, env))
+    gate = [str(folder / secrets.token_hex(12)), secrets.token_hex(16), 0, {'taken': taken}]
     env['ZOOK_GATE_MARK'], env['ZOOK_GATE_NONCE'] = gate[0], gate[1]
     if tools and scope != 'full': env['ZOOK_GATE_ROOTS'] = json.dumps([str(root), str(workspace)])
     if 'Bash' in tools and scope != 'full': env['ZOOK_GATE_SHELL'] = '1'  # commands too, with every path in them inside those folders
@@ -148,25 +162,45 @@ def claude_gate_env(store, env, tools, scope, root, workspace, files=(), group_b
     return gate
 
 
-def gate_ran(gate):
-    """gate is [mark file, this CLI's word, how much of the file was read before]: only new lines with this CLI's own word prove its
-    hook checked a tool since (the start of a CLI alone proves nothing). 'did' when Gemini's hook let more than reading through."""
+def gate_lines(gate):
+    """(the whole lines with this CLI's own word added since gate[2], without the word; how much was read)."""
     try:
-        with open(gate[0], 'rb') as f: f.seek(gate[2]); new = f.read(1 << 20)
+        with open(gate[0], 'rb') as f: f.seek(gate[2] or 0); new = f.read(1 << 24)
     except OSError: new = b''
-    gate[2] += len(new)
-    seen = new.split(b'\n')
-    return 'did' if (gate[1] + ':did').encode() in seen else (gate[1] + ':tool').encode() in seen
+    word = (gate[1] + ':').encode()
+    return [l[len(word):].decode('ascii', 'replace') for l in new.split(b'\n')[:-1] if l.startswith(word)], len(new)
 
 
-def claude_gate_after(store, env, gate, used_tools):
-    """After a Claude reply: a built-in tool that ran without its hook leaving the mark means the hook did not run: the whole Mac is taken back."""
-    ran = gate_ran(gate)
+def gate_ran(gate, stopped=False):
+    """gate is [mark file, this CLI's word, how much of the file was read before]: only new lines with this CLI's own word prove its
+    hook checked a tool since (the start of a CLI alone proves nothing). 'did' when Gemini's hook let more than reading through.
+    A kept Claude's reply (live.py) also has [3]['calls']. Then every call that may have reached the hook has to have its own check: a line
+    with its name, or, from a Claude whose hook is not told the name, as many lines as such calls (only while no earlier reply of that CLI
+    used a tool). Whatever cannot be matched counts as not checked. None: the user stopped the reply, and only calls that had not come
+    back are without a check while others have theirs; that neither takes the whole Mac back nor gives it."""
+    if gate[2] is None: return False  # where this reply's lines start is not known
+    lines, size = gate_lines(gate); gate[2] += size; info = gate[3] if len(gate) > 3 else {}
+    if 'unread' in lines: info['unread'] = True; return False
+    named = {l[5:] for l in lines if l.startswith('tool:')}; unnamed = lines.count('tool')
+    if 'calls' not in info: return 'did' if 'did' in lines else bool(named or unnamed)
+    calls = dict(info['calls']); left = [ran for c, ran in calls.items() if ran is not False and c not in named]; unnamed = unnamed if info['first'] else 0
+    if '' in calls or not (unnamed or named & set(calls)): return False
+    return True if len(left) == unnamed else None if stopped and left.count(True) <= unnamed else False
+
+
+def claude_gate_after(store, env, gate, used_tools, stopped=False):
+    """After a Claude reply: a built-in tool that ran without its hook leaving the mark means the hook did not run: the whole Mac is taken
+    back, and only a reply that started after that gives it again (claude_gate_taken)."""
+    info = gate[3] if len(gate) > 3 else {}
+    ran = gate_ran(gate, stopped); used_tools = used_tools or info.get('unread') or any(ran is not False for ran in dict(info.get('calls') or {}).values())
+    if ran is None: return False
     with store.lock:
         seen = store.data.setdefault('claudeGate', {}); key = claude_gate_key(env)
-        if ran: seen[key] = True
+        taken = claude_gate_taken(store, env)
+        if ran:
+            if info.get('taken', taken) == taken: seen[key] = True
         elif used_tools:
-            was = seen.get(key) is True; seen[key] = False
+            was = seen.get(key) is True; seen[key] = False; store.claude_gate_takes[key] = info['taken'] = taken + 1  # looked at again, it counts from here, as gate_ran does
             log_activity(store, 'tool', 'Claude 用了內建工具，但這一次 Zook 的安全檢查沒有執行（可能被管理政策關掉）。之後 Claude 的 Bot 先只在工作資料夾裡做事，直到再看到安全檢查生效。', by='Zook')
             if was:  # only when it changes: the Bots that had the whole Mac in this Claude setup
                 try: names = [b.get('name') for b in store.data['bots'] if gated_bot(b, None, store.data) and provider_kind(_bot_provider(b, store.data)) == 'claude'

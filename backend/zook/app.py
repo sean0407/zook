@@ -670,6 +670,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             with store.lock:
                 job = store.find('jobs', job_id)
                 if not job or job['status'] != 'running' or self.__dict__.get('no_starts'): return  # Zook closing: left to bg_closing (background.py)
+                if kind == 'claude' and claude_gate_moved(store, env, job): raise GateMoved()  # gate.py
                 started_at = time.time()
                 if streaming: partial_start(job)
                 progress_start(job_id, kind)  # progress.py
@@ -724,7 +725,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             if parsed['quota']: self.record_quota(provider, parsed['quota'], account['id'] if account else '')
             if resume and proc.returncode != 0 and session_lost((stderr or b'').decode('utf-8', 'replace')):
                 with store.lock: job['resumeGone'] = True
-            if kind == 'claude' and 'ZOOK_GATE_MARK' in env: claude_gate_after(store, env, getattr(kept, 'gate', None) or gate_before, any(w.get('_ref') for w in parsed.get('web') or []))
+            if kind == 'claude' and 'ZOOK_GATE_MARK' in env: claude_gate_after(store, env, getattr(kept, 'gate', None) or gate_before, any(w.get('_ref') for w in parsed.get('web') or []), stopped=now_job.get('status') == 'cancelled')
             checked = cli_gate and cli_gate_after(store, kind, getattr(kept, 'gate', None) or gate_before, cli_used_tools(kind, output.decode('utf-8', errors='replace')) or any(str(w.get('name') or '').startswith('native_') for w in parsed.get('web') or []))
             if native and (native_acted(kind, output.decode('utf-8', errors='replace')) or checked == 'did'):
                 with store.lock: job['mayHaveActed'] = True  # these CLIs do not always report what their tools did when they fail
@@ -745,11 +746,12 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                     if job:
                         job.setdefault('toolCalls', []).extend(native_record(job, w) for w in parsed['web'][:max(80, len(acts))])  # who allowed it, and whether it worked
             if proc.returncode != 0 or parsed['isError']:
-                with store.lock: keep_words(job, parsed, kind in PLAN_KINDS)
                 # What the CLI itself reported: its error field and its error output. For a CLI whose output Zook cannot take apart,
-                # the end of that output, but only when its error output says nothing known (Gemini: is empty, its output is the reply). The Bot's own words in a structured reply are never searched for error phrases.
+                # the end of that output, but only when its error output says nothing known (Gemini: is empty). The Bot's own words in a structured reply are never searched for error phrases.
                 said = (stderr or b'').decode('utf-8', errors='replace')
-                reported = parsed['error'] + '\n' + said[-6000:] + ('' if kind in PLAN_KINDS or said.strip() and (provider == 'gemini' or classify_error(said[-6000:]) != 'unknown') else '\n' + output.decode('utf-8', errors='replace')[-3000:])
+                reported = parsed['error'] + '\n' + said[-6000:] + '\n' + (tail := '' if kind in PLAN_KINDS or said.strip() and (provider == 'gemini' or classify_error(said[-6000:]) != 'unknown') else plain_failure(output.decode('utf-8', errors='replace'), proc.returncode, said))
+                if kind not in PLAN_KINDS: parsed = dict(parsed, content=plain_kept(parsed['content'], tail))
+                with store.lock: keep_words(job, parsed)
                 if kind == 'antigravity' and antigravity_error(parsed['error'], said): raise RuntimeError(antigravity_error(parsed['error'], said))
                 if kind == 'cursor' and cursor_error(parsed['error'] + '\n' + said[-3000:]):
                     with store.lock: job['errorKind'] = 'quota' if '額度' in cursor_error(parsed['error'] + '\n' + said[-3000:]) else 'auth'
@@ -792,6 +794,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                     if options: (find_message(store.find('bots', job['botId']), job['messageId']) or {})['options'] = options
                     if isinstance(kept, LiveTurn) and (kept.pending or kept.__dict__.get('unsure')): add_note(find_message(store.find('bots', job['botId']), job['messageId']), '回覆途中補充的訊息它沒有讀到，請再傳一次。' if kept.pending else '回覆途中補充的訊息，Zook 關閉前不確定它有沒有讀到；回覆沒提到的話，請再傳一次。')
                     store.save()
+        except GateMoved: again = True
         except LiveLost:
             self.live_fails = self.__dict__.get('live_fails', 0) + 1
             with store.lock: (store.find('jobs', job_id) or {})['liveOff'] = True; again = True  # nothing was written or done: this one message goes the usual way
@@ -799,6 +802,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             with store.lock:
                 job = store.find('jobs', job_id)
                 message = str(exc) if isinstance(exc, RuntimeError) else '無法啟動 CLI。'
+                if job and job['status'] == 'running' and 'pipes' in locals() and provider.startswith(P.CUSTOM_PREFIX): job.update(mayHaveActed=True, usedTools=True, **({'stallNow': dict(job['stallNow'], acted=True)} if job.get('stallNow') else {}))  # it ran, and Zook cannot see what it did: never done again by itself, by the task engine neither
                 if job and job['status'] == 'running' and (not final or job.get('resumeGone') or (job.get('errorKind') == 'context' and not job.get('compactTried') and can_compact(store, job))): self.attempt_errors[job_id] = message
                 elif job and job['status'] == 'running':
                     fail_reply(store, job, failed_after(job, message))

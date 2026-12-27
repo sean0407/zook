@@ -180,9 +180,17 @@ def _glob_why(found):
     return '（%s）' % GLOB_WHY if any(GLOB_WHY in t for _, t in found) else ''
 
 
+def _marked(text):
+    """The text holds the mark for what $( … ) prints (GLUED), not a file named like it: such a name is on the line as it is typed."""
+    return GLUED in text and bool(_LINES) and ('$ZOOKSUB' in text or next(x for x in text.split('/') if GLUED in x).strip(' "\'') not in _LINES[0])
+
+
 def _where_plain(path):
     """Where a file is, whole, in plain words (#234): a variable set on the same line is shown as what it holds, one set elsewhere says
     so; this Bot's own folders and the Mac's temporary folder are named, not spelled out; a linked folder on the way is followed."""
+    if _marked(str(path or '')):  # a name finished by what $( … ) prints: never the mark standing for it
+        head = str(path).strip('"\'').split(GLUED)[0].rpartition('/')[0]
+        return ('「%s/」底下' % mid(head, 60) if head and not set(head) & set('$`') else '') + '指令執行時才知道的位置'
     if isinstance(path, _Unplaced): return '「%s」（資料夾要執行時才知道）' % mid(str(path).strip('"\''), 60)
     text = str(path or '').strip('"\'').replace('\\$', '$')  # \$ inside sh -c "…" is a $ once the inner shell reads it
     if '$' in text or '`' in text:
@@ -200,4 +208,6 @@ def _where_plain(path):
     full = os.path.join(os.path.realpath(os.path.dirname(full)), os.path.basename(full)) if os.path.basename(full) else full
     home = next((h for h in (HOME, os.path.realpath(HOME)) if full == h or full.startswith(h + os.sep)), '')
     if home and full == home: return '家目錄'
+    if home and any(under_plain(home, x) for d in _accounts_folder() for x in (d, os.path.realpath(d))) and any(under_plain(HOME + full[len(home):], d) for d in SECRET_DIRS if not d.endswith('/Keychains')):
+        return '~' + full[len(home):]  # an extra Antigravity account's home (#442): ~/.ssh as the command says it; its own keychain and sign-in are Zook's data
     return _place(full) or ('~' + full[len(home):] if home else _place(full, temp=True) or full)  # never cut short: the card shows the whole target

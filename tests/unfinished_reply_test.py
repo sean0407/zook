@@ -22,6 +22,7 @@ for line in plan['out']: print(line if isinstance(line, str) else json.dumps(lin
 if plan.get('wait'): open(os.path.join(here, 'waiting'), 'w').write(name); time.sleep(60)
 sys.stderr.write(plan.get('err') or ''); sys.exit(plan.get('code') or 0)
 '''
+SHORT = '完整報告：第一章營收成長 12%，第二章成本下降，第三章建議先補貨。'
 LONG = '分析結果：' + '第一季成長，第二季持平。' * 30
 QUOTA, TOO_LONG = 'You have hit your usage limit.', 'context_length_exceeded: input is too long'
 
@@ -68,6 +69,68 @@ class ReadingTest(unittest.TestCase):
         parsed = M.parse_cli_output('claude', lines({'type': 'assistant', 'parent_tool_use_id': 't', 'message': {'content': [{'type': 'text', 'text': LONG}, {'type': 'tool_use', 'id': 'x', 'name': 'Read', 'input': {}}]}},
                                                     {'type': 'result', 'result': '好了。', 'is_error': False}))
         self.assertEqual(M.whole_reply(parsed), ('好了。', False))  # what a helper it started said is not the reply
+
+    def test_a_short_report_before_the_last_action_is_kept(self):
+        def told(text, end='已記住。'):
+            outputs = dict(
+                codex=lines(codex_says(text), codex_runs('completed'), codex_says(end), CODEX_DONE), grok=lines(grok_says(text), grok_uses('write'), grok_says(end), GROK_END),
+                claude=lines({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': text}, {'type': 'tool_use', 'id': 't', 'name': 'Write', 'input': {}}]}}, {'type': 'result', 'result': end, 'is_error': False}),
+                cursor=lines({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': text}]}}, {'type': 'tool_call', 'subtype': 'started', 'call_id': 'c', 'tool_call': {'writeToolCall': {'args': {}}}},
+                             {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': end}]}}, {'type': 'result', 'subtype': 'success', 'result': 'x'}),
+                antigravity=lines({'event': 'step_update', 'step_update': {'step_index': 1, 'step_type': 'agent_response', 'text_delta': text}}, {'event': 'step_update', 'step_update': {'step_index': 2, 'step_type': 'tool', 'state': 'DONE', 'tool_name': 'write_to_file'}},
+                                  {'event': 'result', 'result': {'status': 'SUCCESS', 'response': end}}))
+            return {kind: M.whole_reply(M.parse_cli_output(kind, text)) for kind, text in outputs.items()}
+        for text in (SHORT, SHORT + '我來幫你記住這份報告。', '先說結論：A 方案每月省 3,200 元，B 方案要多等兩週，建議選 A 方案並在月底前簽約。',
+                     '立即停用舊版金鑰，馬上通知所有使用者改用新版，並請各部門回報完成狀況。', '再生能源占比持續提高，正在擴建的風場明年完工，供電會更穩定。', '檔案已經放在桌面。', '我來整理重點：營收成長，成本下降。', '我先說結論，建議選甲方案。',
+                     '我會分兩步做。\n- 先備份\n- 再更新', 'Running costs fell in every region.', 'Revenue grew 12% in the first quarter, costs fell 4%, and stock runs out in May. Order two hundred units.'):
+            for kind, said in told(text).items(): self.assertEqual(said, (text + '\n\n已記住。', False), (kind, text))
+        for text in ('我來看一下專案的結構，然後我會讀設定檔，再確認測試有沒有通過。', '好的，讓我先查看資料夾裡的檔案，接著我會整理成表格給你。',
+                     '沒問題，馬上幫你處理這份報告，處理完畢之後立刻回覆給你，請稍等一下。', 'Sure, I will check. Looking at the configuration files and the test output to see what fails.',
+                     'Now checking the configuration files and the logs of the last three runs.', "I'll look at the files first, then check the configuration and run the tests.", 'Let me read the report. Now I will write the summary file.'):
+            for kind, said in told(text).items(): self.assertEqual(said, ('已記住。', False), (kind, text))
+        for said in told(SHORT, LONG).values(): self.assertEqual(said, (SHORT + '\n\n' + LONG, False))
+
+    def test_the_error_at_the_end_of_plain_output_is_told_from_the_reply(self):
+        for reply, error in ((SHORT, ''), (SHORT, 'Error: boom'), (SHORT + '\n\n第二段', 'Error: Not logged in\nRun mycli login to continue.'), ('', 'You have hit your usage limit.'),
+                             (SHORT, 'Traceback (most recent call last):\n  File "x.py", line 1, in <module>\nValueError: boom'), ('', '{\n  "error": {\n    "message": "Rate limit reached"\n  }\n}'),
+                             (SHORT + '\n條款寫著 usage limit 為每月 100 次，若顯示 not logged in 請重新整理', ''), (SHORT + '\nThe error was caused by a stale cache.', ''), ('Error handling was improved.\nErrors found: 3', ''),
+                             (SHORT, 'Error: Not logged in\nOne.\nTwo.\nThree.\nFour.\nRun mycli login.'), (SHORT, 'Error: Not logged in\n請執行 mycli login'), (SHORT, '登入失敗：not logged in\n請重新登入'), (SHORT, 'Error: Not logged in\n' + 'Another line of help.\n' * 60 + 'Bye.'),
+                             (SHORT, '2026-12-27T10:00:00.123Z ERROR could not reach the service'), (SHORT, '[10:00:00] [error] boom'), (SHORT, '[mycli] Error: boom'), (SHORT, 'npm ERR! boom'),
+                             (SHORT, "/opt/app/main.js:12\n    throw new Error('boom');\n    ^\n\nError: boom\n    at run (/opt/app/main.js:12:9)\n\nNode.js v20.1.0"), (SHORT, 'mycli: error: connection refused')):
+            said, failure = M.plain_parts((reply + '\n' + error).strip()); self.assertEqual((said, bool(failure)), (reply, bool(error)), (reply, error)); self.assertTrue(failure.endswith(error[-20:]))
+
+    def test_every_reason_once_read_from_plain_output_still_is(self):
+        said = [p for kind, phrases in M.ERROR_PHRASES for p in phrases]
+        for phrase in said:
+            for text in ('Error: %s', '%s', SHORT + '\nError: %s\nOne.\nTwo.\nThree.\nFour.\nFive.', 'Error: %s\n請執行 mycli login', '{"error": {"message": "%s"}}', '[x] 12:00:01 %s\n\n' + 'more\n' * 300, '發生錯誤，%s，請重新登入', 'long ' * 100 + '%s'):
+                text = text.replace('%s', phrase)
+                for code, stderr in ((1, ''), (1, 'warning: x'), (-9, 'warning: x')): self.assertEqual(M.plain_failure(text, code, stderr), text[-3000:], text[:200])
+
+    def test_what_is_read_and_what_is_shown_are_decided_apart(self):
+        about = '條款寫著 usage limit 為每月 100 次，若顯示 not logged in 請重新整理'
+        for text, code, kind, shown in (  # (output, exit code, the reason, what stays on screen)
+                ('服務回覆 429 too many requests', 1, 'rate', None), (SHORT + '\n請先 please log in', 1, 'auth', SHORT), (SHORT + '\n你 hit your limit 了', 1, 'quota', SHORT),
+                (SHORT + '\nError: Not logged in\n請執行 mycli login', 1, 'auth', SHORT), (SHORT + '\nError: Not logged in\nA.\nB.\nC.\nD.', 1, 'auth', SHORT), (SHORT + '\nError: Not logged in', -9, 'auth', SHORT),
+                (about, -11, 'unknown', about), (about, 139, 'unknown', about), (SHORT + '\nThe error was caused by a stale cache.', 1, 'unknown', None), (SHORT, 1, 'unknown', None)):
+            why = M.plain_failure(text, code, ''); self.assertEqual((M.classify_error(why), M.plain_kept(text, why)), (kind, text if shown is None else shown), (text, code))
+
+    def test_a_long_output_is_kept_from_its_end_and_quickly(self):
+        line = '第一季成長，第二季持平。\n'; fake = 'FAKEfake1234567890'
+        kept = M.plain_kept(line * 40000 + '結尾', ''); self.assertTrue(kept.startswith('（前面的內容太長，已省略）') and kept.endswith('結尾')); self.assertLess(len(kept), 20100)
+        for pad in range(0, 60, 7): self.assertNotIn('FAKE', M.plain_kept('x' * 50 + ' api_key: ' + fake + ' ' + '字' * (21960 + pad), ''))  # a key where the kept part begins
+        for word in ('token_', 'mysql ', 'mysql', 'key_', '?key_', 'eyJ-', 'a', '-', ' ', '=', 'token=', 'cookie: ', 'user: ', '--token', '-u ', '我', '[a] ', '"', "token='", '\\', '\n', 'bearer ', '://a:', 'sshpass -p '):
+            took = []
+            for size in (50000, 100000, 200000, 400000):
+                text = (word * size)[:size]; began = time.time(); M.plain_kept(text, M.plain_failure(text, 1, '')); took.append(time.time() - began)
+            self.assertLess(max(took), 1, (word, took))
+            began = time.time(); M.hide_command_secrets((word * 100000)[:100000]); self.assertLess(time.time() - began, 2, word)  # the masking by itself
+
+    def test_keys_and_the_home_folder_are_not_kept(self):
+        fake = 'FAKEfake1234567890'; home = os.path.expanduser('~')
+        text = '結果在 %s/報告.md\nkey=%s\napi_key: %s\nAuthorization: Bearer %s\nhttps://x.test/a?key=%s' % (home, fake, fake, fake, fake)
+        job = dict(id='keys', chatId='c', messageId='m'); self.addCleanup(M.PARTIALS.pop, 'keys', None)
+        M.keep_words(job, dict(M.parse_cli_output('plain', text), content=M.plain_kept(text, ''))); kept = M.PARTIALS['keys']['text']
+        self.assertNotIn(fake, kept); self.assertNotIn(home, kept); self.assertIn('結果在 ~/報告.md', kept)
 
     def test_an_ending_without_words_uses_what_came_before(self):
         parsed = M.parse_cli_output('grok', lines(grok_says('答案是 42。'), grok_uses('write'), GROK_END))

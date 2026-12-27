@@ -207,6 +207,14 @@ if m == 'rate': fail('Error: Rate limit reached. Please try again in 1.2s.')
 if m == 'crash': fail('Segmentation fault', 139)
 if m == 'words': fail('Segmentation fault', 139, '條款寫著 usage limit 為每月 100 次，若顯示 not logged in 請重新整理')
 if m == 'stdout': fail('warning: an option is deprecated', 1, 'Error: Not logged in')
+if m == 'partial': fail(' ', 1, '報告寫到一半，共有三個重點。')
+if m == 'partial-error': fail('', 1, '報告寫到一半，共有三個重點。\nError: Rate limit reached')
+if m == 'secrets': fail('', 1, '報告在 %s/報告.md\nkey=FAKEfake1234567890\nAuthorization: Bearer FAKEfake1234567890' % os.path.expanduser('~'))
+if m in ('about', 'about-crash'): fail('', 1 if m == 'about' else 139, '條款寫著 usage limit 為每月 100 次，若顯示 not logged in 請重新整理')
+if m in ('killed', 'shell-killed'):
+    print('Error: Not logged in', flush=True)
+    if m == 'killed': os.kill(os.getpid(), 9)
+    sys.exit(137)
 if m == 'badkey': fail('ApiError: API_KEY_INVALID')
 if m == 'silent': print(json.dumps({'type': 'turn.completed', 'usage': {}})); sys.exit(0)
 if name == 'codex': print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'codex 回答'}}))
@@ -305,6 +313,27 @@ class ReplyTest(unittest.TestCase):
         self.assertEqual(self.ask(bot=bot)['errorKind'], 'auth')  # a warning beside it says nothing
         self.mode(mine='rate')
         self.assertEqual(self.ask(bot=bot)['errorKind'], 'rate')
+
+    def test_a_cli_without_error_output_is_not_taken_for_signed_out(self):
+        cli = self.root / 'bin/mine'; cli.write_text(CLI, encoding='utf-8'); cli.chmod(0o755)
+        item = self.req('POST', '/api/accounts/custom', {'name': 'Mine', 'command': 'mine'})[1]
+        for name, provider in (('gemini', 'gemini'), ('mine', item['id'])):
+            bot = self.req('POST', '/api/bots', {'name': name, 'provider': provider})[1]
+            words = '報告寫到一半，共有三個重點。'
+            for mode, kind, kept in (('about', 'auth', ''), ('about-crash', 'unknown', '條款寫著 usage limit 為每月 100 次，若顯示 not logged in 請重新整理'), ('killed', 'auth', ''), ('shell-killed', 'auth', ''),
+                                     ('partial', 'unknown', words), ('partial-error', 'rate', words)):
+                with self.subTest(name=name, mode=mode):
+                    self.mode(**{name: mode}); job = self.ask(bot=bot)
+                    message = next(b for b in self.req('GET', '/api/state')[1]['bots'] if b['id'] == bot['id'])['messages'][-1]
+                    self.assertEqual((job['status'], job['errorKind'], message['content']), ('failed', kind, kept)); self.assertEqual('尚未登入' in job['error'], kind == 'auth')
+                    self.assertEqual(message.get('note'), '這則回覆可能沒有完成' if kept else None)
+
+    def test_keys_in_what_is_kept_reach_neither_the_record_nor_the_phone(self):
+        bot = self.req('POST', '/api/bots', {'name': 'G', 'provider': 'gemini'})[1]; self.mode(gemini='secrets'); job = self.ask(bot=bot)
+        views = [json.dumps(job, ensure_ascii=False)] + [json.dumps(self.req('GET', path)[1], ensure_ascii=False) for path in ('/api/state', '/api/mobile/bots/' + bot['id'])]
+        self.stop(); kept = [p.read_bytes().decode('utf-8', 'replace') for p in (self.root / 'data').rglob('*') if p.is_file()]; views.append(' '.join(kept))
+        for view in views: self.assertNotIn('FAKEfake', view); self.assertNotIn(os.path.expanduser('~') + '/報告.md', view)
+        self.assertIn('~/報告.md', views[1]); self.assertTrue(any('FAKE' not in x and '[redacted]' in x for x in kept))
 
     def test_an_empty_answer_is_said_in_plain_words(self):
         self.mode(codex='silent')

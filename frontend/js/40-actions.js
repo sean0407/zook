@@ -600,7 +600,7 @@
           break;
       }
     } catch (err) {
-      toast(err.message)
+      if (err.changed || el.dataset.action === 'dir-toggle') { el.disabled = false; await showAfterFailed(err); } else toast(err.message);
     }
   });
 

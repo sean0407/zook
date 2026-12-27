@@ -16,6 +16,14 @@ if sys.argv[1:3] == ['auth', 'status']:  # a subscription, unless the test signe
 sys.stdin.read()
 print(json.dumps({'type': 'result', 'result': 'claude says hi', 'is_error': False}))
 '''
+# A CLI of the user's own: what it does is seen only in the file it writes.
+MINE = '''#!/usr/bin/env python3
+import os, sys
+here = os.path.dirname(os.path.abspath(sys.argv[0])); mode = open(os.path.join(here, 'mine.mode')).read(); sys.stdin.read()
+open(os.path.join(here, 'done.log'), 'a').write('mine\\n')
+if mode == 'silent': sys.exit(0)
+sys.stderr.write({'quota': 'You have hit your usage limit.', 'context': 'prompt is too long'}.get(mode, 'boom')); sys.exit(1)
+'''
 
 
 class FallbackTest(unittest.TestCase):
@@ -61,6 +69,34 @@ class FallbackTest(unittest.TestCase):
         self.assertEqual(job['attempts'][0], {'provider': 'codex', 'reason': '額度已用完'})  # a fixed reason only, never the CLI's words
         message, job = self.ask('CODEX-OK')  # the first choice works again: no switch, no note
         self.assertEqual(message['content'], 'codex says hi'); self.assertNotIn('note', message)
+
+    def custom(self):
+        path = self.root / 'bin/mine'; path.write_text(MINE); path.chmod(0o755)
+        item = self.req('POST', '/api/accounts/custom', {'name': 'Mine', 'command': str(path)})[1]
+        self.req('PATCH', '/api/settings', {'fallbacks': ['claude']})
+        self.bot = self.req('POST', '/api/bots', {'name': 'M', 'provider': item['id']})[1]
+        return path
+
+    def test_a_custom_cli_that_ran_is_never_done_again(self):
+        self.custom(); log = self.root / 'bin/done.log'
+        for mode, word in (('quota', '額度'), ('crash', '沒有完成'), ('context', '太長'), ('silent', '沒有回任何內容')):
+            with self.subTest(mode):
+                (self.root / 'bin/mine.mode').write_text(mode); log.write_text('')
+                message, job = self.ask('改檔案')
+                self.assertEqual((message['status'], log.read_text()), ('failed', 'mine\n')); self.assertNotIn('fallback', job)
+                self.assertIn(word, job['error']); self.assertIn('可能已做過動作，所以沒有換備用模型', job['error']); self.assertTrue(job['mayRepeat'])
+                self.assertTrue(job['usedTools'])  # so the task engine does not try the part again by itself either (taskcheck.py)
+
+    def test_a_custom_cli_that_never_started_is_handed_to_the_backup(self):
+        path = self.custom(); path.write_text('#!/nowhere/python\n')  # there, but it cannot be started
+        self.assertEqual(self.ask('改檔案')[0]['content'], 'claude says hi')
+        path.unlink(); self.assertEqual(self.ask('改檔案')[0]['content'], 'claude says hi')
+
+    def test_gemini_that_used_no_tool_is_still_handed_to_the_backup(self):
+        path = self.root / 'bin/gemini'; path.write_text(MINE); path.chmod(0o755)
+        self.req('PATCH', '/api/settings', {'fallbacks': ['claude']}); self.bot = self.req('POST', '/api/bots', {'name': 'G', 'provider': 'gemini'})[1]
+        for mode in ('quota', 'crash'):
+            (self.root / 'bin/mine.mode').write_text(mode); self.assertEqual(self.ask('看一下')[0]['content'], 'claude says hi', mode)
 
     def test_no_backup_fails_as_before(self):
         message, job = self.ask('hello')

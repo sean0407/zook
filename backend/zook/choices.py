@@ -112,7 +112,10 @@ def answer_question(app, question_id, body, by=''):
         question = next((q for q in job.get('questions') or [] if q['id'] == question_id), None)
         if not question: continue
         if job['status'] != 'running' or question['status'] != 'pending': return 409, '這個問題已經結束。'
-        question.update(status='answered', answer=answer.strip(), answeredAt=NOW()); store.save()
+        question.update(status='answered', answer=answer.strip(), answeredAt=NOW())
+        msg = find_message(store.find('bots', job['botId']), job.get('messageId'))
+        if msg: msg['asked'] = (msg.get('asked') or []) + [dict(id=question_id, question=question['question'], answer=question['answer'])]  # kept with the reply: an older job's details are dropped (trim_jobs)
+        store.save()
         log_activity(store, 'bot', '回答 Bot 的提問「%s」：%s（%s）' % (question['question'][:60], answer.strip()[:80], app.target_name('bot', job['botId'])), by=by)
         event = app.__dict__.get('question_events', {}).get(question_id)
         if event: event.set()

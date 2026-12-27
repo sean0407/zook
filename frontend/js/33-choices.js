@@ -35,7 +35,8 @@
   // An answered question stays under its reply, to read back; it is not a message, and nothing of it goes to the Bot again.
   function answeredQuestions(m) {
     if (m.role === 'user') return '';
-    const done = Object.values(state.jobDetails).filter(j => j.messageId === m.id && !j.groupId).flatMap(j => (j.questions || []).filter(q => q.status === 'answered' && q.answer));
+    const kept = (Array.isArray(m.asked) ? m.asked : []).filter(q => q?.answer);  // older replies have it only on their job
+    const done = [...kept, ...Object.values(state.jobDetails).filter(j => j.messageId === m.id && !j.groupId).flatMap(j => (j.questions || []).filter(q => q.status === 'answered' && q.answer && !kept.some(k => k.id === q.id)))];
     return done.map(q => `<section class="question-card answered" aria-label="已回答的提問"><p>${esc(q.question)}</p><strong>你回答：${esc(q.answer)}</strong></section>`).join('');
   }
 
