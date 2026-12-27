@@ -548,3 +548,52 @@ def _launch_files(words, stripped, found):
     keys = [k for k in keys if not any(kind == 'secret' and _names([k]) in t for kind, t in found)]
     if log and log not in keys: return ([_hit('secret', '讀取 ' + _names(keys))] if keys else []) + _redirect_hits([], [log])
     return [_hit('secret', '讀取 ' + _names(keys))] if keys else []
+
+
+# ---- a line's text taken apart once: every command, variable and folder of a long line asked for the whole line again
+def _once(read, *also):
+    """What read makes of a text alone (and of the settings in also), kept for the next time it is asked; a few hundred texts at most."""
+    held = {}
+    def again(text):
+        key = (text, *(x[0] for x in also))
+        if key not in held:
+            if len(held) > 500: held.clear()
+            held[key] = read(text)
+        return held[key]
+    return again
+
+
+def _split_whole(command):
+    parts, clear = _split_text(command); return parts, clear, _PIPED[0], _JOINS[0]
+
+
+_split_text, _without_inner, _no_heredocs = _split, _once(_without_inner), _once(_no_heredocs)
+_split_held = _once(_split_whole, _MARKED, _AS_ONE)
+
+
+def _split(command):
+    """_split_text, each caller given lists of its own; _PIPED and _JOINS are set as if it were read again."""
+    parts, clear, piped, joins = _split_held(command)
+    _PIPED[0], _JOINS[0] = set(piped), list(joins)
+    return [list(p) for p in parts], clear
+
+
+# ---- a line that takes too long to read is refused
+READ_LIMIT = 20  # seconds for reading one call, the wait for the user's answer not counted: with that wait (660) well inside every hook's own limit (720)
+TOO_LONG = '這個動作太長，Zook 的安全檢查讀不完，所以擋下了。請拆成幾個較小的步驟。'
+
+
+def _too_long(*_):
+    sys.stderr.write(TOO_LONG + '\n'); sys.stderr.flush()
+    os._exit(2)
+
+
+def limit_reading(refuse=_too_long, seconds=READ_LIMIT):
+    """Reading one call ends within so many seconds in all, or it is refused: a CLI may run the tool when its hook runs out of time."""
+    asks = globals()['ask']
+    def asked(*given):
+        left = signal.setitimer(signal.ITIMER_REAL, 0)[0]
+        try: return asks(*given)
+        finally: signal.setitimer(signal.ITIMER_REAL, max(left, 0.001))  # goes on from where it stopped
+    globals()['ask'] = asked
+    signal.signal(signal.SIGALRM, refuse); signal.setitimer(signal.ITIMER_REAL, seconds)

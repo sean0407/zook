@@ -14,7 +14,7 @@ Usage: cli_gate.py codex|grok|antigravity|gemini|claude (claude: only its WebFet
                 A hook that fails or times out lets the tool run, so the hook's command answers deny itself (gate.py, gemini_gate_file).
 Anything unexpected is a refusal: exit 2, which every one of them treats as "do not run it".
 """
-import collections, json, os, re, shlex, signal, sys, urllib.parse
+import collections, json, os, re, shlex, sys, urllib.parse
 if 'zook_gate' not in sys.modules: sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # there already: the checked copy a held Grok runs, whose folder is not to be trusted
 import zook_gate  # noqa: E402  (next to this file)
 
@@ -30,7 +30,7 @@ PATCH_FILE = re.compile(r'\*\*\* (?:(Add|Update|Delete) File|(Move) to): (.+)') 
 WEB_TOOLS = {'webfetch', 'web_fetch', 'read_url_content', 'read_url', 'execute_url'}  # each CLI's own tool that opens a web address
 WEB_ADDRESS = re.compile(r'(?i)https?://[^\s<>"\'「」（）]+')
 INFO_ONLY = {'--version', '-V', '--help', '-h'}  # bash --version: says something and ends
-READ_LIMIT = 60  # seconds for reading one call, the wait for the user's answer not counted; every CLI's own limit is far longer
+READ_LIMIT = zook_gate.READ_LIMIT  # seconds for reading one call
 
 
 def carries_data(url):
@@ -358,22 +358,6 @@ def _asked(actions, whole=True):
     return False, '沒有獲准（使用者沒有允許，或這一則只能讀）：%s。' % '；'.join(dict.fromkeys(a[1] + '那個網站' * (len(a) > 2) for a in actions))
 
 
-def _too_long(*_):
-    sys.stderr.write('這個動作太長，Zook 的安全檢查讀不完，所以擋下了。請拆成幾個較小的步驟。\n'); sys.stderr.flush()
-    os._exit(2)
-
-
-def _limit_reading():
-    """Reading one call ends within READ_LIMIT seconds in all, or it is refused: a CLI may run the tool when its hook runs out of time."""
-    asks = zook_gate.ask
-    def ask(*given):
-        left = signal.setitimer(signal.ITIMER_REAL, 0)[0]
-        try: return asks(*given)
-        finally: signal.setitimer(signal.ITIMER_REAL, max(left, 0.001))  # goes on from where it stopped
-    zook_gate.ask = ask
-    signal.signal(signal.SIGALRM, _too_long); signal.setitimer(signal.ITIMER_REAL, READ_LIMIT)
-
-
 def answer(kind, allowed, why):
     if kind in ('antigravity', 'gemini'): return {'decision': 'allow'} if allowed else {'decision': 'deny', 'reason': why}
     if allowed: return None if kind == 'codex' else {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'allow'}}
@@ -384,7 +368,7 @@ def main():
     kind = sys.argv[1] if len(sys.argv) > 1 else ''
     try:
         if kind not in ('codex', 'grok', 'antigravity', 'gemini', 'claude'): raise ValueError('kind')
-        _limit_reading()
+        zook_gate.limit_reading(seconds=READ_LIMIT)
         raw = sys.stdin.buffer.read(zook_gate.MAX_INPUT + 1)
         if len(raw) > zook_gate.MAX_INPUT: raise ValueError('too large')
         event = json.loads(raw.decode('utf-8'))

@@ -82,6 +82,11 @@ def decide(rule, tool, data, home):
     return True, ''
 
 
+def _too_long(*_):
+    print(json.dumps({'permission': 'deny', 'user_message': zook_gate.TOO_LONG, 'agent_message': zook_gate.TOO_LONG}, ensure_ascii=False), flush=True)
+    os._exit(0)
+
+
 def main():
     try: rule = json.loads(os.environ.get('ZOOK_CURSOR_GUARD') or '')
     except ValueError: rule = None
@@ -102,4 +107,5 @@ def main():
 
 
 if __name__ == '__main__':
+    zook_gate.limit_reading(_too_long)
     main()
