@@ -836,7 +836,11 @@ def outside_roots(tool, data, home=''):
     if low in SHELL_TOOLS or isinstance(data.get('command'), str):
         if os.environ.get('ZOOK_GATE_SHELL') != '1' or not isinstance(roots, list): return ['（指令）']
         named = _command_paths(data.get('command') or '')
+        if any(re.search(r'\$[\w{]', p[len(_CWD[0]):] if p.startswith(_CWD[0]) else p) for p in named): return ['（無法判讀的指令）']  # echo x > $OUT/a
         return [p for p in named if p.startswith('（') or not _under(p, [str(r) for r in roots if isinstance(r, str) and r])]
+    given = list(_paths(data)) + [x for x in [data.get('pattern')] if low == 'glob' and isinstance(x, str)]
+    unknown = [p for p in given if re.match(r'\$[\w{(]', _expand(p)) and not any(map(os.path.lexists, (_abs(p), re.split(r'[*?\[]', _abs(p))[0])))]
+    if unknown: return unknown  # $OUT/a: where it leads is not known, unless a file here is really named so
     paths = [_abs(p) for p in _paths(data)]
     if low == 'glob' and isinstance(data.get('pattern'), str):  # file:///…/.ssh/* as the file it names too (#494)
         base, pat = paths[0] if paths else _CWD[0], data['pattern']

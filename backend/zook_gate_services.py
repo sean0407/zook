@@ -296,7 +296,7 @@ def _joined(args):
         at += 1
         rest = rests[last] if last is not None and last < len(rests) else ''
         if w == GLUED and out and out[-1][:1] != '-': out[-1] = _Glued('%s %s ' % (out[-1], w))
-        elif rest.startswith(w) and rest[len(w):][:1] in ('', ' ', '\t', '\n', ';', '&', '|', ')') and isinstance(out[-1], _Glued): out[-1] = _Glued(out[-1] + w)
+        elif rest.startswith(w) and rest[len(w):][:1] in ('', ' ', '\t', '\n', ';', '&', '|', ')', '<', '>') and isinstance(out[-1], _Glued): out[-1] = _Glued(out[-1] + w)
         else: out.append(w)
         last = k if w == GLUED else None
         k += w.count(GLUED)

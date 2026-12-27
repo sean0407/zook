@@ -122,6 +122,26 @@ class GatePerms(unittest.TestCase):
             self.assertEqual(gate._expand('$HOME_DIR/$TMPDIR_A'), '$HOME_DIR/$TMPDIR_A')
         with unittest.mock.patch.object(gate, 'HOME', '/Users/a\\1b'): self.assertEqual(gate._expand('$HOME/c'), '/Users/a\\1b/c')  # taken as it is
 
+    def test_a_reply_held_to_folders_goes_nowhere_unknown(self):
+        """An unknown variable in front: not a folder of the project. A file really named with a $ is still reached."""
+        root = os.path.realpath(tempfile.mkdtemp(prefix='zook-perms-held-'))
+        for name in ('$id.tsx', '$dir/a.txt', 'routes/$id.tsx'):
+            os.makedirs(os.path.dirname(os.path.join(root, name)), exist_ok=True); open(os.path.join(root, name), 'w').close()
+        tools = [('Read', 'file_path'), ('Write', 'file_path'), ('Edit', 'file_path'), ('Delete', 'path'), ('Grep', 'path'), ('Glob', 'path'), ('Glob', 'pattern')]
+        with unittest.mock.patch.dict(os.environ, ZOOK_GATE_ROOTS=json.dumps([root]), ZOOK_GATE_SHELL='1', TMPDIR='/tmp/x'):
+            away = lambda tool, **data: gate.outside_roots(tool, data, root)
+            for tool, key in tools:
+                for path in ('$HOME_DIR/report.txt', '$HOMEBREW_PREFIX/a', '$TMPDIR_BACKUP/a', '${HOME_DIR}/a', '"$HOME_DIR"/a', '$OUT/a', '$OUT', '$HOME/a'):
+                    self.assertTrue(away(tool, **{'pattern': 'x', key: path}), (tool, key, path))
+                    self.assertFalse(gate.decide(tool, {'pattern': 'x', 'content': 'x', key: path}, root)[0], (tool, key, path))
+                for path in ('$id.tsx', '$dir/a.txt', 'routes/$id.tsx', root + '/$id.tsx', root + '/routes/$new.tsx', 'a.txt', 'price$'):
+                    self.assertEqual(away(tool, **{'pattern': 'x', key: path}), [], (tool, key, path))
+            self.assertEqual(away('Glob', pattern='$dir/*.txt'), [])
+            self.assertEqual((away('Read', file_path='$HOME_DIR/a'), away('Read', file_path='a.txt'), away('Glob', path='.')), (['$HOME_DIR/a'], [], []))  # no pattern given
+            self.assertTrue(away('Glob', pattern='$HOME_DIR/**/*.txt'))
+            for line in ('echo x > $HOME_DIR/a', 'echo x > "$TMPDIR_BACKUP/a"', 'echo x > $OUT/a', 'echo x > sub/$OUT/a', 'cat $HOME_DIR/a'): self.assertTrue(away('Bash', command=line), line)
+            for line in ('echo x > sub/a', 'echo "$OUT" > a.txt', 'cat a.txt'): self.assertEqual(away('Bash', command=line), [], line)
+
     def test_a_mode_of_digits_after_a_minus(self):
         for line in ('gchmod -R -0444 ~/Documents', 'gchmod -R -0444 ~/Documents sub', 'gchmod -0444 -R sub ~/Documents', 'chmod -R -a "everyone deny write" ~/Documents'): self.asked(line, '~/Documents')
         self.assertEqual(system('gchmod -R -0444 sub'), [])
@@ -131,9 +151,13 @@ class GatePerms(unittest.TestCase):
             found = system(line)
             self.assertEqual(found, ['改系統設定 更改 「~/Documents/」底下指令執行時才知道的位置 和裡面所有檔案的權限'], line)
         one = ['改系統設定 更改 「~/Documents/」底下指令執行時才知道的位置 和裡面所有檔案的權限']
-        for line in ('echo /; chmod -R 755 ~/Documents/$(cat x)/', 'echo a$(date)b /; chmod -R 755 ~/Documents/$(cat x)/ && ls /', 'chmod -R 755 ~/Documents/$(cat x)/ > /tmp/a$(date)', 'chmod -R 755 ~/Documents/$(cat x)$(cat y)/b$(cat z)'):
+        for line in ('echo /; chmod -R 755 ~/Documents/$(cat x)/', 'echo a$(date)b /; chmod -R 755 ~/Documents/$(cat x)/ && ls /', 'chmod -R 755 ~/Documents/$(cat x)/ > /tmp/a$(date)', 'chmod -R 755 ~/Documents/$(cat x)$(cat y)/b$(cat z)',
+                     *('chmod -R 755 ~/Documents/$(cat x)/' + end for end in ('>log', '>>log', '<input', '&>log', ' 2>log', '>log 2>&1', '2>log', 'b>log'))):
             self.assertEqual(system(line), one, line)
         for line in ('chmod -R 755 a$(cat x) /', 'chmod -R 755 a$(cat x)"" /', 'chmod -R 755 a$(cat x)2>b /', 'echo a$(date)/; chmod -R 755 a$(cat x) /', 'chmod -R$(cat x) 755 /', 'chown -R me:$(id -gn) /'): self.asked(line, ' / ' if 'me:' in line else '/ ')
+        for end in ('>log', '>>log', '<input', '&>log', ' 2>log'):
+            for line in ('chmod -R 755 ~/Documents/$(cat x) /', 'chmod -R 755 ~/Documents/$(cat x)/ /', 'chmod -R 755 / ~/Documents/$(cat x)/'):
+                self.assertIn('/', system(line + end)[0].replace('改系統設定 更改 ', '').split(' 和裡面')[0].split('、'), line + end)
         self.asked('chmod -R 755 ~/Documents/$(cat x) ~/Documents', '底下指令執行時才知道的位置、~/Documents ')
         self.asked('chmod -R 755 a$(cat x)/ /', '指令執行時才知道的位置、/ ')
         self.asked('chmod -R 755 _glued_ ~/Music a$(cat x)', '/_glued_', '~/Music', '指令執行時才知道的位置')
