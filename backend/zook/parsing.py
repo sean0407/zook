@@ -88,9 +88,10 @@ def parse_cli_output(provider, text, model=''):
         out['content'] = ANSI.sub('', text).strip(); return out
     if provider == 'antigravity':
         d = next((o['result'] for o in reversed(objs) if o.get('event') == 'result' and isinstance(o.get('result'), dict)), None)
-        if d is None: out['unparsable'] = True; return out
+        told = '\n'.join(l for l in text.split('\n') if l.startswith(('error: ', 'AGY_ERROR: ')))[:2000]  # agy's own lines between the events: what the Bot says is always inside one
+        if d is None: out.update(dict(isError=True, error=told) if told else dict(unparsable=True)); return out
         out['content'] = str(d.get('response') or '').strip()
-        if d.get('status') != 'SUCCESS': out['isError'] = True; out['error'] = str(d.get('error') or out['content'])[:2000]
+        if d.get('status') != 'SUCCESS': out['isError'] = True; out['error'] = (str(d.get('error') or out['content'])[:2000] + '\n' + told).strip()
         # The result's figures are the whole conversation's so far (every earlier message too); each finished step's are its own.
         steps, said = {}, {}
         for o in objs:

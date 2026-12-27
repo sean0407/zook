@@ -59,7 +59,8 @@ class LiveCli:
         self.lock = threading.Lock(); self.err = bytearray(); self.cost = 0.0; self.reading = False
         self.writes = queue.Queue()  # one writer, so messages reach the CLI in the order they were sent
         self.proc = popen(args, cwd, env) if popen else subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, cwd=str(cwd), env=dict(env, PWD=str(cwd)))  # PWD too: some CLIs take it as their folder
-        for target in (self._write, self._read_err): threading.Thread(target=target, daemon=True).start()
+        self.readers = [threading.Thread(target=self._read_err, daemon=True)]  # what is still being read once it has ended (LiveTurn.result)
+        for thread in self.readers + [threading.Thread(target=self._write, daemon=True)]: thread.start()
 
     def alive(self): return self.proc.poll() is None
 
@@ -111,7 +112,7 @@ class LiveCli:
         with self.lock: self.turn, self.job_id = turn, job_id
         del self.err[:]; self.turns += 1; self.used = time.monotonic()
         if not self.reading:  # only now: whatever it prints at startup belongs to this first message
-            self.reading = True; threading.Thread(target=self._read, daemon=True).start()
+            self.reading = True; self.readers.append(threading.Thread(target=self._read, daemon=True)); self.readers[-1].start()
         self.send(live_line(self.kind, prompt), turn, self.turns > 1)
         return turn
 
@@ -220,7 +221,15 @@ class LiveTurn:
         self.cli.end(self)
         return True
 
-    def result(self): return bytes(self.out), bytes(self.cli.err)
+    def result(self):
+        """Its output and its error output. The two are read apart: why it failed may be read a moment after its last line, so that is waited for."""
+        end = time.monotonic() + 2
+        if not self.finished:  # it ended, or was ended
+            for reader in self.cli.readers: reader.join(max(0, end - time.monotonic()))
+        elif self.cli.kind == 'antigravity' and self.answers:
+            said = parse_cli_output('antigravity', self.answers[-1].decode('utf-8', 'replace'))
+            while (said['isError'] or not said['content']) and time.monotonic() < end and classify_error(said['error'] + '\n' + bytes(self.cli.err).decode('utf-8', 'replace')) == 'unknown': time.sleep(0.05)
+        return bytes(self.out), bytes(self.cli.err)
 
     def lost(self): return not self.finished and not self.out
 

@@ -477,7 +477,8 @@ def bg_turn(proc, kind, feed, job):
     turn = LiveTurn(cli, MAX_CLI_OUTPUT, feed); turn.echoed = True  # its message was read before Zook closed
     turn.unsure = bool(job.get('added'))
     with cli.lock: cli.turn, cli.job_id = turn, 'adopted'
-    for target in (cli._write, cli._read_err, cli._read): threading.Thread(target=target, daemon=True).start()
+    cli.readers = [threading.Thread(target=target, daemon=True) for target in (cli._read_err, cli._read)]
+    for thread in cli.readers + [threading.Thread(target=cli._write, daemon=True)]: thread.start()
     return turn
 
 

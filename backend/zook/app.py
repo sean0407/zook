@@ -745,6 +745,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                     job = store.find('jobs', job_id)
                     if job:
                         job.setdefault('toolCalls', []).extend(native_record(job, w) for w in parsed['web'][:max(80, len(acts))])  # who allowed it, and whether it worked
+            if kind == 'antigravity' and not parsed['content'] and not job.get('taskReported') and classify_error((stderr or b'').decode('utf-8', 'replace')) == 'quota': parsed['isError'] = True  # nothing said, and why is only in its error output
             if proc.returncode != 0 or parsed['isError']:
                 # What the CLI itself reported: its error field and its error output. For a CLI whose output Zook cannot take apart,
                 # the end of that output, but only when its error output says nothing known (Gemini: is empty). The Bot's own words in a structured reply are never searched for error phrases.

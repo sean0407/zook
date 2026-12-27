@@ -655,7 +655,7 @@ def antigravity_error(error, stderr=''):
     text = str(error or '').lower()
     if 'authentication required' in text or 'authentication required' in str(stderr or '').lower(): return 'Antigravity 尚未登入，請到「各模型使用量」登入。'
     if 'no capacity' in text or 'code 503' in text: return 'Antigravity 的這個模型目前太忙，請稍後再試或換一個模型。'
-    if 'resource_exhausted' in text or 'code 429' in text or 'quota exceeded' in text: return 'Antigravity 的額度已用完，請等額度重置或換一個模型。'
+    if 'resource_exhausted' in text or 'code 429' in text or 'quota exceeded' in text or 'quota reached' in text: return 'Antigravity 的額度已用完，請等額度重置或換一個模型。'
     return ''
 
 
