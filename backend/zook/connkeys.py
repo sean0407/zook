@@ -306,16 +306,19 @@ def connector_shown(record):
 
 
 class KeysOut:
-    """What a program prints, line by line, without the keys it was given: whole, each line of one of several lines, and the short
-    lines of it (which alone may be ordinary words) when they stand between the others."""
+    """What a program prints, line by line, without the keys it was given: whole, and each line of one of several lines: a long one
+    wherever it stands, a short one (which may be an ordinary word) when it is all of a line, at once, or stands with the others."""
     def __init__(self, keys):
-        self.said, self.ones, self.many = [], set(), []; rows = []
+        self.said, self.ones, self.many, self.alone = [], set(), [], set(); rows = []
         for key in keys:
             parts = [x.strip() for x in key.split('\n') if x.strip()]
             if len(parts) < 2: self.ones.add(key); continue
-            self.ones.update([' '.join(parts), '\\n'.join(parts)] + [x for x in parts if len(x) >= 8]); rows.append(parts)
+            self.ones.update([' '.join(parts), '\\n'.join(parts)] + [x for x in parts if len(x) >= 8]); rows.append(parts); self.alone.update(map(self._bare, parts))
         self.ones = sorted(filter(None, self.ones), key=len, reverse=True)
-        self.many = ['\n'.join(map(self._out, parts)) for parts in rows if any(len(x) < 8 for x in parts) and len(''.join(parts)) >= 8]
+        ends = lambda x: {self._out(x), '【金鑰】'}  # other words may stand before the first line and after the last
+        self.many = ['\n'.join([a] + ['【金鑰】'] * (len(parts) - 2) + [b]) for parts in rows if any(len(x) < 8 for x in parts) and len(''.join(parts)) >= 8 for a in ends(parts[0]) for b in ends(parts[-1])]
+
+    def _bare(self, line): return line.strip(' \t"\'`')
 
     def _out(self, line):
         for key in self.ones: line = line.replace(key, '【金鑰】')
@@ -323,7 +326,7 @@ class KeysOut:
 
     def add(self, line):
         """The last lines, with this one."""
-        self.said = (self.said + [self._out(line)[:8000]])[-200:]
+        self.said = (self.said + ['【金鑰】' if self.alone and self._bare(line) in self.alone else self._out(line)[:8000]])[-200:]
         if self.many:
             text = '\n'.join(self.said)
             for key in self.many: text = text.replace(key, '【金鑰】')
@@ -445,14 +448,30 @@ def keys_move_soon(store): threading.Thread(target=keys_move, args=(store,), dae
 def keys_move(store, limit=KEYS_MOVE_SECONDS):
     """Each connector and custom CLI with a key in its settings, on its own: the key is written to the Keychain, read back, and only then
     is the data saved with a mark in its place. Whatever fails, that one stays as it was, still works, and is tried again at the next start.
-    limit is for all of them together. It is passed only by ending the call under way then, and by a save of the data already begun."""
+    limit is for all of them together. It is passed only by ending the call under way then, and by a write to the disk already begun
+    (the note or the data): that is not broken off."""
     with _keys_move_lock:
         _keys_by.end = time.monotonic() + limit
         try:
-            with store.lock: todo = [(kind, x['id'], x.get('name')) for kind in _KEYS_OF for x in store.data.get(kind) or [] if isinstance(x, dict) and isinstance(x.get('id'), str)]
-            left = [str(name or '沒有名稱') for kind, ident, name in todo if not _key_move(store, kind, ident)]
+            with _lock_by(store): todo = [(kind, x['id'], x.get('name')) for kind in _KEYS_OF for x in store.data.get(kind) or [] if isinstance(x, dict) and isinstance(x.get('id'), str)]
+            left, stopped = [], False
+            for kind, ident, name in todo:
+                stopped = time.monotonic() >= _keys_by.end
+                if stopped: break  # the others are for the next start
+                if not _key_move(store, kind, ident): left.append(str(name or '沒有名稱'))
+            if left or not stopped:
+                with _lock_by(store): _keys_told(store, left, stopped)
+        except KeyLater: pass  # the data was in use all that time: the next start tries again
         finally: del _keys_by.end
-        with store.lock: _keys_told(store, left)
+
+
+@contextlib.contextmanager
+def _lock_by(store):
+    """The store's lock, waited for no longer than what is left of keys_move's time. KeyLater when it was not free by then."""
+    if not store.lock.acquire(timeout=max(0, _keys_by.end - time.monotonic())): raise KeyLater(KEYS_LATER)
+    try:
+        with store.lock: yield  # entered as every other hold is (SaveLock)
+    finally: store.lock.release()
 
 
 _KEYS_OF = dict(connectors=connector_hidden, customProviders=custom_hidden)
@@ -462,7 +481,7 @@ def _key_move(store, kind, ident):
     """True when no key is left written out in this one."""
     at = lambda: next((i for i, x in enumerate(store.data.get(kind) or []) if isinstance(x, dict) and x.get('id') == ident), None)
     for _ in range(3):  # again when it was edited meanwhile
-        with store.lock: old = copy.deepcopy(store.data[kind][at()]) if at() is not None else None
+        with _lock_by(store): old = copy.deepcopy(store.data[kind][at()]) if at() is not None else None
         if not old: return True
         blob, late = '', lambda: time.monotonic() >= _keys_by.end
         try:
@@ -475,11 +494,12 @@ def _key_move(store, kind, ident):
             blob = ID(); blob_set(blob, keep)
             if blob_get(blob) != keep: raise RuntimeError('Keychain')
         except Exception: late() or blob_delete(blob); return False  # what is not deleted now is at the next start: blob_set noted it (keys_settle)
-        with store.lock:
+        with _lock_by(store):
             if late(): return False
             here = at(); same = here is not None and store.data[kind][here] == old
             if same:
                 if old.get('private'): key_note(old['private'], pieces)
+                if late(): return False
                 rows = store.data[kind]; was = rows[here]; rows[here] = dict(new, private=blob)
                 try: store.save()
                 except Exception: rows[here] = was; return False  # the new item is not deleted here: the data on the disk may already name it (keys_settle)
@@ -489,11 +509,11 @@ def _key_move(store, kind, ident):
 
 
 def _key_back(kind, new, values, old):
-    """Whether the settings with the keys put back are what they were."""
+    """Whether the settings with the keys put back are what they were (which may have marks of keys already moved)."""
     def back(x): return keys_in(x, values) if isinstance(x, str) else [back(y) for y in x] if isinstance(x, list) else {k: back(v) for k, v in x.items()} if isinstance(x, dict) else x
-    if kind != 'connectors': return back(new) == old
+    if kind != 'connectors': return back(new) == back(old)
     words = lambda x: shlex.split(x.get('command') or '')  # a command may have been written again with other quotes
-    return back(dict(new, command='')) == dict(old, command='') and back(words(new)) == words(old)
+    return back(dict(new, command='')) == back(dict(old, command='')) and back(words(new)) == back(words(old))
 
 
 def _mark_cut(text):
@@ -512,12 +532,12 @@ def _key_cut(kind, new, old):
     return kind == 'connectors' and any('\n' in v and KEY_MARK.search(v) for v in (new.get('env') or {}).values())
 
 
-def _keys_told(store, left):
+def _keys_told(store, left, stopped):
     """Lock held. Said once, until it has worked."""
     st = store.data['settings']
     if bool(left) == bool(st.get('keysMoveTold')): return
     if left:
-        st['keysMoveTold'] = True; text = '「%s」%s的舊金鑰還沒搬進鑰匙圈。照常可以用，下次打開 Zook 會再試。' % (left[0][:40], '等 %d 項' % len(left) if len(left) > 1 else '')
+        st['keysMoveTold'] = True; text = '「%s」%s的舊金鑰還沒搬進鑰匙圈。照常可以用，下次打開 Zook 會再試。' % (left[0][:40], '等項目' if stopped else '等 %d 項' % len(left) if len(left) > 1 else '')
         log_activity(store, 'setting', text, by='Zook'); app = getattr(store, 'notice_app', None)
         if app is not None: app.notify('舊金鑰還沒搬進鑰匙圈', text, 'page', 'activity', '', always=True)
     else: st.pop('keysMoveTold')

@@ -456,6 +456,49 @@ class KeysMoveTest(unittest.TestCase):
         both = m.runtime_module().Redactor({'_private': {'mcp': {'a': {'args': ['one ordinary line\nanother ordinary line']}}, 'secrets': [self.LINES]}})
         self.assertNotIn('FAKE', both.text('a tool said FAKEtwo-1234')); self.assertEqual(both.text('another ordinary line'), 'another ordinary line')
 
+    def test_a_short_line_of_a_key_never_shows_while_the_rest_is_on_its_way(self):
+        key = 'q7\nzz-1\nFAKEmid-1234\nk\nw9x'; keys = self.root / 'go'
+        self.store.data['customProviders'] = [dict(id='custom-l', name='L', command=str(self.cli), args='', model_args='', models=[], install='', status='', login='x --token "%s"' % key)]; m._active['data'] = self.store.data; m.keys_move(self.store)
+        for quote in ('', '"', "'"):
+            for upto in range(1, 6):  # it stops after so many lines: still running, then ended with an error
+                if keys.exists(): keys.unlink()
+                lines = [quote + key.split('\n')[0]] + key.split('\n')[1:]; lines[-1] += quote; script = 'import os, sys, time\nprint("before\\nthe k is ordinary\\n" + %r, flush=True)\nwhile not os.path.exists(%r): time.sleep(0.02)\nsys.exit(3)' % ('\n'.join('  ' + x for x in lines[:upto]), str(keys))
+                flow = m.LoginFlow('custom-l', [sys.executable, '-c', script])
+                try:
+                    self.wait(lambda: len(flow.lines) >= 3); time.sleep(0.1); running = flow.view()
+                finally: keys.touch(); flow.proc.wait(20); flow.reader.join(10)
+                self.wait(lambda: flow.view()['state'] != 'running')
+                for pipe in (flow.proc.stdin, flow.proc.stdout): pipe.close()
+                self.assertEqual((running['state'], flow.view()['state']), ('running', 'failed'))
+                for view in (running, flow.view()): self.assertEqual(view['log'][:2], ['before', 'the k is ordinary']); self.assertEqual(set(view['log'][2:]), {'【金鑰】'}, (quote, upto))
+        said = m.KeysOut([key]); [said.add(x) for x in ['got q7'] + key.split('\n')[1:-1] + ['w9x done']]; self.assertEqual(said.said, ['got 【金鑰】 done'])  # words around it on the first and the last line
+
+    def test_moving_them_waits_for_nothing_past_its_time(self):
+        self.store.data['connectors'] = [dict(self.old, id='n%d' % i, name='N%d' % i) for i in range(30)]; self.store.save(); before = copy.deepcopy([self.store.data['connectors'], self.store.data['customProviders']])
+        same = lambda: self.assertEqual([self.store.data['connectors'], self.store.data['customProviders']], before)
+        over = lambda: setattr(m._keys_by, 'end', time.monotonic() - 1); real_move, real_note, real_set, tried = m._key_move, m.key_note, m.blob_set, []
+        def first(*a): tried.append(a); over(); return False
+        with patch.object(m, '_key_move', first): m.keys_move(self.store, 5)
+        self.assertEqual(len(tried), 1); self.assertEqual(len(self.notices()), 1)  # the others are not gone through
+        for when in ('at the start', 'before the save'):
+            held, free = threading.Event(), threading.Event()
+            def hold():
+                with self.store.lock: held.set(); free.wait(8)
+            holder = threading.Thread(target=hold)
+            def slow(ident, value): real_set(ident, value); holder.start(); held.wait(5)
+            if when == 'at the start': holder.start(); held.wait(5)
+            with patch.object(m, 'blob_set', slow if when == 'before the save' else real_set):
+                began = time.monotonic()
+                mover = threading.Thread(target=m.keys_move, args=(self.store, 1)); mover.start(); mover.join(3); took = time.monotonic() - began
+            free.set(); holder.join(10); mover.join(10); self.assertLess(took, 1.7, when); same()
+        self.store.data['connectors'] = before[0] = before[0][:1]; m.keys_move(self.store); self.store.data['connectors'][0]['env']['OTHER_KEY'] = 'FAKEother-12345678'; self.store.save(); before = copy.deepcopy([self.store.data['connectors'], self.store.data['customProviders']])
+        def note(ident, pieces=0):
+            real_note(ident, pieces)
+            if ident == before[0][0]['private']: over()  # writing the note took the rest of the time
+        with patch.object(m, 'key_note', note): m.keys_move(self.store, 5)
+        same(); m.keys_settle(self.store); m._secret_cache.clear(); self.assertEqual(m.inventory_for(self.store)['_private']['mcp']['zook:n0']['args'][1], 'FAKEcmd-12345678'); self.assertEqual(self.notes(), {})
+        m.keys_move(self.store); self.moved()
+
     def test_every_piece_is_deleted_even_when_the_first_is_gone(self):
         big = {'1': 'FAKE' + 'x' * 1500}; ident = 'a' * 32; real = m.secret_delete
         for lost_note in (False, True):
