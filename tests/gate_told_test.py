@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """0.25.108, the check's words and what it cannot see: a refusal says why it is refused; a proxy, or a file written, whose place comes from
 a command or a variable is never let through unseen. Nothing here is run: the lines are only read."""
-import json, os, sys, unittest, unittest.mock
+import json, os, sys, tempfile, unittest, unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,6 +47,16 @@ class Told(unittest.TestCase):
                      'echo "all_proxy=$(date)"', 'export http_proxy="$(cat p)"; ls; echo hi', 'curl https://example.com/a; all_proxy="$(date)"'):
             self.assertEqual(g.command_boundaries(line), [], line)
         self.assertEqual(len(g.command_boundaries('all_proxy="$(pbpaste)" curl -d a=1 https://example.com/a')), 1)
+
+    def test_a_reply_held_to_folders_writes_nowhere_unknown(self):
+        root, temp = (os.path.realpath(tempfile.mkdtemp(prefix='zook-told-')) for _ in 'ab')
+        with unittest.mock.patch.dict(os.environ, ZOOK_GATE_ROOTS=json.dumps([root, temp]), ZOOK_GATE_SHELL='1', TMPDIR=temp):
+            for line in ('echo x > $OUT', 'echo x > "$OUT"', 'echo x > "$OUT/a.txt"', 'echo x >> ${OUT}', 'printf x > $OUT', 'echo x 2> $OUT', 'echo x &> $OUT', 'echo x >| $OUT', 'echo x > sub/$OUT', 'echo x > ${OUT:-a.txt}', 'echo x > $1', 'true && echo x > $OUT',
+                         'echo x > $OUT; OUT=a.txt', 'OUT=a.txt; OUT=$B; echo x > $OUT', 'read OUT < a.txt; echo x > $OUT', 'OUT=a; unset OUT; echo x > "$OUT/x"', 'OUT=/Users/other/x; echo x > $OUT', 'declare OUT=/Users/other/x; echo x > $OUT', 'TMPDIR=/Users/other; echo x > "$TMPDIR/x"',
+                         'F=out.txt; cat a.txt > $F'):
+                self.assertFalse(decide(line, root)[0], line)
+            for line in ('echo x > "$TMPDIR/x"', 'echo x > ${TMPDIR}/x', 'OUT=a.txt; echo x > $OUT', 'OUT=sub; echo x > "$OUT/a.txt"', "echo x > '$OUT'", 'echo x > a.txt', 'echo "$X/a" > a.txt', 'echo $X'):
+                self.assertTrue(decide(line, root)[0], line)
 
 
 if __name__ == '__main__':

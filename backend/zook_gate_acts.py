@@ -381,15 +381,25 @@ def _more_acts(name, args, plain, whole, depth, found):
 
 
 # ---- holding a command line to folders
+def _line_filled(command, words):
+    """These words of a line with what it sets put in, each still one word."""
+    if not any('$' in w for w in words): return words
+    held = _FOLDERS[0]; _LINES.append(command); _FOLDERS[0] = {}
+    try: return _filled(words, False)
+    finally: _LINES.pop(); _FOLDERS[0] = held
+
+
 def _command_paths(command):
     """Every file or folder a command line names (its words that look like paths, and where it redirects), for holding it to folders.
     A command that cannot be read is outside, and so is a program given on the line itself (python3 -c, a here-document, a pipe)."""
     unread = ['（無法判讀的指令）']
     parts, clear = _split(_without_inner(command)); piped = _PIPED[0]
     if not clear or _inner(command): return unread
-    found = []
+    found, plain = [], [n for n in ('HOME', 'TMPDIR') if os.environ.get(n) and not re.search(r'(?<![\w$])%s(?![\w])(?!\})' % n, re.sub(r'\$\{?%s' % n, '', command))]  # set or read in again on the line: not where it was
+    def unseen(w): return not isinstance(w, _Literal) and ('`' in w or any(n not in plain for n in re.findall(r'\$\{?(\w+)', w)) or re.search(r'\$(?!\w|\{\w+\})', w))
     for n, argv in enumerate(parts):
         words, read, written = _redirects(argv); given = words
+        if any(map(unseen, _line_filled(command, read + written))): return unread  # echo x > "$OUT": where it writes is not known here
         words = _start(words); name = os.path.basename(words[0]) if words else ''
         if words and ('$' in words[0] or name in SHELLS | {'eval'}): return unread
         if name in INTERPRETERS or name.startswith('python'):  # its program is on the line, or comes in on its input
@@ -399,7 +409,7 @@ def _command_paths(command):
         if least and ('$' in least[0] or os.path.basename(least[0]) in SHELLS | {'eval'}): return unread
         lead = given[:len(given) - len(words)]
         started = given[1:] if any(b in LAUNCHERS or b in LAUNCH_SUBS for b in (os.path.basename(_program(w)) for w in lead)) else []  # lockf FILE /x/tool: the tool too
-        for w in words[1:] + least[1:] + started + read + written + [x.split('=', 1)[-1] for x in lead]:
+        for w in words[1:] + least[1:] + started + read + written + _line_filled(command, read + written) + [x.split('=', 1)[-1] for x in lead]:
             if w.lower().startswith('file://'): w = _file_url(w)
             if '://' in w: continue
             if name not in ('echo', 'printf') and re.search(r'\$(?!HOME\b|\{HOME\})[\w{]', w): return unread  # where a variable points is not known here
