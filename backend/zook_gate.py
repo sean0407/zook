@@ -638,7 +638,7 @@ def _argv_boundaries(argv, whole, depth):
         urls = _curl_addresses(args)
         if sends and any(a in ('-K', '--config') or a.startswith('--config=') or re.fullmatch(r'-[a-zA-Z]*K.*', a) and not a.startswith('--') for a in args):
             found.append(('split', '這個 curl 指令從設定檔讀取要傳的內容和目的地，看不出會傳幾次、傳到哪裡'))
-        elif sends and _pattern_said(urls): found.append(('split', _pattern_said(urls)))
+        elif sends and (why := _pattern_said(urls)): found.append(('split', why))
         elif sends and (len(urls) > 1 or len(files) > 1 or '--next' in args or '-:' in args):  # several sends in one call: each must be shown on its own
             found.append(('split', _many_said(urls, files)))
         elif sends: found.append(_hit('send', '%s到 %s' % (('檔案 %s ' % _names(files)) if files else '', _destination(urls[0]) if urls else '網路')))
