@@ -200,4 +200,6 @@ def _where_plain(path):
     full = os.path.join(os.path.realpath(os.path.dirname(full)), os.path.basename(full)) if os.path.basename(full) else full
     home = next((h for h in (HOME, os.path.realpath(HOME)) if full == h or full.startswith(h + os.sep)), '')
     if home and full == home: return '家目錄'
+    if home and any(under_plain(home, x) for d in _accounts_folder() for x in (d, os.path.realpath(d))) and any(under_plain(HOME + full[len(home):], d) for d in SECRET_DIRS if not d.endswith('/Keychains')):
+        return '~' + full[len(home):]  # an extra Antigravity account's home (#442): ~/.ssh as the command says it; its own keychain and sign-in are Zook's data
     return _place(full) or ('~' + full[len(home):] if home else _place(full, temp=True) or full)  # never cut short: the card shows the whole target

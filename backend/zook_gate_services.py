@@ -220,7 +220,53 @@ def _installs(name, args, plain):
     return [_hit('install', 'pip ' + ' '.join(w for w in map(_word, words[:6]) if w)[:80])] if words[:1] and words[0] in INSTALLERS['pip'] else []
 
 
+# ---- permissions changed all the way down a wide folder
+PERMS = {'chmod': '權限', 'chown': '擁有者', 'chgrp': '群組', 'chflags': '檔案旗標'}
+WIDE_IN_HOME = ('Library', 'Desktop', 'Documents', 'Downloads', 'Pictures', 'Movies', 'Music', 'Public')
+
+
+def _wide_places():
+    """Each home folder, every folder above it, and its everyday folders: as named and as they really are, in small letters."""
+    found = set()
+    for home in {x for h in HOMES for x in (h, os.path.realpath(h))}:
+        found |= {home} | {x for n in WIDE_IN_HOME for x in (os.path.join(home, n), os.path.realpath(os.path.join(home, n)))}
+        while home != os.path.dirname(home): home = os.path.dirname(home); found.add(home)
+    return {f.lower() for f in found}
+
+
+def _wide(path, places):
+    """The path is one of these places, a wildcard that may name one, or everything in one (~/Documents/*, ~/.*)."""
+    for full in {os.path.normpath(_abs(path)), _real(_abs(path))}:
+        full = _one_character(full.lower()); parts = full.split('/')
+        if full in places or re.fullmatch(r'[.*?]*[*?][.*?]*', parts[-1]) and (os.path.dirname(full) in places): return True
+        if set(full) & set('*?[') and any(len(need) == len(parts) and all(map(lambda n, w: _component_match(n, w, True), need, parts)) for need in (p.split('/') for p in places)): return True
+    return False
+
+
+def _wide_perms(name, args):
+    """chmod, chown, chgrp or chflags with -R on the home folder, one above it, or one of its everyday folders, after the line's cds.
+    A place not known here is asked too. What is in a system folder is said by zook_gate.py's own line, so not again here."""
+    name = name[1:] if name[:1] == 'g' else name  # gchmod: GNU's
+    opts = _options(args)
+    if name not in PERMS or not any(re.fullmatch(r'-[A-Za-z]*R[A-Za-z]*', a) or len(a) > 4 and '--recursive'.startswith(a) for a in opts): return []
+    words, places, said = _positional(args, set()), _wide_places(), []
+    # No word for the mode or owner: --reference FILE, chmod -N and the like, and a mode that looks like an option (chmod -R -w x)
+    none = any(a.startswith('--ref') or name == 'chmod' and re.fullmatch(r'-[A-Za-z]*[NEI][A-Za-z]*|-[rwxXstugo]+(?:[,+=-].*)?', a) for a in opts)
+    targets = words if none else words[1:]
+    frame, n = _at()
+    if frame is not None and any(os.path.basename(w) in ('xargs', 'parallel') for w in _redirects(frame['parts'][n])[0]): said.append('另一個指令列出的檔案')
+    for t in targets:
+        if _resolved(t) is None:
+            if not _system_path(t) and not _guard_path(t): said.append(_names(_placed([t])))
+            continue
+        hits = [x for x in _after_cd([t]) if _wide(x, places) and not _system_path(x)]
+        hits = [x for x in hits if set(x) & set('*?[')] or hits  # ~/*, not also each folder it matches
+        if hits: said.append(_names(_once(hits)))
+    return [_hit('system', '更改 %s 和裡面所有檔案的%s' % ('、'.join(dict.fromkeys(said)), PERMS[name]))] if said else []
+
+
 def _system_acts(name, args, plain, whole):
+    if wide := _wide_perms(name, args): return wide
     if name in ('at', 'batch') and not any(re.fullmatch(r'-[lcdr]\w*', a) for a in args): return [_hit('system', '%s（排定稍後自動執行的指令）' % name)]
     prefs = [a for a in args if '/Library/Preferences/' in _expand(a) and not a.startswith('-')]
     if name == 'PlistBuddy' and prefs and re.search(r'(?i)(?:^|\s)(?:set|add|delete|merge|import|copy|clear)\b', ' '.join(a for i, a in enumerate(args) if i and args[i - 1] == '-c')): return [_hit('system', '修改設定檔 ' + _names(_placed(prefs)))]
