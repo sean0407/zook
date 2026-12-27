@@ -898,7 +898,7 @@ def _verdict(tool, data, home):
     _PLAIN[0] = False  # a card too long is measured exactly as before #234: the new words never turn a refusal into a card
     try: measured = boundaries(tool, data, home)
     finally: _PLAIN[0] = True
-    if [k for k, _ in measured] != [k for k, _ in raw]: return 'done', (False, '檔案在檢查時變動了，請再試一次。')  # the two readings differ: nothing is asked
+    if [k for k, _ in measured] != [k for k, _ in raw]: return 'done', (False, _two_readings(tool, data, home, raw))  # they differ: nothing is asked
     full = len(raw) > MAX_ACTIONS or any(len(t) > MAX_TITLE for _, t in merged(measured)) if not _HEREDOC[0] else \
         len(raw) > MAX_ACTIONS or any(len(t) > MAX_TITLE and (k != 'unclear' or '、' in t or '（共' in t) for k, t in merged(measured)) \
         or any(len(t) > MAX_TITLE and ('、' in t or '（共' in t) for k, t in merged(raw) if k == 'unclear') \

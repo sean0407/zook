@@ -211,3 +211,15 @@ def _where_plain(path):
     if home and any(under_plain(home, x) for d in _accounts_folder() for x in (d, os.path.realpath(d))) and any(under_plain(HOME + full[len(home):], d) for d in SECRET_DIRS if not d.endswith('/Keychains')):
         return '~' + full[len(home):]  # an extra Antigravity account's home (#442): ~/.ssh as the command says it; its own keychain and sign-in are Zook's data
     return _place(full) or ('~' + full[len(home):] if home else _place(full, temp=True) or full)  # never cut short: the card shows the whole target
+
+
+def _two_readings(tool, data, home, first):
+    """Why a call is refused whose reading in plain words and the one in main's words differ: a file changed between them only when the same
+    reading differs from itself too; otherwise where it goes is known only when it runs ($( … ) in a path), and that is said."""
+    held, _SEEN[0] = _SEEN[0], {} if _SEEN[0] is not None else None  # looked at again, not remembered
+    try: again = boundaries(tool, data, home)
+    finally: _SEEN[0] = held
+    if [k for k, _ in again] != [k for k, _ in first]: return '檔案在檢查時變動了，請再試一次。'
+    text = data.get('command') if isinstance(data, dict) else ''
+    if isinstance(text, str) and set(text) & set('$`'): return '這一步會動到的位置要執行時才知道，Zook 看不出會動到哪裡，所以擋下了。請改成直接寫出完整的位置，不要用變數或 $( … )。'
+    return 'Zook 看不準這一步會動到哪裡，所以擋下了。請分成幾個簡單的指令，並寫出完整的位置。'
