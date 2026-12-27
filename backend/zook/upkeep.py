@@ -2,7 +2,7 @@
 # Loaded by backend/server.py into one shared namespace.
 
 # ---- Backups: automatic copies as 設定 says (backupplus.py; daily and 14 kept unless changed), copies made by hand, and one before every restore.
-BACKUP_KEEP = {'auto': 14, 'manual': 20, 'safety': 5, 'file': 5}
+BACKUP_KEEP = {'auto': 14, 'manual': 20, 'safety': 10, 'file': 5}
 BACKUP_KINDS = {'auto': '每日自動', 'manual': '手動', 'safety': '還原前', 'file': '從檔案加入'}
 BACKUP_NAME = re.compile(r'zook-(auto|manual|safety|file)-\d{8}-\d{6}\.(?:json(?:\.gz)?|zip)')  # one file with everything in it; compressed since conversations moved to their own files; .zip also holds files
 MAX_BACKUP_FILE = 50 * 1024 * 1024
