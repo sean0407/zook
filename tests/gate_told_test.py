@@ -95,8 +95,8 @@ class Time(unittest.TestCase):
             given = dict(event, tool_name='run_terminal_command' if more == ['grok'] else 'Shell' if name == 'cursor_guard.py' else 'Bash')
             if more == ['antigravity']: given = {'toolCall': {'name': 'run_command', 'args': {'CommandLine': event['tool_input']['command'], 'Cwd': str(here)}}}
             done = subprocess.run([sys.executable, '-s', str(here / name)] + more, input=json.dumps(given), capture_output=True, text=True, timeout=30, env=env)
-            if name == 'cursor_guard.py': self.assertEqual((done.returncode, json.loads(done.stdout)['permission']), (0, 'deny')); self.assertIn('太長', done.stdout)
-            else: self.assertEqual((done.returncode, done.stdout), (2, ''), more); self.assertIn('太長', done.stderr)
+            if name == 'cursor_guard.py': self.assertEqual((done.returncode, json.loads(done.stdout)['permission']), (0, 'deny')); self.assertIn('太長', done.stdout); self.assertIn('再試一次', done.stdout)
+            else: self.assertEqual((done.returncode, done.stdout), (2, ''), more); self.assertIn('太長', done.stderr); self.assertIn('電腦正忙', done.stderr)
         self.assertLess(g.READ_LIMIT + 660, 660 + 60 - 30)  # the reading and the longest wait for the user together, against the hook's own limit
 
 

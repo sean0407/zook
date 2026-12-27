@@ -580,7 +580,7 @@ def _split(command):
 
 # ---- a line that takes too long to read is refused
 READ_LIMIT = 20  # seconds for reading one call, the wait for the user's answer not counted: with that wait (660) well inside every hook's own limit (720)
-TOO_LONG = '這個動作太長，Zook 的安全檢查讀不完，所以擋下了。請拆成幾個較小的步驟。'
+TOO_LONG = '這個動作太長，Zook 的安全檢查讀不完，所以擋下了。也可能是電腦正忙，請再試一次，或分成幾個較短的指令。'
 
 
 def _too_long(*_):
