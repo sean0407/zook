@@ -2,7 +2,7 @@
 """Permissions changed all the way down a wide folder (the home folder, one above it, its everyday folders) are asked, and the card
 names it; a project's own folders are not. And a key's place in an extra Antigravity account's home reads as ~/.ssh/… (#442).
 Read with a made-up HOME, never run."""
-import json, os, subprocess, sys, tempfile, unittest
+import json, os, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 
 FAKE = os.path.realpath(tempfile.mkdtemp(prefix='zook-perms-home-'))
@@ -12,7 +12,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'backend'))
 import zook_gate as gate  # noqa: E402
 
-for folder in ('Documents/proj/sub', 'Desktop', 'Library/LaunchAgents', 'Code/app/src', 'work/sub'): os.makedirs(os.path.join(FAKE, folder))
+for folder in ('Documents/proj/sub', 'Desktop', 'Library/LaunchAgents', 'Code/app/src', 'work/sub', 'work/src/parallel', 'work/xargs', 'work/build', 'links'): os.makedirs(os.path.join(FAKE, folder))
+
+os.symlink(FAKE, FAKE + '/links/link')
 
 
 def system(line): return [t for k, t in gate.command_boundaries(line) if k == 'system']
@@ -69,6 +71,54 @@ class GatePerms(unittest.TestCase):
             self.assertEqual(gate.command_boundaries(line), [], line)
         for line in ('chmod -R "$MODE" sub', 'chown -R "$USER" sub', 'chmod 644 "$X"'):  # asked before for a place not known, not as a wide folder
             self.assertEqual(system(line), [], line)
+
+    def test_a_wildcard_is_read_as_written_after_a_cd(self):
+        for line, shown in (('cd ~/Code && chmod -R 755 ~/Documents/*', '~/Documents/*'), ('cd ~/Code && chmod -R 755 ~/*', '~/*'), ('cd ~/Code && chmod -R 755 $HOME/*', '~/*'),
+                            ('cd .. && chmod -R 755 *', '~/*')):
+            found = system(line)
+            self.assertEqual(len(found), 1, line); self.assertIn('更改 %s 和' % shown, found[0], line)
+        gate._CWD[0] = FAKE  # what * matches where the line starts is not what it matches in the project
+        self.assertEqual(system('cd Code/app && chmod -R u+w *'), [])
+
+    def test_a_file_only_looked_at_is_not_changed(self):
+        for line in ('gchmod -R --reference ~/Documents ./build', 'gchmod -R --ref ~/Documents ./build', 'gchmod -R --reference=%s/Documents ./build' % FAKE, 'gchown -R --from me:x you build'):
+            self.assertEqual(system(line), [], line)
+        self.asked('gchmod -R --reference ./build ~/Documents', '~/Documents'); self.asked('gchown -R --from me you ~', '家目錄')
+
+    def test_a_folder_named_as_a_launcher(self):
+        for line in ('chmod -R u+w ./src/parallel', 'chmod -R u+w xargs', 'chown -R me xargs', 'nice -n 5 chmod -R u+w src/parallel', 'ls | xargs echo; chmod -R u+w xargs'):
+            self.assertEqual(system(line), [], line)
+        self.assertEqual(len(system('sudo -u parallel chmod -R u+w xargs')), 1)  # sudo's own line only
+        self.assertNotIn('另一個指令', ' '.join(system('env -C parallel chmod -R u+w sub')))
+        for line in ('ls | xargs chmod -R 777', 'ls | sudo xargs -n 1 chmod -R 777', 'ls | xargs -0 sudo -n chmod -R 777', 'ls | nice -n 5 /usr/bin/xargs chmod -R 777', 'ls | A=1 timeout 5 xargs chmod -R 777',
+                     'parallel chmod -R 777 {} ::: a', 'ls | npx xargs chmod -R 777'):
+            self.assertIn('另一個指令列出的檔案', ' '.join(system(line)), line)
+
+    def test_an_owner_printed_by_a_command(self):
+        for owner in ('$(id -u):$(id -g)', 'me:$(id -gn)', '$USER:$(id -gn)', '`id -u`:`id -g`', '"$(id -u):$(id -g)"', '$(id -un)', '$(whoami):staff'):
+            for folder in ('.', 'sub', '~/Code/app'): self.assertEqual(system('chown -R %s %s' % (owner, folder)), [], owner)
+            self.assertEqual(system('chown -R %s ~' % owner), ['改系統設定 更改 家目錄 和裡面所有檔案的擁有者'], owner)
+
+    def test_the_mark_for_what_a_command_prints_is_never_shown(self):
+        for line in ('chmod -R u+w a$(cat x)b', 'chmod -R u+w "a$(cat x)"', 'chmod -R u+w ~/$(cat x)', 'chmod -R 755 $(a)$(b)', 'chown -R me:$(id -gn) a$(cat x)', 'cd "$X" && chmod -R u+w a$(cat x)',
+                     'chmod -R 755 "/usr/$(cat x)"', 'chmod 755 "/usr/$(cat x)"'):
+            found = ' '.join(t for _, t in gate.command_boundaries(line))
+            self.assertIn('指令執行時才知道的位置', found, line); self.assertNotIn(gate.GLUED, found, line); self.assertNotIn('ZOOKSUB', found, line)
+
+    def test_a_link_is_named_where_it_leads(self):
+        gate._CWD[0] = FAKE + '/links'
+        for line in ('chmod -R 777 link/', 'chmod -R 777 link/.', 'cd link && chmod -R 777 .'):
+            self.assertEqual(system(line), ['改系統設定 更改 家目錄 和裡面所有檔案的權限'], line)
+        self.assertEqual(system('chmod -R 777 link/Documents/'), ['改系統設定 更改 ~/Documents 和裡面所有檔案的權限'])
+
+    def test_long_words_are_read_in_time_that_grows_with_their_length(self):
+        def took(make, n):
+            args, best = make(n), 9e9
+            for _ in range(3):
+                start = time.perf_counter(); gate._wide_perms('chmod', args); best = min(best, time.perf_counter() - start)
+            return best
+        for make in (lambda n: ['-R', '777', '*' * n + 'a'], lambda n: ['-R', '777', '?' * n + 'a'], lambda n: ['-' + 'N' * n + '1', '-R', 'a'], lambda n: ['-' + 'R' * n + '1', '-R', 'a']):
+            self.assertLess(took(make, 32000), 9 * took(make, 8000) + 0.01, make(3))  # 4 times as long: about 4 times, not 16
 
 
 class MirroredHome(unittest.TestCase):
