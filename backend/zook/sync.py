@@ -7,9 +7,10 @@
 SYNC_EVERY = 30
 SYNC_UNSAVED = '同步設定沒能存檔，已暫停同步；會再試著存。'
 SYNC_NOT_KEPT = '這台 Mac 的資料存不進磁碟（可能滿了），先不同步；會再試。'
-SYNC_NO_SAFETY = '有一台 Mac 還原了備份，要以它的內容為準，但沒能先存好「還原前」備份（磁碟可能滿了），先不同步；會再試。'
+SYNC_NO_BACKUP = '%s沒有存好：%s。先不同步；會再試。%s'
 SYNC_NOT_READ = '同步資料夾裡有其他 Mac 的檔案讀不到（還在下載、損壞或太大）：%s。先不同步；會再試。'
 SYNC_NOT_WHOLE = '「%s」的同步資料有不完整的項目：%s。先不同步；會再試。請把兩台 Mac 的 Zook 都更新到最新版；更新後還是這樣，可以停止同步，重新開啟時改選「兩邊合併」。'
+SYNC_BROKE = '這次同步沒有完成，資料都還在；會再試。如果一直這樣，請把每台 Mac 的 Zook 都更新到最新版，再重新開啟 Zook。'
 SYNC_BUSY = '有 Bot 正在回覆或準備中，等它結束就會開始同步。'
 SYNC_TOO_BIG = '這台要同步的資料超過 100 MB，其他 Mac 讀不了，所以沒有送出。請刪掉不用的對話或知識，之後會自動再試。'
 SYNC_BASES = 200  # how many times 以這台為準 was chosen are remembered: the newest, the same ones on every Mac
@@ -178,7 +179,7 @@ def sync_clean(key, value):
         if not isinstance(messages, list) or len(messages) > 5000 or not _text(value.get('title', ''), 200) or value.get('kind', '') not in ('', 'schedule', 'script'): return None
         kept = []
         for m in messages:
-            if not isinstance(m, dict) or not SYNC_ID.fullmatch(str(m.get('id') or '')) or m.get('role') not in ('user', 'assistant') or not _text(m.get('content'), 400000): return None
+            if not isinstance(m, dict) or not isinstance(m.get('id'), str) or not SYNC_ID.fullmatch(m['id']) or m.get('role') not in ('user', 'assistant') or not _text(m.get('content'), 400000): return None
             if m.get('status') == 'running': continue
             one = dict(id=m['id'], role=m['role'], content=m['content'])
             for k, limit in SYNC_MESSAGE_TEXT.items():
@@ -193,7 +194,7 @@ def sync_clean(key, value):
                 if not isinstance(files, list) or len(files) > 20: return None
                 one['attachments'] = []
                 for a in files:
-                    if not isinstance(a, dict) or not SYNC_ID.fullmatch(str(a.get('id') or '')) or not _text(a.get('name'), 300) or not _text(a.get('kind', ''), 20): return None
+                    if not isinstance(a, dict) or not isinstance(a.get('id'), str) or not SYNC_ID.fullmatch(a['id']) or not _text(a.get('name'), 300) or not _text(a.get('kind', ''), 20): return None
                     size = a.get('size')
                     one['attachments'].append(dict(id=a['id'], name=a['name'], kind=a.get('kind', ''), size=size if type(size) is int and 0 <= size < 10 ** 12 else 0))
             kept.append(one)
@@ -379,7 +380,7 @@ def sync_read_others(folder, own, mine=False):
         device = data.get('device') if isinstance(data.get('device'), dict) else {}
         name, at = str(device.get('name') or 'Mac')[:40], str(data.get('at') or '')[:40]
         out.append((dict(id=match.group(1), name=name if _sync_encodes(name) else 'Mac', at=at if _sync_encodes(at) else '', schedules=seen_clean(data.get('schedules'))), data['items'], data.get('tombs') or {}))
-        if isinstance(data.get('bases'), list): out[-1][0]['bases'] = sync_bases(data['bases'])  # every time a Mac joined as 以這台為準 (sync_mine)
+        if isinstance(data.get('bases'), list): out[-1][0]['bases'] = sync_bases(data['bases'])  # every time a Mac joined as 以這台為準 (sync_mine); a Zook from before that writes no list at all (sync_older)
     return out
 
 
@@ -493,38 +494,67 @@ class _DataCopy:
 
 def _backup_whole(store, name):
     """Whether a backup is still there and can be put back."""
-    try: return bool(backup_check(backup_read(backup_path(store, name))))
-    except (OSError, EOFError, ValueError, TypeError, RecursionError, KeyError, _zipfile.BadZipFile): return False
+    try: path = backup_path(store, name); return bool(path and not backup_too_big(path) and backup_check(backup_read(path)))
+    except Exception: return False  # whatever a damaged file raises
+
+
+def sync_backup(store, kind, data, what, label='', only=None):
+    """Lock held. A backup made before syncing takes the place of something: written, then read back at once as a restore would. Returns (its name, '')
+    or ('', what to tell the user: which backup, why, and what to do). One that cannot be put back does not stay, and only one that can lets older ones go
+    (only: no others than these, backup_trim)."""
+    try: name = backup_write(store, kind, data, label, trim=False)
+    except BackupTooBig: return '', SYNC_NO_BACKUP % (what, '資料太大，超過一份備份的上限', dict(sync='請刪掉那台和這台不用的對話或知識。', older='請先把每台 Mac 的 Zook 更新到最新版，就不用再存這種備份。如果要到「設定 > 資料控管」刪掉「舊版同步前」備份，請注意：刪掉後，裡面被取代的內容就找不回來。').get(kind, '請刪掉這台不用的對話或知識。'))
+    except OSError as exc:
+        full = exc.errno in (errno.ENOSPC, errno.EDQUOT)
+        return '', SYNC_NO_BACKUP % (what, '這台 Mac 的磁碟滿了' if full else '寫不進這台 Mac 的備份資料夾', '請清出一些空間。' if full else '請到「設定 > 資料控管」確認備份位置還在、可以寫入。')
+    if _backup_whole(store, name): backup_trim(store, kind, (name,), only); return name, ''
+    path = backup_path(store, name)
+    try:
+        if path: path.unlink()
+    except OSError: pass
+    return '', SYNC_NO_BACKUP % (what, '存好後讀回來檢查，不能用來還原', '請把每台 Mac 的 Zook 都更新到最新版；還是這樣，可以停止同步，重新開啟時改選「兩邊合併」。')
 
 
 def sync_keep_others(store, state, others, unread):
     """Lock held. Before 以這台為準 takes the place of anything: what each other Mac has in the folder is kept here as a 同步前 backup of its own (this Mac's
     data with that Mac's items over it), so whatever goes wrong later can be put back. All of it, or none counts. Which ones this round made is remembered:
-    a round done again makes only those that are missing. Returns '' or why it could not; then nothing is done."""
+    a round done again makes only those that are missing or that a Mac changed since. Until the round is saved the first and the newest of each Mac stay
+    (batch: {Mac: [of which items, newest, first]}), however often it is tried.
+    Returns '' or why it could not; then nothing is done."""
     if unread: return SYNC_NOT_READ % '、'.join('zook-sync-%s.json' % x for x in sorted(unread)[:3])
     before = _digest([state.get('batch'), state.get('own')])
-    batch = state['batch'] = {k: v for k, v in (state.get('batch') or {}).items() if _backup_whole(store, v[1])}  # looked at before any is written: a new one may get the name of one that is gone
+    batch = state['batch'] = {k: v if _backup_whole(store, v[1]) else ['', '', v[2]] for k, v in (state.get('batch') or {}).items()}  # looked at before any is written: a new one may get the name of one that is gone
+    def seen_as(items):
+        view, bad = _DataCopy(copy.deepcopy(dict(store.data, jobs=[]))), []
+        for key in sorted(items, key=lambda k: (not k.startswith('bots:'), k)):  # Bots before what belongs to them
+            entry = items[key] if isinstance(items[key], dict) else {}; value = sync_clean(key, entry.get('v')) if len(key) <= 200 and type(entry.get('t')) in (int, float) else None
+            if value and value.get('provider') == AUTO: value.update(provider='', model='')
+            if value is None or not sync_put(view, key, value, {'bots:' + str(value.get('botId'))}, copied=True): bad.append(sync_name(key, entry['v'] if isinstance(entry.get('v'), dict) else {}))
+        return view.data, bad
+    due = [(device, items, _digest(items)) for device, items, _ in others]; due = [x for x in due if (batch.get(x[0]['id']) or [''])[0] != x[2]]
+    for device, items, _ in due:  # every Mac's looked at before one is written: one that stays broken does not make another backup of the rest at each try
+        bad = seen_as(items)[1]
+        if bad: return SYNC_NOT_WHOLE % (device['name'], sync_names(bad))
+    failed = ''
+    if not _backup_whole(store, state.get('own')):
+        name, failed = sync_backup(store, 'safety', store.data, '這台 Mac 的「還原前」備份')
+        if name: state['own'] = name
+    for device, items, mark in due if not failed else ():
+        name, failed = sync_backup(store, 'sync', seen_as(items)[0], '「%s」的「同步前」備份' % device['name'], ' '.join(device['name'].split())[:LABEL_MAX])
+        if failed: break
+        _, last, first = batch.get(device['id']) or ['', '', '']; first = first if first and backup_path(store, first) else name; batch[device['id']] = [mark, name, first]
+        old = backup_path(store, last) if last not in (first, name) else None
+        try:
+            if old: old.unlink()  # between the first and this one, which was read back
+        except OSError: pass
     try:
-        if not _backup_whole(store, state.get('own')): state['own'] = backup_write(store, 'safety', store.data)
-        for device, items, _ in others:
-            mark, had = _digest(items), batch.get(device['id'])
-            if had and had[0] == mark: continue
-            view, bad = _DataCopy(copy.deepcopy(dict(store.data, jobs=[]))), []
-            for key in sorted(items, key=lambda k: (not k.startswith('bots:'), k)):  # Bots before what belongs to them
-                entry = items[key] if isinstance(items[key], dict) else {}; value = sync_clean(key, entry.get('v')) if len(key) <= 200 and type(entry.get('t')) in (int, float) else None
-                if value and value.get('provider') == AUTO: value.update(provider='', model='')
-                if value is None or not sync_put(view, key, value, {'bots:' + str(value.get('botId'))}, copied=True): bad.append(sync_name(key, entry['v'] if isinstance(entry.get('v'), dict) else {}))
-            if bad: return SYNC_NOT_WHOLE % (device['name'], sync_names(bad))
-            batch[device['id']] = [mark, backup_write(store, 'sync', view.data, ' '.join(device['name'].split())[:LABEL_MAX])]
-            old = backup_path(store, had[1]) if had else None  # that Mac changed its file since: the newer copy is there now
-            if old: old.unlink()
-        if _digest([batch, state['own']]) != before: store.save()
-    except (OSError, BackupTooBig): return SYNC_NO_SAFETY
-    return ''
+        if _digest([batch, state.get('own')]) != before: store.save()
+    except OSError: return failed or SYNC_NOT_KEPT
+    return failed
 
 
 SYNC_WHOLE = ('bots', 'groups', 'knowledge', 'memories', 'deletedBots', 'settings', 'syncLast')  # what a round can change
-SYNC_ASKED = ('mine', 'restored', 'before', 'own', 'batch')  # what is remembered from a restore until 以這台為準 is done, or another way to join is chosen
+SYNC_ASKED = ('mine', 'restored', 'before', 'own', 'batch', 'copies')  # what is remembered from a restore until 以這台為準 is done, or another way to join is chosen
 
 
 def _words(messages): return [(m.get('id'), m.get('role'), m.get('content')) for m in messages]
@@ -534,7 +564,7 @@ def sync_mine(store, local, others, skipped, now, part):
     """Lock held. First round after 以這台為準 (offered once a backup was put back): what is on both sides stays as it is here and is made newer than
     every other Mac's version and deletion; what only the others have comes in as on any round, what they deleted does not. Every version of a conversation
     with something this one does not have is kept beside it, unless it was deleted since. Done again from the start when the round was not saved: a copy is
-    known by its id, and filled when its words were not. part: under 0.02 seconds, from this
+    known by its id, and filled when its words were not (sync_beside). part: under 0.02 seconds, from this
     round's own id, so two Macs put back at once never give one item the same time: the same one wins everywhere. Returns how many copies."""
     stamps, tombs, copied, talks = sync_marks(store)['stamps'], sync_marks(store)['tombs'], 0, {}
     for key, when in [x for _, _, gone in others for x in gone.items()]:
@@ -555,7 +585,7 @@ def sync_mine(store, local, others, skipped, now, part):
         kept = talks.get(owner)
         for entry, theirs in found:
             if key.startswith('chats:') and theirs and entry['t'] > gone and not any(set(_words(theirs['messages'])) <= k for k in kept):
-                kept.append(set(_words(theirs['messages']))); copied += 1; sync_beside(store.find('bots', key.split(':')[1]), key, theirs)
+                kept.append(set(_words(theirs['messages']))); copied += 1; sync_beside(store, others, key, theirs)
         for entry, theirs in reversed(found): seen += _grown(key, [_digest(theirs), entry['t'], False, _history(entry.get('p'))]) if theirs else []
         seen = [x for i, x in enumerate(seen) if x != digest and x not in seen[i + 1:]][-20:]  # the others see that it grew from theirs, and make no copy of their own
         if found and all(theirs and _digest(theirs) == digest for _, theirs in found) and gone <= found[0][0]['t']:
@@ -564,15 +594,20 @@ def sync_mine(store, local, others, skipped, now, part):
     return copied
 
 
-def sync_beside(bot, key, theirs):
-    """Another Mac's version of a conversation, kept as one of its own under an id made from its words."""
-    extra = _digest([key, _words(theirs['messages'])])[:16]; chat = next((c for c in bot['chats'] if c['id'] == extra), None)
-    if not chat: bot['chats'].append(dict(id=extra, title=((theirs['title'] or '對話') + '（另一台 Mac 的版本）')[:200], createdAt=NOW(), updatedAt=NOW(), messages=theirs['messages'])); return
-    had = chat_messages(bot, extra) or []
-    if set(_words(theirs['messages'])) <= set(_words(had)): return
-    ids = {m['id'] for m in theirs['messages']}; whole = theirs['messages'] + [m for m in had if m.get('id') not in ids]  # its file could not be written that time
-    if bot.get('chatId') == extra: bot['messages'] = whole
-    else: chat['messages'] = whole
+def sync_beside(store, others, key, theirs):
+    """Another Mac's version of a conversation, kept as one of its own under an id made from its words. One already there that says something else was
+    written in since and stays as it is, here or on another Mac: this version then gets the next id. Only a copy this same unfinished round made is
+    filled, when part of its words did not reach the disk and there is nothing else in it."""
+    bot, words, made = store.find('bots', key.split(':')[1]), _words(theirs['messages']), sync_state(store).setdefault('copies', [])
+    for n in range(1000):
+        extra = _digest([key, words] + ([n] if n else []))[:16]; chat = next((c for c in bot['chats'] if c['id'] == extra), None); had = _words(chat_messages(bot, extra) or []) if chat else []
+        if chat and set(words) <= set(had): return
+        if chat and not (extra in made and set(had) <= set(words)) or not chat and any('chats:%s:%s' % (bot['id'], extra) in items for _, items, _ in others): continue
+        if extra not in made: made.append(extra)
+        if not chat: bot['chats'].append(dict(id=extra, title=((theirs['title'] or '對話') + '（另一台 Mac 的版本）')[:200], createdAt=NOW(), updatedAt=NOW(), messages=theirs['messages']))
+        elif bot.get('chatId') == extra: bot['messages'] = theirs['messages']
+        else: chat['messages'] = theirs['messages']
+        return
 
 
 def sync_bring_back(store, kept, tombs, local, when):
@@ -668,8 +703,9 @@ def sync_pass(app):
             known = sync_bases(state.get('bases') or []); bases = sync_bases(known + [b for d, _, _ in others if isinstance(d, dict) for b in d.get('bases') or []])
             based = [b for b in bases if b not in known]
             if based and not joining:  # another Mac was put back and counts as 以這台為準: what is here goes to 還原前 first (joining has just done that)
-                try: backup_write(store, 'safety', store.data)
-                except (OSError, BackupTooBig): _sync_unwritten.add(folder); state['lastError'] = SYNC_NO_SAFETY; return dict(on=True, error=SYNC_NO_SAFETY)
+                failed = sync_backup(store, 'safety', store.data, '有一台 Mac 還原了備份，要以它的內容為準，但這台 Mac 的「還原前」備份')[1]
+                if failed: _sync_unwritten.add(folder); state['lastError'] = failed; return dict(on=True, error=failed)
+            later, why = sync_older(store, others, local, skipped) if not based and not joining else ((), '')
             if mine_wins and not any(b.endswith(state['mine']) for b in bases): bases = sync_bases(bases + ['%012x%s' % (max([int(now * 1000)] + [int(b[:12], 16) + 1 for b in bases[-1:]]), state['mine'])])  # later than all it knows: never one of those forgotten
             if bases: state['bases'] = bases
             differ = sync_mine(store, local, others, skipped, now, int(state['mine'][:8], 16) / 2 ** 32 * 0.02) if mine_wins else 0
@@ -679,6 +715,7 @@ def sync_pass(app):
             # 2. What is newer on the other Macs.
             apart = joining
             for device, items, gone in others:
+                if later and device['id'] in later: continue
                 for key, when in sorted(({} if joining else gone).items(), key=lambda x: not str(x[0]).startswith('bots:')):  # a Mac that is joining keeps what it has; a Bot goes with its conversations still in it
                     if not isinstance(key, str) or len(key) > 200 or not isinstance(when, (int, float)) or isinstance(when, bool) or not 0 < when < now + 86400: continue
                     if key in stamps:
@@ -736,8 +773,8 @@ def sync_pass(app):
             for key in list(tombs):
                 if now - tombs[key] > 180 * 86400 and not any(key in items for _, items, _ in others): tombs.pop(key)  # forgotten after half a year, once no Mac's file, however old, still has it
             payload = dict(format=1, device=dict(id=own, name=state['deviceName']), at=NOW(), schedules=seen_mine(store),
-                           items={k: dict(t=stamps[k][1], h=stamps[k][0], p=stamps[k][3], v=v) for k, v in final.items()}, tombs=dict(tombs))
-            if state.get('bases'): payload['bases'] = state['bases']  # passed on, so it is known whichever Mac's file arrives first
+                           items={k: dict(t=stamps[k][1], h=stamps[k][0], p=stamps[k][3], v=v) for k, v in final.items()}, tombs=dict(tombs),
+                           bases=state.get('bases') or [])  # passed on, so it is known whichever Mac's file arrives first; also when empty: that tells this Zook from an older one
             raw = utf8(json.dumps(payload, ensure_ascii=False)) if mine_wins else b''
             if len(raw) > MAX_SYNC_FILE:  # nobody could read it: everything here goes back to what it was, and the round is still to be done
                 store.data['settings'].clear(); store.data['settings'].update(whole[0].pop('settings'))
@@ -750,12 +787,12 @@ def sync_pass(app):
             unsent = any(stamps[k][2] == SYNC_UNSENT for k in final)
             names, long = [d for d, _, _ in others], [name for name in skipped.values() if name]
             ahead = [d['name'] for d, items, gone in others if any(_too_new(e) for e in items.values()) or any(_too_new(dict(t=when)) for when in gone.values())]
-            notice = ' '.join(x for x in ('%s或這台 Mac 的時鐘不準，那台的修改或刪除沒有同步。請檢查日期與時間。' % sync_names(ahead) if ahead else '',
+            notice = ' '.join(x for x in (why, '%s或這台 Mac 的時鐘不準，那台的修改或刪除沒有同步。請檢查日期與時間。' % sync_names(ahead) if ahead else '',
                                           '太長的留在這台，沒有同步：%s。' % sync_names(long) if long else '') if x)
             held_told(store, held, '從另一台 Mac 同步來的 Bot，或另一台 Mac 換了它的模型')
             if both: log_activity(store, 'backup', '接回同步時，兩邊都改過的用了同步資料夾的版本：%s。這台原本的內容在「還原前」備份裡' % sync_names(both), by='Zook')
             if changed or took or conflicts or mine_wins or based or store.__dict__.get('_sync_unsaved') or notice != (state.get('lastError') or '') or names != state.get('others'):
-                made = [name for _, name in (state.get('batch') or {}).values()]; state.update(lastAt=NOW(), others=names); failed = sync_keep(store, state, folder, notice, undo, mine_wins)
+                made = [name for x in (state.get('batch') or {}).values() for name in x[1:]]; state.update(lastAt=NOW(), others=names); failed = sync_keep(store, state, folder, notice, undo, mine_wins)
                 if failed: return dict(on=True, error=failed)
                 if mine_wins: backup_trim(store, 'sync', made)  # only now may older ones go
             else: state['lastAt'] = NOW()  # nothing to write down: the time is only shown
@@ -805,8 +842,10 @@ def sync_join(store, folder, replace, mine=False):
         own = sync_state(store)['deviceId']
         if replace and not sync_read_others(folder, own): raise ValueError('這個資料夾裡還沒有其他 Mac 的資料，無法取代。')
     before = {k: copy.deepcopy(store.data.get(k)) for k in ('bots', 'groups', 'knowledge', 'memories', 'deletedBots', 'syncLast')} if replace else {}
+    own, failed = sync_backup(store, 'safety', store.data, '開始同步之前，這台 Mac 的「還原前」備份')  # what was here can be put back; read back before anything here changes (#470①: a folder it cannot write is said in plain words)
+    if failed: state.clear(); state.update(kept); return 500, failed.replace('先不同步；會再試。', '還沒有開始同步，設定和資料都沒有變動。')
+    backup_trim(store, 'sync')  # of rounds that were never finished
     try:
-        own = backup_write(store, 'safety', store.data)  # what was here can be put back from 備份與還原; #470①: a folder it cannot write is said in plain words too
         sync_last_keep(store, state)
         state.update(folder=folder, home=str(store.dir), lastError='', lastAt='', mine=mine and secrets.token_hex(8), own=own, batch={}); store._mine_wait = 0
         for k in () if mine else SYNC_ASKED: state.pop(k, None)  # 以這台為準: they go once its first round is saved (sync_keep)
@@ -834,7 +873,7 @@ def sync_route(handler, store, parts, path):
     method = handler.command
     if path == '/api/sync' and method == 'GET': return handler.respond(200, sync_view(store))
     if path == '/api/sync/now' and method == 'POST':
-        handler.body(); sync_pass(handler.server)
+        handler.body(); sync_if_on(handler.server)
         return handler.respond(200, sync_view(store))
     if path == '/api/sync/check' and method == 'POST':
         folder = sync_folder(handler.body().get('folder'))
@@ -848,7 +887,7 @@ def sync_route(handler, store, parts, path):
         with store.lock: failed = sync_join(store, folder, replace, mine)
         if failed: return handler.error(*failed)  # #470③: answered once the lock is let go; everything was decided and put back inside it
         log_activity(store, 'backup', '開始同步（%s）' % ('換成同步資料夾的內容' if replace else '以這台為準' if mine else '合併'))
-        sync_pass(handler.server)
+        sync_if_on(handler.server)
         return handler.respond(200, sync_view(store))
     if path == '/api/sync' and method == 'DELETE':
         with store.lock:
@@ -870,10 +909,13 @@ def sync_folder(folder):
 
 
 def sync_if_on(app):
-    """One round now, only while 多台 Mac 同步 is on. Never raises."""
+    """One round now, only while 多台 Mac 同步 is on. Never raises: a round that ended in a way nobody thought of is told on the settings page, until one is done."""
     if not (app.store.data.get('sync') or {}).get('folder'): return None  # one read, no lock: with syncing off nothing waits
     try: return sync_pass(app)
-    except Exception: return None
+    except Exception:
+        traceback.print_exc()
+        with app.store.lock: sync_state(app.store)['lastError'] = SYNC_BROKE
+        return None
 
 
 def sync_within(app, wait):
@@ -891,4 +933,4 @@ class Syncing:
         if time.time() - last < float(os.environ.get('ZOOK_SYNC_EVERY') or SYNC_EVERY): return
         self.sync_last = time.time()
         with self.store.lock: on = bool((self.store.data.get('sync') or {}).get('folder'))
-        if on and time.time() >= self.store.__dict__.get('_mine_wait', 0): sync_pass(self)  # too much to send: looked at again only now and then
+        if on and time.time() >= self.store.__dict__.get('_mine_wait', 0): sync_if_on(self)  # too much to send: looked at again only now and then

@@ -3,7 +3,7 @@
 # Values are the ones Excel saved (formulas are not worked out again). Only the first SHEET_ROWS rows and SHEET_COLS columns
 # of each sheet are shown. The file is read from a private copy, as data: an XML part that declares a DOCTYPE or entities is
 # refused, so a crafted file cannot make Zook expand entities. Loaded by backend/server.py into one shared namespace.
-import io
+import io, zlib
 SHEET_ROWS = 300       # rows shown per sheet
 SHEET_COLS = 60        # columns shown per sheet (A … BH)
 SHEET_TABS = 30        # sheets shown
@@ -226,5 +226,5 @@ def sheet_preview(path, strict=False):
     finally: os.close(fd)
     try:
         with _sheet_lock: return dict(status='ready', **sheet_tables(data))
-    except (SheetRefused, KeyError, ValueError, zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError):
+    except (SheetRefused, KeyError, ValueError, EOFError, zipfile.BadZipFile, zlib.error, OSError, RuntimeError, NotImplementedError):
         return dict(status='failed', reason='這份試算表打不開，可能已損壞或用了特殊格式。可以下載後用 Excel 或 Numbers 開啟。')

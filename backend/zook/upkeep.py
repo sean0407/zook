@@ -2,9 +2,9 @@
 # Loaded by backend/server.py into one shared namespace.
 
 # ---- Backups: automatic copies as 設定 says (backupplus.py; daily and 14 kept unless changed), copies made by hand, and one before every restore.
-BACKUP_KEEP = {'auto': 14, 'manual': 20, 'safety': 5, 'file': 5, 'sync': 10}
-BACKUP_KINDS = {'auto': '每日自動', 'manual': '手動', 'safety': '還原前', 'file': '從檔案加入', 'sync': '同步前'}  # sync: another Mac's data as it was before 以這台為準 (sync.py); an older Zook does not know the name and passes it over
-BACKUP_NAME = re.compile(r'zook-(auto|manual|safety|file|sync)-\d{8}-\d{6}\.(?:json(?:\.gz)?|zip)')  # one file with everything in it; compressed since conversations moved to their own files; .zip also holds files
+BACKUP_KEEP = {'auto': 14, 'manual': 20, 'safety': 5, 'file': 5, 'sync': 10, 'older': 3}
+BACKUP_KINDS = {'auto': '每日自動', 'manual': '手動', 'safety': '還原前', 'file': '從檔案加入', 'sync': '同步前', 'older': '舊版同步前'}  # older: this Mac's own data before it took something from a Mac with an older Zook; sync: another Mac's data as it was before 以這台為準 (sync.py); an older Zook does not know the name and passes it over
+BACKUP_NAME = re.compile(r'zook-(auto|manual|safety|file|sync|older)-\d{8}-\d{6}\.(?:json(?:\.gz)?|zip)')  # one file with everything in it; compressed since conversations moved to their own files; .zip also holds files
 MAX_BACKUP_FILE = 50 * 1024 * 1024
 
 
@@ -26,7 +26,7 @@ def backup_list(store):
     return sorted(out, key=lambda x: re.search(r'\d{8}-\d{6}', x['name']).group(0), reverse=True)
 
 
-def backup_write(store, kind, data, label=''):
+def backup_write(store, kind, data, label='', trim=True):
     """Save one copy of the data and drop the oldest ones of its kind. Passwords and keys are in the Keychain and are never part of a copy."""
     try: folder = backup_dir(store)
     except OSError: folder = backup_home(store)
@@ -35,7 +35,7 @@ def backup_write(store, kind, data, label=''):
     except OSError:
         if folder == backup_home(store): raise
         folder = backup_home(store); backup_save(folder, name, lambda out: backup_gzip(out, raw))  # the chosen folder cannot be written now
-    backup_trim(store, kind, (name,))  # several in one second: the one just made may carry the oldest name
+    if trim: backup_trim(store, kind, (name,))  # several in one second: the one just made may carry the oldest name
     if label: backup_label_save(store, name, label)
     return name
 
@@ -97,7 +97,7 @@ def backup_restore(app, name, stop=False):
     if store.__dict__.get('backup_restoring'): raise Busy('上一次還原的檔案還在補回，完成後再試。')
     if backup_too_big(path): raise ValueError('備份檔太大。')
     try: data = backup_check(backup_read(path))
-    except (OSError, EOFError, UnicodeError, RecursionError, KeyError, _zipfile.BadZipFile): raise ValueError('這份備份無法讀取，資料沒有變動。')
+    except (OSError, EOFError, UnicodeError, RecursionError, KeyError, json.JSONDecodeError, _zipfile.BadZipFile): raise ValueError('這份備份無法讀取，資料沒有變動。')
     busy = backup_busy(store)
     if busy and not stop: raise Busy(backup_busy_text(busy))
     left_out = data.pop('connectorsLeft', [])  # foreign.py
