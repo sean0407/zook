@@ -283,7 +283,7 @@ TILDE_QUOTED = re.compile(r'''(?<![^\s;&|()<>])(?:[\w-]+=)?(?:(?:''|"")*(?:['"]|
 def _tilde(word, whole):
     text = word.replace(IN_TILDE, '~').replace(IN_SINGLE, '$').replace(IN_QUOTES, '$')
     if not re.match(r'(?:[\w-]+=)?' + IN_TILDE, word): return (_Literal if IN_SINGLE in word else str)(text)
-    return (_TildeLiteral if IN_SINGLE in word and text in whole else _Tilde)(text)
+    return (_TildeLiteral if IN_SINGLE in word and _by_itself(word) and text in whole else _Tilde)(text)
 
 
 READ_AGAIN = re.compile(r"""[\\`]|<<|\$['(]|(?<![\w.-])(?:eval|watch|parallel|entr|tmux|screen|ssh|su|hyperfine)(?![\w.-])""")  # another shell may fill the $ in
@@ -297,8 +297,14 @@ def _names_whole(line):
     return {m.group()[1:-1] for m in QUOTED.finditer(line) if m.group()[0] == "'" and ends(line[max(m.start() - 1, 0):m.start()]) and ends(line[m.end():m.end() + 1])}
 
 
+def _by_itself(word):
+    """No $ or ` of this word is filled in: that the line writes the same letters in '…' elsewhere says nothing of this one."""
+    return not set(word) & {IN_QUOTES, '$', '`'}
+
+
 def _literal(word, whole):
     """The word with its marked $ put back; a _Single when it is one of whole and not an option, a value, an address or curl's @file."""
+    if not _by_itself(word): whole = ()
     word = word.replace(IN_QUOTES, '$').replace(IN_SINGLE, '$')
     return (_Single if word in whole and not re.search(r'^[~@-]|[=:]|\$ZOOKSUB', word) else _Literal)(word)
 
