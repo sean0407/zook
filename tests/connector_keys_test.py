@@ -63,7 +63,8 @@ ORDINARY = [  # how connectors are commonly started: nothing here is a key
 class ConnectorKeysTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(); self.root = Path(self.temp.name); self.keys = self.root / 'keys'; self.keys.mkdir(); (self.root / 'home').mkdir()
-        self.env = patch.dict(os.environ, {'ZOOK_SECRETS_DIR': str(self.keys), 'HOME': str(self.root / 'home'), 'ZOOK_SKIP_UPDATE_CHECK': '1', 'ZOOK_NO_INTRO': '1', 'ZOOK_SHELL_ENV': '0'}); self.env.start()
+        self.env = patch.dict(os.environ, {'ZOOK_SECRETS_DIR': str(self.keys), 'HOME': str(self.root / 'home'), 'ZOOK_SKIP_UPDATE_CHECK': '1', 'ZOOK_NO_INTRO': '1', 'ZOOK_SHELL_ENV': '0', 'PATH': '/usr/bin:/bin', 'ZOOK_CLI_DIRS': ''}); self.env.start()
+        self.dirs = patch.object(m.P, 'SEARCH_DIRS', ()); self.dirs.start()  # no AI CLI of this Mac is found
         (self.root / 'mcp.py').write_text(MCP); m._secret_cache.clear()
         self.store = m.Store(self.root / 'data'); self.app = m.App(('127.0.0.1', 0), self.store, self.temp.name, 'token'); self.app.bridge_token = 'bridge'
         self.device = hashlib.sha256(b'k' * 32).hexdigest()[:32]
@@ -71,7 +72,7 @@ class ConnectorKeysTest(unittest.TestCase):
         threading.Thread(target=self.app.serve_forever, daemon=True).start()
         self.command = '%s %s --api-key %s --port 3000' % (shlex.quote(sys.executable), shlex.quote(str(self.root / 'mcp.py')), ARG)
 
-    def tearDown(self): self.app.shutdown(); self.app.server_close(); self.env.stop(); self.temp.cleanup()
+    def tearDown(self): self.app.shutdown(); self.app.server_close(); self.dirs.stop(); self.env.stop(); self.temp.cleanup()
 
     def req(self, method, path, body=None, phone=False):
         conn = http.client.HTTPConnection('127.0.0.1', self.app.server_address[1], timeout=60)
