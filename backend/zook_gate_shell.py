@@ -33,9 +33,13 @@ MAY_SET = {'eval', 'source', 'unset', 'read', 'mapfile', 'readarray', 'getopts',
 GROUPED = {'if', 'then', 'else', 'elif', 'while', 'until', 'do', 'for', 'foreach', 'case', 'function', 'repeat', 'coproc', '{'}  # what follows may not run, or runs elsewhere
 SHELL_OWN = {'_', 'PWD', 'OLDPWD', 'HOME', 'TMPDIR', 'PATH', 'path', 'CDPATH', 'cdpath', 'IFS', 'REPLY', 'reply', 'RANDOM', 'SRANDOM', 'SECONDS', 'LINENO', 'UID', 'EUID', 'GID', 'EGID', 'PPID', 'SHLVL',
              'BASHPID', 'BASH_ARGV0', 'EPOCHSECONDS', 'EPOCHREALTIME', 'DIRSTACK', 'dirstack', 'FUNCNAME', 'GROUPS', 'OPTARG', 'OPTIND', 'MATCH', 'match', 'MBEGIN', 'MEND', 'BASH_REMATCH', 'MAPFILE',
-             'COPROC', 'status', 'pipestatus', 'PIPESTATUS', 'argv', 'ARGC', 'HISTCMD', 'COLUMNS', 'LINES', 'USERNAME'}  # the shell gives these a value of its own
-SET_ALONE = re.compile(r"""(?<![^\s;])([A-Za-z_]\w*)=("[^"]*"|'[^']*'|[^\s;&|<>"']+)(?=[ \t]*(?:;|\n|$))""")
-PLACE = re.compile(r'(?:[\w./+@%, -]|\$[A-Za-z_]\w*|\$\{[A-Za-z_]\w*\})+')  # a path in plain letters: no wildcard, no ~, no $D:h, ${D%/*} or $D[1]
+             'COPROC', 'status', 'pipestatus', 'PIPESTATUS', 'argv', 'ARGC', 'HISTCMD', 'COLUMNS', 'LINES', 'USERNAME', 'ZOOKSUB'}  # the shell gives these a value of its own
+# The two forms followed, read on the line as it is written, quotes and all; every other way of writing it is asked as before.
+SET_ALONE = re.compile(r"""(?<![^\s;])([A-Za-z_]\w*)=(?:((?:~|\$HOME|\$\{HOME\})(?![^/\s;]))?([\w./+%@,-]*)|"(\$HOME(?=[/"])|\$\{HOME\}(?=[/"]))?([\w./+%@, -]*)"|'([\w./+%@, -]*)')(?=[ \t]*(?:;|\n|$))""")  # one plain path, or all of it in one pair of quotes
+CD_ALONE = re.compile(r'\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})((?:/[\w./+%@, -]*)?)')  # cd $D, ${D}, $D/sub
+PIECE = re.compile(r"""[^$'"]+|'(?:[^'$]|\$(?![A-Za-z_{']))*'|"(?:[^"$]|\$(?![A-Za-z_{"]))*"|(?<![^\s=;&|(<>])"(?:[^"$]|\$(?!"))*"(?![^\s;&|)<>])|\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})(?:/[\w./+%@,-]*)?(?![^\s;&|)<>])|\$(?![A-Za-z_{'"])""")
+# a $D is a word of its own or in one pair of quotes that is: "$D"h, $D'h' and "$"D are read as $Dh and $D once their quotes are gone; $D(:h) is another folder
+MAX_FOLDER = 4096  # letters
 NAMED = re.compile(r'(\$\{|\$)?(?<![\w])([A-Za-z_]\w*)(\})?')
 
 
@@ -63,7 +67,12 @@ def _set_once(line):
 def _read_set_once(line):
     fed = []; own, _, unsure = shell_lines(line, fed=fed)
     text = _without_inner(own)  # what runs inside $( … ) sets nothing out here
-    if fed or unsure or set(text) & set('\\`') or '((' in text or re.search(r'\$\{(?!\w+\})', own): return {}
+    if fed or unsure or GLUED in text or set(text) & set('\\`') or '((' in text or re.search(r'\$\{(?!\w+\})', own): return {}
+    at = 0
+    while at < len(text):
+        piece = PIECE.match(text, at)
+        if not piece: return {}
+        at = piece.end()
     parts, clear = _split(text); joins = _JOINS[0]
     words = [w for p in parts for w in p]
     if not clear or MAY_SET.intersection(words): return {}
@@ -79,53 +88,26 @@ def _read_set_once(line):
         shell = _named(own); every = {n: c for n, c in every.items() if n in shell and c[:2] == shell[n][:2]}
     quoted = _quote_map(text); written, bare, sure = {}, set(), {}
     for m in SET_ALONE.finditer(text):
-        if not quoted[m.start()]: written[m.group(1)] = m.group(2)
+        if not quoted[m.start()]: written[m.group(1)] = (HOME if m.group(2) or m.group(4) else '') + (m.group(3) or m.group(5) or m.group(6) or '')
     for m in NAMED.finditer(text):
         if m.group(1) and not quoted[m.start()]: bare.add(m.group(2))
-    for n, p in enumerate(parts):  # in order: a value may hold one set before it
+    for n, p in enumerate(parts):
         if set(joins[n]) & set('()') or GROUPED.intersection(p): break  # from here on, not sure to run in this very shell
-        name, has, value = p[-1].partition('=')
+        name, has, _ = p[-1].partition('=')
         if not has or len(p) != 1 or name not in written or name in SHELL_OWN: continue
         if set(joins[n] + joins[n + 1]) - {';'}: continue  # a statement of its own: no x && D=…, D=… &, D=… | …
         if every.get(name, (0, 0))[1] != 1 or joined[name][1] != 1 or here[name][2] < here[name][3]: continue  # set or named again, or used before
-        given = written[name]; mark = given[0] if given[0] in '\'"' else ''
-        plain = given[1:-1] if mark else given
-        if plain != value or mark == "'" and '$' in plain: continue
-        tilde = not mark and re.match(r'~(?=/|$)', plain)  # in quotes a ~ is a folder of that name
-        rest = plain[1:] if tilde else plain
-        if rest and not PLACE.fullmatch(rest) or not plain: continue
-        filled = _fill(rest, sure) if rest else ''
-        if filled is not None: sure[name] = ((HOME if tilde else '') + filled, name not in bare)
+        value = written[name]
+        if value and value == value.strip() and value[0] != '@' and len(value) <= MAX_FOLDER: sure[name] = (value, name not in bare)  # _expand takes an @ (curl's) and spaces off
     return sure
-
-
-MAX_FILLED, ALL_FILLED = 4096, 65536  # letters: one folder's, and all of those put together in one reading (B="$A$A"; C="$B$B"; … doubles each time)
-
-
-def _fill(text, sure):
-    """The text with each variable of sure put in ($HOME and $TMPDIR stay, as ${HOME}: _expand knows them). None when another is in it, when it
-    grows too long (told before it is put together), and when _expand would not keep it as it is: a space at either end, an @ before it (curl's)."""
-    size, last, bits = 0, 0, []
-    for m in NAMED.finditer(text):
-        if not m.group(1): continue
-        name = m.group(2)
-        if name not in sure and name not in ('HOME', 'TMPDIR'): return None
-        bits += [text[last:m.start()], sure[name][0] if name in sure else '${%s}' % name]; last = m.end()
-        size += len(bits[-1]) + len(bits[-2])
-        if size > MAX_FILLED: return None
-    size += len(text) - last; spent = _FOLDERS[0].get('filled', 0) + size
-    if size > MAX_FILLED or spent > ALL_FILLED: return None
-    _FOLDERS[0]['filled'] = spent; out = ''.join(bits) + text[last:]
-    return None if out != out.strip() or out[:1] == '@' else out
 
 
 def _cd_word(line, word):
     """A cd's folder with the variables this line sets for sure put in (#416); the word as it is written when one is not sure."""
-    if '$' not in word or isinstance(word, _Literal) or not PLACE.fullmatch(word): return word
-    sure = _set_once(line)
-    if any(re.search(r'\s', sure[n][0]) and not sure[n][1] for n in _named(word) if n in sure): return word  # split into words when not in quotes
-    filled = _fill(word, sure) if sure else None
-    return word if filled is None else filled
+    m = None if isinstance(word, _Literal) else CD_ALONE.fullmatch(word)
+    value, quoted = m and _set_once(line).get(m.group(1) or m.group(2)) or ('', False)
+    if not value or not quoted and re.search(r'\s', value) or word != word.strip(): return word  # split into words when not in quotes
+    return value + m.group(3)
 
 
 _FOLDERS = [{}]  # #490: _folders of the lines being read, once a reading (a line read at depth 0 empties it: each reading looks again)

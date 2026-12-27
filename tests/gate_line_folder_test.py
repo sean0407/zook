@@ -24,8 +24,8 @@ class LineFolder(unittest.TestCase):
 
     def test_its_own_work_folder_is_no_key(self):
         for line in ('D="%s"; cd "$D" && python3 b.py' % WORK, 'D="%s"; cd "$D" && cat b.txt' % WORK, "D='%s'\ncd \"$D\"\ncat b.txt" % WORK, 'D=/tmp/w; cd $D; cat b.txt', 'D=/tmp/w; cd "${D}" && cat b.txt',
-                     'D=/tmp/w; cd "$D"/sub; cat b.txt', 'export E=/x\ncd /tmp/w; cat b.txt', 'D=~/work; cd $D/sub && cat b.txt', 'D="$HOME/work"; cd "$D" && cat b.txt',
-                     'A=/tmp/w; D="$A/sub"; cd "$D" && cat b.txt', 'set -euo pipefail; D=/tmp/w; mkdir -p "$D"; cd "$D"; cat b.txt', 'cd /tmp && ls; D=/tmp/w; cd "$D" && cat b.txt',
+                     'D=/tmp/w; cd "$D/sub"; cat b.txt', 'D="${HOME}/my work"; cd "$D" && cat b.txt', 'D=~/work; cd $D/sub && cat b.txt', 'D="$HOME/work"; cd "$D" && cat b.txt',
+                     'set -euo pipefail; D=/tmp/w; mkdir -p "$D"; cd "$D"; cat b.txt', 'cd /tmp && ls; D=/tmp/w; cd "$D" && cat b.txt',
                      'D=/tmp/w; cd "$D" && ls -la *.py && cp a.txt b.txt', 'D=/tmp/w; cd "$D" && grep -rn word src', 'D=/tmp/w; cd "$D" || exit 1; cat b.txt', 'D=/tmp/w; cd "$D" && echo "$(date)"; cat b.txt',
                      'D=out; cd "$D" && cat b.txt', "D=/tmp/w; cd \"$D\" && python3 - <<'PY'\nprint(1)\nPY", 'D="/tmp/w"; E="/tmp/v"; cd "$D"; cat a; cd "$E"; cat b.txt'):
             self.assertEqual(kinds(line), [], line)
@@ -45,6 +45,11 @@ class LineFolder(unittest.TestCase):
             self.assertIn('secret', kinds('D=%s/work; cd "$D" && cat config' % base))
 
     NOT_SURE = [
+        # quotes put together: "$D"h is not $Dh
+        'D=~/.ss; Dh=/tmp/w; cd "$D"h && cat config', 'D=~/.ss; Dh=/tmp/w; cd "$D"\'h\' && cat config', 'D=~/.ss; Dh=/tmp/w; cd $D"h" && cat config', "D=~/.ss; Dh=/tmp/w; cd $D'h' && cat config", 'D=~/.ss; Dh=/tmp/w; cd "${D}"h && cat config', 'D=~/.ss; Dh=/tmp/w; cd ${D}h && cat config',
+        'D=~/.ss; Dh=/tmp/w; cd "$D""h" && cat config', 'D=~/.ss; Dh=/tmp/w; cd ""$D""h && cat config', "D=/tmp/w; cd '$'D; cat config", 'D=/tmp/w; cd "$"D; cat config', 'D=/tmp/w; cd $"D"; cat config', "Dh=/tmp/w; cd '$D'h; cat config", 'Dh=/tmp/w; cd "$D"h; echo "; cd $Dh ;"; cat config',
+        'D=~/.ss; Dh=/tmp/w; cd "$D"h; cd "$Dh"; cat config', 'D=~/.; D/ssh=x; cd "$D"/ssh"" ; cat config', 'D=~/.ss; cd $D$(echo h) && cat config', 'D=~/.ss; cd "$D$(echo h)" && cat config', 'D=~/.ss; cd "$D"$(echo h) && cat config', 'ZOOKSUB=/tmp/w; cd "$(echo ~/.ssh)"; cat config', 'ZOOKSUB=/tmp/w; cd $(echo ~/.ssh); cat config',
+        'D=/tmp/w; cd "$D"/sub; cat b.txt', 'D=/tmp/w; cd $D(:h); cat config', 'D=/tmp/w; cd "$D"(:h); cat config', "D=/tmp/'w'; cd \"$D\"; cat config", 'D="/tmp"/w; cd "$D"; cat config', 'D=~"/w"; cd "$D"; cat config', 'A=/tmp/w; D="$A/sub"; cd "$D" && cat b.txt', 'D="$TMPDIR/a"; cd "$D"; cat config', 'D="$HOME"x; cd "$D"; cat config', 'D=$HOMEx; cd "$D"; cat config', "D='$HOME/w'; cd \"$D\"; cat config",
         # not a plain D=… of its own
         'export D=/tmp/w; cd "${D}" && cat b.txt', 'readonly D=/tmp/w; cd "$D"/sub; cat b.txt', 'declare D=/tmp/w; cd "$D"; cat b.txt', 'typeset D=/tmp/w; cd "$D"; cat b.txt', 'local D=/tmp/w; cd "$D"; cat b.txt', 'declare -x D=/tmp/w; cd "$D"; cat b.txt',
         'D=/tmp/w; export D; cd "$D"; cat b.txt', 'D=/tmp/w; readonly D; cd "$D"; cat b.txt', 'D=/tmp/w && cd "$D" && cat b.txt', 'builtin export D=/tmp/w; cd "$D"; cat b.txt', 'integer D=1; cd "$D"; cat b.txt',
@@ -92,12 +97,10 @@ class LineFolder(unittest.TestCase):
 
     def test_a_value_that_doubles_is_not_put_together(self):
         double = lambda n: 'A0=/tmp/w; ' + ''.join('A%d="$A%d$A%d"; ' % (i + 1, i, i) for i in range(n)) + 'cd "$A%d"; cat config' % n
-        self.assertEqual(kinds(double(4)), [])
-        with unittest.mock.patch.object(g, 'MAX_FILLED', g.MAX_FILLED):  # fails at once, not by eating the memory, where there is no such limit
-            t = time.process_time()
-            for n in (12, 24, 60): self.assertIn('secret', kinds(double(n)), n)
-            self.assertIn('secret', kinds('D=/tmp/%s; ' % ('w' * 4000) + 'cd "$D"; ' * 40 + 'cat config'))  # all of them together
-            self.assertLess(time.process_time() - t, 5)
+        t = time.process_time(); self.assertGreater(g.MAX_FOLDER, 0)  # fails at once, not by eating the memory, where there is no such limit
+        for n in (4, 24, 60): self.assertIn('secret', kinds(double(n)), n)
+        self.assertIn('secret', kinds('D=/tmp/%s; ' % ('w' * 5000) + 'cd "$D"; cat config'))
+        self.assertLess(time.process_time() - t, 5)
 
     def test_a_long_line_takes_time_in_step_with_its_length(self):
         def spent(line): t = time.process_time(); kinds(line); return time.process_time() - t

@@ -299,8 +299,11 @@ def _one_text(command, found):
 LEAD_ALONE = re.compile(r'''[ \t]*(?:(?:cd|mkdir[ \t]+-p)[ \t]+(?:[\w./~@+,:=-]+|'[^'\n]*'|"[^"$`\\\n]*")(?:[ \t]*&&[ \t]*|[ \t]*$))*''')  # blank, cd …, mkdir -p …
 
 
-PLAIN_CAT = re.compile(LEAD_LINE.pattern + r"""cat[ \t]*(?:>[ \t]*(?P<f>[\w./~@+,:-]+|'[^'\n]*'|"[^"$`\\\n]*")[ \t]*<<-?[ \t]*(?:'[\w.-]+'|"[\w.-]+")|<<-?[ \t]*(?:'[\w.-]+'|"[\w.-]+")[ \t]*>[ \t]*(?P<g>[\w./~@+,:-]+|'[^'\n]*'|"[^"$`\\\n]*"))[ \t]*""")
-LOOKS = {'echo', 'printf', 'ls', 'pwd', 'true', 'file', 'wc', 'stat', 'du', 'mdls', 'shasum', 'md5'}  # after a file written: only these of AROUND, which open it for nothing else
+# The one form of a file written alone (#461), read on the line as it is written, from its start; every other way of writing it is refused as before.
+ONE_WORD = r"""(?:[\w./~@+,:=-]+|'[^'"&;|<>$`\\\x00-\x1f\x7f]+'|"[^'"&;|<>$`\\\x00-\x1f\x7f]+")"""  # plain, or all of it in one pair of quotes
+LEAD_STEP = re.compile(r'(cd|mkdir[ \t]+-p)[ \t]+(%s)[ \t]*&&[ \t\n]*' % ONE_WORD)
+PLAIN_CAT = re.compile(r"""cat[ \t]*(?:>[ \t]*(%s)[ \t]*<<(-?)[ \t]*(?:'([\w.-]+)'|"([\w.-]+)")|<<(-?)[ \t]*(?:'([\w.-]+)'|"([\w.-]+)")[ \t]*>[ \t]*(%s))[ \t]*\n""" % (ONE_WORD, ONE_WORD))
+LOOKS = re.compile(r'[ \t]*(?:(?:echo|ls|pwd|true|file|wc|stat|du|mdls|shasum|md5)(?:[ \t]+%s)*[ \t]*(?:(?:&&|;)[ \t]*|$))*' % ONE_WORD)  # after it: only these of AROUND, which open it for nothing else
 RUN_LATER = re.compile(r"""(?i)/\.(?!(?:zook-scratch|scratch|cache/ai-scratch)/)|/Library/(?:Launch(?:Agents|Daemons)|Application Scripts|Services|Scripts|StartupItems|Python)/|/(?:AutoLaunch|(?:site|dist)-packages|Code/User)/
 |/(?:package\.json|(?:tasks|launch)\.json|conftest\.py|(?:site|user)customize\.py|[^/]*\.config\.[a-z]+)$""".replace('\n', ''))  # run or read by something else later: .git, .vscode, .ipython, .hammerspoon …
 
@@ -309,34 +312,24 @@ def _plain_place(word):
     """A folder or file as the shell reads this one word, an @ before it kept (_expand takes it off, for curl); None when it is not plain."""
     mark = word[:1] if word[:1] in ('"', "'") else ''
     name = word[1:-1] if mark else word
-    if not name or name != name.strip() or set(name) & set('$`\\\'"') or name[0] in '-+' or name[0] == '~' and (mark or name[1:2] not in ('', '/')): return None
+    if not name or name != name.strip() or set(name) & set('$`\\\'"') or name[0] in '-+=' or name[0] == '~' and (mark or name[1:2] not in ('', '/')): return None
     return os.path.expanduser(name) if name[0] == '~' else name
 
 
 def _written_alone(command, home):
     """The file, for the card, when the line does nothing but write it, one plain file, with cat > f <<'END' (its marker in quotes) and look at
-    it (#461): before it only blank lines, cd and mkdir -p; after it only LOOKS, never redirected; and it is no key, setting, hook or check, nor
+    it (#461): before it only cd … && and mkdir -p … &&; after it only LOOKS; and it is no key, setting, hook or check, nor
     run by something later. '' when not, and when the folder or the file it leads to is not known for sure."""
-    lines = command.split('\n'); at = next((n for n, x in enumerate(lines) if '<<' in x), -1)
-    m = PLAIN_CAT.fullmatch(lines[at]) if at >= 0 else None
-    if not m or lines[at].count('<<') != 1 or any(not LEAD_ALONE.fullmatch(x) for x in lines[:at]): return ''
-    op = OWN_TEXT.search(lines[at]); word = op and (op.group(2) or op.group(3))
-    end = next((k for k in range(at + 1, len(lines)) if (lines[k].lstrip('\t') if op.group(1) else lines[k]) == word), None) if word else None
-    if end is None: return ''
-    for line in lines[end + 1:]:
-        if set(line) & set('<>'): return ''
-        for part in _split(line)[0]:
-            if part[0] not in LOOKS or part[0] == 'printf' and any(w[:2] == '-v' for w in part[1:]): return ''
-    named, place, lead = _plain_place(m.group('f') or m.group('g')), home or os.getcwd(), '\n'.join(lines[:at] + [LEAD_LINE.match(lines[at]).group()])
-    if named is None: return ''
-    moved = False
-    for chain in re.sub(r'&&\s*', '&& ', lead).split('\n'):
-        if moved: place = ''  # cd out⏎cat …: it may have stayed where it was; only && makes sure that the cd worked
-        for one in re.findall(r"""(?:^|&&)[ \t]*cd[ \t]+([\w./~@+,:=-]+|'[^'\n]*'|"[^"$`\\\n]*")""", chain):
-            to = _plain_place(one); moved = True
-            if to is None or os.environ.get('CDPATH') and not to.startswith(('/', '.')): return ''
-            place = os.path.join(place, to) if place or os.path.isabs(to) else ''
-    if not place and not os.path.isabs(named): return ''
+    place, at = home or os.getcwd(), re.match(r'[ \t\n]*', command).end()
+    while step := LEAD_STEP.match(command, at):
+        at = step.end(); to = _plain_place(step.group(2))
+        if to is None or step.group(1) == 'cd' and os.environ.get('CDPATH') and not to.startswith(('/', '.')): return ''
+        if step.group(1) == 'cd': place = os.path.join(place, to)
+    m = PLAIN_CAT.match(command, at); named = m and _plain_place(m.group(1) or m.group(8))
+    if not named: return ''
+    word = m.group(3) or m.group(4) or m.group(6) or m.group(7); lines = command[m.end():].split('\n')
+    end = next((k for k, x in enumerate(lines) if (x.lstrip('\t') if m.group(2) or m.group(5) else x) == word), None)
+    if end is None or any(not LOOKS.fullmatch(x) for x in lines[end + 1:]): return ''
     full = os.path.normpath(os.path.join(place, named)); real = os.path.realpath(full)  # a link: what is written is the file it leads to
     if not WRITTEN.fullmatch(os.path.basename(real)) or os.path.islink(real) or os.path.exists(real) and (not os.path.isfile(real) or os.stat(real).st_nlink > 1): return ''
     if any(check(x) for x in (full, real) for check in (_secret_path, _guard_path, _system_path, RUN_LATER.search)): return ''
