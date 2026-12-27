@@ -352,6 +352,38 @@ class KeysMoveTest(unittest.TestCase):
         with patch.object(m, '_oauth_request', leaves): self.assertEqual(m.oauth_access(self.store, copy.deepcopy(self.store.data['connectors'][0])), '')  # signed out meanwhile: not brought back
         self.assertIsNone(m.blob_get('a' * 32))
 
+    def test_signed_out_while_the_keychain_is_locked_is_not_brought_back(self):
+        renewed = lambda *a, **k: (200, {}, dict(access_token='FAKEaccess-2', refresh_token='FAKErefresh-2', expires_in=3600))
+        for when in ('before', 'during', 'held', 'writing'):
+            self.signed_in(life=60); record = copy.deepcopy(self.store.data['connectors'][0]); real = m.blob_set  # what a reply already running has
+            def out():
+                self.store.data['connectors'][0].pop('oauth', None)
+                with patch.object(m, 'secret_delete', lambda ident: False): m.blob_delete('a' * 32)
+            def answer(*a, **k): when == 'during' and out(); return renewed()
+            def writes(ident, value): real(ident, value); out()
+            with patch.object(m, '_oauth_request', answer):
+                if when == 'before': out()
+                if when == 'held':
+                    with patch.object(m, 'blob_set', side_effect=RuntimeError('locked')): self.assertEqual(m.oauth_access(self.store, record), 'FAKEaccess-2')
+                    out()
+                with patch.object(m, 'blob_set', writes if when == 'writing' else real):
+                    for _ in range(2): self.assertEqual(m.oauth_access(self.store, record), '', when)
+            m._secret_cache.clear(); self.assertNotEqual((m.blob_get('a' * 32) or {}).get('refresh'), 'FAKErefresh-2', when)
+            getattr(m, '_blob_gone', set()).clear(); getattr(m, '_oauth_held', {}).clear()
+
+    def test_a_write_that_hangs_is_not_tried_at_every_use(self):
+        renewed = lambda *a, **k: (200, {}, dict(access_token='FAKEaccess-2', refresh_token='FAKErefresh-2', expires_in=3600)); self.signed_in(life=60); record = self.store.data['connectors'][0]; tried = []; clock = [0.0]; now = time.monotonic
+        def hangs(ident, value): tried.append(ident); clock[0] += 20; raise RuntimeError('timed out')
+        try:
+            with patch.object(m, '_oauth_request', renewed), patch.object(m.time, 'monotonic', lambda: now() + clock[0]):
+                with patch.object(m, 'blob_set', hangs):
+                    for _ in range(3): self.assertEqual(m.oauth_access(self.store, record), 'FAKEaccess-2')
+                    self.assertEqual(len(tried), 1); self.assertFalse(m.secret_hung())  # reading goes on
+                    clock[0] += 31; m._secret_hang[0] = now() + clock[0] + 30; m.oauth_access(self.store, record); self.assertEqual(len(tried), 1)  # nor while reading hangs
+                clock[0] += 31; self.assertEqual(m.oauth_access(self.store, record), 'FAKEaccess-2')
+            m._secret_hang[0] = 0.0; m._secret_cache.clear(); self.assertEqual(m.blob_get('a' * 32)['refresh'], 'FAKErefresh-2')
+        finally: m._secret_hang[0] = 0.0; m._oauth_held.clear(); getattr(m, '_held_wait', [0])[0] = 0.0
+
     def test_a_value_half_of_which_cannot_be_read_is_not_written_over(self):
         ident = 'a' * 32; m.blob_set(ident, dict(v=1)); old = m._secret_read(m._blob_part_id(ident, 0, 0)); m.blob_set(ident, dict(v=2)); m.secret_set(m._blob_part_id(ident, 0, 0), old)  # Zook ended before the old one was deleted
         kept = {p.name: p.read_text() for p in self.keys.iterdir()}; self.store.data['settings']['note'] = ident; self.store.save(); m.key_note(ident, 1); real = m._secret_read

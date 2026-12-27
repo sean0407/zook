@@ -100,6 +100,7 @@ def blob_size(blob_id):
 def blob_delete(blob_id):
     """Called once the data does not name it. Noted first, so what cannot be deleted now is deleted at a later start (keys_settle)."""
     if not ACCOUNT_ID.fullmatch(blob_id or '') or blob_id in keys_used(_active['data']): return  # another one still has marks for it
+    _blob_gone.add(blob_id); _oauth_held.pop(blob_id, None)  # first: a reply still running with it neither uses it nor writes it back
     key_note(blob_id, blob_size(blob_id))
     if all([_blob_drop(blob_id, group) for group in (0, 1)]): key_noted(blob_id)
 
@@ -283,6 +284,7 @@ def oauth_token(info, resource, lost):
     if not info.get('secretId') or info.get('needsLogin'): return ''
     with _oauth_lock:
         ident = info['secretId']; held = _oauth_held.get(ident)
+        if ident in _blob_gone: return ''
         if held and not _oauth_save(ident, held): return ''
         kept = held or blob_get(ident)
         if not kept: return '' if blob_unread(ident) else lost()  # not read now: only this time without it, nothing is marked
@@ -301,6 +303,7 @@ def oauth_token(info, resource, lost):
         return fresh['access'] if _oauth_save(ident, fresh) else ''
 
 
+_blob_gone, _held_wait = set(), [0.0]  # the ids deleted in this run, even if the Keychain did not do it yet; and until when a write that hung is not tried again
 _oauth_held = {}  # renewed tokens the Keychain has not taken yet, only in memory: the ones it has may no longer be accepted
 
 
@@ -308,11 +311,14 @@ def _oauth_save(ident, fresh):
     """Write renewed tokens back. While the Keychain cannot be read or written they are held, and tried again at the next use.
     False when it was signed out meanwhile: nothing is written back."""
     there = blob_get(ident)
-    if there is None and not blob_unread(ident): _oauth_held.pop(ident, None); return False
+    if ident in _blob_gone or there is None and not blob_unread(ident): _oauth_held.pop(ident, None); return False
     _oauth_held[ident] = fresh
-    if there is not None:
-        try: blob_set(ident, fresh); _oauth_held.pop(ident)
-        except (RuntimeError, OSError): pass
+    if there is not None and not secret_hung() and time.monotonic() >= _held_wait[0]:
+        began = time.monotonic()
+        try: blob_set(ident, fresh); _oauth_held.pop(ident, None)
+        except (RuntimeError, OSError):
+            if time.monotonic() - began > 1: _held_wait[0] = time.monotonic() + KEYS_HUNG_SECONDS
+    if ident in _blob_gone: blob_delete(ident); return False  # signed out while it was being written
     return True
 
 
