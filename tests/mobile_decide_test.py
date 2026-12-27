@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """L8: a paired phone confirms the host's plan, answers a decision and presses 繼續, each only for what its screen shows.
 Everything else about a group's work stays on the Mac. It also sees the questions already answered on the Mac."""
-import http.client, importlib.util, json, os, tempfile, threading, unittest
+import base64, http.client, importlib.util, json, os, tempfile, threading, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -132,6 +132,44 @@ class MobileDecide(unittest.TestCase):
             with self.once(): self.assertEqual(self.req(path, body, method=method)[0], 401, path)
         self.assertEqual((job['status'], job['approvals'][0]['status'], job['questions'][0]['status']), ('running', 'pending', 'pending')); self.assertEqual(self.group['status'], 'running'); self.assertEqual(self.group['messages'], [])
         self.assertEqual((len(bot['messages']), len(bot['queue']), bot['chatId'], len(self.store.data['bots']), len(self.store.data['schedules'])), (said, 1, chat, bots, 1)); self.assertFalse((self.store.dir / 'uploads').exists() and list((self.store.dir / 'uploads').iterdir()))
+
+    def late(self, meanwhile, **patches):
+        """A phone's message that has heard 202 and still waits for its turn; `meanwhile` happens, then it goes on to its end."""
+        go, over, real = threading.Event(), threading.Event(), m.chat_take
+        def take(*a):
+            try: real(*a)
+            finally: over.set()
+        m.ensure_chats(self.bot); held = [mock.patch.object(m, 'SEND_ANSWER_WAIT', 0.05), mock.patch.object(m, 'chat_take', take), mock.patch.object(m, 'send_order_wait', lambda *a: go.wait(10))] + [mock.patch.object(m, k, v) for k, v in patches.items()]
+        for p in held: p.start()
+        try:
+            self.assertEqual(self.req('/api/chat', {'botId': self.bot['id'], 'content': '晚到的訊息'}), (202, {'accepted': True})); before = json.dumps(self.bot, ensure_ascii=False)
+            with self.store.lock: meanwhile()
+            go.set(); self.assertTrue(over.wait(10)); return before, json.dumps(self.bot, ensure_ascii=False)
+        finally:
+            go.set()
+            for p in held: p.stop()
+
+    def revoke(self): self.store.data['remoteDevices'] = [d for d in self.store.data['remoteDevices'] if d['id'] != PHONE]
+
+    def test_a_message_told_accepted_leaves_nothing_once_the_phone_is_revoked(self):
+        def broken(*a, **k): raise RuntimeError('x')
+        def both(): self.revoke(); m.stop_all(self.app, self.store)
+        for name, meanwhile, patches in (('revoked', self.revoke, {}), ('revoked and everything stopped', both, {}), ('revoked, and it failed before its turn', self.revoke, {'inventory_for': broken})):
+            self.store.data['remoteDevices'] = [dict(id=PHONE, name='iPhone', createdAt=m.NOW(), lastSeenAt=m.NOW())]
+            with mock.patch('traceback.print_exc'): before, after = self.late(meanwhile, **patches)
+            self.assertEqual(before, after, name)
+        self.store.data['remoteDevices'] = [dict(id=PHONE, name='iPhone', createdAt=m.NOW(), lastSeenAt=m.NOW())]
+        after = self.late(lambda: m.stop_all(self.app, self.store))[1]; self.assertIn('晚到的訊息', after); self.assertIn('這則訊息沒有送出', after)  # still paired: it hears why, as before
+
+    def test_a_photo_is_kept_only_while_its_phone_is_paired(self):
+        photo = {'data': base64.b64encode(b'\xff\xd8\xff' + b'x' * 50).decode()}; real = m.mobile_photo; root = self.store.dir / 'uploads'
+        kept = lambda: sorted(p.name for p in root.iterdir()) if root.exists() else []
+        def late(*a): self.revoke(); return real(*a)  # after every check made before it
+        with mock.patch.object(m, 'mobile_photo', late): self.assertEqual(self.req('/api/mobile/photos', photo)[0], 401)
+        self.assertEqual(kept(), [])
+        with mock.patch.object(m.os, 'rename', side_effect=OSError('full')): self.assertEqual(self.req('/api/mobile/photos', photo, device=OTHER)[0], 500)
+        self.assertEqual(kept(), []); self.assertEqual(self.req('/api/mobile/photos', {'data': 'eA=='}, device=OTHER)[0], 400); self.assertEqual(kept(), [])
+        status, out = self.req('/api/mobile/photos', photo, device=OTHER); self.assertEqual((status, kept()), (201, [out['id']])); self.assertEqual(m.upload_meta(self.store, out['id'])['size'], 53)
 
     def test_a_decision_opened_again_is_not_answered_from_an_old_screen(self):
         item = self.gate(); old = self.view()['gates'][0]['mark']; self.assertEqual(len(old), 32); self.assertEqual(self.view()['gates'][0]['mark'], old)

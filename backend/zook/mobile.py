@@ -23,16 +23,20 @@ def mobile_schedule_action(store, schedule_id, action):
     store.save()
 
 
-def mobile_photo(store, body):
-    """Keep one photo sent from the phone as an upload, ready to attach to a message."""
+def mobile_photo(store, body, device=None):
+    """Keep one photo sent from the phone as an upload, ready to attach to a message. Written aside first, under a name nobody has been
+    given (sweep_uploads removes one a crash left); it becomes the upload in one step, with the phone's pairing checked under that lock."""
     try: raw = base64.b64decode(body.get('data') or '', validate=True)
     except (ValueError, TypeError): raise ValueError('照片資料無效。')
     kind = '.jpg' if raw[:3] == b'\xff\xd8\xff' else '.png' if raw[:8] == b'\x89PNG\r\n\x1a\n' else ''
     if not kind or len(raw) > MOBILE_PHOTO_BYTES: raise ValueError('照片太大或格式不支援。')
-    upload_id = ID(); folder = store.dir / 'uploads' / upload_id; folder.mkdir(parents=True, mode=0o700)
-    (folder / 'file').write_bytes(raw)
+    upload_id = ID(); root = store.dir / 'uploads'; aside = root / ID()
     meta = dict(id=upload_id, name='照片-%s%s' % (datetime.datetime.now().strftime('%m%d-%H%M%S'), kind), size=len(raw), kind='image', createdAt=NOW())
-    (folder / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False), encoding='utf-8')
+    try:
+        aside.mkdir(parents=True, mode=0o700); (aside / 'file').write_bytes(raw)
+        (aside / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False), encoding='utf-8')
+        with store.lock: device_still(store, device); os.rename(aside, root / upload_id)
+    except BaseException: shutil.rmtree(str(aside), ignore_errors=True); raise
     return meta
 
 

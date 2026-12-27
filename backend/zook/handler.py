@@ -334,25 +334,21 @@ class Handler(BaseHTTPRequestHandler):
                 with store.lock: return self.respond(200, mobile_schedules(store))
             if len(parts) == 4 and parts[:3] == ['api', 'mobile', 'schedules'] and self.command == 'POST':
                 try:
-                    with store.lock: device_still(store, self.device); mobile_schedule_action(store, parts[3], self.body().get('action'))
+                    with store.lock: device_still(store, self.device); mobile_schedule_action(store, parts[3], self.body().get('action')); return self.respond(200, {'ok': True})
                 except LookupError as exc: return self.error(404, str(exc))
                 except ValueError as exc: return self.error(400, str(exc))
-                return self.respond(200, {'ok': True})
             if path == '/api/mobile/photos' and self.command == 'POST':
                 if not mobile_photo_allowed(self.server, (self.device or {}).get('id', '')): return self.error(429, '照片傳得太頻繁，請稍後再試。')
-                body = self.body()
-                with store.lock: device_still(store, self.device)
-                try: return self.respond(201, mobile_photo(store, body))
+                try: return self.respond(201, mobile_photo(store, self.body(), self.device))
                 except ValueError as exc: return self.error(400, str(exc))
             if len(parts) == 5 and parts[:3] == ['api', 'mobile', 'bots'] and parts[4] == 'chats' and self.command == 'POST':
                 try:
                     with store.lock:
                         device_still(store, self.device); bot = store.find('bots', parts[3])
                         if not bot: return self.error(404, '找不到機器人。')
-                        store.lock.watch(taken_back(self.command, parts)); mobile_chat_switch(store, bot, self.body())
+                        store.lock.watch(taken_back(self.command, parts)); mobile_chat_switch(store, bot, self.body()); return self.respond(200, {'ok': True})
                 except ValueError as exc: return self.error(400, str(exc))
                 except RuntimeError as exc: return self.error(409, str(exc))
-                return self.respond(200, {'ok': True})
             if self.command == 'GET' and path == '/api/mobile/settings':
                 inventory = inventory_for(store)   # reads files; never under the store lock
                 with store.lock: view = mobile_settings(store, inventory)
