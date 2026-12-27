@@ -96,11 +96,18 @@ def claude_gate_taken(store, env):
     return store.__dict__.setdefault('claude_gate_takes', {}).get(claude_gate_key(env), 0)
 
 
+def claude_gate_moved(store, env, job):
+    """Lock held, just before the reply is sent. The whole Mac was taken back since its access was decided: decided again (app.py)."""
+    return job.get('gateTaken') != claude_gate_taken(store, env)
+
+
 def claude_scope(store, provider, bot, scope, root, workspace, job=None):
     """(scope, folder) for a Claude reply: the whole Mac only once its hook was seen checking a tool in this Claude setup. Until then
     the reply keeps every built-in tool, Bash too (job['gateProbe']), held to its workspace by the gate: the first tool it uses
     leaves the mark, and the next reply has the whole Mac."""
-    with store.lock: seen = claude_gate_seen(store, provider_env(provider, bot_account(bot, provider)))
+    with store.lock:
+        env = provider_env(provider, bot_account(bot, provider)); seen = claude_gate_seen(store, env)
+        if job is not None: job['gateTaken'] = claude_gate_taken(store, env)  # what this was decided on; the reply keeps it to its end
     if scope != 'full' or seen: return scope, root
     if job is not None: job['gateProbe'] = True
     return 'workspace', workspace
@@ -141,7 +148,7 @@ def claude_gate_env(store, env, tools, scope, root, workspace, files=(), group_b
         try:
             if time.time() - old.stat().st_mtime > 86400: old.unlink()
         except OSError: pass
-    with store.lock: taken = claude_gate_taken(store, env)
+    with store.lock: taken = (job or {}).get('gateTaken', claude_gate_taken(store, env))
     gate = [str(folder / secrets.token_hex(12)), secrets.token_hex(16), 0, {'taken': taken}]
     env['ZOOK_GATE_MARK'], env['ZOOK_GATE_NONCE'] = gate[0], gate[1]
     if tools and scope != 'full': env['ZOOK_GATE_ROOTS'] = json.dumps([str(root), str(workspace)])
@@ -155,36 +162,38 @@ def claude_gate_env(store, env, tools, scope, root, workspace, files=(), group_b
     return gate
 
 
-def gate_unnamed(word, lines):
-    """How many checks in these lines of the mark were not told which call they were for (an older Claude): each check leaves word:tool, and
-    word:tool:<call> after it when it was told."""
-    return lines.count((word + ':tool').encode()) - sum(l.startswith((word + ':tool:').encode()) for l in lines)
+def gate_lines(gate):
+    """(the whole lines with this CLI's own word added since gate[2], without the word; how much was read)."""
+    try:
+        with open(gate[0], 'rb') as f: f.seek(gate[2] or 0); new = f.read(1 << 24)
+    except OSError: new = b''
+    word = (gate[1] + ':').encode()
+    return [l[len(word):].decode('ascii', 'replace') for l in new.split(b'\n')[:-1] if l.startswith(word)], len(new)
 
 
-def gate_ran(gate):
+def gate_ran(gate, stopped=False):
     """gate is [mark file, this CLI's word, how much of the file was read before]: only new lines with this CLI's own word prove its
     hook checked a tool since (the start of a CLI alone proves nothing). 'did' when Gemini's hook let more than reading through.
-    A kept Claude's reply (live.py) also has [3]['calls'], the calls of checked tools in its output, True for each that ran: then every one
-    that ran must have left its own line, so neither an earlier reply's late line nor another call's stands in for it. A Claude whose
-    hook is not told the call is counted instead, one line for each, and only while no earlier reply of that CLI used a tool."""
+    A kept Claude's reply (live.py) also has [3]['calls']. Then every call that may have reached the hook has to have its own check: a line
+    with its name, or, from a Claude whose hook is not told the name, as many lines as such calls (only while no earlier reply of that CLI
+    used a tool). Whatever cannot be matched counts as not checked. None: the user stopped the reply, and only calls that had not come
+    back are without a check while others have theirs; that neither takes the whole Mac back nor gives it."""
     if gate[2] is None: return False  # where this reply's lines start is not known
-    try:
-        with open(gate[0], 'rb') as f: f.seek(gate[2]); new = f.read(1 << 24)
-    except OSError: new = b''
-    gate[2] += len(new)
-    lines = new.split(b'\n'); seen = set(lines); info = gate[3] if len(gate) > 3 else {}
-    if 'calls' in info:
-        calls = dict(info['calls']); left = {c for c in calls if c and ('%s:tool:%s' % (gate[1], c)).encode() in seen}
-        missing = [c for c, ran in calls.items() if ran is True and c not in left]; unnamed = gate_unnamed(gate[1], lines) if info.get('first') else 0
-        return bool(left or unnamed) and '' not in missing and len(missing) <= unnamed
-    return 'did' if (gate[1] + ':did').encode() in seen else (gate[1] + ':tool').encode() in seen
+    lines, size = gate_lines(gate); gate[2] += size; info = gate[3] if len(gate) > 3 else {}
+    if 'unread' in lines: info['unread'] = True; return False
+    named = {l[5:] for l in lines if l.startswith('tool:')}; unnamed = lines.count('tool')
+    if 'calls' not in info: return 'did' if 'did' in lines else bool(named or unnamed)
+    calls = dict(info['calls']); left = [ran for c, ran in calls.items() if ran is not False and c not in named]; unnamed = unnamed if info['first'] else 0
+    if '' in calls or not (unnamed or named & set(calls)): return False
+    return True if len(left) == unnamed else None if stopped and left.count(True) <= unnamed else False
 
 
-def claude_gate_after(store, env, gate, used_tools):
+def claude_gate_after(store, env, gate, used_tools, stopped=False):
     """After a Claude reply: a built-in tool that ran without its hook leaving the mark means the hook did not run: the whole Mac is taken
     back, and only a reply that started after that gives it again (claude_gate_taken)."""
     info = gate[3] if len(gate) > 3 else {}
-    ran = gate_ran(gate); used_tools = used_tools or True in dict(info.get('calls') or {}).values()
+    ran = gate_ran(gate, stopped); used_tools = used_tools or info.get('unread') or any(ran is not False for ran in dict(info.get('calls') or {}).values())
+    if ran is None: return False
     with store.lock:
         seen = store.data.setdefault('claudeGate', {}); key = claude_gate_key(env)
         taken = claude_gate_taken(store, env)

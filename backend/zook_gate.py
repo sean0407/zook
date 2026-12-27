@@ -911,25 +911,15 @@ def call_name(value):
     return value if isinstance(value, str) and re.fullmatch(r'[\w-]{1,100}', value, re.A) else ''
 
 
-def _call_in(raw):
-    """The call's name in an event that cannot be read whole (too large, not JSON); inside a text its quotes would be escaped."""
-    last = raw
-    while len(raw) > MAX_INPUT and last: last = sys.stdin.buffer.read(1 << 20); raw = raw[:MAX_INPUT + 1] + raw[MAX_INPUT + 1:][-(1 << 16):] + last
-    found = set(re.findall(rb'(?<!\\)"tool_use_id"\s*:\s*"([\w-]{1,100})"', raw))
-    return found.pop().decode() if len(found) == 1 else ''
-
-
 def _mark(what, call=None):
     """Leave Zook a sign that this hook really runs in this very CLI: the random word Zook gave this CLI when it started
     (ZOOK_GATE_NONCE), added to its file (ZOOK_GATE_MARK). Nothing else knows the word, so no other Bot or program can leave it.
-    call: the CLI's own name for this tool call, on a line after it, so the call can be found again in what the CLI wrote (live.py);
-    without one there is no such line, which tells Zook so."""
+    With the CLI's own name for the call the line is word:tool:<call>, so it can be found in what the CLI wrote (live.py); without, word:tool."""
     mark, nonce = os.environ.get('ZOOK_GATE_MARK'), os.environ.get('ZOOK_GATE_NONCE')
     if not mark or not nonce: return
     try:
         fd = os.open(mark, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0), 0o600)
-        named = '%s:%s:%s\n' % (nonce, what, call) if call_name(call) else ''
-        try: os.write(fd, ('%s:%s\n%s' % (nonce, what, named)).encode())
+        try: os.write(fd, (':'.join([nonce, what] + ([call] if call_name(call) else [])) + '\n').encode())
         finally: os.close(fd)
     except OSError: pass
 
@@ -954,9 +944,10 @@ def main():
                                                  'permissionDecisionReason': 'Zook 的安全檢查允許了這次動作。' if allowed else why}}, ensure_ascii=False))
         return 0
     except Exception:
-        try: call = '' if marked else _call_in(raw)
-        except Exception: call = ''
-        if call: _mark('tool', call)  # it did run, and refuses
+        if not marked:  # it did run, and refuses: for which call is only known when a too large event can be read whole
+            try: call = call_name(json.loads(raw + sys.stdin.buffer.read(16 * MAX_INPUT))['tool_use_id'])
+            except Exception: call = ''
+            _mark('tool' if call else 'unread', call)  # unread stands in for no call's check (gate.py)
         sys.stderr.write('Zook 的安全檢查出錯，所以擋下了這個動作。請直接告訴使用者。\n')
         return 2
 
