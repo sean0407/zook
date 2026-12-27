@@ -221,7 +221,28 @@ def _where_plain(path):
         text = known
     if text.lower().startswith('file://'): text = _file_url(text)
     elif '://' in text: return _host(text) or '網址'
-    return _place_said(_abs(text))
+    return _quoted_home(_abs(text)) or _place_said(_abs(text))
+
+
+TILDE_QUOTED = re.compile(r"""['"\\]~|(?<![^\s=:;&|()<>'"\\])~[\w.-]*['"\\][/\w]""")  # "~/a", '~', \\~/a, ~"/a"
+AS_NAMED = {'rm', 'mv', 'cp', 'cat', 'echo', 'printf', 'tee', 'touch', 'mkdir', 'rmdir', 'ln', 'trash', 'unlink'}  # they take a name as it is; ssh, npm or a program may read ~ themselves
+
+
+def _quoted_home(full):
+    """What the card says of a place under a ~ written in quotes, which is a letter of the name: the file of that name when it is sure, else
+    that it is known only when the line runs; None when no such word leads there. What is asked is still found by the home folder."""
+    full = os.path.normpath(full); f, n = _at()
+    for line in _LINES:
+        own = _no_heredocs(line); line = line if _shell_runs(own) else own  # a program's text may read ~ itself (expanduser)
+        for m in TILDE_QUOTED.finditer(line):
+            word = re.match(r'~[^\s;&|<>()]*', re.sub(r"""['"\\]""", '', line[m.start():m.start() + 1000])).group()
+            lead = os.path.normpath(os.path.expanduser(re.split(r'[*?\[{$`]', word)[0]))
+            if not full.startswith(lead): continue
+            named = '~' + full[len(HOME):] if full.startswith(HOME) else word
+            start = _start(_redirects(f['parts'][n])[0]) if f else []
+            sure = len(_LINES) == 1 and not READ_AGAIN.search(line) and '~' not in QUOTED.sub('', line) and '$' not in line and HOME not in line and re.search(r'(?:^|[\s>])([\'"])' + re.escape(named) + r'/?\1(?=$|[\s;&|<>()])', line)
+            where = _here() if sure and (not start or start[0] in AS_NAMED) and f and not _elsewhere(f) else None
+            return _place_said(os.path.join(where, named)) if where else '「%s」（資料夾要執行時才知道）' % mid(named, 60)
 
 
 def _place_said(full):

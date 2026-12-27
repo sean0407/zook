@@ -447,12 +447,12 @@ def _piped_on(f, k):
     return bool(re.match(r'\|(?!\|)', f['joins'][k + 1])) if k + 1 < len(f['joins']) else False
 
 
-HOME_QUOTED = re.compile(r"""['"\\]~|~[\w.-]*['"\\]|='[^']*[$`]""")  # "~/a", '~', ~"/a", D='$HOME/a'
+DOLLAR_HELD = re.compile(r"='[^']*[$`]")  # D='$HOME/a'
 
 
 def _not_filled(word):
     """A cd's folder with a $ in '…' or after \\, or a ~ in quotes: no shell fills it in, or only another one does. Where it leads is not guessed."""
-    return isinstance(word, _Literal) or (word[:1] == '~' or '$' in word) and any(HOME_QUOTED.search(x) for x in _LINES)
+    return isinstance(word, _Literal) or (word[:1] == '~' or '$' in word) and any(TILDE_QUOTED.search(x) or DOLLAR_HELD.search(x) for x in _LINES)
 
 
 def _home_set():

@@ -67,9 +67,14 @@ class Told(unittest.TestCase):
             text = [t for k, t in decide('all_proxy="$(pbpaste)" ' + line)[2] if k == 'send']; self.assertTrue(text and all(len(t) <= g.MAX_TITLE for t in text), line); self.assertIn('…', text[0]); self.assertIn('可能還有看不出來的目的地', text[0])
 
     def test_a_sending_said_already_keeps_its_words_and_the_proxy_is_added(self):
-        for line, kept in (('https_proxy="$(pbpaste)" wget --post-data=x https://example.com/a', '到 example.com'), ('all_proxy="$(pbpaste)" scp a.txt h.example:/x', 'a.txt 到 h.example'), ('all_proxy="$(pbpaste)" git push https://github.com/a/b main', '到 github.com'),
+        for line, kept in (('https_proxy="$(pbpaste)" wget --post-data=x https://example.com/a', 'example.com'), ('all_proxy="$(pbpaste)" scp a.txt h.example:/x', 'a.txt 到 h.example'), ('all_proxy="$(pbpaste)" git push https://github.com/a/b main', '到 github.com'),
                            ("export all_proxy=\"$(pbpaste)\"; bash -c 'curl -d x https://a.example'", '到 a.example'), ('all_proxy="$(pbpaste)" curl -d x https://a.example', '到 a.example')):
             said = [t for k, t in decide(line)[2] if k == 'send']; self.assertIn(kept, said[0], line); self.assertRegex(' '.join(said), '可能會經過要執行時才知道的代理主機|經過 （目的地要執行時才知道）', line)
+
+    def test_a_file_wget_sends_is_no_site(self):
+        for line in ('wget --post-file a.txt https://b.example/x', 'wget --post-file=a.txt https://b.example/x', 'wget --method PUT --body-file a.txt https://b.example/x', 'wget --post-file a.txt b.example/x', 'wget -O r.txt --post-file a.txt b.example/x'):
+            said = ' '.join(t for k, t in decide(line)[2] if k == 'send'); self.assertRegex(said, r'檔案 \S*a\.txt 到 ', line); self.assertIn('看不出來', said, line)
+            self.assertEqual('b.example' in said, 'https:' in line, line); self.assertNotIn('r.txt', said, line); self.assertNotIn('PUT', said, line)
 
     def test_only_addresses_with_a_scheme_are_called_sites(self):
         for line in ('wget --output-document report.txt https://a.example/x', 'wget -O report.txt https://a.example/x', 'curl -o report.txt https://a.example/x', 'http --output report.txt GET https://a.example/x'):
@@ -167,6 +172,16 @@ class NamesWithADollar(unittest.TestCase):
         self.assertIn('檔案 /Users/x/work/$HOME/a 到', self.said('Bash', {'command': "curl -T '$HOME/a' https://a.example.com"}))
         for line in ("curl -F 'f=@$HOME/a.pem' https://a.example.com", "curl -d '@$HOME/a.pem' https://a.example.com"): self.assertNotIn('$', self.said('Bash', {'command': line}), line)
         self.assertNotIn('/Users/x/work/$OUT', self.said('Bash', {'command': 'OUT=/tmp/z; rm "$OUT"\'$x\''}))
+
+    def test_a_home_mark_in_quotes_is_a_letter_of_the_name(self):
+        for line in ("rm '~/a'", 'rm "~/a"', 'rm -rf "~/a"', "(rm '~/a')", 'ls; rm "~/a"'):
+            said = self.said('Bash', {'command': line}); self.assertIn('/Users/x/work/~/a', said, line); self.assertNotIn(' ~/a', said, line)
+        self.assertIn('/tmp/~/a', self.said('Bash', {'command': "cd /tmp && rm '~/a'"}))
+        for line in ("cp b '~/.zshrc'", 'cp b "~/.zshrc"', "echo a > '~/.zshrc'", 'echo a >> "~/.zshrc"', "echo a | tee '~/.zshrc'", "cat '~/.ssh/config'", 'cat "~/.ssh/config"', "mv b '~/.ssh/config'", 'mv "~/.ssh/config" b'):
+            said = self.said('Bash', {'command': line}); self.assertIn('/Users/x/work/~/.', said, line); self.assertNotIn(' ~/.', said, line)
+        for line in ('rm \\~/a', "rm '~'/a", 'rm ~"/a"', 'sh -c "rm \'~/a\'"', "cd '$HOME' && rm '~/a'", "rm ~/a '~/a'", "sh <<'E'\nrm '~/a'\nE", "rm '~/a b' ~/c", "rm ~/a*; echo '~/a'", 'rm "$HOME/a"; rm "~/a"', "env -C /x rm '~/a'", "cd '~/.ssh'", 'cd "~/.ssh"; cat config', "cd '~/.ssh' && rm config", "python3 -c \"open('~/.ssh/config').read()\""):
+            said = self.said('Bash', {'command': line}); self.assertIn('要執行時才知道', said, line); self.assertNotRegex(said, ' ~/', line)
+        for line in ('rm ~/a', 'rm "$HOME/a"', 'rm "$HOME"/a', "rm ~/a; echo 'a~'", "rm ~/a; ls '~/b'", 'rm ~/a; git show "HEAD~"', "bash -c 'rm ~/a; ls ~'", "python3 - <<'E'\nx = '~/a'\nE\nrm ~/a"): self.assertIn('刪除檔案 ~/a', self.said('Bash', {'command': line}), line)
 
     def test_a_cd_in_single_quotes_is_not_filled_in(self):
         for line in ("cd '$HOME' && rm b", "cd '$HOME'; rm b", "cd '$HOME/.ssh' && rm b", "cd '$HOME/a' && rm '$HOME/b'", "cd '/x/$HOME' && rm ../b", "pushd '${TMPDIR}' && rm b", "cd '`x`' && rm b", "(cd '$HOME/a' && rm b)", "cd /tmp && cd '$HOME' && rm b",

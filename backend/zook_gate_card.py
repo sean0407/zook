@@ -558,6 +558,16 @@ def _sites_written(args):
     return shown, '，另有名稱太長的網站 %d 個' % (len(hosts) - len(shown)) if len(hosts) > len(shown) else ''
 
 
+def _wget_sent(args, before):
+    """What wget sends, and the sites written with http:// or https://: a word without is said as a place not seen."""
+    words = _filled(args); own = [not (i and words[i - 1] in WGET_SEND) for i in range(len(words))]
+    files = [w if '=' not in w or w[:1] != '-' else w.split('=', 1)[1] for i, w in enumerate(words) if re.match(r'--(?:post|body)-file=', w) or i and words[i - 1] in ('--post-file', '--body-file')]
+    rest = [w for w, x in zip(words, own) if x and w[:1] != '-']; sites, alike = _sites_written([w for w in rest if re.match('(?i)https?://', w)])
+    said = lambda most: '指令裡寫到的網站 %s%s，可能還有看不出來的目的地' % (_few(sites, most), alike) if sites else VARIED if any(map(_varied, rest)) else NO_SITE
+    if _TEXT[0] or not _PLAIN[0]: return _hit('send', before)
+    return _fit('send', '%s到 %s' % ('檔案 %s ' % _names(_placed(files)) if files else '', said(3)), '%s到 %s' % ('檔案 %s ' % mid(files[0], 40) if files else '', said(1)))
+
+
 def _through_unseen(name, args, found):
     """Asked: what is sent or fetched goes through a computer known only when the line runs (all_proxy="$(pbpaste)" curl …): set right before
     this command, whatever it is, or earlier on the line for one that goes out."""
