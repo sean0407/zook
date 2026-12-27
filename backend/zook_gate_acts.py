@@ -208,7 +208,7 @@ def _curl(args, whole):
     if sends and (why := _pattern_said(urls) or _proxy_unread(words)): return [('split', why)]
     if sends and (len(urls) > 1 or len(files) > 1 or '--next' in keys or '-:' in keys):  # several sends in one call: each must be shown on its own
         return [('split', _many_said(urls, files))]
-    where = next((w for w in map(_destination, urls) if w and '$' not in w), VARIED if any('$' in u or GLUED in u for u in urls) else NO_SITE if urls else '')
+    where = next((w for w in map(_host, urls) if w and '$' not in w), VARIED if any('$' in u or GLUED in u for u in urls) else NO_SITE if urls else '')
     through = '' if _TEXT[0] else _proxied(words)
     if sends:
         kind, said = _posted(words, files, where or '網路', whole)
@@ -217,15 +217,15 @@ def _curl(args, whole):
     marks = _file_marks('curl')
     told = CURL_PROXIES | {'-U', '--proxy-user', '--proxy-header', '', '--url', '--url-query', '-H', '--header', '-A', '--user-agent', '-e', '--referer', '-b', '--cookie', '-u', '--user', '--oauth2-bearer', '-Q', '--quote'}
     carried = [v for k, v in words if k in told and v and (_carries(v, whole) or any(m in v and (m != v or k not in ('', '--url')) for m in marks))]
-    return [_hit('send', '到 %s%s（網址或標頭帶入指令讀出的內容）' % (where or '網路', through))] if carried else []
+    return [_hit('send', '%s%s（網址或標頭帶入指令讀出的內容）' % (_sites(urls) if len(urls) > 1 and _PLAIN[0] and not _TEXT[0] else '到 ' + (where or '網路'), through))] if carried else []
 
 
 def _wget(args, whole):
     values, addresses = _wget_words(args); marks = _file_marks('wget')
-    if any(a.startswith(WGET_SEND) for a in args): return [_wget_sent(args, '到 %s' % (VARIED if '$' in _url_hosts(args) else _url_hosts(args) or (VARIED if any(map(_varied, addresses)) else '網路')))]
+    if any(a.startswith(WGET_SEND) for a in args): return [_hit('send', '可能送出資料或檔案內容，' + _sites(args) if _PLAIN[0] and not _TEXT[0] else '到 %s' % (VARIED if '$' in _url_hosts(args) else _url_hosts(args) or (VARIED if any(map(_varied, addresses)) else '網路')))]
     told = addresses + values.get('U', []) + [a for i, a in enumerate(args) if re.match(r'--(?:header|user-agent|referer|user|password|http-user|http-password)\b', a) or i and args[i - 1] in ('--header', '--user-agent', '--referer', '--user', '--password')]
     if all(_host(u) in LOOPBACK for u in addresses) or not any(_carries(v, whole) or any(m in v and m != v for m in marks) for v in told): return []
-    return [_hit('send', '到 %s（網址或標頭帶入指令讀出的內容）' % (_url_hosts(addresses) or VARIED))]
+    return [_hit('send', _sites(addresses) + '（網址或標頭帶入指令讀出的內容）')]
 
 
 def _copies_out(args, name):
@@ -254,11 +254,11 @@ def _uploads(name, args, whole):
         return [_hit('send', ' '.join([name] + [w for w in map(_word, _shown(args, UPLOADERS[name], found)[:2] if found else plain[:2]) if w]))]
     if name == 'aws' and plain[:1] == ['s3'] and plain[1:2] in (['cp'], ['sync'], ['mv']) and plain[-1].startswith(('s3:', '$')): return [_hit('send', '到 %s' % (_host(plain[-1]) or 'aws s3'))]
     if name in HTTP_CLIENTS and '--offline' not in args and (any(re.fullmatch(r'(?i)post|put|patch|delete', a) for a in plain[:2]) or any(re.match(r'[\w.\[\]-]+(?::?=(?!=)|@)', a) for a in plain[1:])):
-        return [_hit('send', '到 %s' % (_url_hosts([a for a in plain if not re.match(r'[\w.-]+:?[=@]', a)]) or '網路'))]
+        return [_hit('send', _sites([a for a in plain if not re.match(r'[\w.-]+:?[=@]', a)], '網路'))]
     if name in HTTP_CLIENTS and '--offline' not in args:  # only fetches, with what was read in the address or a header
         marks = _file_marks(name); told = [a for a in args if _carries(a, whole) or any(m in a and m != a for m in marks)]
         away = [a for a in plain if not re.fullmatch(r'(?i)get|head|options', a) and not re.match(r':\d*(?:/|$)', a) and _host(a) not in LOOPBACK]  # http :3000/x is this Mac
-        if told and away: return [_hit('send', '到 %s（網址或標頭帶入指令讀出的內容）' % (_url_hosts(away) or VARIED))]
+        if told and away: return [_hit('send', _sites(away) + '（網址或標頭帶入指令讀出的內容）')]
     if name in ('lp', 'lpr'): return [_hit('send', '檔案 %s 到印表機' % (_names(_placed(plain[-1:])) or ''))]
     if name in ('shortcuts', 'automator') and (name == 'automator' or plain[:1] == ['run']): return [_hit('unclear', '（捷徑或自動化流程會做什麼，這裡看不到）')]
     return []
