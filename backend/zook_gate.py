@@ -45,13 +45,17 @@ _load('zook_gate_plain.py')  # the card's plain words (#234): only words, nothin
 _load('zook_gate_scratch.py')  # a Bot's own scratch folder: moving a file there is a delete (queue #261)
 
 
+_HELD = [False]  # a reply held to folders: $HOME_DIR/a is outside them, as if it began with $HOME (outside_roots)
+
+
 def _expand(path):
     path = str(path or '').strip().strip('"\'')
     if path.startswith('@'): path = path[1:]  # curl's @file
     if path.startswith('~'): path = os.path.expanduser(path)
-    path = path.replace('${HOME}', HOME).replace('$HOME', HOME)
+    end = '' if _HELD[0] else '(?![A-Za-z0-9_])'  # not the start of $HOME_DIR: another variable
+    path = re.sub(r'\$(?:\{HOME\}|HOME%s)' % end, lambda m: HOME, path)
     tmp = os.environ.get('TMPDIR', '')
-    if tmp: path = path.replace('${TMPDIR}', tmp.rstrip('/')).replace('$TMPDIR', tmp.rstrip('/'))
+    if tmp: path = re.sub(r'\$(?:\{TMPDIR\}|TMPDIR%s)' % end, lambda m: tmp.rstrip('/'), path)
     return path
 
 
@@ -865,7 +869,9 @@ _HEREDOC = [False]  # read a here-document's text as one action (#415): only whe
 def decide(tool, data, home=''):
     """(allowed, why) for one tool call. Read exactly as main; only a line main refuses as too much for one card (twenty openpyxl cells,
     each 「無法判讀」) is read again with each here-document's text as one action (#415), and asked on one card when it fits."""
-    away = outside_roots(tool, data, home)
+    _HELD[0] = True
+    try: away = outside_roots(tool, data, home)
+    finally: _HELD[0] = False
     if away: return False, held_refusal(away)
     was, _HEREDOC[0], _SEEN[0], _HIDDEN[0], _SCRIPTS[0] = _HEREDOC[0], False, {}, False, {}
     try:

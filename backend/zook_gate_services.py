@@ -220,7 +220,128 @@ def _installs(name, args, plain):
     return [_hit('install', 'pip ' + ' '.join(w for w in map(_word, words[:6]) if w)[:80])] if words[:1] and words[0] in INSTALLERS['pip'] else []
 
 
+# ---- permissions changed all the way down a wide folder
+PERMS = {'chmod': '權限', 'chown': '擁有者', 'chgrp': '群組', 'chflags': '檔案旗標'}
+WIDE_IN_HOME = ('Library', 'Desktop', 'Documents', 'Downloads', 'Pictures', 'Movies', 'Music', 'Public')
+
+
+def _wide_places():
+    """Each home folder, every folder above it, and its everyday folders: as named and as they really are, in small letters."""
+    found = set()
+    for home in {x for h in HOMES for x in (h, os.path.realpath(h))}:
+        found |= {home} | {x for n in WIDE_IN_HOME for x in (os.path.join(home, n), os.path.realpath(os.path.join(home, n)))}
+        while home != os.path.dirname(home): home = os.path.dirname(home); found.add(home)
+    return {f.lower() for f in found}
+
+
+def _wide(path, places):
+    """The path is one of these places, a wildcard that may name one, or everything in one (~/Documents/*, ~/.*)."""
+    for full in {os.path.normpath(_abs(path)), _real(_abs(path))}:
+        full = _one_character(full.lower()); parts = full.split('/')
+        if full in places or set(parts[-1]) <= set('.*?') and set(parts[-1]) & set('*?') and os.path.dirname(full) in places: return True
+        if set(full) & set('*?[') and any(len(need) == len(parts) and all(map(lambda n, w: _component_match(n, w, True), need, parts)) for need in (p.split('/') for p in places)): return True
+    return False
+
+
+def _wide_hits(path, places):
+    """Where the path may lead that is such a place: from the folder the line starts in and from each one its cds may lead to. A wildcard
+    counts as it is written, not only by what it matches now (~/Documents/* is all of Documents)."""
+    hits = [x for x in _resolved(path) if _wide(x, places) and not _system_path(x)]
+    matched = {m for x in hits if set(x) & set('*?[') for m in glob.glob(_expand(x))}  # ~/* is named, not also each folder it matches
+    return _once([x if set(x) & set('*?[') or os.path.normpath(_abs(x)).lower() in places else _real(_abs(x)) for x in hits if x not in matched])  # a link: where it leads
+
+
+def _handed_on(raw, args):
+    """xargs or parallel starts the command these args are given to. Only the words before the command are looked at (a folder may be named
+    parallel), and there one that _start reads as an option's value is not it; when that cannot be told, it is."""
+    at = next((j for j in range(len(raw)) if list(raw[j + 1:j + 1 + len(args)]) == list(args)), len(raw))
+    lead = list(raw[:at])
+    if os.path.basename((_start(lead) or [''])[0]) in ('find', 'gfind'): lead = lead[max([i + 1 for i, w in enumerate(lead) if w in ('-exec', '-execdir', '-ok', '-okdir')] or [0]):]
+    return any(os.path.basename(_program(w)) in ('xargs', 'parallel') and _start(lead[:k] + [':']) != [] for k, w in enumerate(lead))
+
+
+OWNER_NAMES = {'USER', 'LOGNAME', 'UID', 'EUID', 'GID'}
+OWNER_PRINTED = re.compile(r'\s*(?:/usr/bin/)?(?:id(?:\s+-[A-Za-z]+)*(?:\s+[\w.-]+)?|whoami|logname)\s*')
+PERMS_VALUED = {w[:k] for w in ('--reference', '--from') for k in range(5, len(w) + 1)}  # GNU's, shortened too: --ref FILE is only looked at
+
+
+def _one_owner(word):
+    """The mode or owner is one word for sure: plain text, "$NAME", or the user's own name or number ($USER, $(id -u):$(id -g)). Any other
+    may be several words once the line runs, a folder among them."""
+    if set(word) & set('*?[]{}`') - set('{}' * ('${' in word)) or '{' in word and (',' in word or '..' in word): return False
+    names = set(re.findall(r'\$\{?(\w+)', word)) - OWNER_NAMES
+    if 'ZOOKSUB' in names or GLUED in word:
+        inner = _all_inner(_LINES[-1]) if _LINES else []
+        if not inner or not all(map(OWNER_PRINTED.fullmatch, inner)): return ' ' in word and not isinstance(word, _Glued)  # in quotes: one word, whatever is printed
+    return not names - {'ZOOKSUB'} and not re.search(r'\$(?!\{?\w)', word) or isinstance(word, _Quoted)
+
+
+class _Glued(str):
+    """A word that what $( … ) prints is part of, not in quotes: it may be several words once the line runs."""
+
+
+def _joined(args):
+    """The words with the mark for what $( … ) prints put back in the word it is part of (~/a/$(cat x)/b is one place), told by what is
+    right after that very mark on the line. Where a file is really named like the mark this cannot be told: every word is kept, and that is said."""
+    frame, n = _at()
+    if GLUED not in args or frame is None: return list(args)
+    if GLUED in _LINES[-1] or GLUED in _LINES[0]: return list(args) + ['%s$ZOOKSUB' % GLUED] * bool(re.search(r'\$\(|`', _LINES[-1]))
+    key = ('glued', _LINES[-1])
+    if key not in _FOLDERS[0]: _FOLDERS[0][key] = _without_inner(_LINES[-1]).split(' %s ' % GLUED)[1:]
+    rests, part = _FOLDERS[0][key], frame['parts'][n]
+    k = sum(w.count(GLUED) for p in frame['parts'][:n] for w in p)  # how many marks of the line are before this word
+    out, at, last = [], 0, None
+    for w in args:
+        while at < len(part) and part[at] != w: k += part[at].count(GLUED); at += 1
+        at += 1
+        rest = rests[last] if last is not None and last < len(rests) else ''
+        if w == GLUED and out and out[-1][:1] != '-': out[-1] = _Glued('%s %s ' % (out[-1], w))
+        elif rest.startswith(w) and rest[len(w):][:1] in ('', ' ', '\t', '\n', ';', '&', '|', ')', '<', '>') and isinstance(out[-1], _Glued): out[-1] = _Glued(out[-1] + w)
+        else: out.append(w)
+        last = k if w == GLUED else None
+        k += w.count(GLUED)
+    return out
+
+
+def _said_wide(word, hits):
+    """The places for the card. After a plain `cd X && …`, where the word leads from X comes first, then the one from where the line starts."""
+    place = _placed([word])[0]
+    if os.path.isabs(_expand(word)) or not _one_cd() or isinstance(place, _Unplaced) or '$' in word: return _names(hits)
+    others = [x for x in hits if _same(x) != _same(place)]
+    first = _names([x for x in hits if x not in others] or [place])
+    return first + ('（起始位置的 %s 也可能受影響）' % _names(others) if others else '')
+
+
+def _wide_perms(name, args):
+    """chmod, chown, chgrp or chflags with -R on the home folder, one above it, or one of its everyday folders, wherever the line's cds
+    lead. A place not known here is asked too: a word is passed over only when it is an option's value or the owner for sure. What is in
+    a system folder is said by zook_gate.py's own line, so not again here."""
+    name = name[1:] if name[:1] == 'g' else name  # gchmod: GNU's
+    letters = lambda a, any_of: a[:1] == '-' and a[1:].isalpha() and bool(set(a) & set(any_of))
+    if name not in PERMS or not any(letters(a, 'R') or len(a) > 4 and '--recursive'.startswith(a) for a in args): return []  # after -- too: it may be an option's value
+    words, opts, i, ended, given = [], [], 0, False, args
+    args = _joined(args)
+    while i < len(args):
+        a, value, after = (list(args[i:i + 3]) + ['', ''])[:3]; i += 1
+        if ended or a[:1] != '-' or a == '-': words.append(a)
+        elif a == '--': ended = True
+        else:
+            opts.append(a)
+            if a in PERMS_VALUED and value[:1] != '-' and not set(value) & set('$`*?[]{}') and GLUED not in value and after != GLUED: i += 1  # plain text: one word
+    # No word for the mode or owner: --reference FILE, chmod -N and the like, and a mode that looks like an option (chmod -R -w x, -0444)
+    if words and not any(a.startswith('--ref') or name == 'chmod' and a[:2] != '--' and not set(a[1:]) <= set('RfvchHLP') for a in opts):
+        if _one_owner(words[0]): words = words[1:]
+    said, places, (frame, n) = [], _wide_places(), _at()
+    if frame is not None and _handed_on(_redirects(frame['parts'][n])[0], given): said.append('另一個指令列出的檔案')
+    for t in words:
+        if _resolved(t) is None or re.search(r'\$\{?[@*#?!-]', t):  # "$@": not known here either
+            if not _system_path(t) and not _guard_path(t): said.append(_names(_placed([t])))
+        elif hits := _wide_hits(t, places): said.append(_said_wide(t, hits))
+    return [_hit('system', '更改 %s 和裡面所有檔案的%s' % ('、'.join(dict.fromkeys(said)), PERMS[name]))] if said else []
+
+
 def _system_acts(name, args, plain, whole):
+    if wide := _wide_perms(name, args): return wide
     if name in ('at', 'batch') and not any(re.fullmatch(r'-[lcdr]\w*', a) for a in args): return [_hit('system', '%s（排定稍後自動執行的指令）' % name)]
     prefs = [a for a in args if '/Library/Preferences/' in _expand(a) and not a.startswith('-')]
     if name == 'PlistBuddy' and prefs and re.search(r'(?i)(?:^|\s)(?:set|add|delete|merge|import|copy|clear)\b', ' '.join(a for i, a in enumerate(args) if i and args[i - 1] == '-c')): return [_hit('system', '修改設定檔 ' + _names(_placed(prefs)))]
