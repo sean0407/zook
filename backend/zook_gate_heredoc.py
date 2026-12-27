@@ -128,15 +128,16 @@ LEAD_LINE = re.compile(r'''[ \t]*(?:(?:cd|mkdir[ \t]+-p)[ \t]+(?:[\w./~@+,:=-]+|
 LIKE_FORMULA = '%s（可能只是 Excel 公式裡的 $B2 這類儲存格，請確認）' % LABELS['secret']
 
 
-_FOLD = [None, ()]  # (the line, the places of its keys said as maybe a formula) as the card's words read it: the measured reading folds the same
+_FOLD = {}  # by _BEFORE: (the line, the places of its keys said as maybe a formula) as the card's words read it: the measured reading folds the same
 
 
 def _formula_words(command, found):
     """main's hits, every kind kept: the keys main asked only for where a variable points, when that variable is a cell's $ of an Excel
     formula ('=$B2<$C2') in the text of a plain python3 - <<'PY', are said once, in plain words: a sheet of formulas is one card, not
     one per cell (refused). The same places are folded on both readings (decide() compares them), so they never differ."""
-    if _PLAIN[0]: _FOLD[:] = [command, _formula_keys(command, found)]
-    at = _FOLD[1] if _FOLD[0] == command else _formula_keys(command, found)
+    if _PLAIN[0]: _FOLD[_BEFORE[0]] = command, _formula_keys(command, found)
+    line, at = _FOLD.get(_BEFORE[0]) or (None, ())
+    if line != command: at = _formula_keys(command, found)
     if not at or any(n >= len(found) or found[n][0] != 'secret' for n in at): return found
     out = [(k, LIKE_FORMULA if n == at[0] else t) for n, (k, t) in enumerate(found) if n == at[0] or n not in at]
     if len(out) < len(found): _MERGED[0] = True  # made one card only so: never 總是同意
@@ -260,7 +261,7 @@ def _read_once(command):
     """_command_boundaries(command, 0), read once a decide() for each wording: main's reading and the one with a here-document's text as
     one action start from the same reading (a sheet of formulas is read as fast as main)."""
     if _SEEN[0] is None: return _command_boundaries(command, 0)
-    key = (command, _PLAIN[0])
+    key = (command, _PLAIN[0], _BEFORE[0])
     if key not in _SEEN[0]: _SEEN[0][key] = _command_boundaries(command, 0)
     return list(_SEEN[0][key])
 

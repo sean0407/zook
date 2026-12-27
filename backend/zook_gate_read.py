@@ -280,10 +280,10 @@ IN_TILDE = '\ue102'  # stands for that ~ while a line is split
 TILDE_QUOTED = re.compile(r'''(?<![^\s;&|()<>])(?:[\w-]+=)?(?:(?:''|"")*(?:['"]|\\|''|"")~|~[\w.-]*['"\\])''')  # '~/a', "~"/a, \~/a, ~"/a", D='~/a'
 
 
-def _tilde(word):
-    kind = str if not re.match(r'(?:[\w-]+=)?' + IN_TILDE, word) else _TildeLiteral if IN_SINGLE in word else _Tilde
-    if kind is str and IN_SINGLE in word: kind = _Literal
-    return kind(word.replace(IN_TILDE, '~').replace(IN_SINGLE, '$').replace(IN_QUOTES, '$'))
+def _tilde(word, whole):
+    text = word.replace(IN_TILDE, '~').replace(IN_SINGLE, '$').replace(IN_QUOTES, '$')
+    if not re.match(r'(?:[\w-]+=)?' + IN_TILDE, word): return (_Literal if IN_SINGLE in word else str)(text)
+    return (_TildeLiteral if IN_SINGLE in word and text in whole else _Tilde)(text)
 
 
 READ_AGAIN = re.compile(r"""[\\`]|<<|\$['(]|(?<![\w.-])(?:eval|watch|parallel|entr|tmux|screen|ssh|su|hyperfine)(?![\w.-])""")  # another shell may fill the $ in
@@ -471,6 +471,7 @@ def _piped_on(f, k):
 
 def _not_filled(word):
     """A cd's folder whose own $ or first ~ is in quotes, or that of a variable it is given in: where it leads is not guessed."""
+    if _BEFORE[0]: return False
     if isinstance(word, (_Literal, _Tilde)): return True
     names = set(re.findall(r'\$\{?(\w+)', word)) - {'HOME'}
     return bool(names) and any(isinstance(w, (_Literal, _Tilde)) and w.split('=', 1)[0] in names for x in _LINES for p in _split(_without_inner(x))[0] for w in p)
@@ -502,7 +503,7 @@ def _walk(f, k):
     if f['groups']: f['groups'][-1][2] = True
     if _PIPE.search(f['joins'][k]): return None  # … | cd x: bash runs it apart, zsh does not
     rest = [w for w in words[1:] if not re.fullmatch(r'-[LPeq@]+|--', w)]
-    if any(map(_not_filled, rest)) or (not rest or rest[0][:1] == '~') and _home_set(): return None
+    if any(map(_not_filled, rest)) or not _BEFORE[0] and (not rest or rest[0][:1] == '~') and _home_set(): return None
     rest = _filled(rest)
     to = _expand(rest[0]) if rest else HOME
     if len(rest) > 1 or to[:1] in ('-', '+', '', '~') or set(to) & set('$`*?[]{}\\') or GLUED in to: return None
@@ -630,7 +631,7 @@ def _split_whole(command):
 
 
 _split_text, _without_inner, _no_heredocs = _split, _once(_without_inner), _once(_no_heredocs)
-_split_held = _once(_split_whole, _MARKED, _AS_ONE, _LINES)  # _LINES: the line typed says whether a quoted $ is a letter (_literal)
+_split_held = _once(_split_whole, _MARKED, _AS_ONE, _LINES, _BEFORE)  # _LINES: the line typed says whether a quoted $ is a letter (_literal)
 
 
 def _split(command):

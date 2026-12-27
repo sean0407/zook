@@ -61,6 +61,7 @@ def _expand(path):
 
 
 _CWD = [os.getcwd()]
+_BEFORE = [False]  # read a quoted $ or ~ (a cd's folder, a name), HOME= and an address as before: only to measure whether one card holds the line (_verdict)
 _PIPED = [set()]
 HEREDOC = r'''(?<!<)<<(?!<)-?[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([^\s;&|<>()'"]+))'''  # <<EOF, <<-'END-TEXT': its marker word
 GLUED, TARS = '_glued_', ('tar', 'gtar', 'gnutar', 'bsdtar')  # GLUED: where $( … ) was, inside a word
@@ -198,8 +199,8 @@ def _host(arg):
     if '://' in arg:
         try: site = urllib.parse.urlsplit(arg)
         except ValueError: return ''
-        doubt = site.netloc.count('@') > 1 or re.search(r'[\\\s]', site.netloc) or '@' in arg.split('://', 1)[1].split('/')[0] and '@' not in site.netloc  # programs read these in different ways
-        return '' if doubt and (_PLAIN[0] or site.hostname in LOOPBACK) else site.hostname or ''  # a card is measured by the name as before
+        doubt = not _BEFORE[0] and (site.netloc.count('@') > 1 or re.search(r'[\\\s]', site.netloc) or '@' in arg.split('://', 1)[1].split('/')[0] and '@' not in site.netloc)  # programs read these in different ways
+        return '' if doubt else site.hostname or ''
     if arg.startswith('-'): return ''
     web = re.match(r'^(?:[^@/\s]+@)?([\w-]+(?:\.[\w-]+)+)(?::\d+)?/', arg)  # example.com/a/b: the site only, never the path
     if web: return web.group(1)
@@ -292,8 +293,8 @@ def _split(command):
     hidden = not set(command) & set('\\`') and "$'" not in command and '$(' not in command and not re.search('[\ue000-\ue0ff]', command)
     plain = command
     if '$' in command and set(command) & set("'\\"): command = _literal_dollars(command)
-    whole = _names_whole(plain) if IN_SINGLE in command else ()
-    if '~' in command: command = TILDE_QUOTED.sub(lambda m: m.group().replace('~', IN_TILDE), command)
+    whole = _names_whole(plain) if IN_SINGLE in command and not _BEFORE[0] else ()
+    if '~' in command and not _BEFORE[0]: command = TILDE_QUOTED.sub(lambda m: m.group().replace('~', IN_TILDE), command)
     if hidden:  # ; | & ( ) < > in quotes are text, not where a command ends ('|')
         out, quote = [], ''
         for c in command:
@@ -318,7 +319,7 @@ def _split(command):
         else:
             w = re.sub('[\ue000-\ue0ff]', lambda m: chr(ord(m.group()) - 0xE000), w) if hidden else w  # the text in quotes as it was
             if _MARKED[0] == 'words': w = re.sub('[\ue200-\ue2ff]', lambda m: chr(ord(m.group()) - 0xE200), w)
-            current.append(_tilde(w) if IN_TILDE in w else _literal(w, whole) if IN_SINGLE in w else _Quoted(w.replace(IN_QUOTES, '$')) if quoted and IN_QUOTES in w else w)
+            current.append(_tilde(w, whole) if IN_TILDE in w else _literal(w, whole) if IN_SINGLE in w else _Quoted(w.replace(IN_QUOTES, '$')) if quoted and IN_QUOTES in w else w)
     _PIPED[0], _JOINS[0] = piped, joins + [mark]  # which simple commands read what the one before them writes (… | bash)
     return parts, clear
 
@@ -708,7 +709,7 @@ def _argv_boundaries(argv, whole, depth):
     bare = (plain or ['.'] * (name in BARE_LISTS)) if (roots is None or name == 'rsync') and (_folders() != [_CWD[0]] or _secret_path(_CWD[0])) else []  # after a cd, a bare name may be in a folder of keys (not a search's words)
     bare += [a for i, a in enumerate(args) if ('$' in a or GLUED in a) and a[:1] != '-' and '://' not in a and not (i and args[i - 1] in ('-m', '--message', '-e', '--regexp', '-t', '--title', '-b', '--body', '-p', '--pattern', '-c', '--command', '-d', '--data', '-H', '--header', '-u', '--user')) and not greps]  # a file named by a variable (not an option's value)
     hits = [x for x in list(map(_secret_any, touched)) + [_secret_any(a, name not in ('echo', 'printf', 'test', '[', '[[', 'export', 'cd', 'pushd', 'chdir', 'ls')) for a in bare] if x]
-    if extra := [h for h in hits if not any(k == 'secret' and (_where(h) in {x.split(' ')[-1] for x in t.split('、')} or isinstance(h, _Single) and _where(h) in t) for k, t in found)]: found.append(_hit('secret', _names(extra)))  # a key not on the card yet (cp ~/.ssh/a ~/.s?h/b)
+    if extra := [h for h in hits if not any(k == 'secret' and (_where(h) in {x.split(' ')[-1] for x in t.split('、')} or not _BEFORE[0] and isinstance(h, (_Single, _Tilde)) and any(x.endswith(' ' + _where(h)) for x in t.split('、'))) for k, t in found)]: found.append(_hit('secret', _names(extra)))  # a key not on the card yet (cp ~/.ssh/a ~/.s?h/b)
     found += _more_secret(more, unpacked, found)  # wget -P ~/.ssh … (#494): after every key line main finds
     return _said_there(name, args, found)
 
@@ -899,19 +900,24 @@ def _verdict(tool, data, home):
     if not raw: return 'done', (True, '')
     split = [t for k, t in raw if k == 'split']
     if split: return 'done', (False, '%s。請拆成幾個指令，每次一個檔案、一個目的地，讓使用者逐一確認。' % split[0])
-    found = [(k, _cut(t) if k == 'unclear' else t) for k, t in merged(raw)] if _HEREDOC[0] else merged(raw)  # a long 無法判讀 cut short (#415)
-    whole = _MERGED[0] and _HEREDOC[0]
-    _PLAIN[0] = False  # a card too long is measured exactly as before #234: the new words never turn a refusal into a card
-    try: measured = boundaries(tool, data, home)
-    finally: _PLAIN[0] = True
-    if [k for k, _ in measured] != [k for k, _ in raw]: return 'done', (False, _two_readings(tool, data, home, raw))  # they differ: nothing is asked
-    full = len(raw) > MAX_ACTIONS or any(len(t) > MAX_TITLE for _, t in merged(measured)) if not _HEREDOC[0] else \
-        len(raw) > MAX_ACTIONS or any(len(t) > MAX_TITLE and (k != 'unclear' or '、' in t or '（共' in t) for k, t in merged(measured)) \
+    fit = lambda hits: [(k, _cut(t) if k == 'unclear' else t) for k, t in merged(hits)] if _HEREDOC[0] else merged(hits)  # a long 無法判讀 cut short (#415)
+    found = fit(raw); whole = _MERGED[0] and _HEREDOC[0]
+    _BEFORE[0] = True  # a card too long is measured exactly as before #234: the new words never turn a refusal into a card
+    try:
+        was = boundaries(tool, data, home) if set(str(data)) & set('$~`') else None  # and what two readings differed on then is still refused
+        _PLAIN[0] = False; measured = same = boundaries(tool, data, home); _BEFORE[0] = False
+        if [k for k, _ in same] != [k for k, _ in raw]: same = boundaries(tool, data, home)  # a folder not known asks more than before
+    finally: _PLAIN[0], _BEFORE[0] = True, False
+    if [k for k, _ in same] != [k for k, _ in raw] or was and [k for k, _ in was] != [k for k, _ in measured]: return 'done', (False, _two_readings(tool, data, home, raw))  # they differ: nothing is asked
+    full = max(len(raw), len(measured)) > MAX_ACTIONS or any(len(t) > MAX_TITLE for _, t in merged(measured)) if not _HEREDOC[0] else \
+        max(len(raw), len(measured)) > MAX_ACTIONS or any(len(t) > MAX_TITLE and (k != 'unclear' or '、' in t or '（共' in t) for k, t in merged(measured)) \
         or any(len(t) > MAX_TITLE and ('、' in t or '（共' in t) for k, t in merged(raw) if k == 'unclear') \
-        or any(k == 'unclear' and len(m) > MAX_TITLE and len(f) > MAX_TITLE for (k, f), (_, m) in zip(found, merged(measured))) \
+        or any(k == 'unclear' and len(m) > MAX_TITLE and len(f) > MAX_TITLE for (k, f), (_, m) in zip(found, merged(same))) \
         or len(set(t for _, t in found)) < len(set(t for _, t in merged(raw))) \
         or any(set(t) & set('*?[') for t in [was for (_, t), (_, was) in zip(found, merged(raw)) if t != was])  # cut short alike, or a wildcard
-    if full: return 'full', (False, '這一步同時要做 %d 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。' % len(raw))
+    long = (False, '這一步同時要做 %d 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。' % len(raw))
+    if full: return 'full', long
+    if was is not None and found != (old := fit(was)) and any(len(' '.join(t.split())) > MAX_TITLE for _, t in found + old): return 'done', long  # said in new words, and too long in either: no such card is shown (runtime.py)
     return 'ask', found, whole
 
 

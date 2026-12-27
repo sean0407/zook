@@ -27,9 +27,9 @@ class Told(unittest.TestCase):
             self.assertEqual((allowed, acts), (False, None), line); self.assertNotIn('變動', why, line); self.assertIn('要執行時才知道', why, line)
 
     def test_a_file_that_did_change_is_still_said_so(self):
-        kinds = iter([[('delete', 'a')], [], [('send', 'b')]])
+        kinds = iter([[('delete', 'a')], [], [], [], [('send', 'b')]])
         with unittest.mock.patch.object(g, 'boundaries', lambda *a: next(kinds)): self.assertEqual(g._verdict('Bash', {'command': 'x $A'}, '/')[1], (False, '檔案在檢查時變動了，請再試一次。'))
-        kinds = iter([[('delete', 'a')], [], [('delete', 'a')]])
+        kinds = iter([[('delete', 'a')], [], [], [('delete', 'a')]])
         with unittest.mock.patch.object(g, 'boundaries', lambda *a: next(kinds)): self.assertNotIn('變動', g._verdict('Bash', {'command': 'x'}, '/')[1][1])
 
     def test_a_proxy_from_what_a_command_prints_is_asked(self):
@@ -201,7 +201,7 @@ class NamesWithADollar(unittest.TestCase):
             if '~/c' not in line and 'rm ~/a ' not in line: self.assertNotRegex(said, '[ 、]~/', line)
         self.assertIn('可能包含', self.said('Bash', {'command': 'grep -r x "~/"'}))
         self.assertIn('/tmp/~/a', self.said('Bash', {'command': "cd /tmp && rm '~/a'"}))
-        for line in ("cd '$HOME' && rm '~/a'", "env -C /x rm '~/a'", "cd '~/.ssh'", 'cd "~/.ssh"; cat config', "cd '~/.ssh' && rm config", "ssh -i '~/.ssh/id' h.example ls", "tar cf t.tar '~/.ssh/id'", 'X=1; rm "~/$X"', "D='~/a'; cd $D && rm b"):
+        for line in ("cd '$HOME' && rm '~/a'", "env -C /x rm '~/a'", "cd '~/.ssh'", 'cd "~/.ssh"; cat config', "cd '~/.ssh' && rm config", "ssh -i '~/.ssh/id' h.example ls", "tar cf t.tar '~/.ssh/id'", "D='~/a'; cd $D && rm b"):
             said = self.said('Bash', {'command': line}); self.assertIn('要執行時才知道', said, line); self.assertNotRegex(said, ' ~/', line)
 
     def test_a_quoted_word_elsewhere_on_the_line_changes_nothing(self):
@@ -220,6 +220,19 @@ class NamesWithADollar(unittest.TestCase):
 
     def test_a_program_in_quotes_is_no_file(self):
         for line in ("cd ~/proj && awk '{print $1}' a.txt", "cd ~/proj && sed -n '$p' a.txt", "cd ~/proj && git commit -m 'use $y' && cat a.txt", "cd ~/proj && perl -ne 'print if /$x/' a.txt"): self.assertNotRegex(self.said('Bash', {'command': line}), r'/\{print|/\$p|/use |/print', line)
+
+    def test_a_quoted_home_mark_with_a_variable_is_not_spelled(self):
+        for line in ('rm "~/report-$USER.txt"', 'X=1; rm "~/$X"', "rm '~/a$B'\"$USER\"", 'cat "~/.ssh/$USER"', 'sh -c "rm \'~/.ssh/$USER\'"', 'cd "$X" && rm "~/report-$USER.txt"'): said = self.said('Bash', {'command': line}); self.assertIn('變數指到的位置', said, line); self.assertNotIn('$', said, line)
+        self.assertIn("work/~/report-$USER.txt", self.said('Bash', {'command': "rm '~/report-$USER.txt'"}))
+
+    def test_a_card_is_measured_as_before(self):
+        for line in ('cd \'~/x\' && cp b "~/$(id)"', 'cd \'~/x\' && sort -o "~/.ssh/r $USER" a', "(tee '~/.ssh/$USER b')"): self.assertFalse(decide(line)[0], line)
+        self.assertTrue(decide('USER=x; cp b "~/.ssh/r $USER"')[0])
+        for line in ("(rm '$HOME/a%s')" % ('b' * 210), "cd '~/x' && cat " + ' '.join('d/some-file-%d' % n for n in range(12))): self.assertIn('放不下', decide(line)[1], line)
+        self.assertTrue(decide('(cd /tmp && tar cf t.tar "$HOME/.ssh/id t1")')[0])
+        far = 'a' * 60
+        for line in ("cd '~/%s' && rm a b c d" % far, 'cd "~/%s" && rm a b c d' % far, "cd '$HOME/%s' && rm a b c d" % far, "D='~/%s'; cd \"$D\" && rm a b c d" % far, 'HOME=/x; cd ~/%s && rm a b c d' % far): self.assertFalse(decide(line)[0], line)
+        self.assertTrue(decide("cd '~/%s' && rm a b" % far)[0])
 
     def test_a_cd_in_quotes_is_as_one_to_a_variable(self):
         for line in ("cd 'a$HOME'/ && rm b", "mkdir -p 'a$HOME' && cd 'a$HOME' && cat id_rsa"): self.assertNotIn('家目錄', self.said('Bash', {'command': line}), line)

@@ -566,6 +566,7 @@ def _through_unseen(name, args, found):
     if not _AT or name in READS_IN | {'export', 'declare', 'typeset', 'readonly', 'local'} or any(k == 'split' or '代理主機' in t or re.search('（經過 [^）]*' + VARIED, t) for k, t in found): return []  # setting it sends nothing yet
     own = [_unseen_proxies(f) for f in _AT]; out = name in GOES_OUT or name.startswith('python')
     if not any(f['at'] in x and (out or f is _AT[-1]) or out and x and min(x) < f['at'] for f, x in zip(_AT, own)): return []
+    if _BEFORE[0] and any(k == 'send' for k, _ in found): return []
     if not _PLAIN[0]: return [_hit('send', '到看不出來的電腦（代理主機要執行時才知道）')]  # what a card is measured by: the names never make it refused
     if any(k == 'send' for k, _ in found): return [_hit('send', '（上面的傳送可能會經過要執行時才知道的代理主機）')]
     said = lambda most: _sites(args, most=most) + '（可能會經過要執行時才知道的代理主機）'

@@ -190,7 +190,7 @@ class _Found(str):
 
 
 def _found(path):
-    return _Found(path) if set(path) & set('$`~\'"') or path != path.strip() or path[:1] == '@' else path
+    return _Found(path) if not _BEFORE[0] and (set(path) & set('$`~\'"') or path != path.strip() or path[:1] == '@') else path
 
 
 def _unfilled(path, as_is):
@@ -236,9 +236,10 @@ def _by_letters(path):
     f, n = _at(); named = _as_named('cd', 'pushd') if isinstance(path, _Single) else _as_named()
     if f and isinstance(path, _Tilde) and _is_text(f['parts'][n], f['own']): return None  # a program's text: it may read ~ itself
     if not isinstance(path, _Tilde) and not (isinstance(path, _Single) and (named or _as_named('curl'))): return None  # awk '{print $1}' a: not each word is a file
-    if not named or isinstance(path, _Tilde) and (not isinstance(path, _Literal) and set(path) & set('$`')): where = None
+    if isinstance(path, _Tilde) and not isinstance(path, _Literal) and set(path) & set('$`'): return '指令裡變數指到的位置'
+    if not named: where = None
     else: where = _CWD[0] if os.path.isabs(path) else None if _elsewhere(_AT[-1]) else _here()
-    return _place_said(os.path.join(where, str(path))) if where else '「%s」（資料夾要執行時才知道）' % mid(path, 60)
+    return mid(_place_said(os.path.join(where, str(path))), 120) if where else '「%s」（資料夾要執行時才知道）' % mid(path, 60)
 
 
 def _place_said(full):
