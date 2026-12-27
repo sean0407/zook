@@ -20,7 +20,7 @@
     const key = e.target.dataset?.look;
     if (!key) return;
     try { state.data.settings = await post('settings', {[key]: e.target.value}, 'PATCH'); applyLook(); render(true); }
-    catch (err) { toast(err.message); render(true); }
+    catch (err) { render(true); await showAfterFailed(err); applyLook(); }
   });
 
   // Commands (#380: no list pops up any more; 長任務 and 先規劃 are under 進階 in 更多選項): /goal or /plan typed in front of a message to a Bot.

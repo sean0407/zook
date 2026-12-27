@@ -110,11 +110,11 @@ CHANGED_UNSAVED = '已經改了，但還沒存到磁碟（可能空間不足或�
 
 
 def not_saved(method, parts, exc):
-    """What a request that failed says. A change that stays although it could not be saved (not put back, see taken_back) is told as such: it
-    works from now on and save_again writes it. Only the ones known to stay; anything else gets the general words."""
+    """The answer to a request that failed. A change that stays although it could not be saved (not put back, see taken_back) is told as such: it
+    works from now on and save_again writes it (changed: the page shows it as made). Only the ones known to stay; anything else gets the general words."""
     stays = parts[:1] == ['api'] and (parts[1:] == ['settings'] and method == 'PATCH' or len(parts) == 3 and (
         parts[1] in ('bots', 'groups', 'knowledge', 'schedules') and method == 'PATCH' or parts[1] == 'schedules' and method == 'DELETE'))
-    return CHANGED_UNSAVED if stays and getattr(exc, 'unsaved', False) and not getattr(exc, 'put_back', False) else '處理要求時發生錯誤。'
+    return dict(error=CHANGED_UNSAVED, changed=True) if stays and getattr(exc, 'unsaved', False) and not getattr(exc, 'put_back', False) else dict(error='處理要求時發生錯誤。')
 
 
 class SaveLock:

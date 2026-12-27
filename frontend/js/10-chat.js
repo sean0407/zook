@@ -187,7 +187,7 @@
       body = {}
     }
     if (res.status === 403 && body.signedOut === true) return sessionExpired();
-    if (!res.ok) throw Object.assign(Error(body.error || `請求失敗 (${res.status})`), {status: res.status});
+    if (!res.ok) throw Object.assign(Error(body.error || `請求失敗 (${res.status})`), {status: res.status, changed: body.changed === true});  // changed: made, only not on disk yet (chatfiles.py)
     return body;
   }
   const post = (path, body = {}, method = 'POST') => api(path, {

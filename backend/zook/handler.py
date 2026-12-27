@@ -888,8 +888,10 @@ class Handler(BaseHTTPRequestHandler):
                     store.data['bots'].remove(bot); store.save(); return self.respond(200, {'ok': True})
                 if path == '/api/settings' and self.command == 'PATCH':
                     body = self.body()
-                    if (stale := settings_patch(store, body)): return self.error(409, stale)  # with the change count of a connector switched on or off (myskills.py)
-                    if 'remote' in body: threading.Thread(target=self.server.sync_remote, daemon=True).start()
+                    try:
+                        if (stale := settings_patch(store, body)): return self.error(409, stale)  # with the change count of a connector switched on or off (myskills.py)
+                    finally:
+                        if 'remote' in body: threading.Thread(target=self.server.sync_remote, daemon=True).start()  # not saved, too: the setting is changed all the same
                     return self.respond(200, store.data['settings'])
                 if path == '/api/knowledge' or (len(parts) == 3 and parts[:2] == ['api', 'knowledge']): return knowledge_route(self, store, parts, path)  # 知識庫 (knowledge.py)
             if self.command == 'GET' and not path.startswith('/api/'):
@@ -901,7 +903,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, target.read_bytes(), mimetypes.guess_type(str(target))[0] or 'application/octet-stream')
             return self.error(404, '找不到資源。')
         except ValueError as exc: return self.error(400, str(exc))
-        except (OSError, TypeError, KeyError) as exc: return self.error(500, not_saved(self.command, parts, exc))  # chatfiles.py
+        except (OSError, TypeError, KeyError) as exc: return self.respond(500, not_saved(self.command, parts, exc))  # chatfiles.py
     do_GET = dispatch; do_POST = dispatch; do_PATCH = dispatch; do_DELETE = dispatch
 
 

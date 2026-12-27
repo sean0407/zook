@@ -12,6 +12,13 @@ ROOT = Path(__file__).resolve().parents[1]
 GENERAL = '處理要求時發生錯誤。'
 
 
+def later(start, end='\n  }\n'):  # '' where it is not there: the test then fails on what it checks
+    a = ALL.find(start); return ALL[a:ALL.index(end, a) + len(end)] if a >= 0 else ''
+
+
+SHARED = later('  async function showAfterFailed(') + later('  async function switchFailed(', '\n')
+
+
 class Case(store_safety_test.Refused):
     for _name in [n for n in dir(store_safety_test.Refused) if n.startswith('test_')]: locals()[_name] = None
     del _name
@@ -60,7 +67,7 @@ class NotOnDisk(Case):
                 ('DELETE', '/api/schedules/s1', None, lambda d: d['schedules'] == [])):
             with self.subTest(method + ' ' + path):
                 with self.full(): status, out = self.req(method, path, body)
-                self.assertEqual(status, 500); self.assertIn('已經改了，但還沒存到磁碟', out['error']); self.assertIn('自動', out['error'])
+                self.assertEqual(status, 500); self.assertIn('已經改了，但還沒存到磁碟', out['error']); self.assertIn('自動', out['error']); self.assertIs(out.get('changed'), True)
                 self.assertTrue(there(self.store.data)); server.save_again(self.store); self.assertTrue(there(self.again().data))  # as it says
 
     def test_what_was_taken_back_or_never_made_does_not_say_it(self):
@@ -70,6 +77,14 @@ class NotOnDisk(Case):
             with self.full(): self.assertEqual(self.req(method, path, body), (500, {'error': GENERAL}), path)
             self.assertEqual(self.now(), before, path)
 
+    def test_the_connection_follows_a_relay_that_is_changed_but_not_saved(self):
+        with store_safety_test.mock.patch.object(self.app, 'sync_remote') as follow:
+            with self.full(): self.assertEqual(self.req('PATCH', '/api/settings', {'remote': {'enabled': False, 'relayUrl': 'wss://relay.example'}})[0], 500)
+            for _ in range(100):
+                if follow.called: break
+                server.time.sleep(.01)
+            self.assertEqual(follow.call_count, 1)
+
     def test_another_error_does_not_say_it(self):
         with store_safety_test.mock.patch.object(server, 'settings_patch', side_effect=OSError('x')): self.assertEqual(self.req('PATCH', '/api/settings', {'rules': 'r'}), (500, {'error': GENERAL}))
 
@@ -77,7 +92,9 @@ class NotOnDisk(Case):
 class Words(unittest.TestCase):
     def test_the_web_switch_says_what_zook_does_not_check(self):
         row = re.search(r"settingRow\('上網', '([^']*)'", ALL).group(1)
-        self.assertIn('Codex 上網、Cursor 抓網頁不經過 Zook 的檢查', row)
+        self.assertIn('模型自己搜尋、抓網頁不一定經過 Zook 的檢查，Codex、Cursor 一律不經過', row)
+        sys.path.insert(0, str(ROOT / 'backend')); import cli_gate
+        for tool in ('web_search', 'search_web', 'google_web_search'): self.assertEqual(cli_gate.decide(tool, {'query': '天氣'}, '/private/tmp'), (True, ''))  # as the words say: never asked
 
     def test_not_signed_in_offers_the_way_there(self):
         code = "const botTrouble = b => b.t, botProvider = b => b.provider, troubleText = () => '說明';\n" + line('const troubleBanner =') + "console.log(JSON.stringify([{t: {kind: 'login'}, provider: 'codex'}, {t: {kind: 'login'}, provider: 'claude', account: 'a\"1'}, {t: {kind: 'out'}, provider: 'codex'}, {t: null}].map(troubleBanner)));"
@@ -91,27 +108,63 @@ class Words(unittest.TestCase):
         forms, tabs = ((ROOT / 'frontend/js' / n).read_text(encoding='utf-8') for n in ('50-forms.js', '38e-settingtabs.js'))
         a = forms.index("    if (e.target.dataset.scheduleSwitch"); listener = forms[a:forms.index("    const form = e.target.closest('form');", a)]
         a = tabs.index("    const web = e.target.dataset.webAccess"); tab = tabs[a:tabs.index('\n  });', a)]
-        a = ALL.find('  async function switchFailed('); shared = ALL[a:ALL.index('\n  }\n', a) + 5] if a >= 0 else ''
         out = run("""let kept, box, read, drawn, said, reads;
 const state = {}, toast = t => said.push(t), render = () => {}, activeBot = () => state.data.bots[0];
 const api = async p => { reads.push(p); return {}; };
-const post = async () => { kept = box.checked; throw Error('已經改了'); };
+const post = async () => { kept = box.checked; throw Object.assign(Error('已經改了'), {changed: true}); };
 const refresh = async () => { if (!read) throw Error('offline'); drawn = kept; };
-""" + shared + "\nconst rereadPlugins = async () => api('integrations'), forms = async e => {" + listener + "}, tab = async e => {" + tab + """};
+""" + SHARED + "\nconst forms = async e => {" + listener + "}, tab = async e => {" + tab + """};
 (async () => {
   const all = [];
   for (const [handle, dataset] of [[forms, {scheduleSwitch: '', id: 's'}], [forms, {dirSwitch: '', kind: 'mcp', id: 'm'}], [forms, {dirSwitch: '', kind: 'skill', id: 'k'}], [forms, {dirSwitch: '', kind: 'plugin', id: 'p'}],
                                    [forms, {pluginToggle: 'p'}], [forms, {sharedSkill: 'k'}], [forms, {abilityKind: 'enabledMcp', abilityId: 'm'}], [tab, {webAccess: ''}], [tab, {imageOn: ''}]])
     for (const on of [true, false]) for (read of [true, false]) {
-      state.data = {settings: {}, bots: [{id: 'b'}]}; drawn = kept = undefined; said = []; reads = [];
+      state.data = {settings: {}, bots: [{id: 'b'}]}; state.integrations = {}; drawn = kept = undefined; said = []; reads = [];
       box = {dataset, checked: on, disabled: false, isConnected: true};
       await handle({target: box}); await new Promise(r => setTimeout(r));
-      const plugin = dataset.pluginToggle || dataset.kind === 'plugin';
-      all.push([drawn === (read ? on : undefined), box.checked === !on, box.disabled, said.length, !plugin || !read || reads.includes('integrations')]);  // cannot be read: back to what it was
+      all.push([drawn === (read ? on : undefined), box.checked === !on, box.disabled, said.length, reads.includes('integrations')]);  // cannot be read: back to what it was
     }
   console.log(JSON.stringify(all));
 })();""")
         self.assertEqual(out, [[True, True, False, 1, True]] * 36)
+
+    def test_a_form_whose_change_stays_is_closed(self):
+        a = ALL.index("    if (form.dataset.busy) return;  // the first press"); listener = ALL[a:ALL.index('\n  });', a)]
+        out = run("""let kept, said, closed, drawn, sent;
+const state = {data: {bots: [{id: 'a', enabledMcp: []}, {id: 'b', enabledMcp: []}], settings: {}}, long: {}, plan: {}}, toast = t => said.push(t), closeModal = () => closed++, refresh = async () => { drawn++; }, api = async () => ({});
+const post = async (path, body) => { sent.push(path); throw Object.assign(Error('沒存到'), {status: 500, changed: kept}); };
+const busyWord = x => x, groupFormNote = () => true, formNote = () => said.push('note'), knowError = (f, t) => t && said.push('field'), saveNote = () => post('knowledge/k'), scheduleNext = () => null, onceId = () => 'x';
+class FormData { get(k) { return {target: 'bot:a', content: '做', hour: '09', minute: '00'}[k] ?? ''; } has() { return false; } getAll() { return ['a', 'b']; } }
+""" + SHARED + "\nconst submit = async (form, e) => {" + listener + """};
+(async () => {
+  const all = [];
+  for (const id of ['bot-form', 'note-form', 'group-form', 'schedule-form', 'mcp-bots-form']) for (kept of [true, false]) {
+    said = []; sent = []; closed = drawn = 0;
+    const err = {scrollIntoView() {}}, form = {id, dataset: {id: 'x'}, elements: [], isConnected: true, querySelector: s => s === '.sched-err' ? err : null};
+    await submit(form, {target: form, preventDefault() {}}); all.push([id, kept, closed, drawn, said.includes('沒存到'), sent.length]);
+  }
+  console.log(JSON.stringify(all));
+})();""")
+        self.assertEqual([x[:5] for x in out if x[1]], [[i, True, 1, 1, True] for i in ('bot-form', 'note-form', 'group-form', 'schedule-form', 'mcp-bots-form')])
+        self.assertEqual([x[2:4] for x in out if not x[1]], [[0, 0]] * 5)  # really not saved: stays open with what was typed
+        self.assertEqual([x[5] for x in out if x[0] == 'mcp-bots-form'], [2, 1])  # the other Bots get it too
+
+    def test_a_setting_saved_as_it_is_typed_is_not_said_to_be_changed_elsewhere(self):
+        a = ALL.index('  async function autoSave('); code = ALL[a:ALL.index('  // 自訂指示 were changed elsewhere', a)]
+        out = run("""let lastChanged, rules = '', asked = 0; const said = [], state = {data: {settings: {rules: ''}}, rulesDraft: '甲', rulesBase: ''}, toast = t => said.push(t), box = {value: '甲'}, showSavedFlash = () => {}, $ = () => null;
+const rulesElsewhere = async () => { asked++; return false; };
+const post = async (p, c) => { if ('rules' in c) { if (c.rulesBase !== rules) throw Object.assign(Error('x'), {status: 409}); rules = c.rules; } throw Object.assign(Error('沒存到'), {status: 500, changed: true}); };
+""" + code + """
+(async () => { await saveRules(box); box.value = state.rulesDraft = '甲乙'; await saveRules(box); await autoSave('預設模型', {provider: 'claude'}); console.log(JSON.stringify([rules, asked, state.data.settings, said.length])); })();""")
+        self.assertEqual(out, ['甲乙', 0, {'rules': '甲乙', 'provider': 'claude'}, 3])
+
+    def test_other_settings_are_read_again_too(self):
+        look = later("    const key = e.target.dataset?.look;", '\n  });'); order = function('saveCardOrder') if '  function saveCardOrder(' in ALL else later('  async function saveCardOrder(')
+        a = ALL.index("      if (err.changed || el.dataset") if "      if (err.changed || el.dataset" in ALL else ALL.index("      toast(err.message)\n"); actions = ALL[a:ALL.index('\n    }', a)]
+        out = run("let drawn = 0, looked = 0; const state = {data: {settings: {}}}, toast = () => {}, render = () => {}, applyLook = () => { looked = drawn; }, refresh = async () => { drawn++; }, api = async () => ({}), post = async () => { throw Object.assign(Error('x'), {changed: true}); };\n" + SHARED + order +
+                  "\n(async () => { await (async e => {" + look.rsplit('\n', 1)[0] + "})({target: {dataset: {look: 'appearance'}, value: 'dark'}}); const a = [drawn, looked]; await saveCardOrder({}); const b = drawn;\n"
+                  "const err = {message: 'x', changed: true}, el = {dataset: {action: 'delete-schedule'}}; await (async () => {" + actions + "})(); console.log(JSON.stringify([a, b, drawn])); })();")
+        self.assertEqual(out, [[1, 1], 2, 3])
 
     def test_a_long_message_stays_longer(self):
         out = run("let ms; const el = {classList: {toggle() {}, add() {}, remove() {}}}, $ = () => el, setTimeout = (f, n) => { ms = n; }, clearTimeout = () => {};\n" + function('toast') +

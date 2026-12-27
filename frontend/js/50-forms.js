@@ -74,12 +74,12 @@
       e.target.style.height = Math.min(e.target.scrollHeight, 140) + 'px'
     }
   });
-  // A switch whose change failed goes back, then shows what the Mac really has: a change it could not write to disk stays made (chatfiles.py).
-  async function switchFailed(el, was, err, reread) {
-    el.checked = was; el.disabled = false; toast(err.message);
-    try { if (reread) await reread(); await refresh(); } catch (_) {}
+  // A change that failed: said, then the page shows what the Mac really has. One it could not write to disk stays made (err.changed, chatfiles.py).
+  async function showAfterFailed(err) {
+    toast(err.message);
+    try { if (err.changed && state.integrations) state.integrations = await api('integrations'); await refresh(); } catch (_) {}
   }
-  const rereadPlugins = async () => { state.integrations = await api('integrations'); };
+  async function switchFailed(el, was, err) { el.checked = was; el.disabled = false; await showAfterFailed(err); }
   document.addEventListener('change', async e => {
     if (e.target.dataset.remoteEnabled !== undefined || e.target.dataset.remoteRelay !== undefined) {
       const relayUrl = (document.querySelector('[data-remote-relay]')?.value || '').trim(), enabled = !!document.querySelector('[data-remote-enabled]')?.checked;
@@ -125,7 +125,7 @@
         render(true);
         toast(name ? (turnOn ? `已開啟「${name}」，移到「已開啟」，所有 Bot 都能用` : `已關閉「${name}」，移到「已關閉」，所有 Bot 都不會再用它`)
           : turnOn ? `已開放${what}給所有 Bot` : `已停用${what}，所有 Bot 都不會再用它`);
-      } catch (err) { await switchFailed(e.target, !turnOn, err, kind === 'plugin' && rereadPlugins); }
+      } catch (err) { await switchFailed(e.target, !turnOn, err); }
       return;
     }
     if (e.target.dataset.pluginToggle) {
@@ -136,7 +136,7 @@
         state.data.settings = await post('settings', {disabledPlugins: [...off]}, 'PATCH');
         state.integrations = await api('integrations');
         render(true); toast(e.target.checked ? '已啟用插件' : '已停用插件，它的 Skill 與 MCP 不再提供給 Bot');
-      } catch (err) { await switchFailed(e.target, !e.target.checked, err, rereadPlugins); }
+      } catch (err) { await switchFailed(e.target, !e.target.checked, err); }
       finally { if (e.target.isConnected) e.target.disabled = false; }
       return;
     }
@@ -268,13 +268,14 @@
         await refresh();
         toast(result.autoNotice ? '已儲存 Bot。' + result.autoNotice : '已儲存 Bot');
       } else if (form.id === 'mcp-bots-form') {
-        const id = form.dataset.id, chosen = new Set(new FormData(form).getAll('bots'));
+        const id = form.dataset.id, chosen = new Set(new FormData(form).getAll('bots')); let kept = null;
         for (const b of state.data.bots) {
           const has = (b.enabledMcp || []).includes(id);
           if (has === chosen.has(b.id)) continue;
           const next = has ? b.enabledMcp.filter(x => x !== id) : [...(b.enabledMcp || []), id];
-          await post('bots/' + encodeURIComponent(b.id), {enabledMcp: next}, 'PATCH');
+          try { await post('bots/' + encodeURIComponent(b.id), {enabledMcp: next}, 'PATCH'); } catch (err) { if (!err.changed) throw err; kept = err; }  // made: the other Bots follow
         }
+        if (kept) throw kept;
         closeModal(); await refresh(); toast('已更新使用這個連接器的 Bot');
       } else if (form.id === 'custom-provider-form') {
         const d = Object.fromEntries(new FormData(form));
@@ -387,7 +388,7 @@
         if (!id) data.clientId = onceId(form);
         let saved;
         try { saved = await post(id ? 'schedules/' + encodeURIComponent(id) : 'schedules', data, id ? 'PATCH' : 'POST'); }
-        catch (error) { if (!err) throw error; err.textContent = error.message; err.hidden = false; err.scrollIntoView({block: 'nearest'}); return; }
+        catch (error) { if (!err || error.changed) throw error; err.textContent = error.message; err.hidden = false; err.scrollIntoView({block: 'nearest'}); return; }
         closeModal();
         await refresh();
         const next = scheduleNext(saved || {});
@@ -395,11 +396,12 @@
         toast(renamed + (next ? `已儲存排程，下次執行：${nextLabel(next)}` : '已儲存排程'));
       } else if (form.id === 'note-form') {
         try { knowError(form, ''); await saveNote(form, form.dataset.id ? '' : onceId(form)); }  // 36c-knowledge.js; a typed one is made once however often 儲存 is pressed
-        catch (err) { if (!form.isConnected) throw err; knowError(form, err.message); }  // said beside the field, and the window stays (#339③)
+        catch (err) { if (!form.isConnected || err.changed) throw err; knowError(form, err.message); }  // said beside the field, and the window stays (#339③)
       } else if (form.id === 'settings-form') {
         await saveModelSettings(form);  // Enter in the typed model name: saved like any change (38c-settings.js)
       }
     } catch (err) {
+      if (err.changed) { closeModal(); await showAfterFailed(err); return; }  // nothing to press again: pressed again it would seem changed elsewhere
       toast(/^(建立|新增)/.test(String(label || '').trim()) ? '建立失敗：' + err.message : err.message)
     } finally {
       delete form.dataset.busy;

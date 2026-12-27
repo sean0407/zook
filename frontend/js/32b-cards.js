@@ -287,7 +287,7 @@
     const before = {...state.data.settings};
     Object.assign(state.data.settings, change); render(true);
     try { state.data.settings = await post('settings', change, 'PATCH'); }
-    catch (err) { state.data.settings = before; render(true); toast(err.message); }
+    catch (err) { state.data.settings = before; render(true); await showAfterFailed(err); }
   }
   // #321① #207: when the figures were last read (偵測使用量, the phone or 自動偵測) and what could not be read then.
   const clockOf = t => new Date(t * 1000).toLocaleTimeString('zh-TW', {hour: '2-digit', minute: '2-digit', hour12: false});
