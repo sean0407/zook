@@ -26,6 +26,97 @@ def _read_sources():
     return any(_strip(_redirects(part)[0])[:1] in (['eval'], ['source'], ['.']) for line in _LINES for part in _split(_without_inner(line))[0])
 
 
+# ---- queue #416: a folder the line itself keeps in a variable (D="/work"; cd "$D"): followed as if it were written in the cd, only when sure
+MAY_SET = {'eval', 'source', 'unset', 'read', 'mapfile', 'readarray', 'getopts', 'select', 'let', 'vared', 'trap', 'alias', 'emulate', 'autoload', 'zmodload', 'setopt', 'unsetopt',
+           'shopt', 'local', 'nameref', 'sysread', 'zparseopts', 'zformat', 'zstyle', 'fc', 'history', 'bind', 'enable', 'disable', 'hash', 'sched'}  # may set a variable, or run text, without naming it plainly
+SETTERS = {'export', 'readonly', 'declare', 'typeset'}
+GROUPED = {'if', 'then', 'else', 'elif', 'while', 'until', 'do', 'for', 'foreach', 'case', 'function', 'repeat', 'coproc', '{'}  # what follows may not run, or runs elsewhere
+SHELL_OWN = {'_', 'PWD', 'OLDPWD', 'HOME', 'TMPDIR', 'PATH', 'path', 'CDPATH', 'cdpath', 'IFS', 'REPLY', 'reply', 'RANDOM', 'SRANDOM', 'SECONDS', 'LINENO', 'UID', 'EUID', 'GID', 'EGID', 'PPID', 'SHLVL',
+             'BASHPID', 'BASH_ARGV0', 'EPOCHSECONDS', 'EPOCHREALTIME', 'DIRSTACK', 'dirstack', 'FUNCNAME', 'GROUPS', 'OPTARG', 'OPTIND', 'MATCH', 'match', 'MBEGIN', 'MEND', 'BASH_REMATCH', 'MAPFILE',
+             'COPROC', 'status', 'pipestatus', 'PIPESTATUS', 'argv', 'ARGC', 'HISTCMD', 'COLUMNS', 'LINES', 'USERNAME'}  # the shell gives these a value of its own
+SET_ALONE = re.compile(r"""(?<![^\s;])([A-Za-z_]\w*)=("[^"]*"|'[^']*'|[^\s;&|<>"']+)(?=[ \t]*(?:;|\n|&&|$))""")
+PLACE = re.compile(r'(?:[\w./+@%, -]|\$[A-Za-z_]\w*|\$\{[A-Za-z_]\w*\})+')  # a path in plain letters: no wildcard, no ~, no $D:h, ${D%/*} or $D[1]
+NAMED = re.compile(r'(\$\{|\$)?(?<![\w])([A-Za-z_]\w*)(\})?')
+
+
+def _named(text):
+    """{name: [how often it is only read ($D, ${D}), how often named otherwise, where it is first read, where it is first named otherwise]}, in one pass."""
+    out = {}
+    for m in NAMED.finditer(text):
+        read = m.group(1) == '$' or m.group(1) == '${' and bool(m.group(3))
+        n = out.setdefault(m.group(2), [0, 0, len(text), len(text)]); n[not read] += 1; n[3 - read] = min(n[3 - read], m.start())
+    return out
+
+
+def _set_once(line):
+    """{name: (its value, whether every use of it is in quotes)} of each variable the line plainly sets once to one path, before any use, in a
+    command that is sure to run. {} for a line around or inside it, after eval or source, and when anything on it may set a variable unseen."""
+    if _AS_BEFORE[0] or not _LINES or line != _LINES[0] or '=' not in line or "$'" in line or _sources(): return {}
+    key = ('set once', line)
+    if key not in _FOLDERS[0]:
+        held = _PIPED[0], _JOINS[0]
+        try: _FOLDERS[0][key] = _read_set_once(line)
+        finally: _PIPED[0], _JOINS[0] = held
+    return _FOLDERS[0][key]
+
+
+def _read_set_once(line):
+    fed = []; own, _, unsure = shell_lines(line, fed=fed)
+    text = _without_inner(own)  # what runs inside $( … ) sets nothing out here
+    if fed or unsure or set(text) & set('\\`') or '((' in text or re.search(r'\$\{(?!\w+\})', own): return {}
+    parts, clear = _split(text); joins = _JOINS[0]
+    words = [w for p in parts for w in p]
+    if not clear or MAY_SET.intersection(words): return {}
+    for p in parts:
+        raw = _redirects(p)[0]
+        for head in (_strip(raw), _start(raw)):
+            name, args = (head or [''])[0], head[1:]
+            if name == '.' or '$' in name or GLUED in name: return {}
+            if name in SETTERS and not all(re.fullmatch(r'[A-Za-z_]\w*(?:=.*)?', a, re.S) for a in args): return {}  # export $(cat f), declare -n
+            if name == 'set' and not all(re.fullmatch(r'[-+][euxo]+|pipefail|errexit|nounset', a) for a in args) or name in ('printf', 'print') and any(a.startswith('-') and 'v' in a for a in args): return {}
+    every, here, joined = _named(line), _named(text), _named(' '.join(words))  # joined: A"B"= is AB=
+    if any(every.get(n, (0, 0))[1] for n in ('HOME', 'TMPDIR', 'IFS', 'CDPATH', 'cdpath')): return {}
+    if own != line:  # named in a here-document's text or a comment, which other readings take as commands too: not followed
+        shell = _named(own); every = {n: c for n, c in every.items() if n in shell and c[:2] == shell[n][:2]}
+    quoted = _quote_map(text); written, bare, sure = {}, set(), {}
+    for m in SET_ALONE.finditer(text):
+        if not quoted[m.start()]: written[m.group(1)] = m.group(2)
+    for m in NAMED.finditer(text):
+        if m.group(1) and not quoted[m.start()]: bare.add(m.group(2))
+    apart = max([k for k, j in enumerate(joins) if re.search(r'(?<!&)&(?!&)', j)] or [0])  # D=… && x &: all of it in a shell of its own
+    for n, p in enumerate(parts):  # in order: a value may hold one set before it
+        if set(joins[n]) & set('()') or GROUPED.intersection(p): break  # from here on, not sure to run in this very shell
+        name, has, value = p[-1].partition('=')
+        if not has or len(p) > 2 or len(p) == 2 and p[0] not in SETTERS or name not in written or name in SHELL_OWN: continue
+        if set(joins[n]) - {';'} or joins[n + 1].rstrip(';') not in ('', '&&') or joins[n + 1][:1] == '&' and apart > n: continue  # x && D=…, D=… & , D=… | …, D=… || …
+        if every.get(name, (0, 0))[1] != 1 or joined[name][1] != 1 or here[name][2] < here[name][3]: continue  # set or named again, or used before
+        given = written[name]; mark = given[0] if given[0] in '\'"' else ''
+        plain = given[1:-1] if mark else given
+        if plain != value or mark == "'" and '$' in plain: continue
+        tilde = not mark and re.match(r'~(?=/|$)', plain)  # in quotes a ~ is a folder of that name
+        rest = plain[1:] if tilde else plain
+        if rest and not PLACE.fullmatch(rest) or not plain: continue
+        filled = _fill(rest, sure) if rest else ''
+        if filled is not None: sure[name] = ((HOME if tilde else '') + filled, name not in bare)
+    return sure
+
+
+def _fill(text, sure):
+    """The text with each variable of sure put in ($HOME and $TMPDIR stay: _expand knows them); None when another is in it."""
+    names = [m.group(2) for m in NAMED.finditer(text) if m.group(1)]
+    if any(n not in sure and n not in ('HOME', 'TMPDIR') for n in names): return None
+    return NAMED.sub(lambda m: sure[m.group(2)][0] if m.group(1) and m.group(2) in sure else m.group(), text)
+
+
+def _cd_word(line, word):
+    """A cd's folder with the variables this line sets for sure put in (#416); the word as it is written when one is not sure."""
+    if '$' not in word or isinstance(word, _Literal) or not PLACE.fullmatch(word): return word
+    sure = _set_once(line)
+    if any(re.search(r'\s', sure[n][0]) and not sure[n][1] for n in _named(word) if n in sure): return word  # split into words when not in quotes
+    filled = _fill(word, sure) if sure else None
+    return word if filled is None else filled
+
+
 _FOLDERS = [{}]  # #490: _folders of the lines being read, once a reading (a line read at depth 0 empties it: each reading looks again)
 
 
@@ -64,7 +155,7 @@ def _read_folders():
             stack += {'pushd': 1, 'popd': -1}.get(words[0] if words else '', 0)
             if words[:1] in (['cd'], ['pushd'], ['chdir']):
                 rest = [w for w in words[1:] if not re.fullmatch(r'-[LPeq@]+|--', w)]
-                where = _expand(rest[0]) if rest else HOME
+                where = _expand(_cd_word(line, rest[0])) if rest else HOME
                 if len(rest) > 1 or where[:1] in ('-', '+', '', '~') or set(where) & set('$`*?[]{}\\'): return None  # ~-: the folder before
                 more = [x for f in found for x in (os.path.normpath(os.path.join(f, where)), os.path.realpath(os.path.join(f, where)))]  # cd -P: links first
                 if not re.match(r'\.\.?(/|$)|/', where):  # a plain name: CDPATH may lead to a folder of that name elsewhere
