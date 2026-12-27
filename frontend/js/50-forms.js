@@ -229,11 +229,8 @@
           if (sameNameAgain(form, data.name)) return;  // #309①: a second press makes it anyway
           const result = await post('bots', data, 'POST');
           try { sessionStorage.removeItem('swarmr-new-bot-draft'); } catch (_) {}
-          closeModal();
-          await refresh();
-          state.selected = result.id || result.bot?.id || state.data.bots.at(-1)?.id;
-          state.page = 'chat';
-          render();
+          try { await refresh(); }  // as for a group: closes onto the new Bot
+          finally { closeModal(); state.groupId = null; state.selected = result.id || result.bot?.id || state.data.bots.at(-1)?.id; state.page = 'chat'; render(true); }
           toast('已建立「' + (result.name || data.name) + '」');
           return;
         }
@@ -345,10 +342,8 @@
         let result;
         try { result = await post(id ? 'groups/' + encodeURIComponent(id) : 'groups', data, id ? 'PATCH' : 'POST'); }
         catch (error) { if (id && error.status === 409) { formNote(form, error.message, 'conflict'); refresh().catch(() => {}); return; } throw error; }  // stays open with what was typed; opened again, it shows the newest
-        closeModal();
-        state.groupId = result.id;
-        state.page = 'chat';
-        await refresh();
+        try { await refresh(); }  // the window closes onto the new group: what is typed next must not go to the chat behind it
+        finally { closeModal(); state.groupId = result.id; state.page = 'chat'; render(true); }
         toast(id ? '已儲存群組' : '已建立群組');
       } else if (form.id === 'section-form') {
         const name = new FormData(form).get('name').trim(), old = form.dataset.old, names = sectionNames();
