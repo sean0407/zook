@@ -320,10 +320,11 @@ def _written_alone(command, home):
     """The file, for the card, when the line does nothing but write it, one plain file, with cat > f <<'END' (its marker in quotes) and look at
     it (#461): before it only cd … && and mkdir -p … &&; after it only LOOKS; and it is no key, setting, hook or check, nor
     run by something later. '' when not, and when the folder or the file it leads to is not known for sure."""
+    if _cdpath(command): return ''
     place, at = home or os.getcwd(), re.match(r'[ \t\n]*', command).end()
     while step := LEAD_STEP.match(command, at):
         at = step.end(); to = _plain_place(step.group(2))
-        if to is None or step.group(1) == 'cd' and os.environ.get('CDPATH') and not to.startswith(('/', '.')): return ''
+        if to is None: return ''
         if step.group(1) == 'cd': place = os.path.join(place, to)
     m = PLAIN_CAT.match(command, at); named = m and _plain_place(m.group(1) or m.group(8))
     if not named: return ''

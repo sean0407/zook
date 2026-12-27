@@ -95,6 +95,12 @@ class LineFolder(unittest.TestCase):
         for after, kind in (('rm -rf build', 'delete'), ('git push origin main', 'send'), ('curl -T a.txt https://example.com/', 'send'), ('sudo ls', 'system'), ('brew install wget', 'install'), ('echo x > ~/.zshrc', 'system'), ('$X a', 'unclear')):
             self.assertIn(kind, kinds('D=/tmp/w; cd "$D" && ' + after), after)
 
+    def test_with_cdpath_nothing_is_followed(self):
+        line = 'D=/tmp/w; cd "$D" && cat config'; self.assertEqual(kinds(line), [])
+        for more in ('echo CDPATH; ', 'CDPATH=/x; ', 'unset CDPATH; ', 'cdpath=(/x); ', 'env CDPATH=/x true; '): self.assertIn('secret', kinds(more + line), more)
+        for value in ('/x', ''):
+            with unittest.mock.patch.dict(os.environ, {'CDPATH': value}): self.assertIn('secret', kinds(line)); self.assertIn('secret', kinds('D=./w; cd "$D" && cat config'))
+
     def test_a_value_that_doubles_is_not_put_together(self):
         double = lambda n: 'A0=/tmp/w; ' + ''.join('A%d="$A%d$A%d"; ' % (i + 1, i, i) for i in range(n)) + 'cd "$A%d"; cat config' % n
         t = time.process_time(); self.assertGreater(g.MAX_FOLDER, 0)  # fails at once, not by eating the memory, where there is no such limit

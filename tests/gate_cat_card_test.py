@@ -76,6 +76,12 @@ class CatCard(unittest.TestCase):
             self.assertEqual(decide(line), before, (line[:70], line[-60:])); refused += before[:2] == (False, None)
         self.assertGreater(refused, 80)  # the others were asked on a card, or as one text in quotes, before too
 
+    def test_with_cdpath_it_is_still_refused(self):
+        for line in (CARD, 'cd /tmp && ' + CARD, 'cd ./out && ' + CARD):
+            self.assertTrue(decide(line)[0]); self.assertEqual(decide(line + '\necho CDPATH')[:2], (False, None))
+            for value in ('/x', ''):
+                with unittest.mock.patch.dict(os.environ, {'CDPATH': value}): self.assertEqual(decide(line)[:2], (False, None))
+
     def test_a_link_to_a_startup_file_is_still_refused(self):
         import shutil, tempfile
         base = os.path.realpath(tempfile.mkdtemp(prefix='zk461-')); self.addCleanup(shutil.rmtree, base, True)

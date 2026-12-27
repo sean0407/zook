@@ -52,10 +52,15 @@ def _named(text):
     return out
 
 
+def _cdpath(line):
+    """CDPATH, set here or named on the line, may lead a cd elsewhere: nothing on it is followed (#416, #461)."""
+    return 'CDPATH' in os.environ or 'cdpath' in line.lower()
+
+
 def _set_once(line):
     """{name: (its value, whether every use of it is in quotes)} of each variable the line plainly sets once to one path, before any use, in a
     command that is sure to run. {} for a line around or inside it, after eval or source, and when anything on it may set a variable unseen."""
-    if _AS_BEFORE[0] or not _LINES or line != _LINES[0] or '=' not in line or "$'" in line or _sources(): return {}
+    if _AS_BEFORE[0] or not _LINES or line != _LINES[0] or '=' not in line or "$'" in line or _sources() or _cdpath(line): return {}
     key = ('set once', line)
     if key not in _FOLDERS[0]:
         held = _PIPED[0], _JOINS[0]
