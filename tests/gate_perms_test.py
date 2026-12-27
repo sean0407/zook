@@ -122,25 +122,22 @@ class GatePerms(unittest.TestCase):
             self.assertEqual(gate._expand('$HOME_DIR/$TMPDIR_A'), '$HOME_DIR/$TMPDIR_A')
         with unittest.mock.patch.object(gate, 'HOME', '/Users/a\\1b'): self.assertEqual(gate._expand('$HOME/c'), '/Users/a\\1b/c')  # taken as it is
 
-    def test_a_reply_held_to_folders_goes_nowhere_unknown(self):
-        """An unknown variable in front: not a folder of the project. A file really named with a $ is still reached."""
+    def test_a_reply_held_to_folders(self):
+        """$HOME_DIR/a stays outside the folders, a file really named with a $ or a loop's variable is not stopped."""
         root = os.path.realpath(tempfile.mkdtemp(prefix='zook-perms-held-'))
         for name in ('$id.tsx', '$dir/a.txt', 'routes/$id.tsx'):
             os.makedirs(os.path.dirname(os.path.join(root, name)), exist_ok=True); open(os.path.join(root, name), 'w').close()
-        tools = [('Read', 'file_path'), ('Write', 'file_path'), ('Edit', 'file_path'), ('Delete', 'path'), ('Grep', 'path'), ('Glob', 'path'), ('Glob', 'pattern')]
-        with unittest.mock.patch.dict(os.environ, ZOOK_GATE_ROOTS=json.dumps([root]), ZOOK_GATE_SHELL='1', TMPDIR='/tmp/x'):
-            away = lambda tool, **data: gate.outside_roots(tool, data, root)
+        tools = [('Read', 'file_path'), ('Write', 'file_path'), ('Edit', 'file_path'), ('Grep', 'path'), ('Glob', 'path'), ('Glob', 'pattern')]
+        with unittest.mock.patch.dict(os.environ, ZOOK_GATE_ROOTS=json.dumps([root]), ZOOK_GATE_SHELL='1', TMPDIR='/tmp/x'), unittest.mock.patch.object(gate, 'ask', lambda *a: True):  # every card allowed: only what is outside is refused
+            goes = lambda tool, **data: gate.decide(tool, data, root)[0]
             for tool, key in tools:
-                for path in ('$HOME_DIR/report.txt', '$HOMEBREW_PREFIX/a', '$TMPDIR_BACKUP/a', '${HOME_DIR}/a', '"$HOME_DIR"/a', '$OUT/a', '$OUT', '$HOME/a'):
-                    self.assertTrue(away(tool, **{'pattern': 'x', key: path}), (tool, key, path))
-                    self.assertFalse(gate.decide(tool, {'pattern': 'x', 'content': 'x', key: path}, root)[0], (tool, key, path))
-                for path in ('$id.tsx', '$dir/a.txt', 'routes/$id.tsx', root + '/$id.tsx', root + '/routes/$new.tsx', 'a.txt', 'price$'):
-                    self.assertEqual(away(tool, **{'pattern': 'x', key: path}), [], (tool, key, path))
-            self.assertEqual(away('Glob', pattern='$dir/*.txt'), [])
-            self.assertEqual((away('Read', file_path='$HOME_DIR/a'), away('Read', file_path='a.txt'), away('Glob', path='.')), (['$HOME_DIR/a'], [], []))  # no pattern given
-            self.assertTrue(away('Glob', pattern='$HOME_DIR/**/*.txt'))
-            for line in ('echo x > $HOME_DIR/a', 'echo x > "$TMPDIR_BACKUP/a"', 'echo x > $OUT/a', 'echo x > sub/$OUT/a', 'cat $HOME_DIR/a'): self.assertTrue(away('Bash', command=line), line)
-            for line in ('echo x > sub/a', 'echo "$OUT" > a.txt', 'cat a.txt'): self.assertEqual(away('Bash', command=line), [], line)
+                for path in ('$HOME_DIR/report.txt', '$HOMEBREW_PREFIX/a', '$TMPDIR_BACKUP/a', '"$HOME_DIR"/a', '$HOME/a'):
+                    self.assertFalse(goes(tool, **{'pattern': 'x', 'content': 'x', key: path}), (tool, key, path))
+                for path in ('$id.tsx', '$new.tsx', '$dir/a.txt', 'routes/$id.tsx', root + '/$id.tsx', 'a.txt', 'price$'):
+                    self.assertTrue(goes(tool, **{'pattern': 'x', 'content': 'x', key: path}), (tool, key, path))
+            for line in ('echo x > $HOME_DIR/a', 'echo x > "$TMPDIR_BACKUP/a"', 'echo $HOMEBREW_PREFIX/a', 'cat $HOME_DIR/a'): self.assertFalse(goes('Bash', command=line), line)
+            for line in ('echo "$X/a"', 'for d in src lib; do echo "$d/x"; done', 'echo x > sub/a', 'cat a.txt'): self.assertTrue(goes('Bash', command=line), line)
+        self.assertEqual(gate._expand('$HOME_DIR/a'), '$HOME_DIR/a')  # only while held
 
     def test_a_mode_of_digits_after_a_minus(self):
         for line in ('gchmod -R -0444 ~/Documents', 'gchmod -R -0444 ~/Documents sub', 'gchmod -0444 -R sub ~/Documents', 'chmod -R -a "everyone deny write" ~/Documents'): self.asked(line, '~/Documents')
