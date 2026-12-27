@@ -217,12 +217,12 @@ def _curl(args, whole):
     marks = _file_marks('curl')
     told = CURL_PROXIES | {'-U', '--proxy-user', '--proxy-header', '', '--url', '--url-query', '-H', '--header', '-A', '--user-agent', '-e', '--referer', '-b', '--cookie', '-u', '--user', '--oauth2-bearer', '-Q', '--quote'}
     carried = [v for k, v in words if k in told and v and (_carries(v, whole) or any(m in v and (m != v or k not in ('', '--url')) for m in marks))]
-    return [_hit('send', '%s%s（網址或標頭帶入指令讀出的內容）' % (_sites(urls) if len(urls) > 1 else '到 ' + (where or '網路'), through))] if carried else []
+    return [_hit('send', '%s%s（網址或標頭帶入指令讀出的內容）' % (_sites(urls) if len(urls) > 1 and _PLAIN[0] and not _TEXT[0] else '到 ' + (where or '網路'), through))] if carried else []
 
 
 def _wget(args, whole):
     values, addresses = _wget_words(args); marks = _file_marks('wget')
-    if any(a.startswith(WGET_SEND) for a in args): return [_hit('send', '可能送出資料或檔案內容，' * _PLAIN[0] + _sites(args))]
+    if any(a.startswith(WGET_SEND) for a in args): return [_hit('send', '可能送出資料或檔案內容，' + _sites(args) if _PLAIN[0] and not _TEXT[0] else '到 %s' % (VARIED if '$' in _url_hosts(args) else _url_hosts(args) or (VARIED if any(map(_varied, addresses)) else '網路')))]
     told = addresses + values.get('U', []) + [a for i, a in enumerate(args) if re.match(r'--(?:header|user-agent|referer|user|password|http-user|http-password)\b', a) or i and args[i - 1] in ('--header', '--user-agent', '--referer', '--user', '--password')]
     if all(_host(u) in LOOPBACK for u in addresses) or not any(_carries(v, whole) or any(m in v and m != v for m in marks) for v in told): return []
     return [_hit('send', _sites(addresses) + '（網址或標頭帶入指令讀出的內容）')]
@@ -254,7 +254,7 @@ def _uploads(name, args, whole):
         return [_hit('send', ' '.join([name] + [w for w in map(_word, _shown(args, UPLOADERS[name], found)[:2] if found else plain[:2]) if w]))]
     if name == 'aws' and plain[:1] == ['s3'] and plain[1:2] in (['cp'], ['sync'], ['mv']) and plain[-1].startswith(('s3:', '$')): return [_hit('send', '到 %s' % (_host(plain[-1]) or 'aws s3'))]
     if name in HTTP_CLIENTS and '--offline' not in args and (any(re.fullmatch(r'(?i)post|put|patch|delete', a) for a in plain[:2]) or any(re.match(r'[\w.\[\]-]+(?::?=(?!=)|@)', a) for a in plain[1:])):
-        return [_hit('send', _sites([a for a in plain if not re.match(r'[\w.-]+:?[=@]', a)]))]
+        return [_hit('send', _sites([a for a in plain if not re.match(r'[\w.-]+:?[=@]', a)], '網路'))]
     if name in HTTP_CLIENTS and '--offline' not in args:  # only fetches, with what was read in the address or a header
         marks = _file_marks(name); told = [a for a in args if _carries(a, whole) or any(m in a and m != a for m in marks)]
         away = [a for a in plain if not re.fullmatch(r'(?i)get|head|options', a) and not re.match(r':\d*(?:/|$)', a) and _host(a) not in LOOPBACK]  # http :3000/x is this Mac

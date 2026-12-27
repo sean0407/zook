@@ -127,37 +127,18 @@ def _real(folder):  # also each path read (#239 read a long one several times: r
     return _FOLDERS[0][key]
 
 
-_GUESS = [False]
-FILES_NAMED = PRINTERS | DELETE_COMMANDS | set(TARS) | {'cp', 'ditto', 'rsync', 'mv', 'ln', 'install', 'tee', 'touch', 'mkdir', 'truncate', 'chmod', 'chown', 'chgrp', 'chflags', 'xattr', 'patch', 'dd', 'unzip', 'zip', 'gzip', 'gunzip', 'bzip2', 'xz', 'sort', 'split', 'sponge', 'perl', 'sqlite3'}  # their words are files read or written
-
-
-def _guesses(argv):
-    """After a cd that is not known for the quotes in it, a command that is given no file to read or write (git status, npm test) is asked
-    only when a folder it may have led to holds a key: its words are no file names."""
-    words, read, written = _redirects(argv); words = _start(words); name = os.path.basename(words[0]) if words else ''
-    return not (read or written or name in FILES_NAMED or name in ('curl', 'wget') and any(re.match(r'-[a-zA-Z]*[oO]|--output', w) for w in words[1:]))
-
-
-def _only_quotes():
-    """The line's folders are not known only for the quotes in a cd."""
-    if _folders() is not None: return False
-    was, _GUESS[0] = _GUESS[0], True
-    try: return _folders() is not None
-    finally: _GUESS[0] = was
-
-
 def _folders():
     """Every folder a command of the line being read may run in, after each cd, pushd or chdir of it (in any order: one may fail);
     None when one cannot be known (a variable, cd -, popd, env -C, a name CDPATH may lead to keys, eval of what is not plain text).
     Read once for each line within one reading: asked for each command, it read the whole line each time (#490, quadratic)."""
-    key = (tuple(_LINES), _GUESS[0], _CWD[0], _AS_BEFORE[0], os.environ.get('CDPATH'), HOME)
+    key = (tuple(_LINES), _CWD[0], _AS_BEFORE[0], os.environ.get('CDPATH'), HOME)
     if key not in _FOLDERS[0]: _FOLDERS[0][key] = _read_folders()
     found = _FOLDERS[0][key]
     return None if found is None else list(found)
 
 
 def _read_folders():
-    odd, found, stack, lines = False, [_CWD[0]], 0, list(_LINES)  # stack: pushd's of this line not yet undone; a popd goes back to a folder of this line only then
+    found, stack, lines = [_CWD[0]], 0, list(_LINES)  # stack: pushd's of this line not yet undone; a popd goes back to a folder of this line only then
     for line in lines:
         for part in _split(_without_inner(line))[0]:
             raw = _redirects(part)[0]
@@ -172,8 +153,7 @@ def _read_folders():
             stack += {'pushd': 1, 'popd': -1}.get(words[0] if words else '', 0)
             if words[:1] in (['cd'], ['pushd'], ['chdir']):
                 rest = [w for w in words[1:] if not re.fullmatch(r'-[LPeq@]+|--', w)]
-                odd = odd or any(map(_not_filled, rest))
-                if odd and not _GUESS[0]: return None
+                if any(map(_not_filled, rest)): return None
                 where = _expand(_cd_word(line, rest[0])) if rest else HOME
                 if len(rest) > 1 or where[:1] in ('-', '+', '', '~') or set(where) & set('$`*?[]{}\\'): return None  # ~-: the folder before
                 more = [x for f in found for x in (os.path.normpath(os.path.join(f, where)), _real(os.path.join(f, where)))]  # cd -P: links first
@@ -181,7 +161,7 @@ def _read_folders():
                     if any(re.search(r'\bCDPATH\s*\+?=', x) for x in _LINES): return None  # set on this very line: where it leads is not known here
                     if any('/%s/' % os.path.normpath(where).strip('/') in s.rstrip('/') + '/' for d in SECRET_DIRS + CREDENTIALS + _accounts_folder() for s in (d, _real(d))): return None
                     more += [os.path.normpath(os.path.join(f, _expand(c) or '.', where)) for c in os.environ.get('CDPATH', '').split(':') for f in found]
-                found = list(dict.fromkeys(found + (list(map(_Guessed, more + [os.path.join(f, rest[0]) for f in found if rest])) if odd else more)))
+                found = list(dict.fromkeys(found + more))
                 if len(found) > 40: return None  # too many to follow: not known
             elif len(words) == 1 and not set(words[0]) & set('$`*?[]{}\\') and os.path.isabs(_expand(words[0])) and os.path.isdir(_expand(words[0])):
                 found.append(_expand(words[0]))  # zsh's AUTO_CD: a folder alone is a cd
@@ -270,7 +250,7 @@ def _resolved(path, depth=0):
                 for one in [v] + (v.split() if re.search(r'\s', v) else []): out += _resolved(re.sub(r'\$\{?%s\}?' % n, lambda m: one, p), depth + 1) or [None]
         return None if None in out else [path] + out
     folders = [] if not p or os.path.isabs(p) else None if p.startswith('~') else _folders()  # ~-, ~+: the folder before, or now
-    found = None if folders is None else [path] + [_in_folder(f, p) for f in folders]
+    found = None if folders is None else [path] + [os.path.join(f, p) for f in folders]
     return found and found + [m for x in found[1:] or [p] if set(x) & set('*?[') for y in glob.glob(_expand(x)) for m in ([y] if type(_found(y)) is str else [_found(y), y])]
 
 
@@ -282,11 +262,8 @@ def _secret_any(path, unsure=True):
         before = _as_before(path)
         found = before if not unsure or before and any(map(_secret_path, before)) else None
     if found is None:  # a variable is shown by its name only: never the rest of the word, which may be anything
-        named = re.search(r'\$\{?\w+\}?', path); named = '$ZOOKSUB' if GLUED in path or '`' in path else named.group() if named else ''
-        if _secret_path(path) or not unsure: return path if _secret_path(path) else ''
-        if named and isinstance(path, (_Single, _Tilde)): return path
-        if named and (GLUED in path or path.strip('"')[:1] in '$`' or not _only_quotes()): return named
-        return (_Unplaced if _only_quotes() else str)('$PWD/' + (path if named else _expand(path)))
+        named = re.search(r'\$\{?\w+\}?', path); named = '$ZOOKSUB' if GLUED in path or '`' in path or _PLAIN[0] and named and named.group().strip('${}') == 'HOME' and not os.path.isabs(_expand(path)) else named.group() if named else ''
+        return _secret_path(path) and path or ((named or '$PWD/' + _expand(path)) if unsure else '')
     return next((x for x in found if _secret_main(x)), '') or next((x for x in found if _secret_path(x)), '')  # what main named first (#439: never a short ~/.s?h/a* for a long file)
 
 

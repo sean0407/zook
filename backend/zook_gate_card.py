@@ -550,13 +550,13 @@ def _unseen_proxies(f):
     return out
 
 
-def _sites(args, most=3):
+def _sites(args, measured=VARIED, most=3):
     """Where the command's words lead, for the card: the sites of the words that are an http:// or https:// address, each name shortened (two
-    that read alike then are counted), and that there may be more; a word without is no site. Measured by every one of them, whole."""
+    that read alike then are counted), and that there may be more; a word without is no site. Measured as before: by _url_hosts, or the word given."""
+    if _TEXT[0] or not _PLAIN[0]: return '到 ' + (_url_hosts(args) or measured)
     words = _filled(args); hosts = list(dict.fromkeys(_host(w) for w in words if re.match('(?i)https?://', w)))
     hosts = [h for h in hosts if re.fullmatch(r'[\w.-]+|[0-9a-f:.]+', h)]; shown = list(dict.fromkeys(mid(h, 50) for h in hosts))
     if not hosts: return '到 ' + (VARIED if any(map(_varied, words)) else NO_SITE)
-    if _TEXT[0] or not _PLAIN[0]: return '到 ' + '、'.join(hosts)
     return '指令裡的網站：%s%s，可能還有看不出來的目的地' % (_few(shown, most), '，另有名稱太長的網站 %d 個' % (len(hosts) - len(shown)) if len(hosts) > len(shown) else '')
 
 
@@ -568,7 +568,7 @@ def _through_unseen(name, args, found):
     if not any(f['at'] in x and (out or f is _AT[-1]) or out and x and min(x) < f['at'] for f, x in zip(_AT, own)): return []
     if not _PLAIN[0]: return [_hit('send', '到看不出來的電腦（代理主機要執行時才知道）')]  # what a card is measured by: the names never make it refused
     if any(k == 'send' for k, _ in found): return [_hit('send', '（上面的傳送可能會經過要執行時才知道的代理主機）')]
-    said = lambda most: _sites(args, most) + '（可能會經過要執行時才知道的代理主機）'
+    said = lambda most: _sites(args, most=most) + '（可能會經過要執行時才知道的代理主機）'
     return [_fit('send', said(3), said(1))]
 
 

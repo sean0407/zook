@@ -143,7 +143,6 @@ RUN_BY_NAME = {'BASH_ENV', 'ZDOTDIR', 'GIT_EDITOR', 'GIT_SEQUENCE_EDITOR', 'EDIT
                'GIT_ASKPASS', 'SSH_ASKPASS', 'DYLD_INSERT_LIBRARIES', 'NODE_OPTIONS', 'PERL5OPT', 'RUBYOPT', 'PROMPT_COMMAND', 'PS4'}
 TOOL_HOMES = {'JAVA_HOME', 'GOPATH', 'GOROOT', 'GOBIN', 'NVM_DIR', 'NVM_BIN', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'CARGO_HOME', 'PNPM_HOME', 'BUN_INSTALL', 'PYENV_ROOT', 'RBENV_ROOT', 'VOLTA_HOME', 'DENO_INSTALL',
               'FLUTTER_HOME', 'FLUTTER_ROOT', 'VIRTUAL_ENV', 'CONDA_PREFIX', 'HOMEBREW_PREFIX', 'SDKMAN_DIR', 'ASDF_DIR', 'MAVEN_HOME', 'M2_HOME', 'GRADLE_HOME', 'HOME'}  # where a tool was installed, set outside the line
-PRINTERS = {'cat', 'head', 'tail', 'less', 'more', 'bat', 'strings', 'base64', 'xxd', 'hexdump', 'od', 'nl', 'tac', 'awk', 'gawk', 'sed', 'gsed', 'jq'}
 PLAIN_VIEWERS = {'cat', 'less', 'more', 'most', 'head', 'tail', 'true', ':', 'vi', 'vim', 'nvim', 'nano', 'emacs', 'code', 'cursor', 'subl', 'bat', 'delta', 'open', 'ssh', 'echo', 'false', '/dev/null'}
 SYSTEM_BINS = ('/bin', '/sbin', '/usr/bin', '/usr/sbin', '/usr/libexec')
 SHELL_BUILTINS = {'cd', 'echo', 'printf', 'export', 'set', 'unset', 'test', '[', '[[', 'read', 'true', 'false', ':', 'pwd', 'type', 'hash', 'exit', 'return', 'wait', 'trap', 'eval', 'source', '.', 'local', 'declare', 'typeset', 'alias', 'pushd', 'popd', 'shift', 'break', 'continue'}

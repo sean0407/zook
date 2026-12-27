@@ -193,19 +193,6 @@ def _found(path):
     return _Found(path) if set(path) & set('$`~\'"') or path != path.strip() or path[:1] == '@' else path
 
 
-class _Guessed(str):
-    """A folder a cd may lead to whose own $ or ~ is in quotes, or a path (said) in it: looked at, never named on the card as where it is."""
-    said = ''
-
-
-IN_KEYS = '資料夾要執行時才知道，可能是放金鑰的資料夾'  # git add x: which of its words are files is not told
-
-
-def _in_folder(folder, path):
-    if not isinstance(folder, _Guessed): return os.path.join(folder, path)
-    out = _Guessed(os.path.join(folder, path)); out.said = path; return out
-
-
 def _unfilled(path, as_is):
     """_abs of a file tool's path; one with a $ or ` is also put in as_is, under it: the place no shell has read (~ alone is the home folder)."""
     full = _abs(path)
@@ -219,9 +206,7 @@ def _where_plain(path):
     if _marked(str(path or '')):  # a name finished by what $( … ) prints: never the mark standing for it
         head = str(path).strip('"\'').split(GLUED)[0].rpartition('/')[0]
         return ('「%s/」底下' % mid(head, 60) if head and not set(head) & set('$`') else '') + '指令執行時才知道的位置'
-    if isinstance(path, _Unplaced) and path[:5] == '$PWD/' and not (_as_named() and path[5:] in _at()[0]['parts'][_at()[1]]): return IN_KEYS  # chmod 755 a: not each of its words is a file
-    if isinstance(path, _Unplaced): return '「%s」（資料夾要執行時才知道）' % mid(str(path).replace('$PWD/', '', 1).strip('"\''), 60)
-    if isinstance(path, _Guessed) and path.said: return IN_KEYS if _GUESS[0] else '「%s」（資料夾要執行時才知道）' % mid(path.said, 60)
+    if isinstance(path, _Unplaced): return '「%s」（資料夾要執行時才知道）' % mid(str(path).strip('"\''), 60)
     if isinstance(path, _Found): return _place_said(path)
     if path and (said := _by_letters(path)): return said
     text = str(path or '').strip('"\'').replace('\\$', '$')  # \$ inside sh -c "…" is a $ once the inner shell reads it
