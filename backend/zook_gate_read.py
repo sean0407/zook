@@ -264,6 +264,28 @@ class _Single(_Literal):
     found by the name filled in too."""
 
 
+class _Tilde(str):
+    """A word (or NAME=word) whose first ~ is in quotes: a letter of the name, not the home folder. What is asked is still found by the home folder too."""
+    def __getitem__(self, k): return self._kept(str.__getitem__(self, k))  # --file='~/a': its value too
+    def split(self, *a): return [self._kept(x) for x in str.split(self, *a)]
+    def partition(self, mark): return tuple(map(self._kept, str.partition(self, mark)))
+    def _kept(self, part): return type(self)(part) if part.startswith('~') else part
+
+
+class _TildeLiteral(_Literal, _Tilde):
+    pass
+
+
+IN_TILDE = '\ue102'  # stands for that ~ while a line is split
+TILDE_QUOTED = re.compile(r'''(?<![^\s;&|()<>])(?:[\w-]+=)?(?:(?:''|"")*(?:['"]|\\|''|"")~|~[\w.-]*['"\\])''')  # '~/a', "~"/a, \~/a, ~"/a", D='~/a'
+
+
+def _tilde(word):
+    kind = str if not re.match(r'(?:[\w-]+=)?' + IN_TILDE, word) else _TildeLiteral if IN_SINGLE in word else _Tilde
+    if kind is str and IN_SINGLE in word: kind = _Literal
+    return kind(word.replace(IN_TILDE, '~').replace(IN_SINGLE, '$').replace(IN_QUOTES, '$'))
+
+
 READ_AGAIN = re.compile(r"""[\\`]|<<|\$['(]|(?<![\w.-])(?:eval|watch|parallel|entr|tmux|screen|ssh|su|hyperfine)(?![\w.-])""")  # another shell may fill the $ in
 
 
@@ -320,7 +342,7 @@ def _filled(args, split=True):
     several words when its value is (OPTS='-X POST'; curl $OPTS; split=False: one word, as zsh takes it). A variable not known, or an array, stays as it is written."""
     out = []
     for a in args:
-        if isinstance(a, _Literal): out.append(a); continue
+        if isinstance(a, (_Literal, _Tilde)): out.append(a); continue
         text, whole = a, split and not isinstance(a, _Quoted) and re.fullmatch(r'\$\w+|\$\{\w+\}', a)
         for _ in range(3):
             names = [n for n in re.findall(r'\$\{?([A-Za-z_]\w*)', text) if n not in TRUSTED_ENV]
@@ -447,12 +469,11 @@ def _piped_on(f, k):
     return bool(re.match(r'\|(?!\|)', f['joins'][k + 1])) if k + 1 < len(f['joins']) else False
 
 
-DOLLAR_HELD = re.compile(r"='[^']*[$`]")  # D='$HOME/a'
-
-
 def _not_filled(word):
-    """A cd's folder with a $ in '…' or after \\, or a ~ in quotes: no shell fills it in, or only another one does. Where it leads is not guessed."""
-    return isinstance(word, _Literal) or (word[:1] == '~' or '$' in word) and any(TILDE_QUOTED.search(x) or DOLLAR_HELD.search(x) for x in _LINES)
+    """A cd's folder whose own $ or first ~ is in quotes, or that of a variable it is given in: where it leads is not guessed."""
+    if isinstance(word, (_Literal, _Tilde)): return True
+    names = set(re.findall(r'\$\{?(\w+)', word)) - {'HOME'}
+    return bool(names) and any(isinstance(w, (_Literal, _Tilde)) and w.split('=', 1)[0] in names for x in _LINES for p in _split(_without_inner(x))[0] for w in p)
 
 
 def _home_set():
@@ -510,7 +531,7 @@ def _placed(paths):
     out = []
     moved = bool(_AT) and _elsewhere(_AT[-1])
     for p in paths:
-        if _AT and isinstance(p, _Single): where = None if moved else _here(); out.append(_Unplaced(p) if where is None and not os.path.isabs(p) else _Single(os.path.join(where or '/', p))); continue
+        if isinstance(p, (_Single, _Tilde)) or p[:1] == '@': out.append(p); continue  # _by_letters
         home = str(p).startswith('~') and _home_set()
         if not _AT or not p or '://' in p or set(p) & set('$`') or os.path.isabs(_expand(p)) and not home: out.append(p); continue
         where = None if home or moved else _here()

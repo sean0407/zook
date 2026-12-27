@@ -45,8 +45,8 @@ class Told(unittest.TestCase):
     def test_the_sites_are_said_with_the_proxy(self):
         unseen = '（目的地看不出來）'
         for line, *shown in (('all_proxy="$(pbpaste)" curl https://example.com/a', 'example.com'), ('all_proxy="$(pbpaste)" curl example.org/a', unseen), ('all_proxy="$(pbpaste)" curl -o c.txt https://a.example/1 --url https://b.example/2', 'a.example、b.example'),
-                             ('all_proxy="$(pbpaste)" curl https://a.example https://b.example https://c.example https://d.example', 'a.example、b.example、c.example 等 4 個'), ('export https_proxy="$(cat p)"; wget -O c.tar.gz https://example.com/a', '網站 example.com，'),
-                             ('U=https://example.com; all_proxy="$(pbpaste)" curl "$U/a"', 'example.com'), ('all_proxy="$(pbpaste)" curl "$U"', unseen), ('all_proxy="$(pbpaste)" curl https://a.example "$U"', 'a.example', '可能還有看不出來的目的地'),
+                             ('all_proxy="$(pbpaste)" curl https://a.example https://b.example https://c.example https://d.example', 'a.example、b.example、c.example 等 4 個'), ('export https_proxy="$(cat p)"; wget -O c.tar.gz https://example.com/a', '網站：example.com，'),
+                             ('U=https://example.com; all_proxy="$(pbpaste)" curl "$U/a"', 'example.com'), ('all_proxy="$(pbpaste)" curl "$U"', '（目的地要執行時才知道）'), ('all_proxy="$(pbpaste)" curl https://a.example "$U"', 'a.example', '可能還有看不出來的目的地'),
                              ('all_proxy="$(pbpaste)" curl https://a.example https://b.example https://c.example "$U"', 'a.example', '可能還有看不出來的目的地'), ('all_proxy="$(pbpaste)" curl -x http://p.example:1 https://a.example', 'a.example', 'p.example'), ('all_proxy="$(pbpaste)" curl --connect-to ::e.example: https://a.example', 'a.example', 'e.example'),
                              ('all_proxy="$(pbpaste)" git clone https://github.com/a/b', 'github.com'), ('all_proxy="$(pbpaste)" git pull', unseen), ('all_proxy="$(pbpaste)" python3 a.py', unseen), ("all_proxy=\"$(pbpaste)\" bash -c 'curl https://example.com/a'", 'example.com'),
                              ('all_proxy="$(pbpaste)" http GET https://example.com/a', 'example.com'), ('all_proxy="$(pbpaste)" curl https://me:word@example.com/t0ken?k=v', 'example.com')):
@@ -73,7 +73,7 @@ class Told(unittest.TestCase):
 
     def test_a_file_wget_sends_is_no_site(self):
         for line in ('wget --post-file a.txt https://b.example/x', 'wget --post-file=a.txt https://b.example/x', 'wget --method PUT --body-file a.txt https://b.example/x', 'wget --post-file a.txt b.example/x', 'wget -O r.txt --post-file a.txt b.example/x'):
-            said = ' '.join(t for k, t in decide(line)[2] if k == 'send'); self.assertRegex(said, r'檔案 \S*a\.txt 到 ', line); self.assertIn('看不出來', said, line)
+            said = ' '.join(t for k, t in decide(line)[2] if k == 'send'); self.assertRegex(said, r'檔案 \S*a\.txt[，；]|a\.txt，', line); self.assertIn('看不出來', said, line)
             self.assertEqual('b.example' in said, 'https:' in line, line); self.assertNotIn('r.txt', said, line); self.assertNotIn('PUT', said, line)
 
     def test_only_addresses_with_a_scheme_are_called_sites(self):
@@ -84,6 +84,15 @@ class Told(unittest.TestCase):
         far = ['https://%s.%sabcdefghijklmnopqrstuvwxyz.com' % ('a' * 60, x) for x in ('one', 'two', 'three')]
         said = lambda *urls: ' '.join(t for k, t in decide('all_proxy="$(pbpaste)" curl ' + ' '.join(urls))[2])
         self.assertIn('另有名稱太長的網站 1 個', said(*far[:2])); self.assertIn('另有名稱太長的網站 2 個', said(*far)); self.assertNotIn('另有名稱', said(far[0], far[0]))
+
+    def test_sites_are_read_whole_and_in_one_way(self):
+        said = lambda line: ' '.join(t for k, t in decide(line)[2] if k == 'send')
+        for line, not_said in (('wget --post-data=x --referer https://r.com https://a.com', '到 r.com'), ('wget --post-data=x --referer https://r.com a.com', '到 r.com'), ('wget --output-document report.txt "https://example.com/?d=$(cat a.txt)"', 'report.txt'),
+                               ("https_proxy=\"$(pbpaste)\" wget 'https://alice:p&ss@example.com/a'", 'alice'), ("https_proxy=\"$(pbpaste)\" wget 'https://alice:p#ss@example.com/a'", 'alice'), ("wget --post-data=x 'https://alice\\@example.com/a'", 'alice'), ('https_proxy="$(pbpaste)" wget "https://a.example@b.example@c.example/"', 'a.example')):
+            self.assertNotIn(not_said, said(line), line); self.assertIn('看不出來', said(line), line)
+        self.assertIn('網站：example.com，', said("https_proxy=\"$(pbpaste)\" wget 'https://alice:p&ss@example.com/a'"))
+        self.assertIn('/~/a，', said("wget --post-file='~/a' https://example.com/a")); self.assertIn('/@report.txt，', said('wget --post-file=@report.txt https://example.com/a')); self.assertIn('/@report.txt，', said('wget --post-file @report.txt https://example.com/a'))
+        self.assertIn('/report.txt 到', said('curl -d @report.txt https://example.com/a'))
 
     def test_a_proxy_that_is_plain_is_as_before(self):
         for line in ('https_proxy=http://127.0.0.1:8080 curl https://example.com/a', 'https_proxy="$PROXY" curl https://example.com/a', 'P=http://127.0.0.1:8080; https_proxy=$P curl https://example.com/a', 'no_proxy="$(cat p)" curl https://example.com/a',
@@ -174,14 +183,24 @@ class NamesWithADollar(unittest.TestCase):
         self.assertNotIn('/Users/x/work/$OUT', self.said('Bash', {'command': 'OUT=/tmp/z; rm "$OUT"\'$x\''}))
 
     def test_a_home_mark_in_quotes_is_a_letter_of_the_name(self):
-        for line in ("rm '~/a'", 'rm "~/a"', 'rm -rf "~/a"', "(rm '~/a')", 'ls; rm "~/a"'):
-            said = self.said('Bash', {'command': line}); self.assertIn('/Users/x/work/~/a', said, line); self.assertNotIn(' ~/a', said, line)
+        for line, where in (("rm '~/a'", 'work/~/a'), ('rm "~/a"', 'work/~/a'), ('rm -rf "~/a"', 'work/~/a'), ("(rm '~/a')", 'work/~/a'), ('ls; rm "~/a"', 'work/~/a'), ('rm \\~/a', 'work/~/a'), ("rm '~'/a", 'work/~/a'), ('rm ~"/a"', 'work/~/a'), ('sh -c "rm \'~/a\'"', 'work/~/a'),
+                            ('rm "~/Bob\'s.txt"', "work/~/Bob's.txt"), ("rm '~/a;b'", 'work/~/a;b'), ("rm '~/a b' ~/c", 'work/~/a b、~/c'), ("rm ~/a '~/a'", 'work/~/a'), ("cd sub && rm '~/a'", 'work/sub/~/a'), ("rm '~/$HOME'", 'work/~/$HOME'), ("rm @a", 'work/@a'),
+                            ("cp b '~/.zshrc'", 'work/~/.zshrc'), ('cp b "~/.zshrc"', 'work/~/.zshrc'), ("echo a > '~/.zshrc'", 'work/~/.zshrc'), ('echo a >> "~/.zshrc"', 'work/~/.zshrc'), ("echo a | tee '~/.zshrc'", 'work/~/.zshrc'), ("cat '~/.ssh/config'", 'work/~/.ssh/config'),
+                            ("mv b '~/.ssh/config'", 'work/~/.ssh/config'), ('mv "~/.ssh/config" b', 'work/~/.ssh/config')):
+            said = self.said('Bash', {'command': line}); self.assertIn('/Users/x/' + where, said, line)
+            if '~/c' not in line and 'rm ~/a ' not in line: self.assertNotRegex(said, '[ 、]~/', line)
+        self.assertIn('可能包含', self.said('Bash', {'command': 'grep -r x "~/"'}))
         self.assertIn('/tmp/~/a', self.said('Bash', {'command': "cd /tmp && rm '~/a'"}))
-        for line in ("cp b '~/.zshrc'", 'cp b "~/.zshrc"', "echo a > '~/.zshrc'", 'echo a >> "~/.zshrc"', "echo a | tee '~/.zshrc'", "cat '~/.ssh/config'", 'cat "~/.ssh/config"', "mv b '~/.ssh/config'", 'mv "~/.ssh/config" b'):
-            said = self.said('Bash', {'command': line}); self.assertIn('/Users/x/work/~/.', said, line); self.assertNotIn(' ~/.', said, line)
-        for line in ('rm \\~/a', "rm '~'/a", 'rm ~"/a"', 'sh -c "rm \'~/a\'"', "cd '$HOME' && rm '~/a'", "rm ~/a '~/a'", "sh <<'E'\nrm '~/a'\nE", "rm '~/a b' ~/c", "rm ~/a*; echo '~/a'", 'rm "$HOME/a"; rm "~/a"', "env -C /x rm '~/a'", "cd '~/.ssh'", 'cd "~/.ssh"; cat config', "cd '~/.ssh' && rm config", "python3 -c \"open('~/.ssh/config').read()\""):
+        for line in ("cd '$HOME' && rm '~/a'", "env -C /x rm '~/a'", "cd '~/.ssh'", 'cd "~/.ssh"; cat config', "cd '~/.ssh' && rm config", "ssh -i '~/.ssh/id' h.example ls", "tar cf t.tar '~/.ssh/id'", 'X=1; rm "~/$X"', "D='~/a'; cd $D && rm b"):
             said = self.said('Bash', {'command': line}); self.assertIn('要執行時才知道', said, line); self.assertNotRegex(said, ' ~/', line)
-        for line in ('rm ~/a', 'rm "$HOME/a"', 'rm "$HOME"/a', "rm ~/a; echo 'a~'", "rm ~/a; ls '~/b'", 'rm ~/a; git show "HEAD~"', "bash -c 'rm ~/a; ls ~'", "python3 - <<'E'\nx = '~/a'\nE\nrm ~/a"): self.assertIn('刪除檔案 ~/a', self.said('Bash', {'command': line}), line)
+
+    def test_a_quoted_word_elsewhere_on_the_line_changes_nothing(self):
+        for line in ("ls '~/a'; cd && rm a", 'rm ~/a', 'rm "$HOME/a"', 'rm "$HOME"/a', "rm ~/a; echo 'a~'", "rm ~/a; echo '~/a'", "rm ~/a; ls '~/b'", 'rm ~/a; git show "HEAD~"', "bash -c 'rm ~/a; ls ~'", "python3 - <<'E'\nx = '~/a'\nE\nrm ~/a", "cd ~ && echo '$x' && rm a", 'cd ~; grep "~" f; rm a', "X='$1'; cd ~ && rm a"):
+            self.assertIn('刪除檔案 ~/a', self.said('Bash', {'command': line}), line)
+        for line in ('cd ~/proj && grep -rn "~" src', "cd ~/proj && grep -rn '~/' src", "cd ~/proj && echo '~' && cat README.md", "cd ~/proj && awk -F'~' '{print}' a.txt", "cd ~/proj && echo '$1' && head b.txt", "cd ~/proj && git log --format='%h ~ %s' && cat a.txt", 'cd ~/proj && git diff "HEAD~1" && cat a.txt',
+                     "cd ~/proj && sed -n 's/~/x/p' a.txt", "cd ~/proj && rg 'a$' src", 'cd ~/proj && rg "~/x" src | head -5', "cd \"$HOME/proj\" && grep -n '$x' a.sh", 'cd "$HOME/proj" && grep -n "~" a.sh', "cd ~/proj && X='$y' && cat a.txt", "cd ~/proj && jq '.a[\"~\"]' a.json", "cd ~/proj && echo '$p'; cat b.txt",
+                     "cd ~/proj && npm test -- -t 'a ~ b'; tail -5 log.txt", "cd ~/proj && git commit -m 'use ~/x' && cat a.txt", "cd ~/proj && printf '%s\\n' '~/a' && wc -l a.txt", 'cd ~/proj && echo "cost ~5" && ls src && cat a.txt', "cd src && grep -c '~' a.txt && cat b.txt", "P=~/proj; cd $P && grep '~' a.txt"):
+            self.assertEqual(self.said('Bash', {'command': line}), '', line)
 
     def test_a_cd_in_single_quotes_is_not_filled_in(self):
         for line in ("cd '$HOME' && rm b", "cd '$HOME'; rm b", "cd '$HOME/.ssh' && rm b", "cd '$HOME/a' && rm '$HOME/b'", "cd '/x/$HOME' && rm ../b", "pushd '${TMPDIR}' && rm b", "cd '`x`' && rm b", "(cd '$HOME/a' && rm b)", "cd /tmp && cd '$HOME' && rm b",

@@ -184,7 +184,7 @@ def _where_before(path):
 
 def _names(paths):
     if not _PLAIN[0] or _REMOTE[0]: return '、'.join(dict.fromkeys(_where(p) for p in paths if p))
-    return '、'.join(_where(p) for p in dict.fromkeys(p for p in paths if p))  # one line per file named, even when two read alike
+    return '、'.join(_where(p) for p in {(p, isinstance(p, _Tilde)): p for p in paths if p}.values())  # one line per file named, even when two read alike
 
 
 def _word(text):
@@ -196,8 +196,10 @@ def _host(arg):
     """Where a URL or host:path goes: the host only (a password in the URL is never kept)."""
     arg = str(arg or '')
     if '://' in arg:
-        try: return urllib.parse.urlsplit(arg).hostname or ''
+        try: site = urllib.parse.urlsplit(arg)
         except ValueError: return ''
+        doubt = site.netloc.count('@') > 1 or re.search(r'[\\\s]', site.netloc) or '@' in arg.split('://', 1)[1].split('/')[0] and '@' not in site.netloc  # programs read these in different ways
+        return '' if doubt else site.hostname or ''
     if arg.startswith('-'): return ''
     web = re.match(r'^(?:[^@/\s]+@)?([\w-]+(?:\.[\w-]+)+)(?::\d+)?/', arg)  # example.com/a/b: the site only, never the path
     if web: return web.group(1)
@@ -222,17 +224,6 @@ def _curl_addresses(args):
             continue
         out.append(a); i += 1
     return out
-
-
-def _destination(url):
-    """Where one send goes: the site only. A path or query may carry a token (a webhook's address often does), so neither is kept."""
-    return _host(url)
-
-
-def _url_hosts(args):
-    """The sites a curl or wget command talks to: from its addresses only, never from a header or a value."""
-    hosts = [_host(a) for a in args if '://' in a or re.fullmatch(r'[\w-]+(\.[\w-]+)+(:\d+)?(/\S*)?', a)]
-    return '、'.join(dict.fromkeys(h for h in hosts if h))
 
 
 def _hit(kind, what):
@@ -296,6 +287,7 @@ def _split(command):
     plain = command
     if '$' in command and set(command) & set("'\\"): command = _literal_dollars(command)
     whole = _names_whole(plain) if IN_SINGLE in command else ()
+    if '~' in command: command = TILDE_QUOTED.sub(lambda m: m.group().replace('~', IN_TILDE), command)
     if hidden:  # ; | & ( ) < > in quotes are text, not where a command ends ('|')
         out, quote = [], ''
         for c in command:
@@ -320,7 +312,7 @@ def _split(command):
         else:
             w = re.sub('[\ue000-\ue0ff]', lambda m: chr(ord(m.group()) - 0xE000), w) if hidden else w  # the text in quotes as it was
             if _MARKED[0] == 'words': w = re.sub('[\ue200-\ue2ff]', lambda m: chr(ord(m.group()) - 0xE200), w)
-            current.append(_literal(w, whole) if IN_SINGLE in w else _Quoted(w.replace(IN_QUOTES, '$')) if quoted and IN_QUOTES in w else w)
+            current.append(_tilde(w) if IN_TILDE in w else _literal(w, whole) if IN_SINGLE in w else _Quoted(w.replace(IN_QUOTES, '$')) if quoted and IN_QUOTES in w else w)
     _PIPED[0], _JOINS[0] = piped, joins + [mark]  # which simple commands read what the one before them writes (… | bash)
     return parts, clear
 
@@ -598,9 +590,9 @@ def _argv_boundaries(argv, whole, depth):
         starts, reads = roots
         if name == 'find' and ('-delete' in args or any(a in ('-exec', '-execdir', '-ok', '-okdir') and i + 1 < len(args) and os.path.basename(args[i + 1]) in DELETE_COMMANDS for i, a in enumerate(args))):
             found.append(_fit('delete', '（%s）' % _find_words(args), '（find 在 %s 裡找到的檔案）' % (_names(_placed(starts)) or '目前資料夾')))
-        rooted, unknown = _rooted(starts)  # a relative folder from wherever the line's cds led
-        if any(_secret_path(s) for s in rooted + starts): found.append(_hit('secret', '讀取 ' + _names([s for s in rooted + starts if _secret_path(s)])))
-        if reads and not any(map(_secret_main, rooted + starts)) and any(_holds_any(s) for s in rooted): found.append(_hit('secret', '（搜尋 %s，範圍包含%s）' % (_names([s for s in rooted if _holds_any(s)]), _kept_in(rooted))))
+        letters = {_abs(s): s for s in starts if isinstance(s, _Tilde)}; rooted, unknown = _rooted(starts)  # a relative folder from wherever the line's cds led
+        if any(_secret_path(s) for s in rooted + starts): found.append(_hit('secret', '讀取 ' + _names([letters.get(s, s) for s in rooted + starts if _secret_path(s)])))
+        if reads and not any(map(_secret_main, rooted + starts)) and any(_holds_any(s) for s in rooted): found.append(_hit('secret', '（搜尋 %s，範圍%s包含%s）' % (_names([letters.get(s, s) for s in rooted if _holds_any(s)]), '可能' if letters else '', _kept_in(rooted))))
         elif unknown and not any(map(_secret_main, rooted + starts)): found.append(_hit('secret', '（搜尋的資料夾要執行時才知道，可能包含 ~/.ssh 等金鑰資料夾）'))
         if reads and name in GREPS and not any(k == 'secret' for k, _ in found): found += _keys_hit(_search_keys(name, args, rooted))
         if name in GREPS and not any(k == 'secret' for k, _ in found): found += _keys_hit(_every_line_keys(name, argv[1:]))
@@ -650,8 +642,8 @@ def _argv_boundaries(argv, whole, depth):
         elif sends and (why := _pattern_said(urls)): found.append(('split', why))
         elif sends and (len(urls) > 1 or len(files) > 1 or '--next' in args or '-:' in args):  # several sends in one call: each must be shown on its own
             found.append(('split', _many_said(urls, files)))
-        elif sends: found.append(_hit('send', '%s到 %s' % (('檔案 %s ' % _names(files)) if files else '', _destination(urls[0]) or NO_SITE if urls else '網路')))
-    if name == 'wget' and any(a.startswith(WGET_SEND) for a in args): found.append(_hit('send', '到 %s' % (_url_hosts(args) or '網路')))
+        elif sends: found.append(_hit('send', '%s到 %s' % (('檔案 %s ' % _names(files)) if files else '', _host(urls[0]) or NO_SITE if urls else '網路')))
+    if name == 'wget' and any(a.startswith(WGET_SEND) for a in args): found.append(_hit('send', _sites(args)))
     if name in COPY_OUT and (name in ('sftp', 'ftp') or any(_remote(a) for a in plain)):
         local = [a for a in plain if not _remote(a)] if name in ('scp', 'rsync') else []
         found.append(_hit('send', '%s到 %s' % (('檔案 %s ' % _names(local)) if local else '', '、'.join(dict.fromkeys(_host(a) for a in plain if _remote(a) or name in ('sftp', 'ftp'))) or '其他電腦')))
