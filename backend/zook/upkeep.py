@@ -2,9 +2,9 @@
 # Loaded by backend/server.py into one shared namespace.
 
 # ---- Backups: automatic copies as 設定 says (backupplus.py; daily and 14 kept unless changed), copies made by hand, and one before every restore.
-BACKUP_KEEP = {'auto': 14, 'manual': 20, 'safety': 5, 'file': 5, 'sync': 10}
-BACKUP_KINDS = {'auto': '每日自動', 'manual': '手動', 'safety': '還原前', 'file': '從檔案加入', 'sync': '同步前'}  # sync: another Mac's data as it was before 以這台為準 (sync.py); an older Zook does not know the name and passes it over
-BACKUP_NAME = re.compile(r'zook-(auto|manual|safety|file|sync)-\d{8}-\d{6}\.(?:json(?:\.gz)?|zip)')  # one file with everything in it; compressed since conversations moved to their own files; .zip also holds files
+BACKUP_KEEP = {'auto': 14, 'manual': 20, 'safety': 5, 'file': 5, 'sync': 10, 'older': 3}
+BACKUP_KINDS = {'auto': '每日自動', 'manual': '手動', 'safety': '還原前', 'file': '從檔案加入', 'sync': '同步前', 'older': '舊版同步前'}  # older: this Mac's own data before it took something from a Mac with an older Zook; sync: another Mac's data as it was before 以這台為準 (sync.py); an older Zook does not know the name and passes it over
+BACKUP_NAME = re.compile(r'zook-(auto|manual|safety|file|sync|older)-\d{8}-\d{6}\.(?:json(?:\.gz)?|zip)')  # one file with everything in it; compressed since conversations moved to their own files; .zip also holds files
 MAX_BACKUP_FILE = 50 * 1024 * 1024
 
 

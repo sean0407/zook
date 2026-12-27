@@ -236,7 +236,7 @@ class MineTest(unittest.TestCase):
         self.a.join('mine'); self.assertIn('讀不到', self.a.error()); self.assertFalse(self.file(self.a).exists())
         self.file(self.b).unlink(); away = self.folder / ('.' + self.file(self.b).name + '.icloud'); away.write_text('x'); self.a.sync(); self.assertIn('讀不到', self.a.error())
         away.unlink(); self.file(self.b).write_bytes(whole)
-        with mock.patch.object(self.a.m, 'backup_write', side_effect=OSError(errno.ENOSPC, 'full')): self.assertIn('還原前', self.a.sync()['error'])
+        with mock.patch.object(self.a.m, 'backup_write', side_effect=OSError(errno.ENOSPC, 'full')): self.assertIn('同步前', self.a.sync()['error'])
         self.assertFalse(self.file(self.a).exists()); self.rounds(4); self.is_a()
 
     @unittest.skipUnless(NODE, 'needs node')
@@ -335,6 +335,107 @@ class MineTest(unittest.TestCase):
         self.b.add('x', '之後說的'); self.b.save(lambda d: self.b.bot('x')['chats'].append(dict(id='same', title='已有的副本', createdAt='', updatedAt='', messages=[dict(m) for m in self.b.bot('x')['messages']]))); self.rounds()
         self.restore(); self.a.join('mine'); self.rounds()
         for mac in (self.a, self.b): self.assertEqual(sorted(mac.said('x'), key=len), [['一', '二'], ['一', '二', '之後說的']])
+
+    def renamed(self, mac, name):
+        whole = json.loads(self.file(mac).read_text()); whole['device']['name'] = name; self.file(mac).write_text(json.dumps(whole)); return whole
+
+    def test_a_part_a_backup_would_not_take_stops_it(self):
+        self.spoil(); self.restore(); good = self.file(self.b).read_bytes(); whole = self.renamed(self.b, '家裡的 Mac')
+        said = whole['items']['chats:x:x-c']['v']['messages']; said[0]['id'] = 123; self.file(self.b).write_text(json.dumps(whole))
+        self.a.join('mine'); self.assertIn('家裡的 Mac', self.a.error()); self.assertIn('不完整', self.a.error())
+        self.assertEqual(self.theirs(self.a), []); self.assertTrue(self.a.store.data['sync']['mine']); self.assertFalse(self.file(self.a).exists())
+        said[0].update(id='ok', attachments=[dict(id=5, name='a.txt')]); self.file(self.b).write_text(json.dumps(whole)); self.assertIn('不完整', self.a.sync()['error'])
+        self.file(self.b).write_bytes(good); self.rounds(4); self.is_a()
+
+    def broken(self, mac, kind):
+        real = mac.m.backup_save
+        return mock.patch.object(mac.m, 'backup_save', side_effect=lambda folder, name, fill: real(folder, name, (lambda out: out.write(b'broken')) if '-%s-' % kind in name else fill))
+
+    def test_every_backup_is_read_back_before_anything_is_taken(self):
+        self.spoil(); self.restore(); self.renamed(self.b, '家裡的 Mac')
+        with self.broken(self.a, 'sync'):
+            self.a.join('mine'); self.a.sync(); self.assertIn('家裡的 Mac', self.a.error()); self.assertIn('同步前', self.a.error())
+        self.assertEqual(self.theirs(self.a), []); self.assertTrue(self.a.store.data['sync']['mine']); self.assertFalse(self.file(self.a).exists())
+        self.a.sync(); self.is_a(self.a); kept = self.safeties(self.b)
+        with self.broken(self.b, 'safety'): self.assertIn('還原前', self.b.sync()['error'])
+        self.assertEqual(self.b.item('knowledge', 'k')['content'], '壞的'); self.assertEqual(self.safeties(self.b), kept)
+        self.rounds(4); self.is_a()
+
+    def test_which_backup_could_not_be_made_and_why_is_told(self):
+        self.spoil(); self.restore(); self.renamed(self.b, '家裡的 Mac'); real = self.a.m.backup_write; self.ask_mine()
+        def fails(kind, exc):
+            def write(store, k, *more):
+                if k == kind: raise exc
+                return real(store, k, *more)
+            return mock.patch.object(self.a.m, 'backup_write', side_effect=write)
+        with fails('sync', OSError(errno.ENOSPC, 'full')): text = self.a.sync()['error']; [self.assertIn(x, text) for x in ('家裡的 Mac', '同步前', '磁碟滿了')]
+        with fails('sync', OSError(errno.EACCES, 'no')): text = self.a.sync()['error']; [self.assertIn(x, text) for x in ('家裡的 Mac', '寫不進')]; self.assertNotIn('磁碟滿了', text)
+        with fails('sync', self.a.m.BackupTooBig('x')): text = self.a.sync()['error']; [self.assertIn(x, text) for x in ('家裡的 Mac', '同步前', '太大', '刪掉')]; self.assertNotIn('磁碟', text)
+        self.a.m.backup_path(self.a.store, self.a.store.data['sync']['own']).unlink()
+        with fails('safety', self.a.m.BackupTooBig('x')): text = self.a.sync()['error']; [self.assertIn(x, text) for x in ('這台 Mac', '還原前', '太大')]; self.assertNotIn('家裡的 Mac', text)
+        self.rounds(4); self.is_a()
+
+    def test_a_backup_made_on_an_earlier_try_stays(self):
+        self.spoil(); self.restore(); self.ask_mine(); made = []
+        for n in range(12):
+            self.note(self.b, '第 %d 次' % n); self.b.sync()
+            with mock.patch.object(self.a.store, 'save_chats', side_effect=OSError(errno.ENOSPC, 'full')): self.assertTrue(self.a.sync()['error'])
+            made += [x for x in self.theirs(self.a) if x not in made]; self.assertEqual(len(made), n + 1); self.assertEqual(set(made), set(self.theirs(self.a)))
+        self.rounds(4); self.is_a(); self.assertLessEqual(len(self.theirs(self.a)), 10)
+
+    def test_a_copy_that_was_edited_is_never_written_over(self):
+        for backed_up in (True, False):
+            with self.subTest(edited_copy_in_backup=backed_up):
+                if not backed_up: self.setUp()
+                self.b.add('x', '之後說的'); self.rounds(); c = self.third()  # C is away from here on: its file keeps this version
+                old = self.backup; self.restore(); self.a.join('mine'); self.rounds()
+                def edit(d):
+                    chat = next(x for x in self.a.bot('x')['chats'] if x['id'] != 'x-c'); talk = self.a.m.chat_messages(self.a.bot('x'), chat['id']); talk[-1]['content'] = '我改過的'
+                    if self.a.bot('x')['chatId'] != chat['id']: chat['messages'] = talk
+                self.a.save(edit); self.rounds(); self.backup = self.a.m.backup_write(self.a.store, 'manual', self.a.store.data) if backed_up else old
+                self.restore(); self.a.join('mine'); self.assertFalse(self.a.error()); self.rounds()
+                for mac in (self.a, self.b): self.assertEqual(sorted(mac.said('x'), key=str), sorted([['一', '二'], ['一', '二', '之後說的'], ['一', '二', '我改過的']], key=str), mac.name)
+
+    def olders(self, mac): return [x['name'] for x in mac.m.backup_list(mac.store) if x['kind'] == 'older']
+
+    def as_older(self, mac):
+        """Its file as Zook 0.25.106 writes it: nothing about 以這台為準."""
+        whole = json.loads(self.file(mac).read_text()); whole.pop('bases', None); self.file(mac).write_text(json.dumps(whole))
+
+    def unsent(self, mac, text):
+        """Changed while the folder was away: Zook knows when, and nobody was sent it."""
+        away = self.root / 'away'; self.note(mac, text); self.folder.rename(away); mac.sync(); away.rename(self.folder); time.sleep(0.03)
+
+    def through_an_older_mac(self):
+        """A is put back, B (an older Zook) passes it on, and A's own file has not reached C, which has a change nobody was sent."""
+        c = self.third(); self.spoil(); c.sync(); self.unsent(c, '丙還沒送的'); self.restore(); self.a.join('mine')
+        self.b.sync(); self.as_older(self.b); ahead = self.file(self.a).read_bytes(); self.file(self.a).unlink(); return c, ahead
+
+    def test_what_an_older_mac_passed_on_is_kept_from(self):
+        c, ahead = self.through_an_older_mac(); before, had = self.safeties(c), self.olders(c); c.sync(); made = set(self.olders(c)) - set(had)
+        self.assertEqual(c.item('knowledge', 'k')['content'], '好的'); self.assertEqual(len(made), 1); self.assertEqual(self.safeties(c), before)
+        data = c.m.backup_read(c.m.backup_path(c.store, made.pop())); self.assertEqual(next(x for x in data['knowledge'] if x['id'] == 'k')['content'], '丙還沒送的')
+        for _ in range(3): c.sync()
+        self.file(self.a).write_bytes(ahead)
+        for _ in range(3): c.sync(); self.a.sync(); self.b.sync(); self.as_older(self.b)
+        self.assertEqual(len(self.olders(c)), len(had) + 1); self.is_a(self.a, self.b, c)
+
+    def test_nothing_is_taken_from_an_older_mac_without_that_backup(self):
+        c, _ = self.through_an_older_mac()
+        with mock.patch.object(c.m, 'backup_write', side_effect=OSError(errno.ENOSPC, 'full')): c.sync(); self.assertIn('舊版', c.error()); self.assertIn('磁碟滿了', c.error())
+        self.assertEqual(c.item('knowledge', 'k')['content'], '丙還沒送的'); self.assertEqual(c.bot('x')['instructions'], '壞的指示')
+        c.sync(); self.assertFalse(c.error()); self.is_a(c)
+
+    def test_an_older_mac_costs_few_backups_and_a_new_one_none(self):
+        with mock.patch.object(self.a.m, 'backup_write', side_effect=AssertionError('not between two new ones')):
+            for n in range(3): self.note(self.b, '新版 %d' % n); self.b.add('x', '話 %d' % n); self.rounds(1); self.a.sync()
+        self.assertEqual(self.a.item('knowledge', 'k')['content'], '新版 2'); kept = {x['name'] for x in self.a.m.backup_list(self.a.store)}
+        for n in range(5): self.note(self.b, '舊版 %d' % n); self.b.add('x', '再說 %d' % n); self.b.sync(); self.as_older(self.b); self.a.sync(); self.a.sync()
+        self.assertEqual(self.a.item('knowledge', 'k')['content'], '舊版 4'); self.assertEqual(len(self.olders(self.a)), 1)  # everyday changes: one a day
+        for n in range(6):  # changed on both, and this one was not sent: every time
+            self.unsent(self.a, '沒送出 %d' % n); self.note(self.b, '較新 %d' % n); self.b.sync(); self.as_older(self.b); self.a.sync()
+        self.assertIn(len(self.olders(self.a)) - self.a.m.BACKUP_KEEP['older'], (0, 1))  # one more when several are made in one second
+        self.assertLessEqual(kept, {x['name'] for x in self.a.m.backup_list(self.a.store)})
 
 
 if __name__ == '__main__': unittest.main()
