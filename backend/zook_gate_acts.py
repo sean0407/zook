@@ -389,6 +389,9 @@ def _line_filled(command, words):
     finally: _LINES.pop(); _FOLDERS[0] = held
 
 
+UPWARD = re.compile(r'(?:^|/)\.[^/]*[*?\[]|^=')  # .*: may be ..; zsh's =ls: where that program is
+
+
 def _loop_items(command, parts, n, name):
     """What a for loop around the n-th command gives this variable, when each is plain text or a wildcard inside the folder and nothing
     else on the line may set it (for f in a b; do … > "$f.txt"; done); [] when that is not sure."""
@@ -402,7 +405,7 @@ def _loop_items(command, parts, n, name):
             end += 1; first = next((w for w in parts[end] if w not in ('do', 'then', 'else', '{', '!')), '')
             depth += (first in ('for', 'while', 'until', 'select', 'repeat', 'foreach')) - (first == 'done')
         if depth or not k < n < end: continue
-        if not p[3:] or any(w[:1] in ('', '/', '~', '=') or '..' in w or set(w) & set('$`\\{}<>') for w in p[3:]): return []
+        if not p[3:] or any(w[:1] in ('', '/', '~', '=') or '..' in w or set(w) & set('$`\\{}<>') or UPWARD.search(w) for w in p[3:]): return []
         out += p[3:]
     return out if len(re.findall(r'(?<![\w$-])(?<!\$\{)%s(?!\w)' % name, command)) == heads else []
 
@@ -427,7 +430,7 @@ def _command_paths(command):
     for n, argv in enumerate(parts):
         words, read, written = _redirects(argv); given = words
         targets = _each_target(command, parts, n, _line_filled(command, read + written))
-        if any(map(unseen, targets)): return unread  # echo x > "$OUT": where it writes is not known here
+        if any(map(unseen, targets)) or any(UPWARD.search(w) for w in targets if w not in read + written): return unread  # echo x > "$OUT": where it writes is not known here
         words = _start(words); name = os.path.basename(words[0]) if words else ''
         if words and ('$' in words[0] or name in SHELLS | {'eval'}): return unread
         if name in INTERPRETERS or name.startswith('python'):  # its program is on the line, or comes in on its input
