@@ -476,6 +476,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
         try:
             binary = find_cli(provider)
             if not binary: raise RuntimeError('找不到所選 CLI，請先安裝並登入。')
+            bg_key(store)  # read from the Keychain here, once: never first under the lock
             with store.lock:
                 job = store.find('jobs', job_id)
                 if not job or job['status'] != 'running': return

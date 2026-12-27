@@ -126,8 +126,10 @@ class LiveCli:
             if self.turn is turn: self.turn, self.job_id = None, None
         self.used = time.monotonic()
         if (turn.gate or [])[3:]:
-            self.tooled = self.__dict__.get('tooled', False) or bool(turn.gate[3]['calls'])
-            if 'tool' in gate_lines(turn.gate)[0]: self.spoil('這個版本的 Claude 沒有告訴安全檢查是哪一次工具')  # its next reply could not be told apart: a new CLI for each
+            try:
+                self.tooled = self.__dict__.get('tooled', False) or bool(turn.gate[3]['calls'])
+                if 'tool' in gate_lines(turn.gate)[0]: self.spoil('這個版本的 Claude 沒有告訴安全檢查是哪一次工具')  # its next reply could not be told apart: a new CLI for each
+            except Exception: self.spoil('讀不到安全檢查的紀錄')  # never holds up the reply that just ended
 
     def close(self, wait=0):
         """End the CLI and everything it started. With wait, do not return until it is gone (Zook is closing)."""
@@ -471,7 +473,7 @@ def live_turn(app, job, provider, kind, args, cwd, env, resume, prompt, on_outpu
             cli.ran = (provider, (job.get('ran') or ['', '', ''])[2] or ''); lives[key] = cli; ids[ident] = cli
         else: job['kept'] = True  # this reply did not have to start the CLI
         gate = live_gate(cli.gate, kind, not cli.__dict__.get('tooled'))
-        bg_note(store, job, cli.proc, True, cli.cost, gate); store.save()  # where this reply's output and its hook's lines start, on disk before the CLI gets the message (background.py)
+        bg_note(store, job, cli.proc, True, cli.cost, gate, env); store.save()  # where this reply's output and its hook's lines start, on disk before the CLI gets the message (background.py)
         turn = cli.begin(job['id'], prompt, MAX_CLI_OUTPUT, on_output, gate)
         if (turn.gate or [])[3:]: turn.gate[3]['taken'] = job.get('gateTaken')  # not the number now: the one its access was decided on
         return turn

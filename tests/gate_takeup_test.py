@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Whether Zook's check ran, for a Claude reply that was going on when Zook closed and is taken up when it opens again, and for one
 that ends without an answer (out of time, too long). The fake Claude is live_gate_test's, which runs the hook Zook gave it."""
-import json, os, subprocess, sys, time, unittest
+import json, os, subprocess, sys, tempfile, threading, time, unittest
 from pathlib import Path
 from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -38,7 +38,7 @@ class TakenUp(live_gate_test.LiveGateTest):
 
     def flags(self, *on):
         super().flags(*on)
-        for name in ('early', 'big', 'short'):
+        for name in ('early', 'big', 'short', 'broken'):
             path = self.root / 'bin' / name; path.write_text('') if name in on else path.unlink(missing_ok=True)
 
     def until(self, true):
@@ -52,7 +52,7 @@ class TakenUp(live_gate_test.LiveGateTest):
         self.proc = subprocess.Popen(self.args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=self.env)
         ready = json.loads(self.proc.stdout.readline()); self.port, self.token = ready['port'], ready['token']
 
-    def through(self, bot, *flags, added='', meanwhile=None, away=False, hard=False):
+    def through(self, bot, *flags, added='', meanwhile=None, away=False, hard=False, closed=None):
         """One message, with Zook closed and opened again in the middle of its reply: (what it said, how many records of a missing check it left).
         away: the reply goes on, and ends, while Zook is closed."""
         was = len(self.records()); self.flags(*flags); job = self.send(bot); self.until(lambda: (self.root / 'bin/holding').exists())
@@ -61,6 +61,7 @@ class TakenUp(live_gate_test.LiveGateTest):
         self.close(hard)
         go = lambda: [(self.root / 'bin' / name).unlink(missing_ok=True) for name in ('hold', 'early')]
         if away: go(); time.sleep(2.5)
+        if closed: closed(job)
         self.open(); go(); self.until(self.ended(job)); done = self.req('GET', '/api/jobs/' + job)
         self.assertEqual(done['status'], 'completed', done.get('error')); self.assertTrue(self.saved(job).get('adopted'))
         return done['content'], len(self.records()) - was
@@ -103,6 +104,13 @@ class TakenUp(live_gate_test.LiveGateTest):
 
     def send_added(self, bot): return self.req('POST', '/api/chat', {'botId': bot, 'content': '補充'})['jobId']  # the fake does not wait in this one
 
+    def test_a_record_that_names_another_replys_file_is_not_taken(self):
+        bot = self.ready(keep=False); other = self.mark().name  # an earlier reply's file, with its own check in it
+        def swap(job):
+            path = self.root / 'data/swarmr.json'; data = json.loads(path.read_text(encoding='utf-8')); gate = next(j for j in data['jobs'] if j['id'] == job)['runner']['gate']
+            self.assertNotEqual(gate[0], other); gate[0] = other; path.write_text(json.dumps(data), encoding='utf-8')
+        self.assertEqual(self.through(bot, 'hold', 'nohook', closed=swap), ('unchecked', 1)); self.assertEqual(self.ask(bot)[1], 'workspace')
+
     def test_the_word_is_kept_nowhere_but_the_mark(self):
         bot = self.ready(); self.flags('hold')
         job = self.send(bot); self.until(lambda: (self.root / 'bin/holding').exists()); word = (self.root / 'bin/word').read_text(); self.assertGreaterEqual(len(word), 32)
@@ -120,7 +128,11 @@ class WithoutAnAnswer(TakenUp):
     limits = """
 class Quiet(float):  # asked anew each time: a reply is out of time once bin/short is there
     __le__ = lambda self, now: now >= (3 if os.path.exists(here + '/short') else 900)
-m.reply_quiet = lambda kind, job: Quiet(8); m.MAX_CLI_OUTPUT = 5000000
+m.reply_quiet = lambda kind, job: Quiet(8); m.MAX_CLI_OUTPUT = 5000000; after = m.claude_gate_after
+def broken(*a, **k):
+    if os.path.exists(here + '/broken'): raise KeyError('x')
+    return after(*a, **k)
+m.claude_gate_after = broken
 """
     for name in dir(TakenUp):
         if name.startswith('test_'): locals()[name] = None
@@ -146,9 +158,45 @@ m.reply_quiet = lambda kind, job: Quiet(8); m.MAX_CLI_OUTPUT = 5000000
                 error, more = self.failed(bot, 'big', 'nohook'); self.assertIn('大小限制', error); self.assertEqual((more, self.ask(bot)[1]), (1, 'workspace'))
 
 
+    def test_the_look_itself_fails(self):
+        bot = self.ready(); error, more = self.failed(bot, 'hold', 'broken'); self.assertIn('逾時', error); self.assertEqual((more, self.ask(bot)[1]), (1, 'workspace'))
+        bot = self.ready(); self.assertEqual(self.ask(bot, 'broken')[0::3], ('allow', 1)); self.assertEqual(self.ask(bot)[1], 'workspace')
+
+
 class EndTest(unittest.TestCase):
+    def store(self, m, tmp):
+        return type('S', (), dict(lock=threading.RLock(), dir=Path(tmp), data={'settings': {}, 'bots': [], 'claudeGate': {}}, find=lambda *a: {'status': 'running'}))()
+
+    def test_taking_it_back_fails_too(self):
+        m = load()
+        class Stuck(dict):
+            def __setitem__(self, *a): raise KeyError('x')
+        with tempfile.TemporaryDirectory() as tmp:
+            store, env = self.store(m, tmp), {'CLAUDE_CONFIG_DIR': '/x'}; store.data['claudeGate'] = Stuck({'/x': True}); self.assertTrue(m.claude_gate_seen(store, env))
+            job = {'gateTaken': m.claude_gate_taken(store, env)}
+            with mock.patch.object(m, 'claude_gate_after', side_effect=KeyError('x')), mock.patch.object(m, 'log_activity', side_effect=KeyError('x')): m.claude_gate_end(store, 'j', [(env, ['x', 'w', 0])], None)
+            self.assertFalse(m.claude_gate_seen(store, env)); self.assertTrue(m.claude_gate_moved(store, env, job))  # also for one already made ready
+            store.data['claudeGate'] = {}; mark = Path(tmp) / 'mark'; mark.write_text('w:tool\n'); m.claude_gate_after(store, env, [str(mark), 'w', 0], True); self.assertTrue(m.claude_gate_seen(store, env))  # seen checking again
+            store.data['claudeGate'] = 'x'; self.assertFalse(m.claude_gate_seen(store, env))
+
+    def test_a_kept_cli_whose_mark_cannot_be_looked_at_is_not_used_again(self):
+        m = load(); cli = m.LiveCli(('b', 'c'), ['/bin/sleep', '30'], tempfile.gettempdir(), dict(os.environ), 'm', 'live-x', 't')
+        try:
+            turn = cli.begin('j', 'x', 1000, None, ['x', 'w', 0, {'calls': {}, 'tools': {}, 'first': True}])
+            with mock.patch.object(m, 'gate_lines', side_effect=KeyError('x')): cli.end(turn)
+            self.assertTrue(cli.spoiled)
+        finally: cli.close(5)
+
+    def test_the_key_is_read_without_holding_everyone_up(self):
+        m = load(); held = []
+        with tempfile.TemporaryDirectory() as tmp:
+            store = self.store(m, tmp); real = m.bg_key
+            def key(s): held.append(store.lock._is_owned()); return real(s)
+            with mock.patch.object(m, 'bg_key', key): m.claude_gate_env(store, {}, ['Read'], 'full', Path(tmp), Path(tmp))
+        self.assertTrue(held); self.assertFalse(any(held))
+
     def test_once_and_whatever_happens(self):
-        m = load(); calls = []; store = m.types.SimpleNamespace(lock=m.threading.RLock(), find=lambda *a: {'status': 'running'}) if hasattr(m, 'types') else type('S', (), dict(lock=__import__('threading').RLock(), find=lambda *a: {'status': 'running'}))()
+        m = load(); calls = []; store = self.store(m, '/')
         m.claude_gate_after = lambda store, env, gate, used, stopped=False: calls.append((gate, used, stopped))
         line = json.dumps({'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'id': 'a', 'name': 'Bash', 'input': {'command': 'ls'}}]}}).encode() + b'\n'
         class Out:
