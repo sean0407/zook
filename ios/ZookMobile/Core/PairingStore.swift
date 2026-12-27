@@ -10,27 +10,35 @@ protocol PairingKeychain {
     func remove() -> Bool
 }
 
-/// The saved list of paired Macs. Every change starts from the list as it is saved now, so a list that cannot be read is
-/// never replaced or deleted. No simulator needed: ios/MacCheck checks it with a stand-in Keychain.
+/// Why the saved pairings are not known. Neither is "not paired".
+enum PairingProblem: LocalizedError {
+    case unreadable, damaged   // not now (the phone is locked); read, but it says nothing
+
+    var errorDescription: String? { self == .unreadable ? "暫時讀不到配對資料，請解鎖手機後再試" : "配對資料讀不出來" }
+}
+
+/// The saved list of paired Macs. Every change starts from the list as it is saved now, so one that cannot be read is never
+/// replaced or deleted, and a damaged one only by the new pairing after the user chose 重新配對 (`startingOver`).
+/// No simulator needed: ios/MacCheck checks it with a stand-in Keychain.
 struct PairingStore {
-    static let unreadable = "暫時讀不到配對資料，請解鎖手機後再試"
     let keychain: PairingKeychain
 
-    /// nil when it cannot be read now, which is not the same as no pairings.
-    func load() -> [PairedMac]? {
+    func load(startingOver: Bool = false) throws -> [PairedMac] {
         switch keychain.read() {
-        case .found(let data): return PairingList.decode(data)
+        case .found(let data):
+            if let macs = PairingList.decode(data) { return macs }
+            if startingOver { return [] }
+            throw PairingProblem.damaged
         case .missing: return []
-        case .unreadable: return nil
+        case .unreadable: throw PairingProblem.unreadable
         }
     }
 
-    /// Reads, changes and saves the list; returns it as saved. nil when it could not be read or saved: what was there stays.
-    func change(_ edit: ([PairedMac]) -> [PairedMac]) -> [PairedMac]? {
-        guard let now = load() else { return nil }
-        let new = edit(now)
-        if new.isEmpty { return keychain.remove() ? new : nil }
-        guard let data = PairingList.encode(new), keychain.write(data) else { return nil }
+    /// Reads, changes and saves the list; returns it as saved. When it throws, what was there stays.
+    func change(startingOver: Bool = false, _ edit: ([PairedMac]) -> [PairedMac]) throws -> [PairedMac] {
+        let new = edit(try load(startingOver: startingOver))
+        let saved = new.isEmpty ? keychain.remove() : PairingList.encode(new).map(keychain.write) ?? false
+        guard saved else { throw PairingProblem.unreadable }
         return new
     }
 }

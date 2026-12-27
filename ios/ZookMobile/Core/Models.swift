@@ -62,7 +62,8 @@ struct GroupAwaiting: Codable, Equatable {
 /// `mark` names the plan as shown: the Mac confirms or stops only that one. `blocked`: why it can only be confirmed on the Mac.
 struct GroupPlan: Codable, Equatable { var mark: String, tasks: [PlannedTask], blocked: String? }
 struct PlannedTask: Codable, Identifiable, Equatable { var id: String, n: Int, title: String, who: String, does: String, spec: String, doneWhen: String, cut: Bool }
-struct GroupGate: Codable, Identifiable, Equatable { var id: String, question: String, options: [String], note: String }
+/// `mark` names this asking of the decision: the Mac takes no answer to one it has opened again or changed since.
+struct GroupGate: Codable, Identifiable, Equatable { var id: String, mark: String, question: String, options: [String], note: String }
 struct GroupResume: Codable, Equatable { var runId: String, text: String }
 
 struct QuotaWindow: Codable, Equatable { var label: String, usedPercent: Double }
@@ -142,7 +143,7 @@ struct ZookAPI {
     func confirm(_ plan: GroupPlan, group id: String) async throws { try await post("/api/groups/" + id + "/tasks/confirm", ["tasks": plan.tasks.map(\.id), "mark": plan.mark]) }
     /// 「不要，停止」 on the plan's card: never a later round.
     func stop(_ plan: GroupPlan, group id: String) async throws { try await post("/api/groups/" + id + "/stop", ["mark": plan.mark]) }
-    func decide(gate: String, _ option: String, group id: String) async throws { try await post("/api/groups/" + id + "/gates/" + gate, ["answer": option]) }
+    func decide(gate: GroupGate, _ option: String, group id: String) async throws { try await post("/api/groups/" + id + "/gates/" + gate.id, ["answer": option, "mark": gate.mark]) }
     func resume(_ shown: GroupResume, group id: String) async throws { try await post("/api/groups/" + id + "/continue", ["runId": shown.runId]) }
     func providers() async throws -> [ProviderOption] { let list: ProviderList = try await get("/api/providers"); return list.providers }
     /// `provider` empty means the Mac's default model. Sent again with the same `clientId`, the Bot is made only once.

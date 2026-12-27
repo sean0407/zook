@@ -72,7 +72,7 @@ struct ChatView: View {
                             PlanCard(plan: plan, busy: deciding.contains(plan.mark), confirm: { settle(plan.mark) { try await $0.confirm(plan, group: id) } }, stop: { settle(plan.mark) { try await $0.stop(plan, group: id) } }).id("waits-" + plan.mark)
                         }
                         ForEach(awaiting?.gates ?? []) { gate in
-                            GateCard(gate: gate, busy: deciding.contains(gate.id)) { option in settle(gate.id) { try await $0.decide(gate: gate.id, option, group: id) } }.id("waits-" + gate.id)
+                            GateCard(gate: gate, busy: deciding.contains(gate.id)) { option in settle(gate.id) { try await $0.decide(gate: gate, option, group: id) } }.id("waits-" + gate.id)
                         }
                         if let resume = awaiting?.resume {
                             ResumeCard(resume: resume, busy: deciding.contains(resume.runId)) { settle(resume.runId) { try await $0.resume(resume, group: id) } }.id("waits-" + resume.runId)

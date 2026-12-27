@@ -42,19 +42,27 @@ class AppUsesTheRules(unittest.TestCase):
         read = self.app[self.app.index('func read() -> KeychainRead'):]; read = read[:read.index('\n    }\n')]
         self.assertIn('case errSecItemNotFound: return .missing', read); self.assertIn('default: return .unreadable', read)
         root = (ROOT / 'ios/ZookMobile/Views/RootView.swift').read_text(encoding='utf-8')
-        self.assertLess(root.index('model.locked'), root.index('model.pairingsUnreadable')); self.assertLess(root.index('model.pairingsUnreadable'), root.index('PairView()'))
-        self.assertIn('暫時讀不到配對資料，請解鎖手機後再試', (CORE / 'PairingStore.swift').read_text(encoding='utf-8'))
-        self.assertIn('Button("再試一次"', (ROOT / 'ios/ZookMobile/Views/PairingUnreadableView.swift').read_text(encoding='utf-8'))
-        self.assertIn('!model.pairingsUnreadable, model.macs.isEmpty { model.pendingCode', self.app, 'a link does not start pairing meanwhile')
+        self.assertLess(root.index('model.locked'), root.index('model.pairingProblem')); self.assertLess(root.index('model.pairingProblem'), root.index('PairView()'))
+        store = (CORE / 'PairingStore.swift').read_text(encoding='utf-8')
+        self.assertIn('暫時讀不到配對資料，請解鎖手機後再試', store); self.assertIn('"配對資料讀不出來"', store)
+        self.assertIn('model.pairingProblem == nil, model.macs.isEmpty { model.pendingCode', self.app, 'a link does not start pairing meanwhile')
         # Every change goes through the store, which reads first; only the phone's Keychain itself writes or deletes the item.
         model = self.app[self.app.index('final class AppModel'):]
         self.assertNotIn('SecItem', model); self.assertNotIn('PhoneKeychain().', model); self.assertEqual(model.count('PhoneKeychain()'), 1)
-        pair = model[model.index('func pair(code'):]; pair = pair[:pair.index('\n    }\n')]
-        self.assertLess(pair.index('store.load() != nil'), pair.index('ZookLink.pair('), 'a one-time code is not used up while the list cannot be read')
-        self.assertLess(pair.index('store.change'), pair.index('macs = '))
-        unpair = model[model.index('func unpair()'):]; unpair = unpair[:unpair.index('\n    }\n')]
-        self.assertLess(unpair.index('guard store.change'), unpair.index('macs = []'), 'not shown as unpaired while the pairings are still saved')
-        scene = model[model.index('func scene('):]; self.assertIn('if active, pairingsUnreadable { loadPairings() }', scene)
+        body = lambda name: model[model.index(name):][:model[model.index(name):].index('\n    }\n')]
+        pair = body('func pair(code')
+        self.assertLess(pair.index('try store.load('), pair.index('ZookLink.pair('), 'a one-time code is not used up while the list cannot be read')
+        self.assertLess(pair.index('try store.change('), pair.index('macs = '))
+        unpair = body('func unpair()'); self.assertLess(unpair.index('try store.change'), unpair.index('forgetAll()'), 'not shown as unpaired while the pairings are still saved')
+        self.assertIn('return }', unpair[unpair.index('catch'):unpair.index('forgetAll()')])
+        self.assertIn('if active, pairingProblem != nil { loadPairings() }', body('func scene('))
+
+    def test_broken_pairings_are_replaced_only_after_asking(self):
+        view = (ROOT / 'ios/ZookMobile/Views/PairingProblemView.swift').read_text(encoding='utf-8')
+        self.assertIn('Button("再試一次"', view); self.assertRegex(view, r'if problem == \.damaged \{ Button\("重新配對"\) \{ asking = true \}')
+        alert = view[view.index('.alert('):]; self.assertIn('role: .destructive) { startOver() }', alert); self.assertEqual(view.count('startOver()'), 1, 'only from the question')
+        for words in ('取代', 'Mac 清單', '重新產生配對碼'): self.assertIn(words, alert)
+        self.assertEqual(self.app.count('startingOver = true'), 1); self.assertIn('startingOver = true', self.app[self.app.index('func startOver()'):][:300])
 
     def test_messages_go_through_the_choice(self):
         self.assertIn('MacChoice.route(', self.app); self.assertIn('MacChoice.first(', self.app)

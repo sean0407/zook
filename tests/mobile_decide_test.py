@@ -38,6 +38,7 @@ class MobileDecide(unittest.TestCase):
         resp = conn.getresponse(); out = json.loads(resp.read()); conn.close(); return resp.status, out
 
     def view(self): return self.req('/api/mobile/groups/g1', None, method='GET')[1]['awaiting']
+    def answer(self, option, device=PHONE, **more): return self.req('/api/groups/g1/gates/q1', dict(dict(answer=option, mark=m.mobile_gate(self.run['gates'][0])['mark']), **more), device=device)
     def confirm(self, **more): plan = self.view()['plan']; return self.req('/api/groups/g1/tasks/confirm', dict(dict(tasks=[t['id'] for t in plan['tasks']], mark=plan['mark']), **more))
 
     def test_only_three_more_paths(self):
@@ -100,6 +101,49 @@ class MobileDecide(unittest.TestCase):
     def test_an_older_phones_stop_is_as_before(self):
         self.assertEqual(self.req('/api/groups/g1/stop', {})[0], 200); self.assertEqual(self.group['status'], 'idle')
 
+    def once(self):
+        """Revoked after the first check of a request, before the change it asks for."""
+        real = m.remote_device
+        def looked(*a): found = real(*a); self.store.data['remoteDevices'] = [d for d in self.store.data['remoteDevices'] if d['id'] != PHONE]; return found
+        return mock.patch.object(m, 'remote_device', side_effect=looked)
+
+    def test_a_plain_stop_from_a_phone_revoked_meanwhile_is_refused(self):
+        for raw in (b'{}', b''):
+            self.store.data['remoteDevices'] = [dict(id=PHONE, name='iPhone', createdAt=m.NOW(), lastSeenAt=m.NOW())]
+            with self.once(): self.assertEqual(self.req('/api/groups/g1/stop', None, raw=raw)[0], 401, raw)
+            self.assertEqual((self.group['status'], self.run['status']), ('running', 'running'), raw)
+        self.assertEqual(self.req('/api/groups/g1/stop', None, raw=b'', device=OTHER)[0], 401); self.store.data['remoteDevices'] = [dict(id=OTHER, name='iPhone', createdAt=m.NOW(), lastSeenAt=m.NOW())]
+        self.assertEqual(self.req('/api/groups/g1/stop', None, raw=b'', device=OTHER)[0], 200); self.assertEqual(self.group['status'], 'idle')
+
+    def test_nothing_a_phone_does_outlives_its_pairing(self):
+        # Every change a phone may ask for, revoked while it waited for the lock: 401, and Zook's data is as it was.
+        bot = self.bot; self.store.data['schedules'] = [dict(id='s1', name='x', content='x', botId=bot['id'], on=True, kind='daily', time='09:00')]
+        job = dict(id='j1', botId=bot['id'], status='running', messageId='m1', approvals=[dict(id='ap', name='shell', status='pending', text='x')], questions=[dict(id='qu', question='?', status='pending')], toolCalls=[]); self.store.data['jobs'].append(job)
+        bot['queue'] = [dict(id='w1', content='x', createdAt=m.NOW())]; m.ensure_chats(bot); chat = bot['chatId']; bots = len(self.store.data['bots'])
+        asks = [('POST', '/api/jobs/j1/cancel', {}), ('POST', '/api/approvals/ap', {'decision': 'approve'}), ('POST', '/api/questions/qu', {'answer': 'x'}), ('POST', '/api/chat', {'botId': bot['id'], 'content': '嗨'}),
+                ('DELETE', '/api/bots/%s/queue/w1' % bot['id'], None), ('POST', '/api/groups/g1/messages', {'content': '嗨'}), ('POST', '/api/groups/g1/stop', {}), ('POST', '/api/stop-all', {}), ('POST', '/api/quota/auto', {'every': 15}),
+                ('POST', '/api/mobile/bots', {'name': '新的'}), ('POST', '/api/mobile/schedules/s1', {'action': 'delete'}), ('POST', '/api/mobile/photos', {'data': '/9j/'}), ('POST', '/api/mobile/bots/%s/chats' % bot['id'], {'new': True}),
+                ('POST', '/api/groups/g1/tasks/confirm', {}), ('POST', '/api/groups/g1/gates/q1', {}), ('POST', '/api/groups/g1/continue', {})]
+        changing = [pattern for method, pattern in m.DEVICE_ALLOWED if method != 'GET']
+        self.assertEqual([p for p in changing if not any(m.re.fullmatch(p, path) for method, path, _ in asks)], [], 'a new one belongs here too')
+        said = len(bot['messages'])
+        for method, path, body in asks:
+            self.store.data['remoteDevices'] = [dict(id=PHONE, name='iPhone', createdAt=m.NOW(), lastSeenAt=m.NOW())]
+            with self.once(): self.assertEqual(self.req(path, body, method=method)[0], 401, path)
+        self.assertEqual((job['status'], job['approvals'][0]['status'], job['questions'][0]['status']), ('running', 'pending', 'pending')); self.assertEqual(self.group['status'], 'running'); self.assertEqual(self.group['messages'], [])
+        self.assertEqual((len(bot['messages']), len(bot['queue']), bot['chatId'], len(self.store.data['bots']), len(self.store.data['schedules'])), (said, 1, chat, bots, 1)); self.assertFalse((self.store.dir / 'uploads').exists() and list((self.store.dir / 'uploads').iterdir()))
+
+    def test_a_decision_opened_again_is_not_answered_from_an_old_screen(self):
+        item = self.gate(); old = self.view()['gates'][0]['mark']; self.assertEqual(len(old), 32); self.assertEqual(self.view()['gates'][0]['mark'], old)
+        item.update(status='timeout'); item.update(status='pending', since=9e9 + 1)  # 重試 on the Mac: the same id, asked again (taskcheck.py)
+        self.assertNotEqual(self.view()['gates'][0]['mark'], old); status, out = self.answer('A 方案', mark=old); self.assertEqual((status, '請重新整理' in out['error']), (409, True)); self.assertEqual(item['status'], 'pending')
+        for more in (dict(question='換一題？'), dict(options=['A 方案', 'C 方案']), dict(tasks=[1, 2])):
+            now = self.view()['gates'][0]['mark']; before = dict(item); item.update(more); self.assertEqual(self.answer('A 方案', mark=now)[0], 409, more); item.clear(); item.update(before)
+        for mark in (None, '', 5): self.assertEqual(self.answer('A 方案', mark=mark)[0], 409, mark)
+        self.assertEqual(self.req('/api/groups/g1/gates/q1', {'answer': 'A 方案'})[0], 409); self.assertEqual(item['status'], 'pending')  # none named: no app without it has the buttons
+        self.assertEqual(self.answer('A 方案')[0], 200); self.assertEqual(item['answer'], 'A 方案')
+        again = self.gate(); self.assertEqual(self.req('/api/groups/g1/gates/q1', {'answer': 'A 方案'}, device=None)[0], 200); self.assertEqual(again['status'], 'answered')  # the Mac's own page names none
+
     def test_a_pause_says_why(self):
         self.pause(why='主持人 小美 一直在其他對話中工作，討論先停在這裡；等它有空，在 Mac 上按「繼續」再往下做。')
         self.assertEqual(self.view()['resume']['text'], '主持人 小美 一直在其他對話中工作，討論先停在這裡。'); self.assertEqual(self.req('/api/groups/g1/continue', {'runId': 'r1'})[0], 202)
@@ -107,16 +151,16 @@ class MobileDecide(unittest.TestCase):
 
     def test_a_decision_is_made_from_its_options(self):
         item = self.gate(); shown = self.view()['gates']; self.assertEqual([(g['id'], g['question'], g['options'], g['note']) for g in shown], [('q1', '用哪個方案？', ['A 方案', 'B 方案'], '等這個決定的工作：1')])
-        self.assertEqual(self.req('/api/groups/g1/gates/q1', {'answer': '都不要'})[0], 400); self.assertEqual(item['status'], 'pending')
-        self.assertEqual(self.req('/api/groups/g1/gates/q1', {'answer': 'B 方案'})[0], 200); self.assertEqual((item['status'], item['answer']), ('answered', 'B 方案'))
-        self.assertEqual(self.req('/api/groups/g1/gates/q1', {'answer': 'A 方案'})[0], 409); self.assertEqual(item['answer'], 'B 方案'); self.assertEqual(self.view()['gates'], [])
+        self.assertEqual(self.answer('都不要')[0], 400); self.assertEqual(item['status'], 'pending')
+        self.assertEqual(self.answer('B 方案')[0], 200); self.assertEqual((item['status'], item['answer']), ('answered', 'B 方案'))
+        self.assertEqual(self.answer('A 方案')[0], 409); self.assertEqual(item['answer'], 'B 方案'); self.assertEqual(self.view()['gates'], [])
 
     def test_go_on_after_ten_rounds(self):
         self.gate(kind='checkpoint', options=[m.TASK_GO_ON, m.TASK_ENOUGH], tasks=[]); self.run['checkpoint'] = dict(state='asked', gate='q1')
         shown = self.view()['gates'][0]; self.assertEqual(shown['options'], [m.TASK_GO_ON]); self.assertIn('要結束請到 Mac 上選', shown['note'])
-        for answer in (m.TASK_ENOUGH, '別的', None): self.assertEqual(self.req('/api/groups/g1/gates/q1', {'answer': answer})[0], 403, answer)  # it ends the run: on the Mac only
+        for answer in (m.TASK_ENOUGH, '別的', None): self.assertEqual(self.answer(answer)[0], 403, answer)  # it ends the run: on the Mac only
         self.assertEqual((self.run['gates'][0]['status'], self.run['checkpoint']['state']), ('pending', 'asked')); self.assertIn('手機上可以選「繼續」', m.task_board_text(self.store, self.run))
-        self.assertEqual(self.req('/api/groups/g1/gates/q1', {'answer': m.TASK_GO_ON})[0], 200); self.assertEqual(self.run['checkpoint']['state'], 'going')
+        self.assertEqual(self.answer(m.TASK_GO_ON)[0], 200); self.assertEqual(self.run['checkpoint']['state'], 'going')
 
     def test_continue_only_what_is_on_the_screen(self):
         self.pause(); self.assertEqual(self.view()['resume']['runId'], 'r1')
@@ -130,15 +174,15 @@ class MobileDecide(unittest.TestCase):
         item = self.gate(); plan = self.view()['plan']; self.store.data['remoteDevices'] = [d for d in self.store.data['remoteDevices'] if d['id'] != PHONE]
         for device in (PHONE, 'c' * 32):
             self.assertEqual(self.req('/api/groups/g1/tasks/confirm', dict(tasks=['t1', 't2'], mark=plan['mark']), device=device)[0], 401)
-            self.assertEqual(self.req('/api/groups/g1/gates/q1', {'answer': 'A 方案'}, device=device)[0], 401)
+            self.assertEqual(self.answer('A 方案', device=device)[0], 401)
             self.assertEqual(self.req('/api/groups/g1/continue', {'runId': 'r1'}, device=device)[0], 401)
         self.assertEqual(item['status'], 'pending'); self.assertFalse(any(t['confirmed'] for t in self.run['tasks']))
-        self.assertEqual(self.req('/api/groups/g1/gates/q1', {'answer': 'A 方案'}, device=OTHER)[0], 200)  # the phone still paired
+        self.assertEqual(self.answer('A 方案', device=OTHER)[0], 200)  # the phone still paired
 
     def test_revoked_while_its_request_waits(self):
         item = self.gate(); real = m.remote_device
         def once(*a): found = real(*a); self.store.data['remoteDevices'] = []; return found  # revoked after the first check, before the change
-        with mock.patch.object(m, 'remote_device', side_effect=once): status = self.req('/api/groups/g1/gates/q1', {'answer': 'A 方案'})[0]
+        with mock.patch.object(m, 'remote_device', side_effect=once): status = self.answer('A 方案')[0]
         self.assertEqual((status, item['status'], self.store.data['remoteDevices']), (401, 'pending', []))
 
     def test_too_large_a_request_is_refused(self):

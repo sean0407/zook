@@ -313,7 +313,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.error(403, '禁止存取。')
                 # A paired device, reached through the relay. Checked on every request, so a revoked or expired device stops at once.
                 with store.lock: self.device = remote_device(store, device_id)
-                if not self.device: return self.error(401, '這台裝置尚未配對或已被撤銷。')
+                if not self.device: return self.error(401, DEVICE_GONE)
                 if not device_may(self.command, path): return self.error(403, '這個動作只能在 Mac 上進行。')
                 if path == '/api/remote/me': return self.respond(200, {'id': self.device['id'], 'name': self.device['name']})
             elif path.startswith('/api/remote/bridge/'): return self.error(403, '禁止存取。')
@@ -328,24 +328,26 @@ class Handler(BaseHTTPRequestHandler):
             if self.command == 'POST' and path == '/api/mobile/bots':
                 body = self.body()
                 with store.lock:
-                    again = create_seen(self, 'bots', body); bot = again or mobile_create_bot(store, body)
+                    device_still(store, self.device); again = create_seen(self, 'bots', body); bot = again or mobile_create_bot(store, body)
                     return self.respond(200 if again else 201, dict(id=bot['id'], name=bot['name'], duplicate=bool(again)))  # sent again: made once (#63)
             if path == '/api/mobile/schedules' and self.command == 'GET':
                 with store.lock: return self.respond(200, mobile_schedules(store))
             if len(parts) == 4 and parts[:3] == ['api', 'mobile', 'schedules'] and self.command == 'POST':
                 try:
-                    with store.lock: mobile_schedule_action(store, parts[3], self.body().get('action'))
+                    with store.lock: device_still(store, self.device); mobile_schedule_action(store, parts[3], self.body().get('action'))
                 except LookupError as exc: return self.error(404, str(exc))
                 except ValueError as exc: return self.error(400, str(exc))
                 return self.respond(200, {'ok': True})
             if path == '/api/mobile/photos' and self.command == 'POST':
                 if not mobile_photo_allowed(self.server, (self.device or {}).get('id', '')): return self.error(429, '照片傳得太頻繁，請稍後再試。')
-                try: return self.respond(201, mobile_photo(store, self.body()))
+                body = self.body()
+                with store.lock: device_still(store, self.device)
+                try: return self.respond(201, mobile_photo(store, body))
                 except ValueError as exc: return self.error(400, str(exc))
             if len(parts) == 5 and parts[:3] == ['api', 'mobile', 'bots'] and parts[4] == 'chats' and self.command == 'POST':
                 try:
                     with store.lock:
-                        bot = store.find('bots', parts[3])
+                        device_still(store, self.device); bot = store.find('bots', parts[3])
                         if not bot: return self.error(404, '找不到機器人。')
                         store.lock.watch(taken_back(self.command, parts)); mobile_chat_switch(store, bot, self.body())
                 except ValueError as exc: return self.error(400, str(exc))
@@ -409,7 +411,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, self.quota())
             if path == '/api/quota/detect' and self.command == 'POST' and not self.device:
                 self.body(); return self.respond(200, self.detect_usage())
-            if path == '/api/quota/auto' and self.command == 'POST': return self.respond(200, set_usage_detect(store, self.body().get('every')))  # 自動偵測, also from a paired phone
+            if path == '/api/quota/auto' and self.command == 'POST':  # 自動偵測, also from a paired phone
+                every = self.body().get('every')
+                with store.lock: device_still(store, self.device); return self.respond(200, set_usage_detect(store, every))
             if path == '/api/quota/auto' and self.command == 'GET': return self.respond(200, usage_detect_status(self.server))  # an open usage page asks whether to read again
             if path == '/api/quota/claude/refresh' and self.command == 'POST':
                 self.body()
@@ -466,7 +470,7 @@ class Handler(BaseHTTPRequestHandler):
             if parts[:2] == ['api', 'sync']: return sync_route(self, store, parts, path)
             if len(parts) == 5 and parts[:2] == ['api', 'bots'] and parts[3] == 'queue' and self.command == 'DELETE':
                 with store.lock:
-                    bot = store.find('bots', parts[2])
+                    device_still(store, self.device); bot = store.find('bots', parts[2])
                     if not bot: return self.error(404, '找不到機器人。')
                     return self.respond(200, {'ok': True}) if queue_cancel(store, bot, parts[4]) else self.error(409, '這則訊息已經送出了。')
             if len(parts) == 4 and parts[:2] == ['api', 'bots'] and parts[3] == 'intro' and self.command == 'POST':  # an older Bot's empty conversation opened
@@ -656,6 +660,7 @@ class Handler(BaseHTTPRequestHandler):
             if (path in ('/api/chat/redo', '/api/chat/resume') and self.command == 'POST') or (parts[:2] == ['api', 'bots'] and self.command in ('POST', 'PATCH')) or (len(parts) == 4 and parts[:2] == ['api', 'schedules']):
                 inventory = inventory_for(store, tokens=path not in ('/api/chat/redo', '/api/chat/resume'))  # a message only checks its Bot's choices; the reply signs in to connectors itself
             with store.lock:
+                device_still(store, self.device)  # everything below: approvals, answers, stops, a group's messages and work
                 store.lock.watch(taken_back(self.command, parts))  # undone when it cannot be saved (chatfiles.py)
                 if self.command == 'POST' and stop_missed(self.server, parts, self.stops, self.body): return self.error(409, STOPPED_FIRST)
                 if self.command == 'GET' and path == '/api/state':
@@ -904,6 +909,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not target.is_relative_to(self.server.assets) or not target.is_file(): return self.error(404, '找不到檔案。')
                 return self.respond(200, target.read_bytes(), mimetypes.guess_type(str(target))[0] or 'application/octet-stream')
             return self.error(404, '找不到資源。')
+        except DeviceGone as exc: return self.error(401, str(exc))
         except ValueError as exc: return self.error(400, str(exc))
         except (OSError, TypeError, KeyError) as exc: return self.respond(500, not_saved(self.command, parts, exc))  # chatfiles.py
     do_GET = dispatch; do_POST = dispatch; do_PATCH = dispatch; do_DELETE = dispatch

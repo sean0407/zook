@@ -41,6 +41,7 @@ def chat_take(app, body, device, key, box):
         inventory = inventory_for(store, tokens=False)  # a message only checks its Bot's choices; the reply signs in to connectors itself
         with store.lock:
             try: status, out = (409, {'error': STOPPED_FIRST}) if box['stops'] != stop_count(app) else chat_take_locked(app, body, device, inventory, key)  # 全部停止 (stopall.py)
+            except DeviceGone as exc: status, out = 401, {'error': str(exc)}
             except ValueError as exc: status, out = 400, {'error': str(exc)}
             except NotSaved as exc: status, out = 500, {'error': str(exc)}  # nothing of it is kept (failures.py)
             except Exception: traceback.print_exc()
@@ -59,7 +60,7 @@ def chat_take_answer(app, key, box, status, out):
         app.__dict__['intake_taking'].pop(key, None); box['done'].set()
     if told and status >= 300 and not out.get('duplicate'):
         if box.get('phone'): send_remember(app, key, dict(out, refused=status))  # the phone asks again with the same id to hear it did not go in (#190)
-        if out.get('moved'): return True  # its conversation is not the one open here: written into none
+        if out.get('moved') or status == 401: return True  # its conversation is not the one open here, or the phone was revoked: written into none
         try: chat_take_refused(app.store, box.get('body') or {}, out.get('error'))
         except Exception: traceback.print_exc()
     return True
@@ -67,7 +68,7 @@ def chat_take_answer(app, key, box, status, out):
 
 def chat_take_locked(app, body, device, inventory, once):
     """Store lock held. (status, answer) for the message: sent, put in line, joined the running reply, or refused."""
-    store = app.store
+    store = app.store; device_still(store, device)
     send_order_taken(app, body); bot = store.find('bots', body.get('botId'))
     if not bot: return 404, {'error': '找不到機器人。'}
     if device and isinstance(body.get('attachments'), list) and len(body['attachments']) > MOBILE_PHOTOS: return 400, {'error': '手機每則訊息最多 %d 張照片。' % MOBILE_PHOTOS}

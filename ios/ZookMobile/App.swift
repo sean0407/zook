@@ -11,7 +11,7 @@ struct ZookMobileApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(model)
-                .onOpenURL { url in if url.scheme == "zook", !model.pairingsUnreadable, model.macs.isEmpty { model.pendingCode = url.absoluteString } }   // once paired, another Mac joins only by scanning in 設定
+                .onOpenURL { url in if url.scheme == "zook", model.pairingProblem == nil, model.macs.isEmpty { model.pendingCode = url.absoluteString } }   // once paired, another Mac joins only by scanning in 設定
                 .onChange(of: phase) { _, new in model.scene(active: new == .active, background: new == .background) }
         }
     }
@@ -87,8 +87,9 @@ final class ChatDraft: ObservableObject {
 final class AppModel: ObservableObject {
     /// The paired Macs, in the user's order (「Mac 優先順序」).
     @Published private(set) var macs: [PairedMac] = []
-    /// The saved pairings cannot be read now: not shown as unpaired, and nothing is paired, changed or deleted meanwhile.
-    @Published private(set) var pairingsUnreadable = false
+    /// The saved pairings are not known: not shown as unpaired, and nothing is paired, changed or deleted meanwhile.
+    @Published private(set) var pairingProblem: PairingProblem?
+    private var startingOver = false   // the user chose 重新配對: the next pairing takes the place of a damaged list
     private let store = PairingStore(keychain: PhoneKeychain())
     @Published private(set) var states: [String: LinkState] = [:]
     /// All of them together: online while any Mac is.
@@ -164,9 +165,14 @@ final class AppModel: ObservableObject {
 
     /// Reads the saved pairings and connects; also 「再試一次」, and coming back to the App after they could not be read.
     func loadPairings() {
-        guard let saved = store.load() else { pairingsUnreadable = true; return }
-        pairingsUnreadable = false; macs = saved
+        do { macs = try store.load(); pairingProblem = nil } catch { pairingProblem = error as? PairingProblem ?? .unreadable; return }
         if !macs.isEmpty { connect() }
+    }
+
+    /// 「重新配對」 on damaged pairings, once the user has said so. The damaged list stays until a new pairing is made.
+    func startOver() {
+        guard pairingProblem == .damaged else { return }
+        forgetAll(); startingOver = true; pairingProblem = nil
     }
 
     /// One lasting connection to every paired Mac (the relay says which ones are on).
@@ -210,13 +216,13 @@ final class AppModel: ObservableObject {
         guard let link = links[id], let named = try? await ZookAPI(link: link).settings().mac, !named.isEmpty,
               let at = macs.firstIndex(where: { $0.id == id }), macs[at].name != named else { return }
         macs[at].name = named
-        _ = store.change { $0.map { var mac = $0; if mac.id == id { mac.name = named }; return mac } }   // not saved now: learned again next time
+        _ = try? store.change { $0.map { var mac = $0; if mac.id == id { mac.name = named }; return mac } }   // not saved now: learned again next time
     }
 
     private func forget(_ id: String) {
         links.removeValue(forKey: id)?.stop(); states[id] = nil; homes[id] = nil; noticeSeqs[id] = nil; heardAt[id] = nil; pins = pins.filter { $0.value.mac != id }
         macs.removeAll { $0.id == id }
-        _ = store.change { $0.filter { $0.id != id } }   // not saved now: that Mac refuses this phone again next time
+        _ = try? store.change { $0.filter { $0.id != id } }   // not saved now: that Mac refuses this phone again next time
         if macs.isEmpty { unpair() } else { updateState(); home = MacChoice.merge(homes, order: order, online: online) }
     }
 
@@ -275,7 +281,7 @@ final class AppModel: ObservableObject {
 
     /// 「Mac 優先順序」.
     func place(_ id: String, at place: Int) {
-        guard let saved = store.change({ PairingList.placing(id, at: place, in: $0) }) else { return }
+        guard let saved = try? store.change({ PairingList.placing(id, at: place, in: $0) }) else { return }
         macs = saved; connect()
         home = MacChoice.merge(homes, order: order, online: online)
     }
@@ -297,18 +303,23 @@ final class AppModel: ObservableObject {
     }
 
     func pair(code: String) async throws {
-        guard store.load() != nil else { throw LinkError.pairingFailed(PairingStore.unreadable) }   // before the code, which works once, is used
+        _ = try store.load(startingOver: startingOver)   // before the code, which works once, is used
         let name = UIDevice.current.name
         let made = PairedMac(credentials: try await ZookLink.pair(code: code, deviceName: name), name: "")
-        guard let saved = store.change({ PairingList.adding(made, to: $0) }) else { throw LinkError.pairingFailed(PairingStore.unreadable) }
+        let saved = try store.change(startingOver: startingOver) { PairingList.adding(made, to: $0) }
         links.removeValue(forKey: made.id)?.stop(); states[made.id] = nil; noticeSeqs[made.id] = nil   // the same Mac paired again: reconnect with the new keys
-        macs = saved
+        macs = saved; startingOver = false
         connect()
     }
 
     /// Unpairs this phone from every Mac. Pairings that cannot be deleted now are not shown as gone.
     func unpair() {
-        guard store.change({ _ in [] }) != nil else { pairingsUnreadable = true; return }
+        do { _ = try store.change { _ in [] } } catch { pairingProblem = error as? PairingProblem ?? .unreadable; return }
+        forgetAll()
+    }
+
+    /// Everything about the Macs that this phone holds while it runs.
+    private func forgetAll() {
         homeTask?.cancel(); homeTask = nil
         for link in links.values { link.stop() }
         links = [:]; states = [:]; homes = [:]; noticeSeqs = [:]; heardAt = [:]; pins = [:]; drafts = [:]
@@ -327,7 +338,7 @@ final class AppModel: ObservableObject {
         if background { leftAt = Date() }
         if active, LockPolicy.lockOnReturn(required: requireFaceID, away: leftAt.map { Date().timeIntervalSince($0) }) { locked = true }
         if active { leftAt = nil }
-        if active, pairingsUnreadable { loadPairings() }
+        if active, pairingProblem != nil { loadPairings() }
     }
 
     /// Face ID (or the device passcode) before anything is shown.

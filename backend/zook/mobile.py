@@ -137,6 +137,18 @@ def remote_device(store, device_id):
     return device
 
 
+DEVICE_GONE = '這台裝置尚未配對或已被撤銷。'
+
+
+class DeviceGone(Exception): pass
+
+
+def device_still(store, device):
+    """Lock held, before anything a phone asked for is changed: it may have been revoked while the request waited for the lock.
+    The handler answers 401. device None: the Mac itself."""
+    if device and not remote_device(store, device['id']): raise DeviceGone(DEVICE_GONE)
+
+
 # ---- What a group's work waits for the user to say, on the phone (L8): confirm the plan, answer a decision, go on. Nothing else: 重試,
 # 接受結果, 結束 and every setting stay on the Mac (DEVICE_ALLOWED).
 MOBILE_ACTION_BYTES = 16 * 1024  # one such request
@@ -174,10 +186,16 @@ def mobile_plan_view(store, run):
     return dict(mark=mobile_plan_mark(store, run), tasks=tasks, blocked=blocked) if tasks else None
 
 
+def mobile_gate_mark(g):
+    """This asking of a decision: 重試 on the Mac opens the same one again (taskcheck.py), and an answer from a screen shown before
+    that, or before its words changed, is not taken."""
+    return hashlib.sha256(json.dumps([g.get(k) for k in ('id', 'createdAt', 'since', 'kind', 'question', 'options', 'tasks')], ensure_ascii=False).encode('utf-8', 'surrogatepass')).hexdigest()[:32]
+
+
 def mobile_gate(g):
     """A decision as the phone shows it. At the check every TASK_CHECK_EVERY rounds only 繼續: 到此為止 ends the run, on the Mac only."""
     check = g.get('kind') == 'checkpoint'
-    return dict(id=g['id'], question=g['question'], options=[o for o in g['options'] if o == TASK_GO_ON] if check else g['options'],
+    return dict(id=g['id'], mark=mobile_gate_mark(g), question=g['question'], options=[o for o in g['options'] if o == TASK_GO_ON] if check else g['options'],
                 note='主持人已在上面整理進度和還差什麼。選「繼續」再做下一段；要結束請到 Mac 上選。' if check else '等這個決定的工作：' + '、'.join(str(n) for n in g.get('tasks') or []))
 
 
@@ -192,12 +210,11 @@ def mobile_awaiting(store, group):
 
 def mobile_group_refused(handler, store, group, parts):
     """Lock held. (status, why) when a paired phone may not do this to the group, None when it may (and always for the Mac itself).
-    Looked at again under the lock that makes the change: revoked meanwhile, or not what its screen shows any more."""
+    Looked at under the lock that makes the change, after device_still: not what its screen shows any more."""
     if not handler.device or len(parts) < 4 or parts[3] not in ('tasks', 'gates', 'continue', 'stop'): return None
     if parts[3] == 'stop' and (handler.headers.get('Content-Length') or '0') == '0': return None
     body = handler.body(MOBILE_ACTION_BYTES)
     if parts[3] == 'stop' and 'mark' not in body: return None  # the stop button (an older app has only that): whatever runs
-    if not remote_device(store, handler.device['id']): return 401, '這台裝置尚未配對或已被撤銷。'
     if parts[3] in ('tasks', 'stop'):
         plan = mobile_plan_view(store, group.get('taskRun'))
         if not plan or body.get('mark') != plan['mark']: return 409, '分工已經變了，請看過最新的內容再決定。'
@@ -205,6 +222,7 @@ def mobile_group_refused(handler, store, group, parts):
     if parts[3] == 'gates':
         item = next((g for g in (group.get('taskRun') or {}).get('gates') or [] if g['id'] == parts[4]), {}) if len(parts) == 5 else {}
         if item.get('kind') == 'checkpoint' and body.get('answer') != TASK_GO_ON: return 403, '要結束請到 Mac 上選。'
+        if item and body.get('mark') != mobile_gate_mark(item): return 409, '這個決定已經變了，請重新整理，看過最新的內容再選。'
     if parts[3] == 'continue':
         if set(body) - {'runId'}: return 403, '這個動作只能在 Mac 上進行。'  # 結束 (discard) forgets what is left
         shown = (mobile_awaiting(store, group)['resume'] or {}).get('runId')

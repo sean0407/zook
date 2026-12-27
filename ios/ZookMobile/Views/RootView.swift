@@ -7,7 +7,7 @@ struct RootView: View {
     var body: some View {
         Group {
             if model.locked { LockView() }
-            else if model.pairingsUnreadable { PairingUnreadableView { model.loadPairings() } }
+            else if let problem = model.pairingProblem { PairingProblemView(problem: problem, retry: model.loadPairings, startOver: model.startOver) }
             else if model.macs.isEmpty { PairView() }
             else { HomeView() }
         }

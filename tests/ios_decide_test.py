@@ -34,7 +34,7 @@ class PhoneReadsTheMac(unittest.TestCase):
 class PhoneSendsWhatItShows(unittest.TestCase):
     def test_the_calls(self):
         models = (CORE / 'Models.swift').read_text(encoding='utf-8'); chat = (ROOT / 'ios/ZookMobile/Views/ChatView.swift').read_text(encoding='utf-8')
-        self.assertIn('"mark": plan.mark', models); self.assertIn('["runId": shown.runId]', models)
+        self.assertIn('"mark": plan.mark', models); self.assertIn('["answer": option, "mark": gate.mark]', models); self.assertIn('["runId": shown.runId]', models)
         for word in ('"discard"', '/retry', '/accept'): self.assertNotIn(word, models + chat)
         self.assertIn('/stop", ["mark": plan.mark]', models); self.assertRegex(chat, r'PlanCard\(.*stop: \{ settle\(plan\.mark\)')
         settle = chat[chat.index('private func settle('):]; self.assertIn('guard ready, let api = api', settle[:settle.index('Task {')])  # only to the Mac the card came from
