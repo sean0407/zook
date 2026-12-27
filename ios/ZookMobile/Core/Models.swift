@@ -14,8 +14,11 @@ struct Home: Codable, Equatable {
 }
 
 struct ChatMessage: Codable, Identifiable, Equatable {
-    var id: String, role: String, content: String, status: String, createdAt: String?, botId: String?, botName: String?, note: String?, author: String?, attachments: Int?, options: [String]?
+    var id: String, role: String, content: String, status: String, createdAt: String?, botId: String?, botName: String?, note: String?, author: String?, attachments: Int?, options: [String]?, asked: [AnsweredQuestion]?
 }
+
+/// A question answered during a reply, on the Mac or here. An older Mac sends none.
+struct AnsweredQuestion: Codable, Identifiable, Equatable { var id: String, question: String, answer: String }
 
 /// A question a Bot asks in the middle of its work. Answering it approves nothing.
 struct BotQuestion: Codable, Identifiable, Equatable {
@@ -47,8 +50,20 @@ private struct UploadedPhoto: Codable { var id: String }
 struct GroupHeader: Codable, Equatable { var id: String, name: String }
 
 struct GroupConversation: Codable, Equatable {
-    var group: GroupHeader, members: [BotHeader], messages: [ChatMessage], running: Bool, speaking: [String], approvals: [Approval]
+    var group: GroupHeader, members: [BotHeader], messages: [ChatMessage], running: Bool, speaking: [String], approvals: [Approval], awaiting: GroupAwaiting?
 }
+
+/// What the group waits for the user to say. An older Mac sends none, and then nothing of it is shown.
+struct GroupAwaiting: Codable, Equatable {
+    var plan: GroupPlan?
+    var gates: [GroupGate]
+    var resume: GroupResume?
+}
+/// `mark` names the plan as shown: the Mac confirms only that one.
+struct GroupPlan: Codable, Equatable { var mark: String, tasks: [PlannedTask] }
+struct PlannedTask: Codable, Identifiable, Equatable { var id: String, n: Int, title: String, who: String, does: String, spec: String, doneWhen: String, cut: Bool }
+struct GroupGate: Codable, Identifiable, Equatable { var id: String, question: String, options: [String], note: String }
+struct GroupResume: Codable, Equatable { var runId: String, text: String }
 
 struct QuotaWindow: Codable, Equatable { var label: String, usedPercent: Double }
 struct ProviderQuota: Codable, Equatable { var windows: [QuotaWindow]? }
@@ -123,6 +138,10 @@ struct ZookAPI {
     func send(toGroup id: String, _ text: String, clientId: String = UUID().uuidString) async throws { try await post("/api/groups/" + id + "/messages", ["content": text, "clientId": clientId]) }
     func answer(_ question: String, _ text: String) async throws { try await post("/api/questions/" + question, ["answer": text]) }
     func decide(_ approval: String, approve: Bool) async throws { try await post("/api/approvals/" + approval, ["decision": approve ? "approve" : "deny"]) }
+    /// 「照這個做」 for the plan as shown, a decision's option, and 「繼續」 for the pause as shown: the Mac refuses anything that has moved on (409).
+    func confirm(_ plan: GroupPlan, group id: String) async throws { try await post("/api/groups/" + id + "/tasks/confirm", ["tasks": plan.tasks.map(\.id), "mark": plan.mark]) }
+    func decide(gate: String, _ option: String, group id: String) async throws { try await post("/api/groups/" + id + "/gates/" + gate, ["answer": option]) }
+    func resume(_ shown: GroupResume, group id: String) async throws { try await post("/api/groups/" + id + "/continue", ["runId": shown.runId]) }
     func providers() async throws -> [ProviderOption] { let list: ProviderList = try await get("/api/providers"); return list.providers }
     /// `provider` empty means the Mac's default model. Sent again with the same `clientId`, the Bot is made only once.
     func createBot(name: String, instructions: String, provider: String, color: String, shape: String, clientId: String) async throws {
