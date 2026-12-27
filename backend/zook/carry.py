@@ -9,9 +9,23 @@ NO_BACKUP = '前面可能已做過動作，所以沒有換備用模型。'
 LONG_WORDS = 200  # characters: a text this long before the last action is part of the answer, not 「我先看看檔案」
 SHORT_WORDS = 24  # and a shorter one, when this much of it says something (told_much) and its ending is short
 # A clause that only says what comes next, and a line of plain output that reports a failure instead of answering.
-ON_THE_WAY = re.compile(r"(?i)(?:好的?|了解|收到|沒問題|ok(?:ay)?|sure|got it)?\s*(?:(?:現在|接下來|接著|然後)(?:我|會|再|先|來|要|去)|(?:讓|由)我|我(?:現在|接下來|接著|這就)?(?:先|來|再|會|要|去|將|把|幫|正在|看|讀|查)|先(?!說|講)|再|正在|(?:first|next|now|then|and)?\s*(?:i['’]?(?:ll|m)\b|i (?:will|am|need|want)\b|let me\b|let['’]s\b)|(?:and )?then\b)")
-ERROR_LINE = re.compile(r'''(?i)[\s\[{"']*(?:[\w./-]+:\s*)?(?:(?:fatal|unexpected|[a-z]*)\s?(?:error|exception)\b|fatal:|panic:|traceback \(most recent|failed to\b|cannot\b|could not\b|unable to\b|something went wrong|segmentation fault|發生錯誤|錯誤[：:])''')
+ON_THE_WAY = re.compile(r"""(?ix)(?:好的?|了解|收到|沒問題|ok(?:ay)?|sure|got\ it)?\s*(?:
+    (?:現在|接下來|接著|然後)(?:我|會|再|先|來|要|去)|(?:讓|由)我|我(?:現在|接下來|接著|這就|馬上|立刻)?(?:先|來|再|會|要|去|將|把|幫|正在|看|讀|查)|先(?!說|講)|再|正在
+    |馬上|立刻|立即|(?:請)?稍(?:等|候)|等我|幫你|(?:處理|整理|檢查|完成|做|看|讀|查|跑)完(?:畢|成)?(?:之後|以後|後|再|就)
+    |(?:(?:first|next|now|then|and|so)\s+)*(?:i['’]?(?:ll|m)\b|i\ (?:will|am|need|want)\b|let\ me\b|let['’]s\b
+      |(?:looking|checking|reading|searching|running|opening|starting|working|fetching|reviewing|going|updating|writing|creating|testing|analyzing|looking|gathering|verifying)\b)
+    |(?:and\ )?then\b)""")
+# A line that reports a failure: a known form or a colon, after any time, [tag] or program name (ERROR_LEAD, taken off one by one).
+ERROR_LEAD = re.compile(r"""\[[^\]\n]{1,60}\]|\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d:\d\d\S*)?|\d\d:\d\d:\d\d\S*|[\w./@-]{1,60}:(?=\s)|[\s{"'*>|✖✗×❌-]+""")
+ERROR_TAG = re.compile(r'(?i)\[\s*(?:error|err|fatal|critical|panic|錯誤)\s*\]')
+ERROR_LINE = re.compile(r"""(?ix)(?:(?:fatal|unexpected|unhandled|uncaught|internal|server|api|network|runtime|authentication|connection|http)\s+){0,2}
+    (?:[\w.$]*(?:error|exception)|fatal|critical|panic)(?:\s+(?:code\s+)?[a-z]*\d+)?(?:\s*[\[(][^\])\n]{0,60}[\])])?["']?\s*[:：]
+    |npm\ err!|(?-i:ERROR|FATAL|CRITICAL)\s|traceback\ \(most\ recent|segmentation\ fault|(?:un(?:handled|caught))\b|(?:failed\ to|cannot|could\ not|unable\ to|something\ went\ wrong)\b
+    |(?:發生|出現)?(?:錯誤|異常)(?:訊息|代碼)?\s*[:：]|(?:登入|驗證|認證|授權|連線)(?:已)?(?:失敗|過期)|(?:尚未|還沒|未)登入""")
+STACK_LINE = re.compile(r"""\s*(?:throw\b|\^+\s*$|at\ \S.*[:(]|File\ ".*",\ line\ \d|(?:file://)?(?:~|\.{1,2}|[A-Za-z]:)?[/\\]\S*:\d+(?::\d+)?:?\s*$|Node\.js\ v\d)""", re.X)
 CJK = re.compile('[\u3400-\u9fff]')
+CJK_TROUBLE = re.compile('錯誤|失敗|異常|登入|過期|用完|用盡|已達|超過|拒絕')
+PLAIN_TAIL = 3000  # how much of the end of plain output is looked at for a failure
 # Built-in tools that only look, by the names the CLIs use. Anything else, a name not known too, may have changed something.
 LOOK_TOOLS = frozenset(('read', 'read_file', 'view_file', 'list_dir', 'list_directory', 'grep', 'grep_search', 'glob', 'find_by_name', 'web_search', 'search_web', 'web_fetch', 'read_url_content',
                         'readtoolcall', 'lstoolcall', 'greptoolcall', 'globtoolcall', 'semsearchtoolcall', 'readlintstoolcall', 'websearchtoolcall', 'webfetchtoolcall'))
@@ -101,24 +115,48 @@ def told_much(text):
     return sum(1 if CJK.match(c) else .5 for c in rest if c.isalnum()) >= SHORT_WORDS
 
 
+def mention(row):
+    """A line of an answer that only mentions a limit or a sign-in: Chinese words around it, none of them about trouble."""
+    return bool(CJK.search(row)) and not CJK_TROUBLE.search(row) and not error_line(row)
+
+
+def error_line(row):
+    row = row[:2000]
+    while True:
+        if ERROR_LINE.match(row) or ERROR_TAG.match(row): return True
+        lead = ERROR_LEAD.match(row)
+        if not lead: return False
+        row = row[lead.end():]
+
+
 def plain_parts(text):
-    """(what it answered, the error it ended with or ''): the output of a CLI Zook cannot take apart. The error is looked for only at
-    the end, from its first line on; a line of the answer that only mentions a limit or a sign-in (Chinese words around it) is not one."""
-    rows = str(text or '').split('\n'); at, plain = len(rows), 0
+    """(what it answered, the error it ended with or ''): the output of a CLI Zook cannot take apart. The error starts at the first line
+    near the end that reports one, with the lines a program prints before it (where it was thrown), and takes everything after it:
+    a few words of an answer may go with it, but an error is never shown as one."""
+    rows = str(text or '').split('\n'); at, near = len(rows), 0
     for i in range(len(rows) - 1, -1, -1):
         row = rows[i]
-        if ERROR_LINE.match(row) or len(row) <= 300 and not CJK.search(row) and classify_error(row) != 'unknown': at = i
-        elif CJK.search(row) and 'File "' not in row: break
-        elif row[:1].isspace() or not any(c.isalnum() for c in row): continue  # a step of a traceback, a bracket, an empty line
-        elif plain == 3: break
-        else: plain += 1  # what it says to do about it
+        if near > PLAIN_TAIL: break
+        if error_line(row) or len(row) <= 300 and classify_error(row) != 'unknown' and not mention(row): at = i
+        elif not STACK_LINE.match(row): near += len(row) + 1
+    for i in range(at - 1, -1, -1) if at < len(rows) else ():
+        if STACK_LINE.match(rows[i]): at = i
+        elif rows[i].strip() and not rows[i][:1].isspace(): break
     said = '\n'.join(rows[:at]).strip()
     return said if any(c.isalnum() for c in said) else '', '\n'.join(rows[at:]).strip()
 
 
 def plain_failure(parsed, code):
-    """What the ordinary output of such a CLI says about why it failed. One ended by a signal (128 + n through a shell) did not say."""
-    return '' if code < 0 or 128 < code < 160 else plain_parts(parsed['content'])[1]
+    """What the ordinary output of such a CLI says about why it failed: its end, without the lines that only mention a limit or a
+    sign-in. One ended by a signal (128 + n through a shell) did not say."""
+    return '' if code < 0 or 128 < code < 160 else '\n'.join(x for x in parsed['content'][-PLAIN_TAIL:].split('\n') if not mention(x))
+
+
+def plain_kept(text):
+    """Plain output as it is kept: no error, no key or password, and the home folder as ~ (a link to a file there still opens)."""
+    text = re.sub(r'[A-Za-z0-9_+/=-]{400,}', '[redacted]', plain_parts(text)[0][:MAX_PARTIAL])  # a token or a file as text; also far too slow for the patterns below
+    text = re.sub(r'(?i)(\bkey\s*=\s*)[^\s&"\',;]{6,}', r'\1[redacted]', hide_command_secrets(text))
+    return re.sub(re.escape(os.path.expanduser('~')) + r'(?![\w.-])', '~', text)
 
 
 def whole_reply(parsed):
@@ -141,7 +179,7 @@ def reply_notes(app, job, message, unfinished):
 
 def keep_words(job, parsed, readable):
     """Lock held, before a try ends as failed: what it had answered is kept with the words on screen (stream.py), so it is not lost."""
-    if not readable: parsed = dict(parsed, content=plain_parts(parsed['content'])[0])  # Gemini and the user's own CLIs
+    if not readable: parsed = dict(parsed, content=plain_kept(parsed['content']))  # Gemini and the user's own CLIs
     failure = parsed['content'] == parsed['error'].strip()  # what the CLI said about the failure is not part of the reply
     said = whole_reply(dict(parsed, content='') if failure else parsed)[0] if direct_reply(job) else ''
     if not said: return

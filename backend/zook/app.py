@@ -799,7 +799,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             with store.lock:
                 job = store.find('jobs', job_id)
                 message = str(exc) if isinstance(exc, RuntimeError) else '無法啟動 CLI。'
-                if job and job['status'] == 'running' and 'pipes' in locals() and provider.startswith(P.CUSTOM_PREFIX): job['mayHaveActed'] = True  # it ran, and Zook cannot see what it did: never done again by itself
+                if job and job['status'] == 'running' and 'pipes' in locals() and provider.startswith(P.CUSTOM_PREFIX): job.update(mayHaveActed=True, usedTools=True, **({'stallNow': dict(job['stallNow'], acted=True)} if job.get('stallNow') else {}))  # it ran, and Zook cannot see what it did: never done again by itself, by the task engine neither
                 if job and job['status'] == 'running' and (not final or job.get('resumeGone') or (job.get('errorKind') == 'context' and not job.get('compactTried') and can_compact(store, job))): self.attempt_errors[job_id] = message
                 elif job and job['status'] == 'running':
                     fail_reply(store, job, failed_after(job, message))

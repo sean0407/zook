@@ -85,6 +85,7 @@ class FallbackTest(unittest.TestCase):
                 message, job = self.ask('改檔案')
                 self.assertEqual((message['status'], log.read_text()), ('failed', 'mine\n')); self.assertNotIn('fallback', job)
                 self.assertIn(word, job['error']); self.assertIn('可能已做過動作，所以沒有換備用模型', job['error']); self.assertTrue(job['mayRepeat'])
+                self.assertTrue(job['usedTools'])  # so the task engine does not try the part again by itself either (taskcheck.py)
 
     def test_a_custom_cli_that_never_started_is_handed_to_the_backup(self):
         path = self.custom(); path.write_text('#!/nowhere/python\n')  # there, but it cannot be started

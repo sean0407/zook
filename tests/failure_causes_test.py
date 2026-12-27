@@ -209,6 +209,7 @@ if m == 'words': fail('Segmentation fault', 139, '條款寫著 usage limit 為�
 if m == 'stdout': fail('warning: an option is deprecated', 1, 'Error: Not logged in')
 if m == 'partial': fail(' ', 1, '報告寫到一半，共有三個重點。')
 if m == 'partial-error': fail('', 1, '報告寫到一半，共有三個重點。\nError: Rate limit reached')
+if m == 'secrets': fail('', 1, '報告在 %s/報告.md\nkey=FAKEfake1234567890\nAuthorization: Bearer FAKEfake1234567890' % os.path.expanduser('~'))
 if m == 'about': fail('', 1, '條款寫著 usage limit 為每月 100 次，若顯示 not logged in 請重新整理')
 if m in ('killed', 'shell-killed'):
     print('Error: Not logged in', flush=True)
@@ -326,6 +327,13 @@ class ReplyTest(unittest.TestCase):
                     message = next(b for b in self.req('GET', '/api/state')[1]['bots'] if b['id'] == bot['id'])['messages'][-1]
                     self.assertEqual((job['status'], job['errorKind'], message['content']), ('failed', kind, kept)); self.assertNotIn('尚未登入', job['error'])
                     self.assertEqual(message.get('note'), '這則回覆可能沒有完成' if kept else None)
+
+    def test_keys_in_what_is_kept_reach_neither_the_record_nor_the_phone(self):
+        bot = self.req('POST', '/api/bots', {'name': 'G', 'provider': 'gemini'})[1]; self.mode(gemini='secrets'); job = self.ask(bot=bot)
+        views = [json.dumps(job, ensure_ascii=False)] + [json.dumps(self.req('GET', path)[1], ensure_ascii=False) for path in ('/api/state', '/api/mobile/bots/' + bot['id'])]
+        self.stop(); kept = [p.read_bytes().decode('utf-8', 'replace') for p in (self.root / 'data').rglob('*') if p.is_file()]; views.append(' '.join(kept))
+        for view in views: self.assertNotIn('FAKEfake', view); self.assertNotIn(os.path.expanduser('~') + '/報告.md', view)
+        self.assertIn('~/報告.md', views[1]); self.assertTrue(any('FAKE' not in x and '[redacted]' in x for x in kept))
 
     def test_an_empty_answer_is_said_in_plain_words(self):
         self.mode(codex='silent')

@@ -84,15 +84,32 @@ class ReadingTest(unittest.TestCase):
                      'Revenue grew 12% in the first quarter, costs fell 4%, and stock runs out in May. Order two hundred units.'):
             for kind, said in told(text).items(): self.assertEqual(said, (text + '\n\n已記住。', False), (kind, text))
         for text in ('我來看一下專案的結構，然後我會讀設定檔，再確認測試有沒有通過。', '好的，讓我先查看資料夾裡的檔案，接著我會整理成表格給你。',
-                     "I'll look at the files first, then check the configuration and run the tests.", 'Let me read the report. Now I will write the summary file.'):
+                     '沒問題，馬上幫你處理這份報告，處理完畢之後立刻回覆給你，請稍等一下。', 'Sure, I will check. Looking at the configuration files and the test output to see what fails.',
+                     'Now checking the configuration files and the logs of the last three runs.', "I'll look at the files first, then check the configuration and run the tests.", 'Let me read the report. Now I will write the summary file.'):
             for kind, said in told(text).items(): self.assertEqual(said, ('已記住。', False), (kind, text))
         for said in told(SHORT, LONG).values(): self.assertEqual(said, (LONG, False))  # a long ending is the answer itself
 
     def test_the_error_at_the_end_of_plain_output_is_told_from_the_reply(self):
         for reply, error in ((SHORT, ''), (SHORT, 'Error: boom'), (SHORT + '\n\n第二段', 'Error: Not logged in\nRun mycli login to continue.'), ('', 'You have hit your usage limit.'),
                              (SHORT, 'Traceback (most recent call last):\n  File "x.py", line 1, in <module>\nValueError: boom'), ('', '{\n  "error": {\n    "message": "Rate limit reached"\n  }\n}'),
-                             ('條款寫著 usage limit 為每月 100 次，若顯示 not logged in 請重新整理', ''), ('Error: 這是範例裡的一行\n' + SHORT, ''), ('Error: 範例\n重點：\n  - 第一點\n  - 第二點', ''), ('Error: 範例\n  - 第一點\n  - 第二點', ''), (SHORT, 'mycli: error: connection refused')):
+                             ('條款寫著 usage limit 為每月 100 次，若顯示 not logged in 請重新整理', ''), (SHORT + '\nThe error was caused by a stale cache.', ''), ('Error handling was improved.\nErrors found: 3', ''),
+                             (SHORT, 'Error: Not logged in\nOne.\nTwo.\nThree.\nFour.\nRun mycli login.'), (SHORT, 'Error: Not logged in\n請執行 mycli login'), (SHORT, '登入失敗：not logged in\n請重新登入'),
+                             (SHORT, '2026-12-27T10:00:00.123Z ERROR could not reach the service'), (SHORT, '[10:00:00] [error] boom'), (SHORT, '[mycli] Error: boom'), (SHORT, 'npm ERR! boom'),
+                             (SHORT, "/opt/app/main.js:12\n    throw new Error('boom');\n    ^\n\nError: boom\n    at run (/opt/app/main.js:12:9)\n\nNode.js v20.1.0"), (SHORT, 'mycli: error: connection refused')):
             said, failure = M.plain_parts((reply + '\n' + error).strip()); self.assertEqual((said, bool(failure)), (reply, bool(error)), (reply, error)); self.assertTrue(failure.endswith(error[-20:]))
+
+    def test_every_reason_once_read_from_plain_output_still_is(self):
+        said = [p for kind, phrases in M.ERROR_PHRASES for p in phrases]
+        for phrase in said:
+            for text in ('Error: %s', '%s', SHORT + '\nError: %s\nOne.\nTwo.\nThree.\nFour.\nFive.', 'Error: %s\n請執行 mycli login', '{"error": {"message": "%s"}}', '[x] 12:00:01 %s\n\n' + 'more\n' * 300, '發生錯誤，%s，請重新登入', 'long ' * 100 + '%s'):
+                text = text.replace('%s', phrase); self.assertEqual(M.classify_error(M.plain_failure(dict(content=text), 1)), M.classify_error(text[-3000:]), text[:200])
+
+    def test_keys_and_the_home_folder_are_not_kept(self):
+        fake = 'FAKEfake1234567890'; home = os.path.expanduser('~')
+        text = '結果在 %s/報告.md\nkey=%s\napi_key: %s\nAuthorization: Bearer %s\nhttps://x.test/a?key=%s' % (home, fake, fake, fake, fake)
+        job = dict(id='keys', chatId='c', messageId='m'); self.addCleanup(M.PARTIALS.pop, 'keys', None)
+        M.keep_words(job, M.parse_cli_output('plain', text), False); kept = M.PARTIALS['keys']['text']
+        self.assertNotIn(fake, kept); self.assertNotIn(home, kept); self.assertIn('結果在 ~/報告.md', kept)
 
     def test_an_ending_without_words_uses_what_came_before(self):
         parsed = M.parse_cli_output('grok', lines(grok_says('答案是 42。'), grok_uses('write'), GROK_END))
