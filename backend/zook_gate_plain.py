@@ -189,14 +189,6 @@ class _Found(str):
     """A path the disk gave (a link followed, a wildcard's match, a folder's list): its $, ` or ~ is a letter of the name, never read again."""
 
 
-class _Filled(str):
-    """A place looked at because a folder in '…' ($HOME/a) could be meant filled in: what is asked goes by it, the card says where it is as written (said)."""
-
-
-def _filled_in(path, said):
-    out = _Filled(path); out.said = said; return out
-
-
 def _found(path):
     return _Found(path) if set(path) & set('$`~\'"') or path != path.strip() or path[:1] == '@' else path
 
@@ -217,7 +209,6 @@ def _where_plain(path):
     if isinstance(path, _Unplaced): return '「%s」（資料夾要執行時才知道）' % mid(str(path).strip('"\''), 60)
     if isinstance(path, _Found): return _place_said(path)
     if isinstance(path, _Single): return _place_said(_abs_single(path))
-    if isinstance(path, _Filled) and '://' not in path: return _place_said(path.said)
     text = str(path or '').strip('"\'').replace('\\$', '$')  # \$ inside sh -c "…" is a $ once the inner shell reads it
     if '$' in text or '`' in text:
         known = None if '$ZOOKSUB' in text else _resolve(text)  # what $( … ) prints is not known here

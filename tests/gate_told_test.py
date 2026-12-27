@@ -44,10 +44,10 @@ class Told(unittest.TestCase):
 
     def test_the_sites_are_said_with_the_proxy(self):
         unseen = '（目的地看不出來）'
-        for line, *shown in (('all_proxy="$(pbpaste)" curl https://example.com/a', 'example.com'), ('all_proxy="$(pbpaste)" curl example.org/a', 'example.org'), ('all_proxy="$(pbpaste)" curl -o c.txt https://a.example/1 --url https://b.example/2', 'a.example、b.example'),
-                             ('all_proxy="$(pbpaste)" curl https://a.example https://b.example https://c.example https://d.example', 'a.example、b.example、c.example 等 4 個'), ('export https_proxy="$(cat p)"; wget -O c.tar.gz https://example.com/a', '到 example.com，'),
-                             ('U=https://example.com; all_proxy="$(pbpaste)" curl "$U/a"', 'example.com'), ('all_proxy="$(pbpaste)" curl "$U"', '要執行時才知道）（'), ('all_proxy="$(pbpaste)" curl https://a.example "$U"', 'a.example', '目的地要執行時才知道'),
-                             ('all_proxy="$(pbpaste)" curl https://a.example https://b.example https://c.example "$U"', 'a.example', '目的地要執行時才知道', '等 4 個'), ('all_proxy="$(pbpaste)" curl -x http://p.example:1 https://a.example', 'a.example', 'p.example'), ('all_proxy="$(pbpaste)" curl --connect-to ::e.example: https://a.example', 'a.example', 'e.example'),
+        for line, *shown in (('all_proxy="$(pbpaste)" curl https://example.com/a', 'example.com'), ('all_proxy="$(pbpaste)" curl example.org/a', unseen), ('all_proxy="$(pbpaste)" curl -o c.txt https://a.example/1 --url https://b.example/2', 'a.example、b.example'),
+                             ('all_proxy="$(pbpaste)" curl https://a.example https://b.example https://c.example https://d.example', 'a.example、b.example、c.example 等 4 個'), ('export https_proxy="$(cat p)"; wget -O c.tar.gz https://example.com/a', '網站 example.com，'),
+                             ('U=https://example.com; all_proxy="$(pbpaste)" curl "$U/a"', 'example.com'), ('all_proxy="$(pbpaste)" curl "$U"', unseen), ('all_proxy="$(pbpaste)" curl https://a.example "$U"', 'a.example', '可能還有看不出來的目的地'),
+                             ('all_proxy="$(pbpaste)" curl https://a.example https://b.example https://c.example "$U"', 'a.example', '可能還有看不出來的目的地'), ('all_proxy="$(pbpaste)" curl -x http://p.example:1 https://a.example', 'a.example', 'p.example'), ('all_proxy="$(pbpaste)" curl --connect-to ::e.example: https://a.example', 'a.example', 'e.example'),
                              ('all_proxy="$(pbpaste)" git clone https://github.com/a/b', 'github.com'), ('all_proxy="$(pbpaste)" git pull', unseen), ('all_proxy="$(pbpaste)" python3 a.py', unseen), ("all_proxy=\"$(pbpaste)\" bash -c 'curl https://example.com/a'", 'example.com'),
                              ('all_proxy="$(pbpaste)" http GET https://example.com/a', 'example.com'), ('all_proxy="$(pbpaste)" curl https://me:word@example.com/t0ken?k=v', 'example.com')):
             said = ' '.join(t for k, t in decide(line)[2] if k == 'send')
@@ -64,7 +64,21 @@ class Told(unittest.TestCase):
         self.assertNotIn('可能還有', said('all_proxy="$(pbpaste)" python3 a.py'))
         far = ['https://' + '.'.join([c * 60] * 4) + '.example' for c in 'abcd']  # as long as a name can be: still asked, never refused for it
         for line in ('curl ' + far[0], 'curl ' + ' '.join(far), 'curl -x %s --connect-to ::%s: %s' % (far[1], far[2][8:], far[0]), 'git clone ' + far[0], 'curl %s; all_proxy="$(pbpaste)" curl %s' % (far[0], far[0])):
-            text = [t for k, t in decide('all_proxy="$(pbpaste)" ' + line)[2] if k == 'send']; self.assertTrue(text and all(len(t) <= g.MAX_TITLE for t in text), line); self.assertIn('aaaa…', text[0]); self.assertIn('可能還有看不出來的目的地', text[0])
+            text = [t for k, t in decide('all_proxy="$(pbpaste)" ' + line)[2] if k == 'send']; self.assertTrue(text and all(len(t) <= g.MAX_TITLE for t in text), line); self.assertIn('…', text[0]); self.assertIn('可能還有看不出來的目的地', text[0])
+
+    def test_a_sending_said_already_keeps_its_words_and_the_proxy_is_added(self):
+        for line, kept in (('https_proxy="$(pbpaste)" wget --post-data=x https://example.com/a', '到 example.com'), ('all_proxy="$(pbpaste)" scp a.txt h.example:/x', 'a.txt 到 h.example'), ('all_proxy="$(pbpaste)" git push https://github.com/a/b main', '到 github.com'),
+                           ("export all_proxy=\"$(pbpaste)\"; bash -c 'curl -d x https://a.example'", '到 a.example'), ('all_proxy="$(pbpaste)" curl -d x https://a.example', '到 a.example')):
+            said = [t for k, t in decide(line)[2] if k == 'send']; self.assertIn(kept, said[0], line); self.assertRegex(' '.join(said), '可能會經過要執行時才知道的代理主機|經過 （目的地要執行時才知道）', line)
+
+    def test_only_addresses_with_a_scheme_are_called_sites(self):
+        for line in ('wget --output-document report.txt https://a.example/x', 'wget -O report.txt https://a.example/x', 'curl -o report.txt https://a.example/x', 'http --output report.txt GET https://a.example/x'):
+            said = ' '.join(t for k, t in decide('https_proxy="$(pbpaste)" ' + line)[2]); self.assertIn('a.example', said, line); self.assertNotIn('report.txt', said, line); self.assertIn('可能還有看不出來的目的地', said, line)
+
+    def test_long_names_that_read_alike_are_counted(self):
+        far = ['https://%s.%sabcdefghijklmnopqrstuvwxyz.com' % ('a' * 60, x) for x in ('one', 'two', 'three')]
+        said = lambda *urls: ' '.join(t for k, t in decide('all_proxy="$(pbpaste)" curl ' + ' '.join(urls))[2])
+        self.assertIn('另有名稱太長的網站 1 個', said(*far[:2])); self.assertIn('另有名稱太長的網站 2 個', said(*far)); self.assertNotIn('另有名稱', said(far[0], far[0]))
 
     def test_a_proxy_that_is_plain_is_as_before(self):
         for line in ('https_proxy=http://127.0.0.1:8080 curl https://example.com/a', 'https_proxy="$PROXY" curl https://example.com/a', 'P=http://127.0.0.1:8080; https_proxy=$P curl https://example.com/a', 'no_proxy="$(cat p)" curl https://example.com/a',
@@ -155,10 +169,12 @@ class NamesWithADollar(unittest.TestCase):
         self.assertNotIn('/Users/x/work/$OUT', self.said('Bash', {'command': 'OUT=/tmp/z; rm "$OUT"\'$x\''}))
 
     def test_a_cd_in_single_quotes_is_not_filled_in(self):
-        for line, where in (("cd '$HOME/.ssh' && rm config", '/Users/x/work/$HOME/.ssh/config'), ("cd '$HOME/a' && rm b", '/Users/x/work/$HOME/a/b'), ("cd '$HOME/a' && rm '$HOME/b'", '/Users/x/work/$HOME/a/$HOME/b'), ("cd '/x/$HOME' && rm ../b", '/x/b'), ("pushd '${TMPDIR}' && rm b", '/Users/x/work/${TMPDIR}/b')):
-            said = self.said('Bash', {'command': line}); self.assertIn('刪除檔案 ' + where, said, line); self.assertNotIn('~/', said, line)
-        for line in ("cd '$HOME/a' && cd b && rm c", "cd $HOME/a && cd '$HOME/b' && rm c", 'cd \\$HOME/a && rm c'): self.assertIn('資料夾要執行時才知道', self.said('Bash', {'command': line}), line)
-        for line in ('cd "$HOME/a" && rm b', 'cd $HOME/a && rm b', 'sh -c "cd \'$HOME/a\' && rm b"', 'sh -c \'cd "$HOME/a" && rm b\''): self.assertIn('刪除檔案 ~/a/b', self.said('Bash', {'command': line}), line)
+        for line in ("cd '$HOME' && rm b", "cd '$HOME'; rm b", "cd '$HOME/.ssh' && rm b", "cd '$HOME/a' && rm '$HOME/b'", "cd '/x/$HOME' && rm ../b", "pushd '${TMPDIR}' && rm b", "cd '`x`' && rm b", "(cd '$HOME/a' && rm b)", "cd /tmp && cd '$HOME' && rm b",
+                     "cd '$HOME/a' && cd b && rm c", "cd $HOME/a && cd '$HOME/b' && rm c", 'cd \\$HOME/a && rm c', "cd '~/a' && rm b", 'cd "~/a"; rm b', 'cd \\~/a && rm b', 'cd ~"/a" && rm b', "D='$HOME/a'; cd \"$D\" && rm b", 'sh -c \'cd "~/a"; rm b\'', 'HOME=/x; cd ~/a && rm b', 'sh -c "cd \'$HOME/a\' && rm b"', 'HOME=/x; cd && rm b'):
+            said = self.said('Bash', {'command': line}); self.assertIn('（資料夾要執行時才知道）', said, line); self.assertNotIn('刪除檔案 ~', said, line); self.assertNotIn('刪除檔案 /', said, line)
+        self.assertTrue(self.said('Bash', {'command': "cd '~/a'; echo x > b"}))
+        for line in ('cd "$HOME/a" && rm b', 'cd $HOME/a && rm b', 'cd ~/a && rm b', 'sh -c \'cd "$HOME/a" && rm b\''): self.assertIn('刪除檔案 ~/a/b', self.said('Bash', {'command': line}), line)
+        self.assertIn('刪除檔案 /Users/x/work/c', self.said('Bash', {'command': "(cd '$HOME/a'); rm c"}))
         self.assertIn('刪除檔案 /tmp/b', self.said('Bash', {'command': "cd '$HOME/a' && rm /tmp/b"}))
 
     def test_held_to_folders_both_places_are_inside(self):

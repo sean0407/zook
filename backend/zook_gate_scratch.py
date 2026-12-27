@@ -39,6 +39,7 @@ def _line_folders(whole):
         if words[0] == 'popd': return None
         if words[0] in ('cd', 'pushd', 'chdir'):
             rest = [w for w in words[1:] if not re.fullmatch(r'-[LPe@]+', w)]
+            if any(map(_not_filled, rest)): return None
             where = _cd_word(whole, rest[0]) if rest else '~'  # D="/work"; cd "$D" (#416)
             if where == '-' or set(where) & set('$`*?[]{}\\'): return None
             where = _expand(where)

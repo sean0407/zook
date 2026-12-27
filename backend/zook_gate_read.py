@@ -447,6 +447,18 @@ def _piped_on(f, k):
     return bool(re.match(r'\|(?!\|)', f['joins'][k + 1])) if k + 1 < len(f['joins']) else False
 
 
+HOME_QUOTED = re.compile(r"""['"\\]~|~[\w.-]*['"\\]|='[^']*[$`]""")  # "~/a", '~', ~"/a", D='$HOME/a'
+
+
+def _not_filled(word):
+    """A cd's folder with a $ in '…' or after \\, or a ~ in quotes: no shell fills it in, or only another one does. Where it leads is not guessed."""
+    return isinstance(word, _Literal) or (word[:1] == '~' or '$' in word) and any(HOME_QUOTED.search(x) for x in _LINES)
+
+
+def _home_set():
+    return any(re.search(r'(?<![\w$])HOME=', x) for x in _LINES)
+
+
 def _walk(f, k):
     """Where the commands after the k-th one of the line run."""
     raw = _redirects(f['parts'][k])[0]; where = f['where']
@@ -468,7 +480,9 @@ def _walk(f, k):
     if _piped_on(f, k): return where  # cd x | …: a shell of its own
     if f['groups']: f['groups'][-1][2] = True
     if _PIPE.search(f['joins'][k]): return None  # … | cd x: bash runs it apart, zsh does not
-    rest = _filled([w for w in words[1:] if not re.fullmatch(r'-[LPeq@]+|--', w)])
+    rest = [w for w in words[1:] if not re.fullmatch(r'-[LPeq@]+|--', w)]
+    if any(map(_not_filled, rest)) or (not rest or rest[0][:1] == '~') and _home_set(): return None
+    rest = _filled(rest)
     to = _expand(rest[0]) if rest else HOME
     if len(rest) > 1 or to[:1] in ('-', '+', '', '~') or set(to) & set('$`*?[]{}\\') or GLUED in to: return None
     if not os.path.isabs(to):
@@ -491,33 +505,16 @@ def _elsewhere(f):
     return any(re.match(r'-C|--(?:chdir|directory|cwd|cd|dir|prefix)(?:=|$)', w) for w in raw[:len(raw) - len(_start(raw))])
 
 
-def _cd_as_written(where):
-    """Where the command runs, for the card, when where is what a cd's folder in '…' or after \\ would be filled in: as it is written, when
-    that is the line's only cd; None when it cannot be told."""
-    if where is None or where == _CWD[0] or not _PLAIN[0]: return where
-    odd, one = [], None
-    for f in _AT:
-        if 'odd' not in f: f['odd'] = [w for p in f['parts'] for s in [_start(_redirects(p)[0])] if s[:1] and s[0] in ('cd', 'pushd', 'chdir') for w in s[1:] if isinstance(w, _Literal) and (isinstance(w, _Single) or f is _AT[0])]
-        odd += f['odd']
-    if not odd: return where
-    if len(odd) == 1 and isinstance(odd[0], _Single) and _cds() == 1: one = _Found(os.path.normpath(_abs_single(odd[0])))
-    return one
-
-
-def _cds():
-    return sum(len(CD_WORDS.findall(x)) for x in _LINES)
-
-
 def _placed(paths):
     """The paths as the command being read finds them, after the line's cds: what the card names is what is changed."""
     out = []
     moved = bool(_AT) and _elsewhere(_AT[-1])
     for p in paths:
-        if _AT and isinstance(p, _Single): where = None if moved else _cd_as_written(_here()); out.append(_Unplaced(p) if where is None and not os.path.isabs(p) else _Single(os.path.join(where or '/', p))); continue
-        home = str(p).startswith('~') and any(re.search(r'(?<![\w$])HOME=', x) for x in _LINES)
+        if _AT and isinstance(p, _Single): where = None if moved else _here(); out.append(_Unplaced(p) if where is None and not os.path.isabs(p) else _Single(os.path.join(where or '/', p))); continue
+        home = str(p).startswith('~') and _home_set()
         if not _AT or not p or '://' in p or set(p) & set('$`') or os.path.isabs(_expand(p)) and not home: out.append(p); continue
-        where = None if home or moved else _cd_as_written(_here())
-        out.append(_Unplaced(p) if where is None else p if where == _CWD[0] else (_Found if isinstance(where, _Found) else str)(os.path.join(where, _expand(p))))
+        where = None if home or moved else _here()
+        out.append(_Unplaced(p) if where is None else p if where == _CWD[0] else os.path.join(where, _expand(p)))
     return out
 
 
