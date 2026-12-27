@@ -62,7 +62,8 @@ class MineTest(unittest.TestCase):
         before = self.safeties(self.a), self.safeties(self.b)
         self.assertTrue(self.a.join('mine')['on']); self.is_a(self.a)
         self.rounds(4); self.is_a()
-        self.assertEqual((self.safeties(self.a), self.safeties(self.b)), (before[0] + 2, before[1] + 1))  # A its own and B's, B its own, once
+        self.assertEqual((self.safeties(self.a), self.safeties(self.b)), (before[0] + 1, before[1] + 1))  # each what it had itself, once
+        self.assertEqual([len(self.theirs(m)) for m in (self.a, self.b)], [1, 0])  # and A also what B had
         self.assertFalse(self.a.m.sync_view(self.a.store)['restored']); self.assertNotIn('mine', self.a.store.data['sync'])
         self.assertFalse(any(self.a.sync()[k] or self.b.sync()[k] for k in ('took', 'conflicts')))  # settled
         self.b.save(lambda d: d['knowledge'][0].update(content='更晚的')); self.rounds()
@@ -153,6 +154,7 @@ class MineTest(unittest.TestCase):
     def third(self):
         c = Mac(self.root, 'c', self.folder); self.addCleanup(lambda: c.app.server_close()); c.join('replace'); self.rounds(1); return c
 
+    def theirs(self, mac): return [x['name'] for x in mac.m.backup_list(mac.store) if x['kind'] == 'sync']
     def file(self, mac): return self.folder / ('zook-sync-%s.json' % mac.store.data['sync']['deviceId'])
     def note(self, mac, text): mac.save(lambda d: mac.item('knowledge', 'k').update(content=text))
     def words(self, mac): return sum(mac.said('x'), [])
@@ -224,7 +226,7 @@ class MineTest(unittest.TestCase):
 
     def test_what_every_other_mac_had_can_be_put_back(self):
         self.spoil(); self.restore(); self.a.join('mine'); self.is_a(self.a)
-        names = [x for x, label in self.a.m.backup_labels(self.a.store).items() if '同步前' in label]; self.assertEqual(len(names), 1)
+        names = self.theirs(self.a); self.assertEqual(len(names), 1)
         with self.a.store.lock: self.a.m.backup_restore(self.a.app, names[0])
         self.assertEqual(self.a.item('knowledge', 'k')['content'], '壞的'); self.assertEqual(self.a.bot('x')['instructions'], '壞的指示'); self.assertEqual(self.a.said('x'), [['一', '二', '之後說的']])
         self.assertEqual(self.a.store.data['settings']['rules'], '壞的規則'); self.assertIsNotNone(self.a.bot('only'))
@@ -250,6 +252,89 @@ class MineTest(unittest.TestCase):
         self.assertIn('沒有讀到', draw(dict(b, others=[]), 1)); self.assertIn('[mine|mine,merge]', draw(dict(b, others=[]), 1))
         self.assertIn('還讀不到', draw(dict(b, others=[], unread=1), 1))
         self.assertIn('if (!found.others.length && !state.sync?.restored)', JS)
+
+    def ask_mine(self):
+        with self.a.store.lock: self.a.m.sync_join(self.a.store, str(self.folder), False, True)
+
+    def test_no_backup_of_the_round_is_dropped(self):
+        self.spoil(); self.restore(); first = [x['name'] for x in self.a.m.backup_list(self.a.store) if x['kind'] == 'safety'][0]; whole = json.loads(self.file(self.b).read_text())
+        for n in range(11): whole['device']['name'] = 'Mac %d' % n; (self.folder / ('zook-sync-%016x.json' % (n + 1))).write_text(json.dumps(whole))
+        self.ask_mine()
+        with mock.patch.object(self.a.m, 'sync_mine', side_effect=RuntimeError('stopped')), self.assertRaises(RuntimeError): self.a.sync()
+        made = self.theirs(self.a); self.assertEqual(len(made), 12)
+        for name in made[:2]: self.a.m.backup_path(self.a.store, name).unlink()
+        self.a.m.backup_path(self.a.store, made[2]).write_bytes(b'broken'); self.a.open()
+        self.assertFalse(self.a.sync().get('error')); labels = self.a.m.backup_labels(self.a.store)
+        good = {labels.get(name) for name in self.theirs(self.a) if self.a.m._backup_whole(self.a.store, name)}; self.assertEqual(len(good), 12, good)
+        self.assertEqual(sorted(set(made[3:]) - set(self.theirs(self.a))), []); self.assertTrue(self.a.m._backup_whole(self.a.store, first)); self.assertNotIn('batch', self.a.store.data['sync'])
+
+    def test_what_was_here_before_the_restore_outlives_many_tries(self):
+        self.spoil(); self.restore(); first = [x['name'] for x in self.a.m.backup_list(self.a.store) if x['kind'] == 'safety'][0]
+        whole = self.file(self.b).read_bytes(); self.file(self.b).write_bytes(b'{')
+        for _ in range(12):
+            self.ask_mine(); self.a.sync(); self.assertTrue(self.a.m._backup_whole(self.a.store, self.a.store.data['sync']['own'])); self.a.leave()
+        self.assertTrue(self.a.m.backup_path(self.a.store, first)); self.file(self.b).write_bytes(whole); self.a.join('mine'); self.rounds(4); self.is_a()
+
+    def test_another_macs_data_is_never_put_back_by_itself(self):
+        self.spoil(); self.restore(); self.a.join('mine'); self.assertEqual(len(self.theirs(self.a)), 1)
+        newest = self.a.m.backup_path(self.a.store, self.theirs(self.a)[0]); later = time.time() + 5; os.utime(newest, (later, later))
+        self.a.store.path.write_text('{broken', encoding='utf-8'); self.a.open()
+        self.assertTrue(self.a.store.data['settings'].get('recovered')); self.assertEqual(self.a.item('knowledge', 'k')['content'], '好的')
+
+    def test_a_reply_that_began_while_waiting_puts_the_round_off(self):
+        self.spoil(); self.restore(); whole = self.file(self.b).read_bytes(); self.file(self.b).write_bytes(b'{'); self.a.join('mine')
+        job = dict(id='j', botId='x', chatId='x-c', status='running'); self.a.store.data['jobs'].append(job); self.file(self.b).write_bytes(whole)
+        self.assertIn('回覆', self.a.sync()['error']); self.assertTrue(self.a.store.data['sync']['mine']); self.assertFalse(self.file(self.a).exists())
+        self.a.store.data['jobs'].remove(job); self.rounds(4); self.is_a()
+
+    def test_a_file_with_a_part_that_cannot_be_kept_stops_it(self):
+        self.spoil(); self.restore(); whole = json.loads(self.file(self.b).read_text()); good = self.file(self.b).read_bytes(); whole['device']['name'] = '家裡的 Mac'
+        chat = next(e for k, e in whole['items'].items() if k == 'chats:x:x-c')
+        for key, entry in (('chats:ghost:c', dict(chat)), ('knowledge:odd', dict(t=time.time(), v=dict(title='壞筆記', content=5))), ('bots:x', dict(whole['items']['bots:x'], t='soon'))):
+            with self.subTest(key):
+                self.file(self.b).write_text(json.dumps(dict(whole, items=dict(whole['items'], **{key: entry}))))
+                if key == 'chats:ghost:c': self.a.join('mine')
+                else: self.a.sync()
+                self.assertIn('家裡的 Mac', self.a.error()); self.assertIn('不完整', self.a.error()); self.assertEqual(self.theirs(self.a), []); self.assertTrue(self.a.store.data['sync']['mine'])
+        self.file(self.b).write_bytes(good); self.rounds(4); self.is_a()
+
+    def test_more_than_the_others_can_read_is_not_sent(self):
+        self.spoil(); big = lambda item: dict(id=item, title=item, content='字' * 30000, botId='', tags=[], createdAt='', updatedAt='')
+        self.b.save(lambda d: d['knowledge'].append(big('big-b'))); self.b.sync(); self.restore(); self.a.save(lambda d: d['knowledge'].append(big('big-a')))
+        with mock.patch.object(self.a.m, 'MAX_SYNC_FILE', 150000):
+            self.a.join('mine'); self.assertIn('100 MB', self.a.error()); self.assertTrue(self.a.store.data['sync']['mine']); self.assertFalse(self.file(self.a).exists())
+            self.assertIsNone(self.a.item('knowledge', 'big-b')); self.assertEqual(self.a.said('x'), [['一', '二']])  # nothing half done is left for the next save
+            self.a.save(lambda d: None); self.a.open()
+        self.rounds(4); self.is_a()
+        before = self.file(self.b).read_bytes()
+        with mock.patch.object(self.b.m, 'MAX_SYNC_FILE', 150000): self.note(self.b, '太大之後'); self.assertIn('100 MB', self.b.sync()['error'])
+        self.assertEqual(self.file(self.b).read_bytes(), before); self.rounds(); self.assertEqual(self.a.item('knowledge', 'k')['content'], '太大之後')
+
+    def test_exactly_the_same_moment_ends_alike_on_three_macs(self):
+        c = self.third(); self.note(self.b, '乙的'); self.b.save(lambda d: self.b.bot('x')['messages'][1].update(content='乙回的')); self.rounds(); c.sync(); old = self.b.m.backup_write(self.b.store, 'manual', self.b.store.data)
+        c.clock.ahead = 7200; self.note(c, '丙的'); c.save(lambda d: c.bot('x')['messages'][1].update(content='丙回的')); c.sync(); self.rounds()
+        with mock.patch.object(self.a.m.secrets, 'token_hex', side_effect=['a' * 16, 'a' * 8 + 'b' * 8]):
+            self.restore(); self.a.join('mine'); hidden = self.file(self.a).read_bytes(); self.file(self.a).unlink()
+            with self.b.store.lock: self.b.m.backup_restore(self.b.app, old)
+            self.b.join('mine')
+        self.file(self.a).write_bytes(hidden)
+        self.assertEqual(*[json.loads(self.file(m).read_text())['items']['knowledge:k']['t'] for m in (self.a, self.b)])
+        for _ in range(5): c.sync(); self.b.sync(); self.a.sync()
+        self.assertEqual(len({m.item('knowledge', 'k')['content'] for m in (self.a, self.b, c)}), 1)
+        self.assertEqual(*[sorted(m.said('x')) for m in (self.a, self.b)]); self.assertEqual(*[sorted(m.said('x')) for m in (self.a, c)])
+        self.assertIn(['一', '丙回的'], self.a.said('x'))
+        self.assertFalse(any(m.sync()['took'] for m in (self.a, self.b, c)))
+
+    def test_a_new_round_is_told_however_many_there_were(self):
+        many = ['%012x%016x' % (1000 + n, n) for n in range(1200)]; self.a.store.data['sync']['bases'] = list(many); self.b.store.data['sync']['bases'] = list(many)
+        self.spoil(); self.restore(); self.a.join('mine'); before = self.safeties(self.b); self.b.sync(); self.assertEqual(self.safeties(self.b), before + 1)
+        self.rounds(4); self.is_a(); self.assertEqual(self.safeties(self.b), before + 1)
+        self.assertEqual(self.a.store.data['sync']['bases'], self.b.store.data['sync']['bases']); self.assertLessEqual(len(self.a.store.data['sync']['bases']), 200)
+
+    def test_no_second_copy_of_the_same_words(self):
+        self.b.add('x', '之後說的'); self.b.save(lambda d: self.b.bot('x')['chats'].append(dict(id='same', title='已有的副本', createdAt='', updatedAt='', messages=[dict(m) for m in self.b.bot('x')['messages']]))); self.rounds()
+        self.restore(); self.a.join('mine'); self.rounds()
+        for mac in (self.a, self.b): self.assertEqual(sorted(mac.said('x'), key=len), [['一', '二'], ['一', '二', '之後說的']])
 
 
 if __name__ == '__main__': unittest.main()

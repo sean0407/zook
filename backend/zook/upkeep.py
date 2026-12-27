@@ -2,9 +2,9 @@
 # Loaded by backend/server.py into one shared namespace.
 
 # ---- Backups: automatic copies as 設定 says (backupplus.py; daily and 14 kept unless changed), copies made by hand, and one before every restore.
-BACKUP_KEEP = {'auto': 14, 'manual': 20, 'safety': 10, 'file': 5}
-BACKUP_KINDS = {'auto': '每日自動', 'manual': '手動', 'safety': '還原前', 'file': '從檔案加入'}
-BACKUP_NAME = re.compile(r'zook-(auto|manual|safety|file)-\d{8}-\d{6}\.(?:json(?:\.gz)?|zip)')  # one file with everything in it; compressed since conversations moved to their own files; .zip also holds files
+BACKUP_KEEP = {'auto': 14, 'manual': 20, 'safety': 5, 'file': 5, 'sync': 10}
+BACKUP_KINDS = {'auto': '每日自動', 'manual': '手動', 'safety': '還原前', 'file': '從檔案加入', 'sync': '同步前'}  # sync: another Mac's data as it was before 以這台為準 (sync.py); an older Zook does not know the name and passes it over
+BACKUP_NAME = re.compile(r'zook-(auto|manual|safety|file|sync)-\d{8}-\d{6}\.(?:json(?:\.gz)?|zip)')  # one file with everything in it; compressed since conversations moved to their own files; .zip also holds files
 MAX_BACKUP_FILE = 50 * 1024 * 1024
 
 
@@ -35,7 +35,7 @@ def backup_write(store, kind, data, label=''):
     except OSError:
         if folder == backup_home(store): raise
         folder = backup_home(store); backup_save(folder, name, lambda out: backup_gzip(out, raw))  # the chosen folder cannot be written now
-    backup_trim(store, kind)
+    backup_trim(store, kind, (name,))  # several in one second: the one just made may carry the oldest name
     if label: backup_label_save(store, name, label)
     return name
 
@@ -110,7 +110,7 @@ def backup_restore(app, name, stop=False):
     halted = sync_halt(store)  # saved first: if Zook stops halfway, the older data is never sent to the other Macs
     # This Mac's own pairing, sign-ins and sync stay as they are: they belong to the machine, not to the copy.
     keep = {key: copy.deepcopy(store.data.get(key)) for key in ('remoteDevices', 'sync') if key in store.data}
-    keep['sync'] = dict(keep.get('sync') or {}, restored=NOW())  # 以這台為準 is offered when syncing is switched on again (sync.py)
+    keep['sync'] = dict(keep.get('sync') or {}, restored=NOW(), before=safety)  # 以這台為準 is offered when syncing is switched on again (sync.py)
     keep['codexTotals'] = copy.deepcopy(store.data.get('codexTotals') or {})  # and the running totals of its own Codex conversations (#430)
     keep_settings = {key: copy.deepcopy(store.data['settings'][key]) for key in ('remote', 'remoteExpiry', 'backup') if key in store.data['settings']}  # and where and how this Mac backs up
     # A triggered schedule goes on from where it is now, so files and mails it has already handled do not start it again.
@@ -181,7 +181,7 @@ def recover_data(store):
     try: os.replace(store.path, store.dir / kept)
     except OSError: kept = ''
     for backup in backup_list(store):
-        if backup['kind'] == 'file' or backup_too_big(backup_path(store, backup['name']) or pathlib.Path('/nonexistent')): continue  # a file brought in from elsewhere was never this Mac's data
+        if backup['kind'] in ('file', 'sync') or backup_too_big(backup_path(store, backup['name']) or pathlib.Path('/nonexistent')): continue  # a file brought in from elsewhere, or another Mac's data, was never this Mac's
         try:
             store.data = backup_check(backup_read(backup_path(store, backup['name'])))
         except (OSError, ValueError, UnicodeError, RecursionError, EOFError, KeyError, TypeError, _zipfile.BadZipFile): continue
