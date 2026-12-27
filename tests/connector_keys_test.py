@@ -145,9 +145,14 @@ class ConnectorKeysTest(unittest.TestCase):
     def works(self):
         self.assertEqual((self.config('old')['args'][2], self.config('old')['env']['API_KEY'], self.config('web')['url']), (ARG, ENV, 'https://svc.example/mcp?api_key=' + URL))
 
-    def test_a_new_version_changes_no_connector_and_no_key(self):
+    def moved(self):
+        """Wait for the keys to be moved after a restore (keys_move_test.py has the rest)."""
+        end = time.time() + 20
+        while 'FAKE' in json.dumps(self.store.data['connectors']): self.assertLess(time.time(), end); time.sleep(0.02)
+
+    def test_a_new_version_moves_only_what_is_written_out(self):
         self.add(); odd = dict(self.older()[0], id='odd', name='Odd', command=['x'], env=['API_KEY=x'])
-        self.store.data['connectors'] += self.older() + [odd]; self.store.save(); saved, keys = json.loads(json.dumps(self.store.data['connectors'])), self.kept()
+        saved, keys = json.loads(json.dumps(self.store.data['connectors'])), self.kept(); self.store.data['connectors'] += self.older() + [odd]; self.store.save()
         main = self.root / 'data/swarmr.json'; (self.root / 'data/keys-writing.json').unlink()  # an earlier version wrote none
         for _ in range(2):
             proc = subprocess.Popen([sys.executable, str(SERVER), '--port', '0', '--data-dir', str(self.root / 'data'), '--assets', self.temp.name], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=dict(os.environ))
@@ -157,9 +162,11 @@ class ConnectorKeysTest(unittest.TestCase):
                     conn = http.client.HTTPConnection('127.0.0.1', began['port'], timeout=60); conn.request('GET', path, headers={'Authorization': 'Bearer ' + began['token']})
                     answer = conn.getresponse(); text = answer.read().decode(); conn.close(); self.assertEqual(answer.status, 200)
                     for key in ALL: self.assertNotIn(key, text)
+                end = time.time() + 20
+                while ARG in main.read_text(encoding='utf-8') or URL in main.read_text(encoding='utf-8'): self.assertLess(time.time(), end); time.sleep(0.05)
             finally: proc.terminate(); proc.wait(20); proc.stdout.close()
-            self.assertEqual((json.loads(main.read_text(encoding='utf-8'))['connectors'], self.kept()), (saved, keys)); self.assertFalse((self.root / 'data/keys-writing.json').exists())
-        self.store.data['connectors'] = self.older(); self.works()
+            now = json.loads(main.read_text(encoding='utf-8'))['connectors']; self.assertEqual((now[:2], now[4], {k: v for k, v in self.kept().items() if k in keys}), (saved, odd, keys)); self.assertNotIn('FAKE', json.dumps(now[2:4]))
+        m._secret_cache.clear(); self.store.data['connectors'] = now[:4]; self.works()
 
     def restore(self, name=None):
         code, out = self.req('POST', '/api/backups/%s/restore' % (name or m.backup_write(self.store, 'manual', self.store.data)), {}); self.assertEqual(code, 200, out); return out
@@ -167,13 +174,13 @@ class ConnectorKeysTest(unittest.TestCase):
     def test_a_restore_on_this_mac_keeps_the_keys(self):
         self.store.data['connectors'] = self.older(); self.store.save(); name = m.backup_write(self.store, 'manual', self.store.data)
         self.assertNotIn('FAKE', json.dumps(m.backup_read(m.backup_path(self.store, name)))); out = self.restore(name)
-        self.assertEqual((self.store.data['connectors'], self.kept()), (self.older(), {})); self.works(); self.assertEqual((out['connectorKeys'], out['connectorsSkipped']), ([], []))
+        self.moved(); self.works(); self.assertEqual((out['connectorKeys'], out['connectorsSkipped']), ([], [])); keys = self.kept(); self.assertEqual(len(keys), 2)
         self.store.data['connectors'] = []; self.store.save(); out = self.restore(name)  # taken off since: they come back without their keys
-        self.assertEqual((out['connectorKeys'], self.kept()), (['Old', 'Web'], {})); self.assertTrue(self.shown('old')['needsKey'])
+        self.assertEqual((out['connectorKeys'], self.kept()), (['Old', 'Web'], keys)); self.assertTrue(self.shown('old')['needsKey'])
 
-    def test_a_copy_with_keys_in_it_is_put_back_as_it_is(self):
+    def test_keys_in_an_older_copy_are_moved_once_it_is_put_back(self):
         name = 'zook-manual-20200101-000000.json'; m.backup_home(self.store).joinpath(name).write_text(json.dumps(dict(json.loads(m.backup_pack(self.store.data)), connectors=self.older())), encoding='utf-8')
-        out = self.restore(name); self.works(); self.assertEqual((out['connectorKeys'], self.kept()), ([], {})); self.nowhere(data_file=False)
+        out = self.restore(name); self.moved(); self.works(); self.assertEqual((out['connectorKeys'], len(self.kept())), ([], 2)); m.backup_home(self.store).joinpath(name).unlink(); self.nowhere()
 
     def test_a_restore_names_what_waits_for_a_key_and_what_was_left_out(self):
         base = dict(name='', transport='stdio', command='/usr/bin/true', url='')
