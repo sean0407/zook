@@ -110,6 +110,7 @@ def backup_restore(app, name, stop=False):
     halted = sync_halt(store)  # saved first: if Zook stops halfway, the older data is never sent to the other Macs
     # This Mac's own pairing, sign-ins and sync stay as they are: they belong to the machine, not to the copy.
     keep = {key: copy.deepcopy(store.data.get(key)) for key in ('remoteDevices', 'sync') if key in store.data}
+    keep['sync'] = dict(keep.get('sync') or {}, restored=NOW())  # 以這台為準 is offered when syncing is switched on again (sync.py)
     keep['codexTotals'] = copy.deepcopy(store.data.get('codexTotals') or {})  # and the running totals of its own Codex conversations (#430)
     keep_settings = {key: copy.deepcopy(store.data['settings'][key]) for key in ('remote', 'remoteExpiry', 'backup') if key in store.data['settings']}  # and where and how this Mac backs up
     # A triggered schedule goes on from where it is now, so files and mails it has already handled do not start it again.
@@ -169,7 +170,7 @@ def sync_halt(store):
     if not sync_moved(store, sync):  # a copy never removes the file it shares an id with (#421)
         try: os.unlink(os.path.join(sync['folder'], 'zook-sync-%s.json' % sync.get('deviceId')))
         except OSError: pass
-    sync.update(folder='', others=[], lastError=''); sync_marks(store, reset=True); store.save()
+    sync.update(folder='', others=[], lastError=''); sync.pop('mine', None); sync_marks(store, reset=True); store.save()
     return True
 
 
@@ -187,6 +188,7 @@ def recover_data(store):
         # Nothing on this Mac says what it allows now, and the copy may be from before something was taken back: every Bot is held in,
         # no connector or custom CLI is on, and phones pair again.
         left_out = store.data.pop('connectorsLeft', []); restore_keep_access(NOTHING_HERE(), store.data); store.data['remoteDevices'] = []
+        store.data['sync'] = dict(store.data.get('sync') or {}, restored=NOW())  # as after a restore: 以這台為準 is offered (sync.py)
         log_activity(store, 'backup', '資料檔無法讀取，改用備份 %s（損壞的檔案留存為 %s）' % (backup['name'], kept or '無法留存'), by='Zook')
         held_told(store, {}, '資料檔無法讀取、改用備份，這台 Mac 不確定之前允許什麼')
         store.data.setdefault('skills', []); lost = skills_without_files(store)
