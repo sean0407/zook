@@ -180,10 +180,17 @@ def _glob_why(found):
     return '（%s）' % GLOB_WHY if any(GLOB_WHY in t for _, t in found) else ''
 
 
+def _marked(text):
+    """The text holds the mark for what $( … ) prints (GLUED), which _without_inner sets apart by spaces; a file may be named like it."""
+    if GLUED not in text or not _LINES: return False
+    line = _LINES[0]
+    return GLUED not in line or bool(re.search(r'\$\(|`', line) and re.search(r'(?:^|[\s/])%s(?:$|[\s/])' % GLUED, text))
+
+
 def _where_plain(path):
     """Where a file is, whole, in plain words (#234): a variable set on the same line is shown as what it holds, one set elsewhere says
     so; this Bot's own folders and the Mac's temporary folder are named, not spelled out; a linked folder on the way is followed."""
-    if GLUED in str(path or ''):  # a name finished by what $( … ) prints: never the mark standing for it
+    if _marked(str(path or '')):  # a name finished by what $( … ) prints: never the mark standing for it
         head = str(path).strip('"\'').split(GLUED)[0].rpartition('/')[0]
         return ('「%s/」底下' % mid(head, 60) if head and not set(head) & set('$`') else '') + '指令執行時才知道的位置'
     if isinstance(path, _Unplaced): return '「%s」（資料夾要執行時才知道）' % mid(str(path).strip('"\''), 60)

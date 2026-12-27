@@ -69,7 +69,7 @@ class GatePerms(unittest.TestCase):
                      'cd ~/Code/app && chmod -R u+w .', 'cd ~/Code/app && chmod -R u+w src', 'D=sub; chmod -R u+w "$D"',
                      'chmod 700 ~', 'chmod 755 ~/Documents', 'chmod +x a.sh', 'chmod u+w ~/Documents/a.txt', 'chflags hidden ~/Documents/a.txt', 'chmod -- 755 -R'):
             self.assertEqual(gate.command_boundaries(line), [], line)
-        for line in ('chmod -R "$MODE" sub', 'chown -R "$USER" sub', 'chmod 644 "$X"'):  # asked before for a place not known, not as a wide folder
+        for line in ('chmod -R "$MODE" sub', 'chown -R "$USER" sub', 'chown -R $USER sub', 'chmod 644 "$X"'):  # asked before for a place not known, not as a wide folder
             self.assertEqual(system(line), [], line)
 
     def test_a_wildcard_is_read_as_written_after_a_cd(self):
@@ -77,8 +77,47 @@ class GatePerms(unittest.TestCase):
                             ('cd .. && chmod -R 755 *', '~/*')):
             found = system(line)
             self.assertEqual(len(found), 1, line); self.assertIn('更改 %s 和' % shown, found[0], line)
-        gate._CWD[0] = FAKE  # what * matches where the line starts is not what it matches in the project
-        self.assertEqual(system('cd Code/app && chmod -R u+w *'), [])
+        for start, lines in ((FAKE, ('cd ~ && chmod -R 777 *', 'cd ~ && chmod -R 777 ./*', 'cd ~ && chmod -R 777 D*', 'cd . && chmod -R 777 *', 'cd ~ && chmod -R 777 .', 'cd Code/app && chmod -R 777 ../../*')),
+                             (FAKE + '/work', ('cd ~/Code && chmod -R 755 ../*', 'cd ~/Code && chmod -R 755 ..', 'cd sub && chmod -R 755 ../../*')),
+                             (FAKE + '/Documents', ('cd ~/Documents && chmod -R 777 *', 'cd . && chmod -R 777 *', 'chmod -R 777 *'))):
+            gate._CWD[0] = start
+            for line in lines: self.asked(line)
+
+    def test_an_option_value_is_passed_over_only_when_it_is_one_plain_word(self):
+        for line in ('gchmod -R --reference ~/{Desktop,Documents} build', 'gchmod -R --reference ~/D* build', 'gchmod --reference -- -R ~/Documents', 'gchown -R --from {a,~/Documents} me build',
+                     'gchmod -R --reference $X build', 'gchmod -R --reference a$(cat x) build'): self.asked(line)
+
+    def test_an_owner_is_passed_over_only_when_it_is_one_word(self):
+        gate._CWD[0] = FAKE
+        self.asked('chown -R me:$(id -gn) :dir/../Documents', '~/Documents'); self.asked('cd ~ && chown -R me:$(id -gn) :dir/../Documents', '~/Documents')
+        gate._CWD[0] = FAKE + '/work'
+        for line in ('chmod -R {755,~/Documents}', 'X="755 $HOME"; chmod -R $X sub', 'chown -R me:$(cat x) sub', 'chown -R $(cat x) sub', 'chmod -R $MODE sub', 'chmod -R 755 "$@"'): self.asked(line)
+
+    def test_a_file_named_as_the_mark(self):
+        self.asked('chmod -R 755 ~/Documents _glued_', '~/Documents'); self.asked('chown -R me _glued_')
+        self.asked('chmod -R 755 ~/Documents a$(cat x)', '~/Documents', '指令執行時才知道的位置')
+        for line in ('cat ~/.ssh/id_glued_key', 'cat ~/.ssh/id_glued_key; echo $(date)', 'cat ~/.ssh/_glued_'):
+            self.assertIn(line.split(';')[0][4:], ' '.join(t for _, t in gate.command_boundaries(line)), line)
+
+    def test_every_launcher_folder_order_and_way_to_write_it(self):
+        launchers = ('', 'env A=1 ', 'nice -n 5 ', 'arch -arch arm64 ', 'arch -arm64 ', 'sudo ', 'sudo -n -u me ', 'timeout 5 ', 'env nice -n 5 ')
+        orders = ('chmod -R 755 %s', 'chmod 755 -R %s', 'chmod 755 %s -R', 'chmod -vR -- 755 %s', 'chown -R me:staff %s', 'chown -R $(id -u):$(id -g) %s', 'gchmod -R --reference a.txt %s', 'chmod -R -w %s')
+        wide = {'': ('~', '~/*', '~/Documents', '$HOME', '/', '..', '../*', 'sub ~/Music', '"$X"'), 'cd ~ && ': ('.', '*', './*', 'D*', 'Documents', 'sub ~'), 'cd ~/Code && ': ('..', '../*', '../Documents', '~/Documents/*')}
+        project = {'': ('.', '*', 'sub', './sub/', 'sub build', 'src/parallel', 'xargs', '~/Code/app', '~/Documents/proj/*'), 'cd sub && ': ('.', '*', '../build', '../src/*'), 'cd ~/Code/app && ': ('.', '*', 'src', './src/*')}
+        own = lambda line: [t for t in system(line) if '裡面所有檔案' in t]
+        count = 0
+        for launcher in launchers:
+            for order in orders:
+                for table, asked in ((wide, True), (project, False)):
+                    for cd, places in table.items():
+                        for place in places:
+                            line = cd + launcher + order % place; count += 1
+                            self.assertEqual(bool(own(line)), asked, line)
+            for tool in ('xargs ', 'xargs -0 -n 1 ', '/usr/bin/xargs ', 'parallel '):
+                for before in (launcher + tool, tool + launcher):
+                    line = 'cat list.txt | ' + before + 'chmod -R 755'; count += 1
+                    self.assertIn('另一個指令列出的檔案', ' '.join(own(line)), line)
+        self.assertGreater(count, 2000)
 
     def test_a_file_only_looked_at_is_not_changed(self):
         for line in ('gchmod -R --reference ~/Documents ./build', 'gchmod -R --ref ~/Documents ./build', 'gchmod -R --reference=%s/Documents ./build' % FAKE, 'gchown -R --from me:x you build'):
@@ -88,7 +127,7 @@ class GatePerms(unittest.TestCase):
     def test_a_folder_named_as_a_launcher(self):
         for line in ('chmod -R u+w ./src/parallel', 'chmod -R u+w xargs', 'chown -R me xargs', 'nice -n 5 chmod -R u+w src/parallel', 'ls | xargs echo; chmod -R u+w xargs'):
             self.assertEqual(system(line), [], line)
-        self.assertEqual(len(system('sudo -u parallel chmod -R u+w xargs')), 1)  # sudo's own line only
+        self.assertEqual(system('find src/parallel -name xargs -type d -exec chmod -R u+w {} +'), [])
         self.assertNotIn('另一個指令', ' '.join(system('env -C parallel chmod -R u+w sub')))
         for line in ('ls | xargs chmod -R 777', 'ls | sudo xargs -n 1 chmod -R 777', 'ls | xargs -0 sudo -n chmod -R 777', 'ls | nice -n 5 /usr/bin/xargs chmod -R 777', 'ls | A=1 timeout 5 xargs chmod -R 777',
                      'parallel chmod -R 777 {} ::: a', 'ls | npx xargs chmod -R 777'):
