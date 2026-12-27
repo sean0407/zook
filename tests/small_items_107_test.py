@@ -93,8 +93,13 @@ class Words(unittest.TestCase):
     def test_the_web_switch_says_what_zook_does_not_check(self):
         row = re.search(r"settingRow\('上網', '([^']*)'", ALL).group(1)
         self.assertIn('模型自己搜尋、抓網頁不一定經過 Zook 的檢查，Codex、Cursor 一律不經過', row)
+        self.assertIn('網址帶有資料時、每次打字前會先問你', row); self.assertNotIn('每次先問你', row)  # browser_carries_data, type_needs
         sys.path.insert(0, str(ROOT / 'backend')); import cli_gate
         for tool in ('web_search', 'search_web', 'google_web_search'): self.assertEqual(cli_gate.decide(tool, {'query': '天氣'}, '/private/tmp'), (True, ''))  # as the words say: never asked
+
+    def test_backup_models_not_on_disk_show_what_was_kept(self):
+        js = (ROOT / 'frontend' / 'js' / '38f-backupmodel.js').read_text(encoding='utf-8')
+        self.assertIn('if (err.changed) await showAfterFailed(err);', js)
 
     def test_not_signed_in_offers_the_way_there(self):
         code = "const botTrouble = b => b.t, botProvider = b => b.provider, troubleText = () => '說明';\n" + line('const troubleBanner =') + "console.log(JSON.stringify([{t: {kind: 'login'}, provider: 'codex'}, {t: {kind: 'login'}, provider: 'claude', account: 'a\"1'}, {t: {kind: 'out'}, provider: 'codex'}, {t: null}].map(troubleBanner)));"

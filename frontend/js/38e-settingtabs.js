@@ -40,7 +40,7 @@
   // 個人化: 自訂指示 (原「固定規則」), 能力 (上網 and 內建瀏覽器 are one switch), 記憶 (no page of its own any more).
   function personalTab() {
     const s = state.data.settings, f = s.features || {};
-    return `${rulesSection()}<h2 class="settings-h">能力</h2><div class="setting-list">${settingRow('上網', 'Bot 可以上網查資料、開網頁截圖（開網頁每次先問你，不能登入）。模型自己搜尋、抓網頁不一定經過 Zook 的檢查，Codex、Cursor 一律不經過，不會先問你', toggle('data-web-access', s.webSearch === true, '上網'))}${settingRow('圖片生成', '請 Bot 畫圖或做圖片', toggle('data-image-on', f.image === true, '圖片生成'))}</div><h2 class="settings-h">記憶</h2>${memoryList()}`;
+    return `${rulesSection()}<h2 class="settings-h">能力</h2><div class="setting-list">${settingRow('上網', 'Bot 可以上網查資料、開網頁截圖（網址帶有資料時、每次打字前會先問你；不能登入）。模型自己搜尋、抓網頁不一定經過 Zook 的檢查，Codex、Cursor 一律不經過，不會先問你', toggle('data-web-access', s.webSearch === true, '上網'))}${settingRow('圖片生成', '請 Bot 畫圖或做圖片', toggle('data-image-on', f.image === true, '圖片生成'))}</div><h2 class="settings-h">記憶</h2>${memoryList()}`;
   }
   document.addEventListener('change', async e => {
     const web = e.target.dataset.webAccess !== undefined, image = e.target.dataset.imageOn !== undefined;

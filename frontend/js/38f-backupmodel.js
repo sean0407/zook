@@ -41,8 +41,8 @@
       state.data.settings = await post('settings', {fallbacks: picks, fallbackModels: models, ...(drawn ? {fallbacksBase: {fallbacks, fallbackModels}} : {})}, 'PATCH');
       toast(picks.length ? '備用順序：' + picks.map(p => backupShort(p, models)).join(' → ') : '已關閉自動換模型');
     } catch (err) {
-      toast(err.message);
-      if (err.status === 409) try { await refresh(); } catch (_) {}
+      if (err.changed) await showAfterFailed(err);
+      else { toast(err.message); if (err.status === 409) try { await refresh(); } catch (_) {} }
     }
     render(true);
   });
