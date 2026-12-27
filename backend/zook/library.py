@@ -158,7 +158,9 @@ def inventory_for(store, tokens=True, testing=''):
                 if access: config['headers']['Authorization'] = 'Bearer ' + access; keys.append(access)
             config['noCredentials'] = 'Authorization' not in config['headers']  # nothing to be refused: it has simply never been signed in
         values = connector_values(record); keys += values.values()  # typed into its settings (connkeys.py)
-        waiting = connector_open(config, values) or bool(record.get('secretName')) and not secret  # brought in from a pack: the key has not been pasted yet
+        waiting = connector_open(config, values)
+        if waiting: config['missingKey'] = KEY_GONE  # never started or reached with a mark in place of its key (runtime.py)
+        waiting = waiting or bool(record.get('secretName')) and not secret  # brought in from a pack: the key has not been pasted yet
         for key, sid in (record.get('moreSecrets') or {}).items():
             value = secret_get(sid) if sid else ''; keys.append(value)
             if value and record['transport'] == 'stdio': config['env'][key] = value

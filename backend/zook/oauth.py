@@ -179,7 +179,9 @@ def oauth_discover(mcp_url):
 def oauth_begin(app, record, add=False):
     """Start a sign-in. Returns the page to open in the browser."""
     if record.get('transport') != 'http': raise ValueError('只有遠端連接器可以登入。')
-    values = connector_values(record); meta = oauth_discover(keys_in(record['url'], values))  # a key in the address is in the Keychain (connkeys.py)
+    values = connector_values(record); url = keys_in(record['url'], values)  # a key in the address is in the Keychain (connkeys.py)
+    if KEY_MARK.search(url): raise RuntimeError(KEY_GONE)
+    meta = oauth_discover(url)
     named = urllib.parse.unquote(meta['resource'])  # goes into the address the browser opens
     if any(urllib.parse.unquote(key) in named for key in values.values()): raise RuntimeError('這個連接器的網址裡有金鑰，登入時會被帶進瀏覽器，所以沒有開始登入。請用「編輯」把網址改成不含金鑰的，再登入。')
     if not meta['register']: raise RuntimeError('這個連接器需要事先申請的應用程式編號，Zook 目前不支援。')
@@ -245,7 +247,9 @@ def oauth_access(store, record):
     """A usable access token for this connector, refreshed when it is about to run out. '' when the user must sign in again."""
     info = record.get('oauth') or {}
     if info.get('url') != record.get('url'): return ''  # the token was issued for another address
-    return oauth_token(info, keys_in(info.get('resource') or record.get('url'), connector_values(record)), lambda: _oauth_lost(store, record['id'], info.get('secretId')))
+    resource = keys_in(info.get('resource') or record.get('url'), connector_values(record))
+    if KEY_MARK.search(resource): return ''  # its key is not on this Mac: the mark is never sent in its place
+    return oauth_token(info, resource, lambda: _oauth_lost(store, record['id'], info.get('secretId')))
 
 
 def oauth_token(info, resource, lost):

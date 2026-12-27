@@ -32,6 +32,7 @@ def gmail_keep(store, address, password):
 
 # ---- Keys inside a connector's settings
 KEY_MARK = re.compile(r'【已存金鑰(\d{1,9})】')
+KEY_GONE = '讀不到這個連接器的金鑰（不在這台 Mac，或鑰匙圈鎖住了）。請按「編輯」重新貼上金鑰。'
 _KEY_NAME = re.compile(r'(?i)token|passw(?:or)?d|passphrase|pwd|secret|authorization|(?:api|access|private|auth)[_-]?key|credential|cookie|(?:^|[_.-])(?:key|pat|pass|auth|sig|signature)$')
 _KEY_NOT = re.compile(r'(?i)^-*(?:no|disable|enable|skip|use)[_-]|tokens$|tokens?[_-]?(?:limit|count|budget|type)$|[_-](?:file|path|dir|url|name|env|var|stdin|store|helper|mode|method|type|provider)$|tokeni[sz]er')  # --no-auth, MAX_TOKENS, TOKEN_LIMIT, SECRET_NAME, --password-stdin
 _REF = r'(?:\$\{?\w+\}?|\$\{(?:env|input):[\w-]+\}|\$\([^()\n]*\)|`[^`\n]*`)'  # filled in when it runs: $TOKEN, ${TOKEN}, $(cat file)
