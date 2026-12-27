@@ -1,0 +1,208 @@
+# -*- coding: utf-8 -*-
+"""主持人分工 with an order: 「成員（等 甲）：要做的事」 starts that member after 甲 has handed in, with 甲's words and files to read. With no
+「等」, or one that cannot be followed, everyone starts at the same time as before."""
+import http.client, json, os, subprocess, sys, tempfile, time, unittest
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent))
+from task_engine_test import load
+
+SERVER = Path(__file__).resolve().parents[1] / 'backend/server.py'
+CLI = r'''#!/usr/bin/env python3
+import json, os, re, sys, time
+a = sys.argv[1:]; kind = os.path.basename(sys.argv[0]); log = os.environ['GROUP_LOG']
+if a[:2] == ['login', 'status']: print('Logged in using ChatGPT'); sys.exit(0)
+if a[:2] == ['auth', 'status']: print(json.dumps({'loggedIn': True, 'authMethod': 'claude.ai'})); sys.exit(0)
+if 'app-server' in a or '--help' in a or '--version' in a: sys.exit(0)
+began = time.time(); s = sys.stdin.read()
+name = re.search(r'現在輪到你（(.+?)）回覆', s); name = name.group(1) if name else 'solo'
+role = next((r for r, mark in (('split_follow', '使用者這次只點名你'), ('split_check', '輪到你查核'), ('split_resave', 'Zook 檢查到'), ('split_plan', '你負責分工'), ('split_work', '只完成分派給你'), ('split_merge', '你負責彙整')) if mark in s), 'free')
+flag = lambda x: os.path.exists(log + '.' + x)
+if name == 'solo': time.sleep(3)
+talk = s[s.find('群組對話紀錄：'):]
+text = name + '的成果'
+folder = re.search(r'要給群組的產出請存到 (.+?)（只放', s); shared = re.search(r'群組共用檔案在 [^：]+：(.+?)。', s)
+if role == 'split_work' and flag('fail.' + name): time.sleep(0.2); sys.exit(3)
+if role == 'split_work' and name == '文案' and flag('save'): open(os.path.join(folder.group(1), '文案.txt'), 'w').write('copy'); text += '，已存到群組檔案：文案.txt'
+if role == 'split_work' and name == '文案' and flag('claim'): text += '，已存到群組檔案：文案.txt'
+if role in ('split_plan', 'split_follow'): text = open(log + '.plan').read()
+if role == 'split_check': text = '【判定】同意'
+if role == 'split_merge': text = '【結論】好\n【待你決定】無\n【行動項目】無\n【未解問題】無'
+time.sleep(0.4)
+open(log, 'a').write(json.dumps(dict(name=name, role=role, began=began, ended=time.time(), sees=[n for n in ('文案', '設計', '影片') if n + '：' + n + '的成果' in talk], files=shared.group(1) if shared else '',
+                                     after=(re.search(r'你排在 (.+?) 之後', s) or [None, ''])[1], held='要等它的成果' in s), ensure_ascii=False) + '\n')
+if kind == 'claude': print(json.dumps({'type': 'result', 'result': text, 'is_error': False}))
+else: print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': text}})); print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 100, 'output_tokens': 50}}))
+'''
+CAP = {'test_a_pause_between_batches_keeps_the_order': '2', 'test_a_member_that_left_while_paused_did_not_hand_in': '1'}
+
+
+class SplitOrderRun(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(); self.root = Path(self.temp.name); self.log = self.root / 'runs.log'
+        (self.root / 'assets').mkdir(); (self.root / 'assets/index.html').write_text('x'); (self.root / 'bin').mkdir()
+        for name in ('codex', 'claude'): cli = self.root / 'bin' / name; cli.write_text(CLI); cli.chmod(0o755)
+        self.env = dict(os.environ, PATH=str(self.root / 'bin') + os.pathsep + '/usr/bin:/bin', ZOOK_SKIP_UPDATE_CHECK='1', ZOOK_NO_INTRO='1', GROUP_LOG=str(self.log), ZOOK_SECRETS_DIR=str(self.root / 'secrets'))
+        self.env.pop('ZOOK_GROUP_REPLY_CAP', None); self.env.pop('ZOOK_GROUP_BUSY_WAIT', None)
+        if self._testMethodName in CAP: self.env['ZOOK_GROUP_REPLY_CAP'] = CAP[self._testMethodName]
+        if self._testMethodName == 'test_waiting_too_long_for_a_busy_member': self.env['ZOOK_GROUP_BUSY_WAIT'] = '1'
+        self.start(); self.req('PATCH', '/api/settings', {'permissionMode': 'auto'})
+        self.bots = {n: self.req('POST', '/api/bots', {'name': n, 'provider': p})[1]['id'] for n, p in (('主持', 'codex'), ('文案', 'claude'), ('設計', 'codex'), ('影片', 'claude'), ('查核員', 'codex'))}
+
+    def start(self):
+        self.proc = subprocess.Popen([sys.executable, str(SERVER), '--port', '0', '--data-dir', str(self.root / 'data'), '--assets', str(self.root / 'assets')], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=self.env)
+        ready = json.loads(self.proc.stdout.readline()); self.port, self.token = ready['port'], ready['token']
+
+    def stop(self): self.proc.terminate(); self.proc.wait(timeout=5); self.proc.stdout.close()
+    def tearDown(self): self.stop(); self.temp.cleanup()
+
+    def req(self, method, path, body=None):
+        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=20)
+        conn.request(method, path, json.dumps(body).encode() if body is not None else None, {'Authorization': 'Bearer ' + self.token})
+        resp = conn.getresponse(); data = resp.read(); conn.close()
+        return resp.status, json.loads(data)
+
+    def flag(self, name, text='x'): Path(str(self.log) + '.' + name).write_text(text, encoding='utf-8')
+
+    def group(self, names=('主持', '文案', '設計', '影片'), **more):
+        status, group = self.req('POST', '/api/groups', dict({'botIds': [self.bots[n] for n in names], 'hostId': self.bots['主持'], 'mode': 'split', 'checkMode': 'none'}, **more)); self.assertEqual(status, 201, group)
+        return group
+
+    def settle(self, group):
+        for _ in range(300):
+            found = self.req('GET', '/api/groups/' + group['id'])[1]['group']
+            if found['status'] != 'running': return found
+            time.sleep(.1)
+        self.fail('discussion did not finish')
+
+    def say(self, group, plan, text='做一支短片'):
+        self.flag('plan', plan)
+        status, body = self.req('POST', '/api/groups/%s/messages' % group['id'], {'content': text}); self.assertEqual(status, 202, body)
+        return self.settle(group)
+
+    def runs(self): return [json.loads(x) for x in self.log.read_text().splitlines()] if self.log.exists() else []
+    def run_of(self, name): return next(r for r in self.runs() if r['name'] == name and r['role'] == 'split_work')
+    def workers(self): return [r['name'] for r in self.runs() if r['role'] == 'split_work']
+    def said(self, group): return [m['content'] for m in group['messages'] if m['role'] == 'system']
+
+    def test_the_later_member_starts_after_the_earlier_and_reads_its_work(self):
+        self.flag('save')
+        found = self.say(self.group(), '本次目標與產出：短片\n文案：寫文案\n設計（等 文案）：照文案做圖\n影片（等 文案、設計）：剪片')
+        copy, design, film = (self.run_of(n) for n in ('文案', '設計', '影片'))
+        self.assertGreaterEqual(design['began'], copy['ended']); self.assertGreaterEqual(film['began'], design['ended'])
+        self.assertEqual((copy['sees'], design['sees'], film['sees']), ([], ['文案'], ['文案', '設計']))
+        self.assertIn('文案.txt', design['files']); self.assertEqual((copy['after'], design['after'], film['after']), ('', '文案', '文案、設計'))
+        self.assertEqual([r['role'] for r in self.runs()], ['split_plan'] + ['split_work'] * 3 + ['split_merge'])  # no turn more than before
+        self.assertTrue(any('設計 等 文案' in x for x in self.said(found)), self.said(found))
+
+    def test_without_an_order_everyone_starts_at_once(self):
+        found = self.say(self.group(), '本次目標與產出：短片\n文案：寫文案，寫完等設計看過\n設計：做圖\n影片：剪片')
+        runs = [self.run_of(n) for n in ('文案', '設計', '影片')]
+        self.assertLess(max(r['began'] for r in runs), min(r['ended'] for r in runs)); self.assertEqual([r['sees'] for r in runs], [[]] * 3)
+        self.assertFalse(any('先後' in x for x in self.said(found)))
+
+    def test_members_of_one_batch_do_not_see_each_other(self):
+        self.say(self.group(), '文案：寫文案\n設計（等 文案）：做圖\n影片（等 文案）：剪片')
+        self.assertEqual((self.run_of('設計')['sees'], self.run_of('影片')['sees']), (['文案'], ['文案']))
+        self.assertLess(self.run_of('影片')['began'], self.run_of('設計')['ended']); self.assertLess(self.run_of('設計')['began'], self.run_of('影片')['ended'])
+
+    def test_an_order_that_cannot_be_followed_starts_everyone(self):
+        for plan in ('文案（等 設計）：寫\n設計（等 文案）：做圖\n影片：剪片', '文案：寫\n設計（等 小明）：做圖\n影片：剪片'):
+            if self.log.exists(): self.log.unlink()
+            found = self.say(self.group(), plan); runs = [self.run_of(n) for n in ('文案', '設計', '影片')]
+            self.assertLess(max(r['began'] for r in runs), min(r['ended'] for r in runs)); self.assertEqual([r['after'] for r in runs], [''] * 3)
+            self.assertTrue(any('先後' in x and '同時開始' in x for x in self.said(found)), self.said(found))
+
+    def test_the_check_waits_for_every_batch(self):
+        self.say(self.group(names=('主持', '文案', '設計', '查核員'), checkMode='pick', checkerId=self.bots['查核員']), '文案：寫\n設計（等 文案）：做圖\n查核員（等 設計）：看')
+        self.assertEqual([(r['name'], r['role']) for r in self.runs()], [('主持', 'split_plan'), ('文案', 'split_work'), ('設計', 'split_work'), ('查核員', 'split_check'), ('主持', 'split_merge')])
+
+    def test_a_failed_member_holds_those_after_it(self):
+        self.flag('fail.文案')
+        found = self.say(self.group(), '文案：寫\n設計（等 文案）：做圖\n影片（等 設計）：剪片')
+        self.assertEqual(self.workers(), [])  # nobody pretends to have what was not handed in
+        said = self.said(found)
+        self.assertTrue(any(x.startswith('文案 沒有交出成果，設計 ') for x in said), said); self.assertTrue(any(x.startswith('設計 沒有交出成果，影片 ') for x in said), said)
+        self.assertTrue(next(r for r in self.runs() if r['role'] == 'split_merge')['held'])  # the host is told why
+
+    def test_a_file_said_but_not_there_holds_those_after_it(self):
+        self.flag('claim')
+        found = self.say(self.group(), '文案：寫\n設計（等 文案）：做圖\n影片：剪片')
+        self.assertEqual(sorted(self.workers()), ['影片', '文案']); self.assertTrue(any('文案.txt' in x and '設計' in x and '沒有開始' in x for x in self.said(found)), self.said(found))
+
+    def test_a_busy_member_is_waited_for_before_the_next_batch(self):
+        self.assertEqual(self.req('POST', '/api/chat', {'botId': self.bots['文案'], 'content': '你好'})[0], 202)
+        self.say(self.group(), '文案：寫\n設計（等 文案）：做圖\n影片：剪片')
+        self.assertEqual(self.workers(), ['影片', '文案', '設計']); self.assertIn('文案', self.run_of('設計')['sees'])
+
+    def test_waiting_too_long_for_a_busy_member(self):
+        self.assertEqual(self.req('POST', '/api/chat', {'botId': self.bots['文案'], 'content': '你好'})[0], 202)
+        found = self.say(self.group(), '文案：寫\n設計（等 文案）：做圖\n影片：剪片')
+        self.assertEqual(self.workers(), ['影片']); self.assertTrue(any('設計' in x and '沒有開始' in x for x in self.said(found)), self.said(found))
+
+    def test_a_pause_between_batches_keeps_the_order(self):
+        g = self.group(); found = self.say(g, '文案：寫\n設計（等 文案）：做圖\n影片（等 設計）：剪片')
+        self.assertEqual(self.workers(), ['文案']); self.assertEqual(found['paused']['kind'], 'steps')
+        self.stop(); self.start()  # Zook closed and opened meanwhile
+        self.assertEqual(self.req('POST', '/api/groups/%s/continue' % g['id'], {})[0], 202); self.settle(g)
+        self.assertEqual(self.workers(), ['文案', '設計', '影片']); self.assertEqual(self.run_of('設計')['sees'], ['文案'])
+
+    def test_a_member_that_left_while_paused_did_not_hand_in(self):
+        g = self.group(); self.say(g, '文案：寫\n設計（等 文案）：做圖\n影片：剪片')
+        self.req('PATCH', '/api/groups/' + g['id'], {'botIds': [self.bots[n] for n in ('主持', '設計', '影片')]})
+        for _ in range(4):
+            if self.req('POST', '/api/groups/%s/continue' % g['id'], {})[0] != 202: break
+            self.settle(g)
+        self.assertEqual(self.workers(), ['影片'])
+
+    def test_stopping_ends_every_batch(self):
+        g = self.group(); self.flag('plan', '文案：寫\n設計（等 文案）：做圖\n影片（等 設計）：剪片')
+        self.req('POST', '/api/groups/%s/messages' % g['id'], {'content': '做一支短片'})
+        for _ in range(100):
+            if any(r['role'] == 'split_plan' for r in self.runs()): break
+            time.sleep(.05)
+        self.assertLess(self.req('POST', '/api/groups/%s/stop' % g['id'], {})[0], 300); time.sleep(2)
+        self.assertNotIn('設計', self.workers()); self.assertNotIn('影片', self.workers())
+
+    def test_work_handed_out_later_follows_its_order_too(self):
+        self.say(self.group(), '【派工】設計（等 文案）：做圖\n【派工】文案：寫', text='@主持 把剩下的做完')
+        self.assertEqual(self.workers(), ['文案', '設計']); self.assertEqual(self.run_of('設計')['after'], '文案')
+
+
+class SplitOrderWords(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls): cls.m = load()
+
+    def order(self, plan, names=('甲', '乙', '丙'), checkers=(), idle=()):
+        bots = [dict(id=n, name=n) for n in ('主持',) + tuple(names) + tuple(checkers)]
+        return self.m.split_order(plan, bots, [n for n in names if n not in idle], '主持', checkers)
+
+    def test_how_the_note_may_be_written(self):
+        for line in ('乙（等 甲）：做', '乙(等甲)：做', '- **乙**（等 @甲 完成後）：做', '2. 乙（Claude）（等待 甲 交件）: 做', '乙（Claude，等 甲）：做', '【派工】乙（等 甲）：做'):
+            self.assertEqual(self.order('甲：寫\n' + line), ({'乙': ['甲']}, False), line)
+        self.assertEqual(self.order('丙（等 甲、乙）：做'), ({'丙': ['甲', '乙']}, False)); self.assertEqual(self.order('丙（等 甲和乙）：做'), ({'丙': ['甲', '乙']}, False))
+
+    def test_names_with_marks_or_inside_other_names(self):
+        self.assertEqual(self.order('甲方（等 客服（日班））：做', names=('甲', '甲方', '客服（日班）')), ({'甲方': ['客服（日班）']}, False))
+        self.assertEqual(self.order('Ann B（等 Ann）：x', names=('Ann', 'Ann B')), ({'Ann B': ['Ann']}, False))
+        self.assertEqual(self.order('乙（等 和平）：做', names=('和平', '乙')), ({'乙': ['和平']}, False))
+
+    def test_what_is_not_an_order(self):
+        for plan in ('甲：寫\n乙：等甲寫完再做', '乙（等級 A）：做', '乙（主持人）：做', '說明：乙（等 甲）比較好', '# 我負責的部分\n乙（等 甲）：做', '乙（等 主持）：做', '乙（等 主持人）：做'):
+            self.assertEqual(self.order(plan), ({}, False), plan)
+        self.assertEqual(self.order('乙（等 甲）：做', idle=('甲',)), ({}, False))  # nothing to wait for
+        self.assertEqual(self.order('查（等 甲）：看', checkers=('查',)), ({}, False))  # it waits for everyone anyway
+
+    def test_what_cannot_be_followed(self):
+        for plan in ('甲（等 乙）：a\n乙（等 甲）：b', '甲（等 乙）：a\n乙（等 丙）：b\n丙（等 甲）：c', '乙（等 乙）：a', '乙（等 小明）：a', '乙（等 甲、小明）：a', '甲（等 查）：a', '丙（等 甲）：a\n乙（等 某人）：b'):
+            self.assertEqual(self.order(plan, checkers=('查',)), ({}, True), plan)
+        twins = [dict(id=x, name=n) for x, n in (('1', '甲'), ('2', '甲'), ('3', '乙'))]
+        self.assertEqual(self.m.split_order('乙（等 甲）：a', twins, ['1', '2', '3'], None), ({}, True))  # which one is not known
+
+    def test_a_long_note_never_loses_the_work(self):
+        bots = [dict(id=n, name=n) for n in ('負責寫長篇文案的成員甲', '負責做所有圖片的成員乙', '負責剪接影片的成員丙')]
+        said = '【派工】負責剪接影片的成員丙（等 負責寫長篇文案的成員甲、負責做所有圖片的成員乙 都完成後）：剪片'
+        self.assertEqual(self.m.split_send_back(self.m.split_plain(said, bots), bots, '派工'), {'負責剪接影片的成員丙': '剪片'})
+        self.assertEqual(self.m.split_plain('甲：寫\n  **乙**：做', bots), '甲：寫\n  **乙**：做')
+
+
+if __name__ == '__main__': unittest.main()

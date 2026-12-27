@@ -40,7 +40,7 @@ MODERATOR_RULES['split_check'] = ['現在輪到你查核。照主持人分派給
                                   '只讀：不要修改、重做或另存任何檔案，也不要對外動作。', _NO_MENTION]
 MODERATOR_RULES['split_resave'] = ['你剛才說交了檔案，但 Zook 檢查到群組檔案裡沒有。只把那些檔案存好，不要改內容或做別的事。',
                                    '存好後用一兩句話回報存了哪些檔名；存不了就直接說存不了和原因，不要說已經存好。', _NO_MENTION]
-MODERATOR_RULES['split_plan'] = MODERATOR_RULES['split_plan'][:-1] + ['成員會同時開始，不要派需要等別人交件的工作；有先後的合併給同一位。', '負責查核或驗收的成員，Zook 會等其他成員交件後才請他查核；他那一行寫要查什麼。', _NO_MENTION]
+MODERATOR_RULES['split_plan'] = MODERATOR_RULES['split_plan'][:-1] + ['成員會同時開始。真的要用到別人的成果才能做的，寫成「成員名稱（等 前面成員的名稱）：要做的事」，名稱照成員名單寫；Zook 會等前面的人交出後才請他開始，並讓他看得到成果。可以同時做的不要寫「等」。', '負責查核或驗收的成員，Zook 會等其他成員交件後才請他查核；他那一行寫要查什麼。', _NO_MENTION]
 
 
 CHECK_MODES = ('auto', 'none', 'same', 'pick')  # the group form's 驗收方式 (#296); 'name' (or none) is a group from before it

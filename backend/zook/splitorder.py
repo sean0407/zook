@@ -1,0 +1,123 @@
+# 主持人分工, one after another: a member whose line in the host's plan says 「成員（等 甲）：要做的事」 starts once 甲 has handed in, and reads
+# what 甲 made. Loaded by backend/server.py into one shared namespace, after checkorder.py.
+#
+# The work step is cut into batches run in turn; a batch is an ordinary work step (busy members, the turn limit, 繼續 as in any other)
+# that also names whom each of its members waits for ('after'). A plan with no 「等」, or with one that cannot be followed (a name
+# nobody has, members waiting for each other), runs as one step: everyone at the same time.
+ORDER_NOTE = re.compile(r'[(（]\s*(?:[^()（）：:]{0,30}?[，,；;、\s])?(?:需要?|要|先|請)?等(?:待|候|到)?(?![等級级於于])\s*')  # 「（等 」, also after another remark: 「（Claude，等 」
+ORDER_TAIL = re.compile(r'\s*(?:都|全部)?(?:先)?(?:交件|交出|交付|完成|做完|寫完|做好|寫好)?(?:成果)?(?:之?[後后])?(?:再(?:開始|做))?\s*[)）]')
+ORDER_JOIN = re.compile(r'[\s、,，/／&＆+＋]+|以及|[和與与及跟]')
+ORDER_PAREN = re.compile(r'\s*[(（][^()（）]*(?:[(（][^()（）]*[)）][^()（）]*)*[)）]')
+ORDER_OWN = re.compile(r'[\s#>*【]*我負責的部分')  # the host's own share starts here: no plan any more
+
+
+def _named_at(text, at, bots):
+    """The member name that stands here, the longest one, or ''."""
+    return max((b['name'] for b in bots if b.get('name') and text.startswith(b['name'], at)), key=len, default='')
+
+
+def split_line(line, bots):
+    """A plan's line 「成員名稱（等 甲、乙）：要做的事」 as (member, the names it waits for, the line without that note); the names are None
+    when it says 等 but not whom. (None, [], line) for any other line."""
+    text = line.replace('*', ''); at = re.match(r'[\s>\-•・\d.、)）]*(?:【派工】)?\s*@?', text).end(); waits, plain = [], ''
+    bot = next((b for b in sorted(bots, key=lambda b: -len(b.get('name') or '')) if b.get('name') and text.startswith(b['name'], at) and re.match(r'\s*[(（：:]', text[at + len(b['name']):])), None)
+    if not bot: return None, [], line
+    start = at = at + len(bot['name']); told = False
+    while re.match(r'\s*[(（]', text[at:]):
+        skip = len(text[at:]) - len(text[at:].lstrip()); note = ORDER_NOTE.match(text, at + skip)
+        if note:
+            told, spot = True, note.end()
+            while True:
+                if text.startswith('@', spot): spot += 1
+                name = _named_at(text, spot, bots)
+                if len(name) < 3 and text.startswith('主持人', spot): name = '主持人'  # not a member called 「主持」
+                if name: waits = waits + [name] if waits is not None else None; spot += len(name)
+                else:
+                    join = ORDER_JOIN.match(text, spot)
+                    if not join: break
+                    spot = join.end()
+            end = ORDER_TAIL.match(text, spot)
+            if end and spot > note.end(): at = end.end(); continue
+            waits = None  # 等, and then no member's name
+        close = ORDER_PAREN.match(text, at)
+        if not close: return None, [], line
+        plain += '' if note else close.group(0); at = close.end()
+    if not told or not re.match(r'\s*[：:]', text[at:]): return None, [], line
+    return bot, waits, text[:start] + plain + text[at:]
+
+
+def split_plain(said, bots):
+    """The host's words without the 「（等 甲）」 notes, for what reads who does what; anything else stays as it is."""
+    return '\n'.join(split_line(line, bots)[2] for line in str(said or '').split('\n'))
+
+
+def split_order(said, bots, working, host, checkers=()):
+    """({member id: [ids it waits for]}, whether the order asked for cannot be followed) from the host's plan. working: who makes
+    the work this time. The host's own share is already done, and a member with nothing to do this time holds nobody."""
+    after, names = {}, [b.get('name') for b in bots]
+    for line in str(said or '').splitlines()[:200]:
+        if ORDER_OWN.match(line): break
+        bot, waits, _ = split_line(line, bots)
+        if not bot or bot['id'] not in working: continue  # a 查核員 waits for everyone anyway
+        if waits is None or any(names.count(n) > 1 for n in waits + [bot['name']]): return {}, True
+        for other in [next((b['id'] for b in bots if b['name'] == n), host) for n in waits]:
+            if other != host and (other == bot['id'] or other in checkers): return {}, True  # itself, or one who checks after everybody
+            if other in working and other not in after.setdefault(bot['id'], []): after[bot['id']].append(other)
+    after = {k: v for k, v in after.items() if v}; left = dict(after)
+    while left:  # members waiting for each other never get their turn
+        free = [x for x in left if not any(y in left for y in left[x])]
+        if not free: return {}, True
+        for x in free: left.pop(x)
+    return after, False
+
+
+def split_batches(step, after):
+    """The work step cut into one step per batch: each member right after the last one it waits for."""
+    at = {}
+    def batch(x):
+        if x not in at: at[x] = max([batch(y) + 1 for y in after.get(x, [])] or [0])
+        return at[x]
+    for x in step['bots']: batch(x)
+    return [dict(step, wave=n, bots=[x for x in step['bots'] if at[x] == n], after={x: after[x] for x in step['bots'] if at[x] == n and x in after}) for n in range(max(at.values()) + 1)]
+
+
+def split_in_order(store, group_id, run_id, said, steps):
+    """Once the host has handed out the work: its steps in the order the host asked for, or as they are."""
+    if not steps or steps[0]['role'] != 'split_work' or len(steps[0]['bots']) < 2: return steps
+    with store.lock:
+        group = store.find('groups', group_id)
+        if not group or group.get('runId') != run_id: return steps
+        bots = [b for b in (store.find('bots', x) for x in group['botIds']) if b]
+        after, unclear = split_order(said, bots, steps[0]['bots'], group_closer(store, group), group_checkers(store, group))
+        if not after and not unclear: return steps
+        text = '主持人寫的先後順序沒辦法照做（名稱對不上，或互相等對方），這次成員同時開始。' if unclear else \
+            '照主持人排的先後：%s；前面的人交出成果後才開始。' % '；'.join('%s 等 %s' % (_names(store, [x]), _names(store, after[x])) for x in steps[0]['bots'] if x in after)
+        group['messages'].append(dict(id=ID(), role='system', content=text, createdAt=NOW())); store.save()
+    return steps if unclear else split_batches(steps[0], after) + steps[1:]
+
+
+def split_ready(store, group_id, run_id, step):
+    """Before a later batch: the step with only the members whose earlier ones really handed in. The others do not start (they
+    would have to make up what they were waiting for), and the discussion says who did not finish. False when the run ended."""
+    with store.lock, _group_files_lock:
+        group = store.find('groups', group_id)
+        if not group or group.get('runId') != run_id: return False
+        last = {m.get('botId'): m for m in group['messages'][_ask_start(group):] if m.get('role') == 'assistant' and not m.get('checkOf') and m.get('status') != 'running'}
+        pool = [e.name for e in _plain_files(group_files_dir(store, group_id))]
+        held = []
+        for x in step['bots']:
+            for y in step['after'].get(x) or []:
+                m, who = last.get(y) or {}, task_member_name(store, y)
+                gone = [n for n in (m.get('missingFiles') or []) + (m.get('skippedFiles') or []) if not _same_file(n, pool, who)]
+                if m.get('status') == 'completed' and m.get('content') and not gone: continue
+                why = '%s 說交了 %s，但群組檔案裡找不到' % (who, '、'.join(gone)) if gone else '%s 沒有交出成果' % who
+                group['messages'].append(dict(id=ID(), role='system', missed=x, held=True, createdAt=NOW(), content='%s，%s 要等它的成果才能做，這次沒有開始；主持人會照現有的內容彙整。' % (why, task_member_name(store, x))))
+                held.append(x); break
+        if held: store.save()
+    return dict(step, bots=[x for x in step['bots'] if x not in held])
+
+
+def split_held_lines(store, group):
+    """For whoever closes: why a member that waited for another did not start."""
+    missed = {b for b, _, _ in group_missed(store, group)}
+    return ['（Zook：%s）' % m['content'] for m in group['messages'][_ask_start(group):] if m.get('held') and m.get('missed') in missed]

@@ -160,7 +160,7 @@ class Reading(Base):
         self.msg('補上了', 'a'); self.assertNotIn('沒有交出成果', self.prompt('h', moderator='split_merge'))
 
     def test_the_plan_says_members_start_together(self):
-        self.msg('做報告'); self.assertIn('成員會同時開始，不要派需要等別人交件的工作', self.prompt('h', moderator='split_plan'))
+        self.msg('做報告'); self.assertIn('成員名稱（等 前面成員的名稱）：要做的事', self.prompt('h', moderator='split_plan'))
 
 
 class Summary(Base):

@@ -1,7 +1,7 @@
   // Group discussions: host, discussion mode, turn limit, conclusion cards, cross-checks and shared files.
   // #106: what each way does, in plain words; 主持人分工 (one pass, in the conversation) and 自動 (a task board, several rounds) say how they differ.
   // #379: three ways; 輪流 became 自由, and 辯論、比較 are under 進階 at the end of the menu.
-  const GROUP_MODE_OPTIONS = [{id: 'free', name: '自由', hint: '跟問題有關的成員回覆，彼此可以 @ 接話；有主持人時由他帶討論和收尾'}, {id: 'split', name: '主持人分工', hint: '一輪做完：主持人在對話裡分好工，成員同時各做一部分，主持人核對後合成一份答案'}, {id: 'auto', name: '自動（主持人決定）', hint: '多步驟的工作：主持人拆成幾項、列在「任務板」派給成員，交出後由別家模型驗收，可以來回好幾輪直到完成'},
+  const GROUP_MODE_OPTIONS = [{id: 'free', name: '自由', hint: '跟問題有關的成員回覆，彼此可以 @ 接話；有主持人時由他帶討論和收尾'}, {id: 'split', name: '主持人分工', hint: '一輪做完：主持人在對話裡分好工，成員各做一部分（有先後的依序做），主持人核對後合成一份答案'}, {id: 'auto', name: '自動（主持人決定）', hint: '多步驟的工作：主持人拆成幾項、列在「任務板」派給成員，交出後由別家模型驗收，可以來回好幾輪直到完成'},
     {id: 'debate', name: '辯論', hint: '成員分正反兩方，各講兩輪互相反駁，最後裁定哪邊站得住', group: '進階'}, {id: 'compare', name: '比較', hint: '每位成員各自回答同一題、互相看不到，最後列出異同和最值得採用的', group: '進階'}];
   const savedGroupMode = g => GROUP_MODE_OPTIONS.some(o => o.id === g.mode) ? g.mode : 'free';  // a group saved as 輪流 discusses 自由
   if (!state.groupFiles) state.groupFiles = {};
