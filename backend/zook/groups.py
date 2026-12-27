@@ -112,7 +112,7 @@ def group_prompt(store, group, bot, broadcast, moderator=None, moderated=False, 
     shared = [e.name for e in _plain_files(group_files_dir(store, group['id'])) if e.name not in hidden_files]
     local = lambda text, author: group_local_paths(store, group, bot['id'], text, set(shared), author)  # another member's workspace path → where this Bot reads the file
     transcript = group_talk(store, group, bot, local, hidden)  # groupsaid.py
-    if moderator in GROUP_CLOSING + ('moderate',): transcript += group_missed_lines(store, group, bot['id'])
+    if moderator in GROUP_CLOSING + ('moderate',): transcript += group_missed_lines(store, group, bot['id']) + ['（Zook：%s 自己做的部分沒有另外查核。收尾時要寫明。）' % x for x in [split_own(store, group)] if x]
     rules = ['只代表你自己發言，不要替其他成員回答，也不要捏造他們的內容。',
              '需要其他成員接手時，在回覆中用「@成員名稱」指名並寫清楚要他做什麼；一次只交給一位。',
              '不要 @ 你自己。完成後不需要再 @ 任何人。']
@@ -384,6 +384,7 @@ class GroupRuns:
                        effort=group.get('runEffort') if group.get('runEffort') not in (None, '', 'standard') else pick_effort(bot_effort(bot)))
             if job['effort'] != 'standard': msg['effort'] = job['effort']
             if readonly: job['plan'] = True
+            if (step.get('after') or {}).get(bot_id): msg['waitedFor'] = list(step['after'][bot_id])  # kept for work sent back (splitorder.py)
             if bot_id in (step.get('made') or ()): msg['made'] = True  # a 查核員 at work (splitorder.py), not checking
             job.update({k: v for k, v in (step.get('job') or {}).items() if k not in ('autoNamed', 'redoOf', 'autoChain', 'ran')}); msg.update(step.get('msg') or {})  # 任務引擎: whose task this is; never a stand-in for the user's own choice
             job['groupFiles'] = True
@@ -510,7 +511,7 @@ class GroupRuns:
                 '、'.join(b['name'] for b in bots if b['id'] in fixes), GROUP_SEND_BACK, '；'.join('%s：%s' % (b['name'], fixes[b['id']]) for b in bots if b['id'] in fixes)), createdAt=NOW()))
             self.store.save()
             redo, again = self._recheck(group_id, run_id, closer, fixes)  # #245: a 查核員 checks the new version before the second merge
-        return [x for x in (redo, again) if x] + [dict(role='split_remerge', bots=[closer], blind=False, sentBack=step.get('sentBack', 0) + 1)] + steps
+        return redo + ([again] if again else []) + [dict(role='split_remerge', bots=[closer], blind=False, sentBack=step.get('sentBack', 0) + 1)] + steps
 
     def _hand_out(self, group_id, run_id, turn, steps):
         """#71 主持人分工, a later message naming only the host: the work its reply hands out (「【派工】成員名稱：要做的事」) goes to
@@ -668,6 +669,7 @@ class GroupRuns:
                     group = store.find('groups', group_id)
                     if group and group.get('runId') == run_id:
                         for t in done: closing_mention_note(store, group, t, [x for s in steps[:2] if s['role'] in ('split_redo', 'split_check') for x in s['bots']] if steps is not before else ())
+                        if steps is before and split_own(store, group): group['messages'].append(dict(id=ID(), role='system', content='%s 自己做的部分沒有另外查核。' % split_own(store, group), createdAt=NOW()))
                         store.save()
         if steps:
             with store.lock:

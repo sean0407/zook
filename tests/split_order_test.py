@@ -25,12 +25,14 @@ if role == 'split_work' and flag('fail.' + name): time.sleep(0.2); sys.exit(3)
 if role == 'split_work' and name == '文案' and flag('save'): open(os.path.join(folder.group(1), '文案.txt'), 'w').write('copy'); text += '，已存到群組檔案：文案.txt'
 if role == 'split_work' and name == '文案' and flag('claim'): text += '，已存到群組檔案：文案.txt'
 if role in ('split_plan', 'split_follow'): text = open(log + '.plan').read()
+if role == 'split_redo' and flag('redofail.' + name): sys.exit(3)
+if role == 'split_redo': text = name + '的新版'
 if role == 'split_check': text = '【判定】同意'
 if role == 'split_merge': text = '【結論】好\n【待你決定】無\n【行動項目】無\n【未解問題】無'
 if role == 'split_merge' and flag('back'): text = open(log + '.back').read(); os.unlink(log + '.back')
 time.sleep(0.4)
 open(log, 'a').write(json.dumps(dict(name=name, role=role, began=began, ended=time.time(), sees=[n for n in ('文案', '設計', '影片') if n + '：' + n + '的成果' in talk], files=shared.group(1) if shared else '',
-                                     after=(re.search(r'你排在 (.+?) 之後', s) or [None, ''])[1], together='其他成員正同時做' in s, readonly='查核員：等其他成員交件後只讀查核' in ''.join(l for l in s.split('\n') if l.startswith('- ' + name + '（')), missing=re.findall(r'（Zook：(.+?)。收尾時要寫明', s)), ensure_ascii=False) + '\n')
+                                     after=(re.search(r'你排在 (.+?) 之後', s) or [None, ''])[1], together='其他成員正同時做' in s, new=[n for n in ('文案', '設計', '影片') if n + '：' + n + '的新版' in talk], todo=(re.search(r'視為待辦清單[^）]*）：(.+)', s) or [None, ''])[1], own='文案 自己做的部分沒有另外查核' in s, readonly='查核員：等其他成員交件後只讀查核' in ''.join(l for l in s.split('\n') if l.startswith('- ' + name + '（')), missing=re.findall(r'（Zook：(.+?)。收尾時要寫明', s)), ensure_ascii=False) + '\n')
 if kind == 'claude': print(json.dumps({'type': 'result', 'result': text, 'is_error': False}))
 else: print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': text}})); print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 100, 'output_tokens': 50}}))
 '''
@@ -135,7 +137,62 @@ class SplitOrderRun(unittest.TestCase):
             if self.log.exists(): self.log.unlink()
             found = self.say(self.group(names=names, checkMode='pick', checkerId=self.bots['查核員']), '查核員：寫\n設計（等 查核員）：做圖\n影片：剪片')
             self.assertNotIn('查核員', self.workers()); self.assertEqual(self.runs()[-2]['role'], 'split_check')
+            self.assertTrue(any('主持人寫的「設計 等 查核員」略過' in x for x in self.said(found)), self.said(found))
             self.assertTrue(any(x.startswith('查核員 是這個群組的查核員') and '設計' in x and '不等它' in x for x in self.said(found)), self.said(found))
+
+    def test_only_the_part_that_waits_for_the_picked_checker_is_left_out(self):
+        found = self.say(self.group(names=('主持', '查核員', '設計', '影片'), checkMode='pick', checkerId=self.bots['查核員']), '設計（等 查核員）：做圖\n影片（等 設計）：剪片')
+        self.assertEqual(self.workers(), ['設計', '影片']); self.assertEqual(self.run_of('影片')['after'], '設計')
+        said = [x for x in self.said(found) if '略過' in x]; self.assertEqual(len(said), 1); self.assertIn('「設計 等 查核員」略過', said[0]); self.assertIn('影片 等 設計', said[0])
+
+    def redone(self): return [r for r in self.runs() if r['role'] == 'split_redo']
+
+    def test_work_sent_back_is_redone_in_the_same_order(self):
+        for more in (dict(checkMode='auto'), dict(checkMode='none')):
+            if self.log.exists(): self.log.unlink()
+            self.flag('back', '【退回】設計：重做\n【退回】文案：補上年份')
+            self.say(self.group(names=('主持', '文案', '設計'), **more), '文案：寫\n設計（等 文案）：做圖')
+            first, then = self.redone(); self.assertEqual((first['name'], then['name']), ('文案', '設計'))
+            self.assertGreaterEqual(then['began'], first['ended']); self.assertEqual((then['new'], then['after']), (['文案'], '文案'))
+            self.assertEqual([r['role'] for r in self.runs()].count('split_redo'), 2)
+
+    def test_the_order_reaches_past_a_member_that_is_not_redone(self):
+        self.flag('back', '【退回】影片：重做\n【退回】文案：補上年份')
+        self.say(self.group(), '文案：寫\n設計（等 文案）：做圖\n影片（等 設計）：剪片')
+        self.assertEqual([r['name'] for r in self.redone()], ['文案', '影片']); self.assertEqual(self.redone()[1]['new'], ['文案'])
+
+    def test_only_the_later_one_sent_back_does_not_wait(self):
+        self.flag('back', '【退回】設計：重做'); found = self.say(self.group(names=('主持', '文案', '設計')), '文案：寫\n設計（等 文案）：做圖')
+        self.assertEqual([(r['name'], r['after']) for r in self.redone()], [('設計', '')]); self.assertFalse(any('沒有開始' in x for x in self.said(found)))
+
+    def test_a_redo_that_failed_holds_the_one_after_it(self):
+        self.flag('back', '【退回】文案：改\n【退回】設計：改'); self.flag('redofail.文案')
+        found = self.say(self.group(names=('主持', '文案', '設計')), '文案：寫\n設計（等 文案）：做圖')
+        self.assertEqual(self.redone(), []); self.assertTrue(any('文案 沒有交出成果，設計' in x for x in self.said(found)), self.said(found))
+        self.assertIn('設計 最後一次回覆沒有完成：文案 沒有交出成果，要等它的成果才能做，所以沒有開始', self.runs()[-1]['missing'])
+
+    def test_what_was_handed_in_is_checked_when_another_could_not_start(self):
+        self.flag('fail.設計')
+        found = self.say(self.group(names=('主持', '文案', '設計', '影片', '查核員'), checkMode='pick', checkerId=self.bots['查核員']), '文案：寫\n設計：做圖\n影片（等 設計）：剪片')
+        check = [r for r in self.runs() if r['role'] == 'split_check']; self.assertEqual(len(check), 1); self.assertIn('只查核 文案', check[0]['todo'])
+        self.assertTrue(any('設計、影片' in x and '只查核已交出的 文案' in x for x in self.said(found)), self.said(found))
+
+    def test_without_an_order_half_the_work_is_still_not_checked(self):
+        self.flag('fail.設計')
+        self.say(self.group(names=('主持', '文案', '設計', '查核員'), checkMode='pick', checkerId=self.bots['查核員']), '文案：寫\n設計：做圖')
+        self.assertNotIn('split_check', [r['role'] for r in self.runs()])
+
+    def test_a_checker_that_failed_its_own_part_still_checks_the_others(self):
+        self.flag('fail.文案'); self.say(self.group(names=('主持', '文案', '設計', '查核員'), checkMode='auto'), '文案：寫\n設計（等 文案）：做圖\n查核員：整理資料')
+        self.assertEqual([(r['name'], r['role']) for r in self.runs()], [('主持', 'split_plan'), ('查核員', 'split_work'), ('文案', 'split_check'), ('主持', 'split_merge')])
+        self.assertFalse(self.runs()[-1]['own'])  # nothing of its own came in
+
+    def test_its_own_part_is_said_not_to_be_checked(self):
+        for back in ('', '【退回】設計：改'):
+            if self.log.exists(): self.log.unlink()
+            if back: self.flag('back', back)
+            found = self.say(self.group(names=('主持', '文案', '設計'), checkMode='auto'), '文案：寫\n設計（等 文案）：做圖')
+            self.assertEqual(self.said(found).count('文案 自己做的部分沒有另外查核。'), 1); self.assertTrue(self.runs()[-1]['own'])
 
     def test_a_failed_member_holds_those_after_it(self):
         self.flag('fail.文案')
@@ -255,10 +312,11 @@ class SplitOrderWords(unittest.TestCase):
         for plan in ('甲：寫，寫完等乙看過', '乙（等一下）：做', '乙（等比例）：做', '乙：等比例縮放', '乙：等一下再做', '乙：做圖（等比例）', '乙：做圖，等客戶回覆', '乙：做圖（等使用者確認後發佈）', '乙：整理報價等資料', '乙（等級 A）：做', '乙（主持人）：做', '說明：乙（等 甲）比較好', '# 我負責的部分\n乙（等 甲）：做', '乙（等 主持）：做', '乙（等 主持人）：做'):
             self.assertEqual(self.order(plan), ({}, False), plan)
         self.assertEqual(self.order('乙（等 甲）：做', idle=('甲',)), ({}, False))  # nothing to wait for
+        self.assertEqual(self.order('甲（等 查）：a\n乙（等 甲）：b', checkers=('查',)), ({'乙': ['甲']}, False))  # nobody waits for who checks last
         self.assertEqual(self.order('查（等 甲）：看', checkers=('查',)), ({}, False))  # it waits for everyone anyway
 
     def test_what_cannot_be_followed(self):
-        for plan in ('甲（等 乙）：a\n乙（等 甲）：b', '甲（等 乙）：a\n乙（等 丙）：b\n丙（等 甲）：c', '乙（等 乙）：a', '乙（等 小明）：a', '乙（等 甲、小明）：a', '甲（等 查）：a', '丙（等 甲）：a\n乙（等 某人）：b'):
+        for plan in ('甲（等 乙）：a\n乙（等 甲）：b', '甲（等 乙）：a\n乙（等 丙）：b\n丙（等 甲）：c', '乙（等 乙）：a', '乙（等 小明）：a', '乙（等 甲、小明）：a', '丙（等 甲）：a\n乙（等 某人）：b'):
             self.assertEqual(self.order(plan, checkers=('查',)), ({}, True), plan)
         twins = [dict(id=x, name=n) for x, n in (('1', '甲'), ('2', '甲'), ('3', '乙'))]
         self.assertEqual(self.m.split_order('乙（等 甲）：a', twins, ['1', '2', '3'], None), ({}, True))  # which one is not known

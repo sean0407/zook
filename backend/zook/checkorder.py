@@ -259,6 +259,10 @@ class CheckOrder:
                 note('%s 說交了 %s，但群組檔案裡找不到；先退回給 %s 補存，補好再請 %s 查核。' % (who, '、'.join(n for v in gone.values() for n in v), who, checkers))
                 store.save()
                 return [dict(role='split_resave', bots=list(gone), blind=False, waitBusy=True, fixes=fixes), dict(step, resaved=True, missing=gone, resaveAt=len(group['messages']))] + steps[1:]  # a busy member saves once free
+            if latest and unfinished and step.get('partial'):  # the host's order: who waited for a member that failed never started
+                note('%s 沒有交出成果；%s 只查核已交出的 %s。' % (_names(store, unfinished), checkers, _names(store, list(latest))))
+                only = '只查核 %s 這次交出的成果；%s 沒有交出，不用查。' % (_names(store, list(latest)), _names(store, unfinished)); fixes = step.get('fixes') or {}
+                step.update(gate=[b for b in step['gate'] if b in latest], fixes=dict(fixes, **{x: only + fixes.get(x, '') for x in step['bots']})); unfinished = []
             if not latest or unfinished:  # the check waits for everyone's part: nothing is checked half-handed-in
                 note('%s 還沒交出成果，%s 這次不用查核。' % (_names(store, unfinished or step.get('gate', [])) or '成員', checkers)); store.save(); return steps[1:]
             if gone:
@@ -286,19 +290,21 @@ class CheckOrder:
         return [(x, False, now['role']) for x in now['bots']], later, now
 
     def _recheck(self, group_id, run_id, closer, fixes):
-        """Lock held. After the host sends work back in 分工: (the redo step, the check that follows it). A member that checks is
+        """Lock held. After the host sends work back in 分工: (the redo steps, the check that follows them). A member that checks is
         asked again after the work it checked is redone (the new version is checked, not the old one)."""
         group = self.store.find('groups', group_id)
         bots = [b for b in (self.store.find('bots', x) for x in group['botIds']) if b and b['id'] != closer]
         producers, checkers = split_checkers(self.store, group, [b['id'] for b in bots])
-        if not checkers: return dict(role='split_redo', bots=[b['id'] for b in bots if b['id'] in fixes], blind=False, fixes=fixes), None
+        if not checkers: return split_redo_steps(group, dict(role='split_redo', bots=[b['id'] for b in bots if b['id'] in fixes], blind=False, fixes=fixes)), None
         made = [x for x in checkers if x in fixes and any(m.get('botId') == x and m.get('made') for m in group['messages'][_ask_start(group):])]  # it made a part too (splitorder.py): it fixes that, nobody checks their own
         redo = [x for x in producers if x in fixes]; fixing = redo + made
         checked = checkers if redo else [x for x in checkers if x in fixes and x not in made]  # redone work is checked, also when the first check did not run
         step = dict(role='split_redo', bots=fixing, blind=False, waitBusy=True, fixes={k: fixes[k] for k in fixing}, **({'made': made} if made else {})) if fixing else None  # a busy member redoes it once free
         again = check_step(checked, redo or producers, {k: v for k, v in fixes.items() if k in checkers and k not in made}) if checked else None
         if again and redo: again.update(fresh=True, since=len(group['messages']), before={b: _work_files(self.store, group, b) for b in redo})
-        return step, again
+        redone = split_redo_steps(group, step) if step else []
+        if again and len(redone) > 1: again['partial'] = True
+        return redone, again
 
 
 def _check_tasks(run, deps):
