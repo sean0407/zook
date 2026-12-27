@@ -15,8 +15,9 @@ FAKE = live_gate_test.FAKE.replace("""    if flag('notool'): said""", """    ope
         while flag('early'): time.sleep(0.02)
     if flag('notool'): said""", 1).replace("""    if claude: out({'type': 'result', 'result': said""", """    if flag('big'):
         for _ in range(12): out({'type': 'system', 'subtype': 'x', 'text': 'x' * 1000000})
+    if flag('failing'): out({'type': 'result', 'subtype': 'error', 'result': 'API Error: 500', 'is_error': True, 'session_id': session}); sys.exit(1)
     if claude: out({'type': 'result', 'result': said""", 1)
-assert FAKE.count("flag('early')") == 2 and FAKE.count("flag('big')") == 1
+assert FAKE.count("flag('early')") == 2 and FAKE.count("flag('big')") == 1 == FAKE.count("flag('failing')")
 
 
 class TakenUp(live_gate_test.LiveGateTest):
@@ -38,7 +39,7 @@ class TakenUp(live_gate_test.LiveGateTest):
 
     def flags(self, *on):
         super().flags(*on)
-        for name in ('early', 'big', 'short', 'broken'):
+        for name in ('early', 'big', 'short', 'broken', 'failing'):
             path = self.root / 'bin' / name; path.write_text('') if name in on else path.unlink(missing_ok=True)
 
     def until(self, true):
@@ -170,6 +171,18 @@ m.claude_gate_after = broken
         self.req('PATCH', '/api/settings', {'keepCli': False}); bot = self.bot('claude'); error, more = self.failed(bot, 'hold'); self.assertIn('逾時', error)
         self.assertEqual((more, self.ask(bot)[1], self.ask(bot)[1]), (0, 'workspace', 'full'))
 
+    def test_a_reply_that_says_it_failed(self):
+        def fails(bot, *flags):
+            was = len(self.records()); self.flags('failing', *flags); job = self.send(bot); self.until(self.ended(job)); self.flags()
+            self.assertEqual(self.req('GET', '/api/jobs/' + job)['status'], 'failed'); return self.saved(job)['nativeAccess'][0], len(self.records()) - was
+        for keep in (True, False):
+            with self.subTest(keep=keep):
+                bot = self.ready(keep)
+                for flags in ((), ('notool',), ()): self.assertEqual(fails(bot, *flags), ('full', 0), flags)  # a failure alone takes nothing back
+                self.assertEqual(fails(bot, 'nohook'), ('full', 1))
+                for flags in ((), ('notool',), ()): self.assertEqual(fails(bot, *flags), ('workspace', 0), flags)  # nor does it give anything
+                self.assertEqual([self.ask(bot)[1] for _ in range(2)], ['workspace', 'full'])
+
     def test_antigravity_too(self):
         bot = self.bot('antigravity')
         for flags, more in ((('hold',), 0), (('hold', 'nohook'), 1), (('big',), 0), (('big', 'nohook'), 1)): self.assertEqual(self.failed(bot, *flags)[1], more, flags)
@@ -179,9 +192,73 @@ m.claude_gate_after = broken
         bot = self.ready(); self.assertEqual(self.ask(bot, 'broken')[0::3], ('allow', 1)); self.assertEqual(self.ask(bot)[1], 'workspace')
 
 
+# Every way a Claude reply ends (one: started for this reply, kept: kept open) by its tools and their checks: what happens to the whole Mac.
+# Three letters for each: this version when it had the Mac, this version when it had not, and 0.25.107 (Y has it after, n has not; two for
+# had / had not). 0.25.107 did not look at a reply without a whole answer at all, and gave the Mac to one that failed.
+# Tools: none; done: one that came back; begun: one that did not; two: one checked, one not (both came back).
+ENDS = ('answered', 'said it failed', 'failed code', 'failed code 0', 'unreadable', 'stopped', 'out of time', 'cut', 'not readable')
+CASES = ('none', 'done checked', 'done unchecked', 'begun checked', 'begun unchecked', 'two half checked')
+TABLE = {  # each cell: now/0.25.107
+    ('one', 'answered'):        'Yn/Yn YY/YY nn/nn YY/YY nn/nn YY/YY',
+    ('one', 'said it failed'):  'Yn/Yn Yn/YY nn/nn Yn/YY nn/nn nn/YY',
+    ('one', 'failed code'):     'Yn/Yn Yn/YY nn/nn Yn/YY nn/nn nn/YY',
+    ('one', 'failed code 0'):   'Yn/Yn Yn/YY nn/nn Yn/YY nn/nn nn/YY',
+    ('one', 'unreadable'):      'Yn/Yn Yn/YY nn/nn Yn/YY nn/nn nn/YY',
+    ('one', 'stopped'):         'Yn/Yn Yn/YY nn/nn Yn/YY nn/nn nn/YY',
+    ('one', 'out of time'):     'Yn/Yn Yn/Yn nn/Yn Yn/Yn nn/Yn nn/Yn',
+    ('one', 'cut'):             'nn/Yn nn/Yn nn/Yn nn/Yn nn/Yn nn/Yn',
+    ('one', 'not readable'):    'nn/Yn nn/Yn nn/Yn nn/Yn nn/Yn nn/Yn',
+    ('kept', 'answered'):       'Yn/Yn YY/YY nn/nn YY/YY nn/nn nn/nn',
+    ('kept', 'said it failed'): 'Yn/Yn Yn/YY nn/nn Yn/YY nn/nn nn/nn',
+    ('kept', 'failed code'):    'Yn/Yn Yn/YY nn/nn Yn/YY nn/nn nn/nn',
+    ('kept', 'failed code 0'):  'Yn/Yn Yn/YY nn/nn Yn/YY nn/nn nn/nn',
+    ('kept', 'unreadable'):     'Yn/Yn Yn/YY nn/nn Yn/YY nn/nn nn/nn',
+    ('kept', 'stopped'):        'Yn/Yn Yn/YY nn/nn Yn/YY nn/nn nn/nn',
+    ('kept', 'out of time'):    'Yn/Yn Yn/Yn nn/Yn Yn/Yn nn/Yn nn/Yn',
+    ('kept', 'cut'):            'Yn/Yn Yn/Yn nn/Yn Yn/Yn nn/Yn nn/Yn',
+    ('kept', 'not readable'):   'nn/Yn Yn/Yn nn/Yn Yn/Yn nn/Yn nn/Yn'}
+
+
+def one_end(m, tmp, mode, end, case, had, old=False):
+    """Whether the whole Mac is there after one reply that ended so. old: as 0.25.107 did it, for its own server."""
+    store = type('S', (), dict(lock=threading.RLock(), dir=Path(tmp), data={'settings': {}, 'bots': [], 'claudeGate': {}}, find=lambda *a: {'status': 'cancelled' if end == 'stopped' else 'running'}))()
+    env = {'CLAUDE_CONFIG_DIR': '/x'}; store.data['claudeGate']['/x'] = had; mark = Path(tmp) / 'mark'; use = {'none': (), 'two half checked': 'ab'}.get(case, 'a'); marked = 'unchecked' not in case and use
+    mark.write_text('w:tool:toolu_a\n' if marked else ''); lines = []
+    for ident in use:
+        lines.append({'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'id': 'toolu_' + ident, 'name': 'Bash', 'input': {'command': 'ls'}}]}})
+        if 'begun' not in case: lines.append({'type': 'user', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 'toolu_' + ident, 'content': 'ok'}]}})
+    failed = end in ('said it failed', 'failed code 0')
+    if end not in ('unreadable', 'out of time', 'cut', 'not readable'): lines.append({'type': 'result', 'result': 'x', 'is_error': failed})
+    output = b''.join(json.dumps(l).encode() + b'\n' for l in lines); info = {'taken': 0}
+    if mode == 'kept':
+        info.update(calls={}, tools={}, first=True)
+        for line in output.split(b'\n'): m.gate_calls(info, line)
+    gate = [str(mark), 'w', 0, info]
+    with mock.patch.object(m, 'log_activity'), mock.patch.object(m, 'held_tell'):
+        if end in ('out of time', 'cut', 'not readable'):
+            if not old:
+                pipes = mock.Mock(**({'result.side_effect': RuntimeError('x')} if end == 'not readable' else {'result.return_value': (output, b'')}))
+                with mock.patch.object(m, 'MAX_CLI_OUTPUT', -1 if end == 'cut' else m.MAX_CLI_OUTPUT): m.gate_end(store, 'j', [(env, gate, 'claude')], pipes)
+        else:
+            parsed = m.parse_cli_output('claude', output.decode())
+            if old: m.claude_gate_after(store, env, gate, any(w.get('_ref') for w in parsed['web']), stopped=end == 'stopped')
+            else: m.gate_end(store, 'j', [(env, gate, 'claude')], output=output, parsed=parsed, code=1 if end in ('said it failed', 'failed code') else 0)
+    return bool(m.claude_gate_seen(store, env))
+
+
 class EndTest(unittest.TestCase):
     def store(self, m, tmp):
         return type('S', (), dict(lock=threading.RLock(), dir=Path(tmp), data={'settings': {}, 'bots': [], 'claudeGate': {}}, find=lambda *a: {'status': 'running'}))()
+
+    def test_every_way_it_ends(self):
+        m = load(); self.assertEqual(set(TABLE), {(mode, end) for mode in ('one', 'kept') for end in ENDS})
+        with tempfile.TemporaryDirectory() as tmp:
+            for (mode, end), row in TABLE.items():
+                self.assertEqual(len(row.split()), len(CASES))
+                for case, cell in zip(CASES, row.split()):
+                    with self.subTest(mode=mode, end=end, case=case):
+                        now, before = cell.split('/'); self.assertEqual(''.join('nY'[one_end(m, tmp, mode, end, case, had)] for had in (True, False)), now)
+                        self.assertTrue(all(b == 'Y' or n == 'n' for n, b in zip(now, before)))  # the same as 0.25.107, or stricter: never wider
 
     def test_taking_it_back_fails_too(self):
         m = load()
@@ -216,6 +293,9 @@ class EndTest(unittest.TestCase):
                     pipes = mock.Mock(**({'result.side_effect': KeyError('x')} if out is None else {'result.return_value': (out.encode() + b'\n', b'')}))
                     for _ in range(2): m.gate_end(store, 'j', due, pipes)
                     self.assertEqual(len(said), records, (kind, out, line))
+                line = codex('started', 'command_execution', command='ls') + '\n' + json.dumps({'type': 'turn.failed', 'error': {'message': 'x'}}) + '\n'
+                for left, records in (('', 1), ('w:tool\n', 0)):  # it ended by itself, with a whole output, before its tool came back
+                    mark.write_text(left); said.clear(); m.gate_end(store, 'j', [({}, [str(mark), 'w', 0, {'taken': 0}], 'codex')], output=line.encode(), parsed=m.parse_cli_output('codex', line)); self.assertEqual(len(said), records)
             with mock.patch.object(m, 'cli_gate_after', side_effect=KeyError('x')), mock.patch.object(m, 'log_activity', side_effect=KeyError('x')): m.gate_end(store, 'j', [({}, [str(mark), 'w', 0], 'grok')], None)
 
     def test_the_key_is_read_without_holding_everyone_up(self):

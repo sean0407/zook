@@ -43,6 +43,11 @@ def hook(line, read=None):
     out = json.loads(done.stdout) if done.stdout.strip() else {}
     word = out.get('decision') or (out.get('hookSpecificOutput') or {}).get('permissionDecision') or ('allow' if kind == 'codex' else 'silent')
     return word
+if 'CRASHES' in prompt and kind in ('codex', 'grok', 'agy', 'antigravity'):  # a tool began, its hook did not run, and the CLI ends before the tool comes back
+    print(json.dumps({'codex': {'type': 'item.started', 'item': {'id': 'i', 'type': 'command_execution', 'command': 'ls'}}, 'grok': {'type': 'tool_call', 'toolName': 'run_terminal_command', 'rawInput': {}},
+                      'antigravity': {'event': 'step_update', 'step_update': {'step_type': 'tool', 'state': 'RUNNING', 'tool_name': 'run_command'}}}[kind]), flush=True)
+    if 'CHECKED' in prompt: hook('ls -la')
+    sys.exit(1)
 said = []
 if 'DELETE' in prompt:
     d = hook('rm ~/Desktop/old.xlsx')
@@ -225,6 +230,16 @@ class Wiring(unittest.TestCase):
         self.req('PATCH', '/api/settings', {'addedProviders': ['codex', 'gemini'], 'fallbacks': ['codex']}); self.old.write_text('old')
         bot = self.req('POST', '/api/bots', {'name': 'G', 'provider': 'gemini'})[1]
         job = self.ask(bot, 'READS STOPS'); self.assertIn('備用的 Codex', job['error']); self.assertNotIn('沒有換備用模型', job['error'])  # its turn came; the fake one has no subscription
+
+    def test_a_cli_that_ends_while_its_unchecked_tool_runs_is_recorded(self):
+        self.req('PATCH', '/api/settings', {'addedProviders': ['codex', 'grok', 'antigravity']}); path = self.root / 'data/activity.jsonl'
+        count = lambda: path.read_text(encoding='utf-8').count('安全檢查沒有執行') if path.exists() else 0
+        for provider in ('codex', 'grok', 'antigravity'):
+            with self.subTest(provider):
+                if provider == 'antigravity': self.assertEqual(self.req('POST', '/api/accounts/antigravity/add', {})[0], 200)
+                bot = self.req('POST', '/api/bots', {'name': provider, 'provider': provider})[1]
+                for said, more in (('CRASHES', 1), ('CRASHES CHECKED', 0)):
+                    was = count(); self.assertEqual(self.ask(bot, said)['status'], 'failed'); self.assertEqual(count() - was, more, said)
 
     def test_each_cli_asks_before_deleting(self):
         self.req('PATCH', '/api/settings', {'addedProviders': ['codex', 'claude', 'grok', 'antigravity', 'gemini']})

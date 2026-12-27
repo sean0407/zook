@@ -220,10 +220,11 @@ def claude_gate_after(store, env, gate, used_tools, stopped=False):
     return ran
 
 
-def gate_end(store, job_id, due, pipes=None, output=None, parsed=None):
+def gate_end(store, job_id, due, pipes=None, output=None, parsed=None, code=None):
     """claude_gate_after or cli_gate_after, once for a CLI that was started (due: [(env, gate, kind)], emptied here), however its reply ends.
     output, parsed: its whole output, as it came and read. Without them (out of time, too long, an error) what was read so far is looked at; what cannot be read counts
-    as used, and such a reply never gives the whole Mac. Never raises: when the look itself fails, it counts as not checked and the
+    as used. code: what it ended with. Only a reply that ended well (a whole answer, no error said, code 0, not stopped by the user) can give the
+    whole Mac; any other is only looked at for a tool without its check, and a failure alone takes nothing back. Never raises: when the look itself fails, it counts as not checked and the
     reply ends as it would have. Returns what the look saw."""
     if not due: return None
     env, gate, kind = due.pop()
@@ -231,19 +232,20 @@ def gate_end(store, job_id, due, pipes=None, output=None, parsed=None):
         more, whole = False, parsed is not None; info = gate[3] if len(gate) > 3 else {}
         try:
             if not whole: output = b''; output = pipes.result()[0] if pipes else b''
-            more = len(output) > MAX_CLI_OUTPUT and kind in PLAN_KINDS
+            more = len(output) > MAX_CLI_OUTPUT and kind in PLAN_KINDS and 'calls' not in info  # a kept one's calls were noted as they came, past the limit too
             if not whole: parsed = parse_cli_output(kind if kind in PLAN_KINDS else 'plain', output.decode('utf-8', 'replace'))
         except Exception: more = True
         web = (parsed or {}).get('web') or []
         if kind != 'claude':
             text = output.decode('utf-8', 'replace')
-            began = not whole and kind == 'codex' and re.search(r'"type":\s*"(?:command_execution|file_change)"', text)  # one that had not come back
+            began = kind == 'codex' and re.search(r'"type":\s*"(?:command_execution|file_change)"', text)  # one that had not come back too, however it ended
             return cli_gate_after(store, kind, gate, bool(more or began or cli_used_tools(kind, text) or any(str(w.get('name') or '').startswith('native_') for w in web)))
-        if not whole: info['taken'] = None
-        if 'calls' not in info and (not whole or info.get('again')):  # started for this one reply: each call has to have its own check, as with a kept one
+        with store.lock: stopped = (store.find('jobs', job_id) or {}).get('status') == 'cancelled'
+        well = whole and code == 0 and not parsed['isError'] and not parsed['unparsable'] and not stopped
+        if not well: info['taken'] = None
+        if 'calls' not in info and (not well or info.get('again')):  # started for this one reply: each call has to have its own check, as with a kept one
             info.update(calls={'': True} if more else {}, tools={}, first=True)
             for line in output.split(b'\n'): gate_calls(info, line)
-        with store.lock: stopped = (store.find('jobs', job_id) or {}).get('status') == 'cancelled'
         return claude_gate_after(store, env, gate, more or any(w.get('_ref') for w in web), stopped=stopped)
     except Exception as exc:
         print('%s 的安全檢查紀錄讀取失敗，當作沒有執行：%r' % (kind, exc), file=sys.stderr, flush=True)

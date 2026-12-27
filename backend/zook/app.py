@@ -727,7 +727,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             if parsed['quota']: self.record_quota(provider, parsed['quota'], account['id'] if account else '')
             if resume and proc.returncode != 0 and session_lost((stderr or b'').decode('utf-8', 'replace')):
                 with store.lock: job['resumeGone'] = True
-            checked = gate_end(store, job_id, gate_due, output=output, parsed=parsed)
+            checked = gate_end(store, job_id, gate_due, output=output, parsed=parsed, code=proc.returncode)
             if native and (native_acted(kind, output.decode('utf-8', errors='replace')) or checked == 'did'):
                 with store.lock: job['mayHaveActed'] = True  # these CLIs do not always report what their tools did when they fail
             parsed['web'] = (parsed.get('web') or []) + feature_events(kind, output.decode('utf-8', errors='replace'), features, cli_cwd, started_at)
