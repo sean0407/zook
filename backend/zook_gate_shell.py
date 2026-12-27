@@ -198,7 +198,7 @@ def _no_heredocs(text):
 
 def _values(name):
     """_read_values, once for each name and line within one reading (each use of a variable read the whole line again)."""
-    key = ('values', name, tuple(_LINES), _AS_BEFORE[0])
+    key = ('values', name, tuple(_LINES), _AS_BEFORE[0], _AS_ONE[0], _MARKED[0])
     if name == 'PWD' or not _LINES: return _read_values(name)
     if key not in _FOLDERS[0]: _FOLDERS[0][key] = _read_values(name)
     found = _FOLDERS[0][key]

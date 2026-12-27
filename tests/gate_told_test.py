@@ -58,6 +58,18 @@ class Told(unittest.TestCase):
             for line in ('echo x > "$TMPDIR/x"', 'echo x > ${TMPDIR}/x', 'OUT=a.txt; echo x > $OUT', 'OUT=sub; echo x > "$OUT/a.txt"', "echo x > '$OUT'", 'echo x > a.txt', 'echo "$X/a" > a.txt', 'echo $X'):
                 self.assertTrue(decide(line, root)[0], line)
 
+    def test_a_loop_that_writes_a_file_for_each_item(self):
+        root = os.path.realpath(tempfile.mkdtemp(prefix='zook-told-'))
+        with unittest.mock.patch.dict(os.environ, ZOOK_GATE_ROOTS=json.dumps([root]), ZOOK_GATE_SHELL='1'):
+            for line in ('for f in a b c; do echo x > $f.txt; done', 'for f in *.csv; do echo x > "$f.out"; done', 'for f in a b; do echo x > "sub/${f}.txt"; done', 'for f in src/*.csv b; do echo x >> "$f"; done', 'echo x > log_$$.txt',
+                         'for a in x y; do for b in 1 2; do echo "$a" > "$a/$b.txt"; done; done', 'for f in a b; do echo x > $f; done; for f in c d; do echo x > $f; done', 'for f in a b\ndo\n  echo x > $f.txt\ndone'):
+                self.assertTrue(decide(line, root)[0], line)
+            for line in ('for f in a /Users/other/x; do echo x > $f; done', 'for f in a ~/x; do echo x > $f; done', 'for f in a ../x; do echo x > $f; done', 'for f in a "$X"; do echo x > $f; done', 'for f in a {b,/c}; do echo x > $f; done', 'for f in a =ls; do echo x > $f; done', 'for f in =ls; do echo x > $f; done',
+                         'for f in a b; do f=$X; echo x > $f; done', 'for f in a b; do f=/Users/other/x; echo x > $f; done', 'for f in a b; do read f < c; echo x > $f; done', 'for f in a b; do read -af < c; echo x > $f; done', 'for f in a b; do printf -vf /x; echo x > $f; done', 'for f in a b; do . ./env; echo x > $f; done',
+                         'for f in a b; do : ${f:=/x}; echo x > $f; done', 'for f in a b; do ((f=1)); echo x > $f; done', 'for f in a b; do echo x > $f$OUT; done', 'for f in a b; do echo x > /Users/other/$f; done', 'for f in a b; do echo x > ../$f; done', 'for f in ./x b; do echo x > .$f; done', 'for f in a b; do echo x > $f:h; done',
+                         'for f in a b; do echo x; done; echo x > $f', 'echo x > $f; for f in a b; do echo x; done', 'for f in a b; do for f in c /Users/other/x; do echo x > $f; done; done', 'for f in; do echo x > $f; done', 'for f in .?; do echo x > $f/a; done', 'for f in b .*; do echo x > $f/a; done', 'for f in ./.* b; do echo x > $f/a; done', 'for f in a/.* b; do echo x > $f/../a; done', 'for f in b .[.]; do echo x > $f/a; done', 'for f in a b; do cat c > $f; done', 'echo x > ${OUT:-a}'):
+                self.assertFalse(decide(line, root)[0], line)
+
 
 def long_lines(n):
     return {'substitutions': '\n'.join('A%d=$(cat f%d.txt); echo "$A%d"' % (i, i, i) for i in range(n)), 'printed': '\n'.join('echo "$(date) %d"' % i for i in range(n)), 'backticks': '\n'.join('echo `date` %d' % i for i in range(n)),
@@ -83,8 +95,8 @@ class Time(unittest.TestCase):
             given = dict(event, tool_name='run_terminal_command' if more == ['grok'] else 'Shell' if name == 'cursor_guard.py' else 'Bash')
             if more == ['antigravity']: given = {'toolCall': {'name': 'run_command', 'args': {'CommandLine': event['tool_input']['command'], 'Cwd': str(here)}}}
             done = subprocess.run([sys.executable, '-s', str(here / name)] + more, input=json.dumps(given), capture_output=True, text=True, timeout=30, env=env)
-            if name == 'cursor_guard.py': self.assertEqual((done.returncode, json.loads(done.stdout)['permission']), (0, 'deny')); self.assertIn('太長', done.stdout)
-            else: self.assertEqual((done.returncode, done.stdout), (2, ''), more); self.assertIn('太長', done.stderr)
+            if name == 'cursor_guard.py': self.assertEqual((done.returncode, json.loads(done.stdout)['permission']), (0, 'deny')); self.assertIn('太長', done.stdout); self.assertIn('再試一次', done.stdout)
+            else: self.assertEqual((done.returncode, done.stdout), (2, ''), more); self.assertIn('太長', done.stderr); self.assertIn('電腦正忙', done.stderr)
         self.assertLess(g.READ_LIMIT + 660, 660 + 60 - 30)  # the reading and the longest wait for the user together, against the hook's own limit
 
 
