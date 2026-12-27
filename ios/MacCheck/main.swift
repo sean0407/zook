@@ -1,5 +1,5 @@
 // Checks which paired Mac takes the phone's messages (#414) on the Mac, no simulator needed; tests/ios_macs_test.py runs it:
-//   swiftc ios/ZookMobile/Core/{MacChoice,Models,ZookLink,RemoteCore}.swift ios/MacCheck/main.swift -o maccheck && ./maccheck
+//   swiftc ios/ZookMobile/Core/{MacChoice,PairingStore,Models,ZookLink,RemoteCore}.swift ios/MacCheck/main.swift -o maccheck && ./maccheck
 import Foundation
 
 var failures = 0
@@ -104,6 +104,30 @@ func refused(_ seconds: Double, code: Int = 4001, hadSession: Bool = false, gree
 expect(refused(1), "closed right after the greeting: the Mac does not know this phone")
 expect(!refused(1, greeted: false) && !refused(1, hadSession: true) && !refused(1, code: 1006), "not greeted yet, already talking, or a lost connection: no refusal")
 expect(!refused(greetingSeconds) && !refused(greetingSeconds + 60), "a greeting that reached the Mac too late is not a refusal")
+
+// The saved list: "cannot be read now" is not "nothing saved" (a locked phone must not look unpaired, nor lose its Macs).
+final class FakeKeychain: PairingKeychain {
+    var item: Data?, readable = true, writable = true, touched = 0
+    func read() -> KeychainRead { !readable ? .unreadable : item.map { .found($0) } ?? .missing }
+    func write(_ data: Data) -> Bool { touched += 1; if writable { item = data }; return writable }
+    func remove() -> Bool { touched += 1; if writable { item = nil }; return writable }
+}
+let chain = FakeKeychain(), saved = PairingStore(keychain: chain)
+expect(saved.load() == [], "nothing saved: no pairing")
+expect(saved.change { PairingList.adding(office, to: $0) } == [office] && saved.load() == [office], "the first pairing is saved")
+chain.readable = false; chain.touched = 0
+let before = chain.item
+expect(saved.load() == nil, "cannot be read: not an empty list")
+expect(saved.change { PairingList.adding(home, to: $0) } == nil, "cannot be read: a new pairing is not saved")
+expect(saved.change { _ in [] } == nil, "cannot be read: nothing is unpaired")
+expect(chain.touched == 0 && chain.item == before, "cannot be read: neither written nor deleted")
+chain.readable = true
+expect(saved.change { PairingList.adding(home, to: $0) } == [office, home], "readable again: added to what was saved")
+expect(saved.load() == [office, home], "both Macs are kept")
+chain.writable = false
+expect(saved.change { _ in [] } == nil && saved.load() == [office, home], "a write that fails says so and leaves the list")
+chain.writable = true
+expect(saved.change { _ in [] } == [] && chain.item == nil, "unpaired from every Mac: the item is gone")
 
 if failures > 0 { print("mac choice: \(failures) failed"); exit(1) }
 print("mac choice: ok")

@@ -15,7 +15,7 @@ SWIFTC = '/usr/bin/swiftc'
 
 class MacChoiceCheck(unittest.TestCase):
     def test_rules_compile_and_pass(self):
-        files = [CORE / (name + '.swift') for name in ('MacChoice', 'Models', 'ZookLink', 'RemoteCore')]
+        files = [CORE / (name + '.swift') for name in ('MacChoice', 'PairingStore', 'Models', 'ZookLink', 'RemoteCore')]
         self.assertTrue(CHECK.exists() and all(f.exists() for f in files))
         if not os.path.exists(SWIFTC) or not shutil.which('xcrun'): self.skipTest('no swiftc on this machine')
         with tempfile.TemporaryDirectory() as tmp:
@@ -34,9 +34,27 @@ class AppUsesTheRules(unittest.TestCase):
         self.chat = (ROOT / 'ios/ZookMobile/Views/ChatView.swift').read_text(encoding='utf-8')
 
     def test_pairings_stay_in_the_keychain_and_old_ones_upgrade(self):
-        store = self.app[self.app.index('enum CredentialStore'):]; store = store[:store.index('\n}\n')]
-        self.assertIn('PairingList.decode(', store); self.assertIn('kSecAttrAccessibleWhenUnlockedThisDeviceOnly', store)
+        store = self.app[self.app.index('struct PhoneKeychain'):]; store = store[:store.index('\n}\n')]
+        self.assertIn('PairingList.decode(', (CORE / 'PairingStore.swift').read_text(encoding='utf-8')); self.assertIn('kSecAttrAccessibleWhenUnlockedThisDeviceOnly', store)
         self.assertNotRegex(self.app, r'UserDefaults[^\n]*(privateKey|credentials)', 'keys never leave the Keychain')
+
+    def test_a_list_that_cannot_be_read_is_not_an_unpaired_phone(self):
+        read = self.app[self.app.index('func read() -> KeychainRead'):]; read = read[:read.index('\n    }\n')]
+        self.assertIn('case errSecItemNotFound: return .missing', read); self.assertIn('default: return .unreadable', read)
+        root = (ROOT / 'ios/ZookMobile/Views/RootView.swift').read_text(encoding='utf-8')
+        self.assertLess(root.index('model.locked'), root.index('model.pairingsUnreadable')); self.assertLess(root.index('model.pairingsUnreadable'), root.index('PairView()'))
+        self.assertIn('暫時讀不到配對資料，請解鎖手機後再試', (CORE / 'PairingStore.swift').read_text(encoding='utf-8'))
+        self.assertIn('Button("再試一次"', (ROOT / 'ios/ZookMobile/Views/PairingUnreadableView.swift').read_text(encoding='utf-8'))
+        self.assertIn('!model.pairingsUnreadable, model.macs.isEmpty { model.pendingCode', self.app, 'a link does not start pairing meanwhile')
+        # Every change goes through the store, which reads first; only the phone's Keychain itself writes or deletes the item.
+        model = self.app[self.app.index('final class AppModel'):]
+        self.assertNotIn('SecItem', model); self.assertNotIn('PhoneKeychain().', model); self.assertEqual(model.count('PhoneKeychain()'), 1)
+        pair = model[model.index('func pair(code'):]; pair = pair[:pair.index('\n    }\n')]
+        self.assertLess(pair.index('store.load() != nil'), pair.index('ZookLink.pair('), 'a one-time code is not used up while the list cannot be read')
+        self.assertLess(pair.index('store.change'), pair.index('macs = '))
+        unpair = model[model.index('func unpair()'):]; unpair = unpair[:unpair.index('\n    }\n')]
+        self.assertLess(unpair.index('guard store.change'), unpair.index('macs = []'), 'not shown as unpaired while the pairings are still saved')
+        scene = model[model.index('func scene('):]; self.assertIn('if active, pairingsUnreadable { loadPairings() }', scene)
 
     def test_messages_go_through_the_choice(self):
         self.assertIn('MacChoice.route(', self.app); self.assertIn('MacChoice.first(', self.app)

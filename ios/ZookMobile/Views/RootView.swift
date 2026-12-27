@@ -7,6 +7,7 @@ struct RootView: View {
     var body: some View {
         Group {
             if model.locked { LockView() }
+            else if model.pairingsUnreadable { PairingUnreadableView { model.loadPairings() } }
             else if model.macs.isEmpty { PairView() }
             else { HomeView() }
         }
