@@ -47,7 +47,7 @@
     if (!web && !image) return;
     const st = state.data.settings, on = e.target.checked;
     const body = web ? {webSearch: on, features: {...(st.features || {}), browser: on}} : {features: {...(st.features || {}), image: on}};
-    try { state.data.settings = await post('settings', body, 'PATCH'); } catch (err) { e.target.checked = !on; toast(err.message); refresh().catch(() => {}); }
+    try { state.data.settings = await post('settings', body, 'PATCH'); } catch (err) { await switchFailed(e.target, !on, err); }
   });
   function memoryList() {  // a plain list (#298): the Bots keep it; 刪除 was there before and stays
     const mems = [...(state.data.memories || [])].reverse();

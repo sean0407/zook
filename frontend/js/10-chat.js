@@ -195,7 +195,7 @@
     body: JSON.stringify(body)
   }).then(r => { if (path === 'settings' && method === 'PATCH') settingSaved(); return r; }, e => { if (path === 'settings' && method === 'PATCH') settingFailed(); throw e; });  // 設定頁 shows 「已儲存」 beside what changed (38c-settings.js)
 
-  function toast(message, ms = 3000, action) {  // action {label, run}: one button on the toast, like 復原 (#422)
+  function toast(message, ms = Math.min(8000, Math.max(3000, String(message).length * 120)), action) {  // a longer message stays longer; action {label, run}: one button on the toast, like 復原 (#422)
     const el = $('#toast');
     el.textContent = message;
     el.classList.toggle('with-action', !!action);

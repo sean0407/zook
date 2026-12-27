@@ -74,6 +74,12 @@
       e.target.style.height = Math.min(e.target.scrollHeight, 140) + 'px'
     }
   });
+  // A switch whose change failed goes back, then shows what the Mac really has: a change it could not write to disk stays made (chatfiles.py).
+  async function switchFailed(el, was, err, reread) {
+    el.checked = was; el.disabled = false; toast(err.message);
+    try { if (reread) await reread(); await refresh(); } catch (_) {}
+  }
+  const rereadPlugins = async () => { state.integrations = await api('integrations'); };
   document.addEventListener('change', async e => {
     if (e.target.dataset.remoteEnabled !== undefined || e.target.dataset.remoteRelay !== undefined) {
       const relayUrl = (document.querySelector('[data-remote-relay]')?.value || '').trim(), enabled = !!document.querySelector('[data-remote-enabled]')?.checked;
@@ -103,7 +109,7 @@
     if (e.target.dataset.scheduleSwitch !== undefined) {
       const on = e.target.checked;
       try { await post('schedules/' + encodeURIComponent(e.target.dataset.id), {on}, 'PATCH'); await refresh(); toast(on ? '已啟用排程' : '已停用排程'); }
-      catch (err) { e.target.checked = !on; toast(err.message); }
+      catch (err) { await switchFailed(e.target, !on, err); }
       return;
     }
     if (e.target.dataset.dirSwitch !== undefined) {
@@ -119,7 +125,7 @@
         render(true);
         toast(name ? (turnOn ? `已開啟「${name}」，移到「已開啟」，所有 Bot 都能用` : `已關閉「${name}」，移到「已關閉」，所有 Bot 都不會再用它`)
           : turnOn ? `已開放${what}給所有 Bot` : `已停用${what}，所有 Bot 都不會再用它`);
-      } catch (err) { e.target.checked = !turnOn; e.target.disabled = false; toast(err.message); }
+      } catch (err) { await switchFailed(e.target, !turnOn, err, kind === 'plugin' && rereadPlugins); }
       return;
     }
     if (e.target.dataset.pluginToggle) {
@@ -130,7 +136,7 @@
         state.data.settings = await post('settings', {disabledPlugins: [...off]}, 'PATCH');
         state.integrations = await api('integrations');
         render(true); toast(e.target.checked ? '已啟用插件' : '已停用插件，它的 Skill 與 MCP 不再提供給 Bot');
-      } catch (err) { e.target.checked = !e.target.checked; toast(err.message); }
+      } catch (err) { await switchFailed(e.target, !e.target.checked, err, rereadPlugins); }
       finally { if (e.target.isConnected) e.target.disabled = false; }
       return;
     }
@@ -139,7 +145,7 @@
       e.target.checked ? off.delete(id) : off.add(id);
       e.target.disabled = true;
       try { state.data.settings = await post('settings', {disabledSkills: [...off]}, 'PATCH'); render(true); toast(e.target.checked ? '已開放給所有 Bot' : '已停用此 Skill'); }
-      catch (err) { e.target.checked = !e.target.checked; toast(err.message); }
+      catch (err) { await switchFailed(e.target, !e.target.checked, err); }
       finally { if (e.target.isConnected) e.target.disabled = false; }
       return;
     }
@@ -150,7 +156,7 @@
       const values = new Set(b[key] || []); e.target.checked ? values.add(id) : values.delete(id);
       e.target.disabled = true;
       try { await post('bots/' + encodeURIComponent(b.id), {[key]: [...values]}, 'PATCH'); b[key] = [...values]; toast('已更新 Bot 能力'); }
-      catch (err) { e.target.checked = !e.target.checked; toast(err.message); }
+      catch (err) { await switchFailed(e.target, !e.target.checked, err); }
       finally { e.target.disabled = false; }
       return;
     }
@@ -228,7 +234,7 @@
           state.selected = result.id || result.bot?.id || state.data.bots.at(-1)?.id;
           state.page = 'chat';
           render();
-          toast('已建立「' + (result.name || data.name) + '」', 3000);
+          toast('已建立「' + (result.name || data.name) + '」');
           return;
         }
         // #381: 備用模型, 圖片生成 and 內建瀏覽器 are one setting for all Bots; a Bot that had its own keeps it unless its row is changed here
@@ -260,7 +266,7 @@
         catch (error) { if (error.status === 409) { formNote(form, error.message, 'conflict'); return; } throw error; }  // stays open; nothing is overwritten
         closeModal();
         await refresh();
-        toast(result.autoNotice ? '已儲存 Bot。' + result.autoNotice : '已儲存 Bot', 3000);
+        toast(result.autoNotice ? '已儲存 Bot。' + result.autoNotice : '已儲存 Bot');
       } else if (form.id === 'mcp-bots-form') {
         const id = form.dataset.id, chosen = new Set(new FormData(form).getAll('bots'));
         for (const b of state.data.bots) {

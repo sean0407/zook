@@ -86,12 +86,37 @@ class Words(unittest.TestCase):
         self.assertIn('data-id="claude::a&quot;1"', account); self.assertNotIn('<button', out); self.assertEqual(none, '')
         self.assertIn("case 'usage-card':", ALL)
 
-    def test_a_switch_shows_what_it_really_is_after_a_failed_save(self):
-        a = ALL.index('    const web = e.target.dataset.webAccess'); handler = ALL[a:ALL.index('\n  });', a)]
-        out = run("let real = false; const said = [], state = {data: {settings: {features: {}}}}, toast = t => said.push(t), box = {dataset: {imageOn: ''}, checked: true};\n"
-                  "const post = async () => { real = true; throw Error('已經改了'); }, refresh = async () => { box.checked = real; };\n"
-                  "(async e => {" + handler + "\n})({target: box}).then(() => setTimeout(() => console.log(JSON.stringify([box.checked, said])), 10));")
-        self.assertEqual(out, [True, ['已經改了']])
+    def test_every_switch_shows_what_it_really_is_after_a_failed_save(self):
+        """The Mac kept the change (it only could not write it): the page is read again and drawn from that, whichever switch it was."""
+        forms, tabs = ((ROOT / 'frontend/js' / n).read_text(encoding='utf-8') for n in ('50-forms.js', '38e-settingtabs.js'))
+        a = forms.index("    if (e.target.dataset.scheduleSwitch"); listener = forms[a:forms.index("    const form = e.target.closest('form');", a)]
+        a = tabs.index("    const web = e.target.dataset.webAccess"); tab = tabs[a:tabs.index('\n  });', a)]
+        a = ALL.find('  async function switchFailed('); shared = ALL[a:ALL.index('\n  }\n', a) + 5] if a >= 0 else ''
+        out = run("""let kept, box, read, drawn, said, reads;
+const state = {}, toast = t => said.push(t), render = () => {}, activeBot = () => state.data.bots[0];
+const api = async p => { reads.push(p); return {}; };
+const post = async () => { kept = box.checked; throw Error('已經改了'); };
+const refresh = async () => { if (!read) throw Error('offline'); drawn = kept; };
+""" + shared + "\nconst rereadPlugins = async () => api('integrations'), forms = async e => {" + listener + "}, tab = async e => {" + tab + """};
+(async () => {
+  const all = [];
+  for (const [handle, dataset] of [[forms, {scheduleSwitch: '', id: 's'}], [forms, {dirSwitch: '', kind: 'mcp', id: 'm'}], [forms, {dirSwitch: '', kind: 'skill', id: 'k'}], [forms, {dirSwitch: '', kind: 'plugin', id: 'p'}],
+                                   [forms, {pluginToggle: 'p'}], [forms, {sharedSkill: 'k'}], [forms, {abilityKind: 'enabledMcp', abilityId: 'm'}], [tab, {webAccess: ''}], [tab, {imageOn: ''}]])
+    for (const on of [true, false]) for (read of [true, false]) {
+      state.data = {settings: {}, bots: [{id: 'b'}]}; drawn = kept = undefined; said = []; reads = [];
+      box = {dataset, checked: on, disabled: false, isConnected: true};
+      await handle({target: box}); await new Promise(r => setTimeout(r));
+      const plugin = dataset.pluginToggle || dataset.kind === 'plugin';
+      all.push([drawn === (read ? on : undefined), box.checked === !on, box.disabled, said.length, !plugin || !read || reads.includes('integrations')]);  // cannot be read: back to what it was
+    }
+  console.log(JSON.stringify(all));
+})();""")
+        self.assertEqual(out, [[True, True, False, 1, True]] * 36)
+
+    def test_a_long_message_stays_longer(self):
+        out = run("let ms; const el = {classList: {toggle() {}, add() {}, remove() {}}}, $ = () => el, setTimeout = (f, n) => { ms = n; }, clearTimeout = () => {};\n" + function('toast') +
+                  "const at = (...a) => { toast(...a); return ms; }; console.log(JSON.stringify([at('已複製'), at('字'.repeat(40)), at(%s), at('字'.repeat(500)), at('字'.repeat(500), 4000)]));" % json.dumps(server.CHANGED_UNSAVED))
+        self.assertEqual((out[0], out[3], out[4]), (3000, 8000, 4000)); self.assertTrue(3000 < out[1] < out[2] <= 8000, out)
 
     def test_every_icon_has_a_line_about_where_it_came_from(self):
         folder = ROOT / 'frontend/icons'; rows = re.findall(r'(?m)^\| `([^`]+)` \|', (folder / 'SOURCES.md').read_text(encoding='utf-8'))
