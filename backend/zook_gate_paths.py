@@ -86,6 +86,15 @@ def _secret_new(path):
     return not _MAIN[0] and (_secret_glob(path) or _secret_firm(path) or _browser_key(path))
 
 
+def _glob_places(paths, pat, as_is):
+    """Where a Glob's pattern looks, from its folder; one with a $ is put in as_is too (_unfilled)."""
+    base, out = paths[0] if paths else _CWD[0], []
+    for x in dict.fromkeys([pat] + ([_file_url(pat), urllib.parse.unquote(re.sub(r'(?i)^file://[^/]*', '', pat))] if pat.lower().startswith('file://') else [])):  # ? is a wildcard, not a query
+        out.append(x if os.path.isabs(_expand(x)) else os.path.join(base, x))
+        if set(out[-1]) & set('$`') and '://' not in x: as_is[out[-1]] = _Found(os.path.join(as_is.get(base, base), os.path.expanduser(x) if x[:1] == '~' else x))
+    return out
+
+
 def _secret_main(path):
     """zook_gate's _secret_path as on main, so what main showed first is still shown (and measured) first."""
     was, _MAIN[0] = _MAIN[0], True

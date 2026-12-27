@@ -259,6 +259,32 @@ class _Literal(str):
     """A word with such a $: read as it is written."""
 
 
+class _Single(_Literal):
+    """One written whole in '…', for no other shell to read again: the file of just that name. The card says so; what is asked is still
+    found by the name filled in too."""
+
+
+READ_AGAIN = re.compile(r"""[\\`]|<<|\$['(]|(?<![\w.-])(?:eval|watch|parallel|entr|tmux|screen|ssh|su|hyperfine)(?![\w.-])""")  # another shell may fill the $ in
+
+
+def _names_whole(line):
+    """What this line writes whole in '…' for sure, by itself and by the line typed (sh -c "rm '$F'": filled in): none when another shell may read it."""
+    for x in [line] + _LINES[:1]:
+        if READ_AGAIN.search(x) or any(q[0] == '"' and "'" in q for q in QUOTED.findall(x)): return set()
+    ends = lambda c: not c or c in ' \t\n;&|()<>'
+    return {m.group()[1:-1] for m in QUOTED.finditer(line) if m.group()[0] == "'" and ends(line[max(m.start() - 1, 0):m.start()]) and ends(line[m.end():m.end() + 1])}
+
+
+def _literal(word, whole):
+    """The word with its marked $ put back; a _Single when it is one of whole and not an option, a value, an address or curl's @file."""
+    word = word.replace(IN_QUOTES, '$').replace(IN_SINGLE, '$')
+    return (_Single if word in whole and not re.search(r'^[~@-]|[=:]|\$ZOOKSUB', word) else _Literal)(word)
+
+
+def _abs_single(word):
+    return os.path.join(_CWD[0], str(word))
+
+
 def _literal_dollars(command):
     """The line with each $ no shell fills in marked: '$H' is not what H holds."""
     def marked(m): return m.group().replace('$', IN_SINGLE) if m.group()[0] == "'" else re.sub(r'\\\$', IN_SINGLE, m.group())
@@ -470,6 +496,7 @@ def _placed(paths):
     out = []
     moved = bool(_AT) and _elsewhere(_AT[-1])
     for p in paths:
+        if _AT and isinstance(p, _Single): where = None if moved else _here(); out.append(_Unplaced(p) if where is None and not os.path.isabs(p) else _Single(os.path.join(where or '/', p))); continue
         home = str(p).startswith('~') and any(re.search(r'(?<![\w$])HOME=', x) for x in _LINES)
         if not _AT or not p or '://' in p or set(p) & set('$`') or os.path.isabs(_expand(p)) and not home: out.append(p); continue
         where = None if home or moved else _here()
@@ -555,7 +582,7 @@ def _once(read, *also):
     """What read makes of a text alone (and of the settings in also), kept for the next time it is asked; a few hundred texts at most."""
     held = {}
     def again(text):
-        key = (text, *(x[0] for x in also))
+        key = (text, *(x[0] if x else None for x in also))
         if key not in held:
             if len(held) > 500: held.clear()
             held[key] = read(text)
@@ -568,7 +595,7 @@ def _split_whole(command):
 
 
 _split_text, _without_inner, _no_heredocs = _split, _once(_without_inner), _once(_no_heredocs)
-_split_held = _once(_split_whole, _MARKED, _AS_ONE)
+_split_held = _once(_split_whole, _MARKED, _AS_ONE, _LINES)  # _LINES: the line typed says whether a quoted $ is a letter (_literal)
 
 
 def _split(command):
