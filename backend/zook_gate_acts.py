@@ -222,7 +222,7 @@ def _curl(args, whole):
 
 def _wget(args, whole):
     values, addresses = _wget_words(args); marks = _file_marks('wget')
-    if any(a.startswith(WGET_SEND) for a in args): return [_wget_sent(args)]
+    if any(a.startswith(WGET_SEND) for a in args): return [_hit('send', '可能送出資料或檔案內容，' * _PLAIN[0] + _sites(args))]
     told = addresses + values.get('U', []) + [a for i, a in enumerate(args) if re.match(r'--(?:header|user-agent|referer|user|password|http-user|http-password)\b', a) or i and args[i - 1] in ('--header', '--user-agent', '--referer', '--user', '--password')]
     if all(_host(u) in LOOPBACK for u in addresses) or not any(_carries(v, whole) or any(m in v and m != v for m in marks) for v in told): return []
     return [_hit('send', _sites(addresses) + '（網址或標頭帶入指令讀出的內容）')]

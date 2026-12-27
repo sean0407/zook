@@ -184,7 +184,8 @@ def _where_before(path):
 
 def _names(paths):
     if not _PLAIN[0] or _REMOTE[0]: return '、'.join(dict.fromkeys(_where(p) for p in paths if p))
-    return '、'.join(_where(p) for p in {(p, isinstance(p, _Tilde)): p for p in paths if p}.values())  # one line per file named, even when two read alike
+    said = [_where(p) for p in {(p, isinstance(p, _Tilde)): p for p in paths if p}.values()]
+    return '、'.join(x for i, x in enumerate(said) if x != IN_KEYS or x not in said[:i] and not any('執行時才知道）' in y for y in said))  # one line per file named, even when two read alike
 
 
 def _word(text):
@@ -407,8 +408,11 @@ def _line_boundaries(command, depth):
         there, lines = _far_text(command, parts)  # ssh host <<EOF: these lines run on that computer
         for n, argv in enumerate(parts):
             _REMOTE[0] = there if n in lines else far; frame['at'] = n; _TEXT[0] = text or _is_text(argv, own)  # written to a file: the rules main has not are left out
-            hits = _both(_redirects(argv)[0], lambda stripped: _one(parts, n, piped, stripped, command, depth))
-            hits += _more_lines(parts, n, piped, command, depth, found + hits) if not _TEXT[0] else []
+            was, _GUESS[0] = _GUESS[0], _guesses(argv)
+            try:
+                hits = _both(_redirects(argv)[0], lambda stripped: _one(parts, n, piped, stripped, command, depth))
+                hits += _more_lines(parts, n, piped, command, depth, found + hits) if not _TEXT[0] else []
+            finally: _GUESS[0] = was
             found += _far(hits, there) if n in lines else hits
     finally: _LINES.pop(); _AT.pop(); _TEXT[0] = text; _REMOTE[0] = far
     return _unhidden(given, depth, found)  # what a quote in a here-document's text or a comment hid from this reading (#443, #444)
@@ -590,7 +594,7 @@ def _argv_boundaries(argv, whole, depth):
         starts, reads = roots
         if name == 'find' and ('-delete' in args or any(a in ('-exec', '-execdir', '-ok', '-okdir') and i + 1 < len(args) and os.path.basename(args[i + 1]) in DELETE_COMMANDS for i, a in enumerate(args))):
             found.append(_fit('delete', '（%s）' % _find_words(args), '（find 在 %s 裡找到的檔案）' % (_names(_placed(starts)) or '目前資料夾')))
-        letters = {_abs(s): s for s in starts if isinstance(s, _Tilde)}; rooted, unknown = _rooted(starts)  # a relative folder from wherever the line's cds led
+        letters = {_abs(x): x for s in starts for x in [s] + (_resolved(s) or []) if isinstance(x, (_Tilde, _Guessed))}; rooted, unknown = _rooted(starts)  # a relative folder from wherever the line's cds led
         if any(_secret_path(s) for s in rooted + starts): found.append(_hit('secret', '讀取 ' + _names([letters.get(s, s) for s in rooted + starts if _secret_path(s)])))
         if reads and not any(map(_secret_main, rooted + starts)) and any(_holds_any(s) for s in rooted): found.append(_hit('secret', '（搜尋 %s，範圍%s包含%s）' % (_names([letters.get(s, s) for s in rooted if _holds_any(s)]), '可能' if letters else '', _kept_in(rooted))))
         elif unknown and not any(map(_secret_main, rooted + starts)): found.append(_hit('secret', '（搜尋的資料夾要執行時才知道，可能包含 ~/.ssh 等金鑰資料夾）'))
@@ -702,7 +706,7 @@ def _argv_boundaries(argv, whole, depth):
     bare = (plain or ['.'] * (name in BARE_LISTS)) if (roots is None or name == 'rsync') and (_folders() != [_CWD[0]] or _secret_path(_CWD[0])) else []  # after a cd, a bare name may be in a folder of keys (not a search's words)
     bare += [a for i, a in enumerate(args) if ('$' in a or GLUED in a) and a[:1] != '-' and '://' not in a and not (i and args[i - 1] in ('-m', '--message', '-e', '--regexp', '-t', '--title', '-b', '--body', '-p', '--pattern', '-c', '--command', '-d', '--data', '-H', '--header', '-u', '--user')) and not greps]  # a file named by a variable (not an option's value)
     hits = [x for x in list(map(_secret_any, touched)) + [_secret_any(a, name not in ('echo', 'printf', 'test', '[', '[[', 'export', 'cd', 'pushd', 'chdir', 'ls')) for a in bare] if x]
-    if extra := [h for h in hits if not any(k == 'secret' and _where(h) in {x.split(' ')[-1] for x in t.split('、')} for k, t in found)]: found.append(_hit('secret', _names(extra)))  # a key not on the card yet (cp ~/.ssh/a ~/.s?h/b)
+    if extra := [h for h in hits if not any(k == 'secret' and (isinstance(h, (_Guessed, _Unplaced)) or _where(h) in {x.split(' ')[-1] for x in t.split('、')} or isinstance(h, _Single) and _where(h) in t) for k, t in found)]: found.append(_hit('secret', _names(extra)))  # a key not on the card yet (cp ~/.ssh/a ~/.s?h/b)
     found += _more_secret(more, unpacked, found)  # wget -P ~/.ssh … (#494): after every key line main finds
     return _said_there(name, args, found)
 

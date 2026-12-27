@@ -105,7 +105,6 @@ def _versions(args):
 NOT_WALKED = {'.git', 'node_modules', '.venv', 'venv', 'site-packages', '__pycache__', '.next', '.tox', 'Pods', 'vendor', '.Trash'}
 SAMPLE_KEY = re.compile(r'(?i)\.(?:example|sample|template|dist|defaults?|test)$|\.pub$')
 WALKED_MOST = 20000
-PRINTERS = {'cat', 'head', 'tail', 'less', 'more', 'bat', 'strings', 'base64', 'xxd', 'hexdump', 'od', 'nl', 'tac', 'awk', 'gawk', 'sed', 'gsed', 'jq'}
 NO_PATTERN = '\ue3ff'  # stands for the empty pattern of grep '' FILE, which is in every line (_split)
 GREPS = {'grep', 'egrep', 'fgrep', 'ggrep', 'rg', 'ripgrep', 'ugrep', 'ag', 'ack', 'pt'}
 

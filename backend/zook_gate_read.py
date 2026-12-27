@@ -531,7 +531,7 @@ def _placed(paths):
     out = []
     moved = bool(_AT) and _elsewhere(_AT[-1])
     for p in paths:
-        if isinstance(p, (_Single, _Tilde)) or p[:1] == '@': out.append(p); continue  # _by_letters
+        if isinstance(p, (_Single, _Tilde)): out.append(p); continue  # _by_letters
         home = str(p).startswith('~') and _home_set()
         if not _AT or not p or '://' in p or set(p) & set('$`') or os.path.isabs(_expand(p)) and not home: out.append(p); continue
         where = None if home or moved else _here()

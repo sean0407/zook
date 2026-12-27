@@ -552,20 +552,12 @@ def _unseen_proxies(f):
 
 def _sites(args, most=3):
     """Where the command's words lead, for the card: the sites of the words that are an http:// or https:// address, each name shortened (two
-    that read alike then are counted), and that there may be more; a word without is no site. Measured by every name in them."""
-    words = [w for w in _filled(args) if w[:1] != '-']; urls = [w for w in words if re.match('(?i)https?://', w)]
-    if _TEXT[0] or not _PLAIN[0]: return '到 %s' % ('、'.join(dict.fromkeys(filter(None, map(_host, words)))) or VARIED)
-    hosts = list(dict.fromkeys(h for h in map(_host, urls) if re.fullmatch(r'[\w.-]+|[0-9a-f:.]+', h))); shown = list(dict.fromkeys(mid(h, 50) for h in hosts))
+    that read alike then are counted), and that there may be more; a word without is no site. Measured by every one of them, whole."""
+    words = _filled(args); hosts = list(dict.fromkeys(_host(w) for w in words if re.match('(?i)https?://', w)))
+    hosts = [h for h in hosts if re.fullmatch(r'[\w.-]+|[0-9a-f:.]+', h)]; shown = list(dict.fromkeys(mid(h, 50) for h in hosts))
     if not hosts: return '到 ' + (VARIED if any(map(_varied, words)) else NO_SITE)
+    if _TEXT[0] or not _PLAIN[0]: return '到 ' + '、'.join(hosts)
     return '指令裡的網站：%s%s，可能還有看不出來的目的地' % (_few(shown, most), '，另有名稱太長的網站 %d 個' % (len(hosts) - len(shown)) if len(hosts) > len(shown) else '')
-
-
-def _wget_sent(args):
-    """What wget sends: the files named, and where to."""
-    words = _filled(args); own = [w for i, w in enumerate(words) if not (i and words[i - 1] in WGET_SEND)]
-    files = [w.split('=', 1)[1] if '=' in w and w[:1] == '-' else w for i, w in enumerate(words) if re.match(r'--(?:post|body)-file=', w) or i and words[i - 1] in ('--post-file', '--body-file')]
-    if _TEXT[0] or not _PLAIN[0]: return _hit('send', _sites(args))
-    return _fit('send', ('檔案 %s，' % _names(_placed(files)) if files else '') + _sites(own), ('檔案 %s，' % mid(files[0], 40) if files else '') + _sites(own, 1))
 
 
 def _through_unseen(name, args, found):
@@ -574,12 +566,10 @@ def _through_unseen(name, args, found):
     if not _AT or name in READS_IN | {'export', 'declare', 'typeset', 'readonly', 'local'} or any(k == 'split' or '代理主機' in t or re.search('（經過 [^）]*' + VARIED, t) for k, t in found): return []  # setting it sends nothing yet
     own = [_unseen_proxies(f) for f in _AT]; out = name in GOES_OUT or name.startswith('python')
     if not any(f['at'] in x and (out or f is _AT[-1]) or out and x and min(x) < f['at'] for f, x in zip(_AT, own)): return []
-    read = _curl_words(args) if name == 'curl' else []; turned = _proxied([w for w in read if w[0] in ('--resolve', '--connect-to')]).partition('（實際連到')
-    given = [' %s、' % _proxy_named(x) for k, v in read if k in CURL_PROXIES for x in _filled([v or ''])[:1]]
     if not _PLAIN[0]: return [_hit('send', '到看不出來的電腦（代理主機要執行時才知道）')]  # what a card is measured by: the names never make it refused
     if any(k == 'send' for k, _ in found): return [_hit('send', '（上面的傳送可能會經過要執行時才知道的代理主機）')]
-    extra = ''.join(given), ''.join(turned[1:]); said = lambda most, *extra: '%s（可能會經過%s要執行時才知道的代理主機）%s' % (_sites(args, most), *extra)
-    return [_fit('send', said(3, *extra), said(1, '', '') + ('（其他主機名稱太長，沒有列出）' if any(extra) else ''))]
+    said = lambda most: _sites(args, most) + '（可能會經過要執行時才知道的代理主機）'
+    return [_fit('send', said(3), said(1))]
 
 
 def _proxied(words=()):
