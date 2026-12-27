@@ -257,6 +257,7 @@ def task_route(handler, store, group, parts):
             task.update(status='done', note=TASK_CUT_ACCEPTED if cut else '你看過後接受了結果（沒有經過另一家驗收）。'); task['verify'] = dict(task.get('verify') or {}, state='accepted'); task.pop('reviewSince', None)
             if cut: task.update(acceptedCut=True, acceptedAt=NOW()); task.pop('resumed', None)
         elif reported and (task.get('verify') or {}).get('verdict') != 'fail':
+            if group_unchecked(group): task['failures'] = 0  # the user asked for it: a new series
             task.pop('note', None); task_to_check(store, group, task, verify_again(task))  # the work is done: only the check runs again
         else:
             # A new series: the count starts again, the history stays. What waits for it waits again.

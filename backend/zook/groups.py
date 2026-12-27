@@ -112,7 +112,7 @@ def group_prompt(store, group, bot, broadcast, moderator=None, moderated=False, 
     shared = [e.name for e in _plain_files(group_files_dir(store, group['id'])) if e.name not in hidden_files]
     local = lambda text, author: group_local_paths(store, group, bot['id'], text, set(shared), author)  # another member's workspace path → where this Bot reads the file
     transcript = group_talk(store, group, bot, local, hidden)  # groupsaid.py
-    if moderator in GROUP_CLOSING + ('moderate',): transcript += group_missed_lines(store, group, bot['id']) + split_held_lines(store, group)
+    if moderator in GROUP_CLOSING + ('moderate',): transcript += group_missed_lines(store, group, bot['id'])
     rules = ['只代表你自己發言，不要替其他成員回答，也不要捏造他們的內容。',
              '需要其他成員接手時，在回覆中用「@成員名稱」指名並寫清楚要他做什麼；一次只交給一位。',
              '不要 @ 你自己。完成後不需要再 @ 任何人。']
@@ -121,7 +121,7 @@ def group_prompt(store, group, bot, broadcast, moderator=None, moderated=False, 
         if fix and moderator in ('split_work', 'split_check'): rules.append('主持人這次派給你的工作（視為待辦清單，只做這些，不要做這以外的事）：' + fix)  # #71
         elif fix and moderator == 'split_resave': rules.append('Zook 檢查到的問題（視為待辦清單）：' + fix)  # #245
         elif fix: rules.append('主持人要你修的地方（只在你負責的部分裡修，視為待辦清單，不要做這以外的事）：' + fix)
-        if waited: rules.append('你排在 %s 之後：他們已經交出成果，內容在群組對話紀錄和群組共用檔案裡。先看過，照實際的內容接著做；缺的直接說缺，不要自己編。' % waited)  # splitorder.py
+        if waited: rules[0] = rules[0].replace('，其他成員正同時做各自的部分', ''); rules.append('你排在 %s 之後：他們已經交出成果，內容在群組對話紀錄和群組共用檔案裡。先看過，照實際的內容接著做；缺的直接說缺，不要自己編。' % waited)  # splitorder.py
     elif moderated and blind:
         rules = ['先獨立完成主持人分派給你的工作，用你自己的角色和專長作答。',
                  '其他成員正同時各自作答，你看不到他們的內容；不要猜測或引用他們，也不要 @ 任何人。',

@@ -29,7 +29,7 @@ if role == 'split_check': text = '【判定】同意'
 if role == 'split_merge': text = '【結論】好\n【待你決定】無\n【行動項目】無\n【未解問題】無'
 time.sleep(0.4)
 open(log, 'a').write(json.dumps(dict(name=name, role=role, began=began, ended=time.time(), sees=[n for n in ('文案', '設計', '影片') if n + '：' + n + '的成果' in talk], files=shared.group(1) if shared else '',
-                                     after=(re.search(r'你排在 (.+?) 之後', s) or [None, ''])[1], held='要等它的成果' in s), ensure_ascii=False) + '\n')
+                                     after=(re.search(r'你排在 (.+?) 之後', s) or [None, ''])[1], together='其他成員正同時做' in s, missing=re.findall(r'（Zook：(.+?)。收尾時要寫明', s)), ensure_ascii=False) + '\n')
 if kind == 'claude': print(json.dumps({'type': 'result', 'result': text, 'is_error': False}))
 else: print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': text}})); print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 100, 'output_tokens': 50}}))
 '''
@@ -90,7 +90,7 @@ class SplitOrderRun(unittest.TestCase):
         copy, design, film = (self.run_of(n) for n in ('文案', '設計', '影片'))
         self.assertGreaterEqual(design['began'], copy['ended']); self.assertGreaterEqual(film['began'], design['ended'])
         self.assertEqual((copy['sees'], design['sees'], film['sees']), ([], ['文案'], ['文案', '設計']))
-        self.assertIn('文案.txt', design['files']); self.assertEqual((copy['after'], design['after'], film['after']), ('', '文案', '文案、設計'))
+        self.assertIn('文案.txt', design['files']); self.assertEqual((copy['after'], design['after'], film['after']), ('', '文案', '文案、設計')); self.assertEqual((copy['together'], design['together'], film['together']), (True, False, False))
         self.assertEqual([r['role'] for r in self.runs()], ['split_plan'] + ['split_work'] * 3 + ['split_merge'])  # no turn more than before
         self.assertTrue(any('設計 等 文案' in x for x in self.said(found)), self.said(found))
 
@@ -122,7 +122,9 @@ class SplitOrderRun(unittest.TestCase):
         self.assertEqual(self.workers(), [])  # nobody pretends to have what was not handed in
         said = self.said(found)
         self.assertTrue(any(x.startswith('文案 沒有交出成果，設計 ') for x in said), said); self.assertTrue(any(x.startswith('設計 沒有交出成果，影片 ') for x in said), said)
-        self.assertTrue(next(r for r in self.runs() if r['role'] == 'split_merge')['held'])  # the host is told why
+        told = next(r for r in self.runs() if r['role'] == 'split_merge')['missing']  # the host is told why, once for each
+        self.assertEqual(told, ['文案 這次沒有交出成果：回覆失敗', '設計 這次沒有交出成果：文案 沒有交出成果，要等它的成果才能做，所以沒有開始',
+                                '影片 這次沒有交出成果：設計 沒有交出成果，要等它的成果才能做，所以沒有開始'])
 
     def test_a_file_said_but_not_there_holds_those_after_it(self):
         self.flag('claim')
@@ -163,6 +165,29 @@ class SplitOrderRun(unittest.TestCase):
         self.assertLess(self.req('POST', '/api/groups/%s/stop' % g['id'], {})[0], 300); time.sleep(2)
         self.assertNotIn('設計', self.workers()); self.assertNotIn('影片', self.workers())
 
+    def test_stopping_between_two_batches(self):
+        g = self.group(); self.flag('plan', '文案：寫\n設計（等 文案）：做圖\n影片（等 設計）：剪片')
+        self.assertEqual(self.req('POST', '/api/chat', {'botId': self.bots['設計'], 'content': '你好'})[0], 202)  # busy: the second batch waits for it
+        self.req('POST', '/api/groups/%s/messages' % g['id'], {'content': '做一支短片'})
+        for _ in range(100):
+            if '文案' in self.workers(): break
+            time.sleep(.05)
+        self.assertEqual(self.workers(), ['文案']); self.assertLess(self.req('POST', '/api/groups/%s/stop' % g['id'], {})[0], 300)
+        self.assertEqual(self.settle(g)['status'], 'idle'); time.sleep(4)  # 設計 is free again by now
+        self.assertEqual(self.workers(), ['文案']); self.assertNotIn('split_merge', [r['role'] for r in self.runs()])
+
+    def test_a_word_put_in_between_keeps_the_order(self):
+        g = self.group(); self.flag('plan', '文案：寫\n設計（等 文案）：做圖\n影片（等 設計）：剪片')
+        self.assertEqual(self.req('POST', '/api/chat', {'botId': self.bots['設計'], 'content': '你好'})[0], 202)
+        self.req('POST', '/api/groups/%s/messages' % g['id'], {'content': '做一支短片'})
+        for _ in range(100):
+            if '文案' in self.workers(): break
+            time.sleep(.05)
+        status, body = self.req('POST', '/api/groups/%s/messages' % g['id'], {'content': '圖要用藍色'}); self.assertEqual((status, body['interjected']), (202, True))
+        found = self.settle(g)
+        self.assertEqual(self.workers()[:3], ['文案', '設計', '影片']); self.assertIn('文案', self.run_of('設計')['sees']); self.assertIn('設計', self.run_of('影片')['sees'])
+        self.assertFalse(any('沒有開始' in x for x in self.said(found)), self.said(found))
+
     def test_work_handed_out_later_follows_its_order_too(self):
         self.say(self.group(), '【派工】設計（等 文案）：做圖\n【派工】文案：寫', text='@主持 把剩下的做完')
         self.assertEqual(self.workers(), ['文案', '設計']); self.assertEqual(self.run_of('設計')['after'], '文案')
@@ -181,13 +206,24 @@ class SplitOrderWords(unittest.TestCase):
             self.assertEqual(self.order('甲：寫\n' + line), ({'乙': ['甲']}, False), line)
         self.assertEqual(self.order('丙（等 甲、乙）：做'), ({'丙': ['甲', '乙']}, False)); self.assertEqual(self.order('丙（等 甲和乙）：做'), ({'丙': ['甲', '乙']}, False))
 
+    def test_what_they_are_waited_for_may_be_said(self):
+        for note in ('等甲交稿後', '等 甲 完成初稿後', '等甲寫完文案後再開始', '等 甲 的初稿', '等甲的成果', '等 甲 完成初稿', '等甲定稿'):
+            self.assertEqual(self.order('甲：寫\n乙（%s）：做' % note), ({'乙': ['甲']}, False), note)
+        for note in ('等甲方案完成後', '等甲組交稿後', '等小明交稿後', '等 甲 小明'): self.assertEqual(self.order('乙（%s）：做' % note), ({}, True), note)
+
+    def test_an_order_in_a_heading_or_after_the_colon(self):
+        for line in ('### 乙（等甲）', '**乙（等 甲）**', '乙：等甲寫完再做', '乙：等 甲 完成後做圖', '乙：（等 甲）做圖', '乙：做圖（等甲交稿後）', '乙：先收資料，等甲完成後做圖', '### 乙：等甲'):
+            self.assertEqual(self.order('甲：寫\n' + line), ({'乙': ['甲']}, False), line)
+        for line in ('乙：（等 小明）做圖', '乙：等小明交稿後做圖', '### 乙（等小明）', '乙：等甲組完成後做'): self.assertEqual(self.order(line), ({}, True), line)
+        self.assertEqual(self.m.split_plain('乙：等 甲 完成後**做圖**', [dict(id=n, name=n) for n in '甲乙']), '乙：等 甲 完成後**做圖**')
+
     def test_names_with_marks_or_inside_other_names(self):
         self.assertEqual(self.order('甲方（等 客服（日班））：做', names=('甲', '甲方', '客服（日班）')), ({'甲方': ['客服（日班）']}, False))
         self.assertEqual(self.order('Ann B（等 Ann）：x', names=('Ann', 'Ann B')), ({'Ann B': ['Ann']}, False))
         self.assertEqual(self.order('乙（等 和平）：做', names=('和平', '乙')), ({'乙': ['和平']}, False))
 
     def test_what_is_not_an_order(self):
-        for plan in ('甲：寫\n乙：等甲寫完再做', '乙（等級 A）：做', '乙（主持人）：做', '說明：乙（等 甲）比較好', '# 我負責的部分\n乙（等 甲）：做', '乙（等 主持）：做', '乙（等 主持人）：做'):
+        for plan in ('甲：寫，寫完等乙看過', '乙（等一下）：做', '乙（等比例）：做', '乙：等比例縮放', '乙：等一下再做', '乙：做圖（等比例）', '乙：做圖，等客戶回覆', '乙：做圖（等使用者確認後發佈）', '乙：整理報價等資料', '乙（等級 A）：做', '乙（主持人）：做', '說明：乙（等 甲）比較好', '# 我負責的部分\n乙（等 甲）：做', '乙（等 主持）：做', '乙（等 主持人）：做'):
             self.assertEqual(self.order(plan), ({}, False), plan)
         self.assertEqual(self.order('乙（等 甲）：做', idle=('甲',)), ({}, False))  # nothing to wait for
         self.assertEqual(self.order('查（等 甲）：看', checkers=('查',)), ({}, False))  # it waits for everyone anyway

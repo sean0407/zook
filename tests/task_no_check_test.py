@@ -112,6 +112,24 @@ class NoCheckAgain(unittest.TestCase):
         group, task = self.group(files=['報價單.xlsx']); self.pickup(group)
         self.assertEqual(task['status'], 'stuck'); self.assertIn('對外', task['note'])
 
+    def test_a_retry_of_a_reply_that_did_not_end_well_does_the_work_again(self):
+        for ended in ('cancelled', 'failed'):
+            self.store.data['jobs'][0].update(status=ended, toolCalls=[]); group, task = self.group(state='cancelled'); task['failures'] = 2
+            self.assertEqual(self.press(self.m, self.store, group, 'retry')[0], 202)
+            self.assertEqual((task['status'], task['failures'], task['attempts'][-1]['state']), ('ready', 1, 'failed'), ended); self.assertTrue(task['feedback'])
+            self.store.data['jobs'][0]['toolCalls'] = [dict(name='gmail_send', category='external_write', status='completed')]
+            group, task = self.group(state='cancelled'); self.press(self.m, self.store, group, 'retry')
+            self.assertEqual(task['status'], 'stuck'); self.assertIn('對外', task['note'])  # not done twice by itself
+            self.press(self.m, self.store, group, 'retry'); self.assertEqual(task['status'], 'ready')  # the user has seen why
+            group, task = self.group('auto', state='cancelled'); self.press(self.m, self.store, group, 'retry'); self.assertEqual(task['status'], 'verifying')
+
+    def test_a_restart_after_the_report_but_before_the_reply_ended_waits_for_the_user(self):
+        for ended in ('cancelled', 'failed', 'running'):
+            self.store.data['jobs'][0]['status'] = ended; group, task = self.group(); self.pickup(group)
+            self.assertEqual((task['status'], task.get('cut'), task['note']), ('stuck', True, self.m.TASK_CUT_NOTE), ended)
+            self.press(self.m, self.store, group, 'accept'); self.assertEqual(task['status'], 'done')
+            group, task = self.group(); self.pickup(group); self.press(self.m, self.store, group, 'retry'); self.assertEqual(task['status'], 'ready')
+
 
 @unittest.skipUnless(shutil.which('node'), 'node')
 class NoCheckWords(unittest.TestCase):

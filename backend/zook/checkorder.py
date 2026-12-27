@@ -340,11 +340,22 @@ def group_unchecked(group):
     return (group or {}).get('checkMode') == 'none'
 
 
+def task_report_cut(store, group, last):
+    """不驗收: whether the reply that reported this work did not end well (stopped, or its CLI failed), so nobody would notice what is
+    missing: the work is not done."""
+    job = store.find('jobs', last['jobId']) if store is not None and last.get('jobId') and group_unchecked(group) else None
+    return bool(job) and job.get('status') != 'completed'
+
+
 def task_to_check(store, group, task, verify, looked=False):
     """store.lock held. The one way finished work goes on to its check. 不驗收: it is done as it is (never counted as checked), unless
     files it handed in are not there: then it goes back to save them. looked: the caller has just looked for them, holding the files' lock."""
     if not group_unchecked(group): task.update(status='verifying', verify=verify); return
     last = (task.get('attempts') or [{}])[-1]; job = (store.find('jobs', last['jobId']) if last.get('jobId') else None) or {}
+    if task_report_cut(store, group, last):
+        why = '回報後%s，沒有正常結束' % ('回覆被停止' if job.get('status') == 'cancelled' else 'CLI 出錯'); task.pop('verify', None)
+        last.update(state='failed', outcome='failed', summary=('%s。原本的回報：%s' % (why, last.get('summary') or ''))[:600])
+        task_failed_attempt(task, why + '。確認做到哪裡、檔案都存好了再回報。', job); return
     gone = []
     if not looked:
         name = task_member_name(store, task['assignee']); msg = find_message(group, job.get('messageId')) or {}

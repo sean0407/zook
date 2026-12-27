@@ -26,6 +26,10 @@ class Base(unittest.TestCase):
         play = mock.patch.object(self.app, 'run_job', side_effect=self.play); play.start(); self.addCleanup(play.stop)
         for name in ('claimed_missing', 'claimed_unrendered'):
             quiet = mock.patch.object(m, name, return_value=[]); quiet.start(); self.addCleanup(quiet.stop)
+        self.addCleanup(self.quiet_down, set(threading.enumerate()))
+
+    def quiet_down(self, before):  # after 停止 the group is idle at once, while its threads still save: the folder goes away after them
+        for t in set(threading.enumerate()) - before: t.join(5)
 
     def play(self, job_id, prompt, provider, model, bot=None, inventory=None):
         with self.store.lock: self.prompts.append((bot['id'], prompt))
@@ -246,6 +250,13 @@ class HowItEnded(Base):
         self.g['mode'] = 'split'; item = self.schedule(); self.said = lambda bot, prompt: '' if bot == 'a' else '內容'
         self.run_it(item); run = self.settled(item)
         self.assertEqual(run['status'], 'done'); self.assertIn('甲', run['reason'])
+
+    def test_a_member_that_could_not_start_is_written_down_with_what_it_waited_for(self):
+        self.g['mode'] = 'split'; item = self.schedule()
+        self.said = lambda bot, prompt: '甲：寫\n乙（等 甲）：做圖' if '你負責分工' in prompt else '' if bot == 'a' else '內容'
+        self.run_it(item); run = self.settled(item)
+        self.assertEqual(run['reason'], '成員都沒有交出成果：甲（回覆失敗）、乙（甲 沒有交出成果，要等它的成果才能做，所以沒有開始）。')
+        closing = self.prompts[-1][1]; self.assertNotIn('在忙或不能回覆', closing); self.assertEqual(closing.count('（Zook：乙 '), 1)
 
     def test_a_closing_that_leaves_a_decision_is_done(self):
         self.g['mode'] = 'split'; item = self.schedule(); words = '初稿都交了。待你決定：等你確認後再開始製作正式版。'

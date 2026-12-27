@@ -239,6 +239,7 @@ def task_recover(group, store=None):
         elif t.get('status') == 'running':
             t['status'] = 'unknown'
             last = (t.get('attempts') or [{}])[-1]
+            if last.get('state') == 'reported' and last.get('outcome') == 'succeeded' and task_report_cut(store, group, last): last.update(state='failed', outcome='failed')
             if last.get('state') == 'reported' and last.get('outcome') == 'succeeded': t['note'] = task_reported_note(group)
             elif last.get('state') != 'reported': t.update(cut=True, note=TASK_CUT_NOTE)  # #285: it may have done part of it; the user retries it or accepts what is there
         elif t.get('status') == 'review': t['status'] = 'stuck'  # its result can still be accepted

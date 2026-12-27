@@ -4,8 +4,15 @@
 # The work step is cut into batches run in turn; a batch is an ordinary work step (busy members, the turn limit, 繼續 as in any other)
 # that also names whom each of its members waits for ('after'). A plan with no 「等」, or with one that cannot be followed (a name
 # nobody has, members waiting for each other), runs as one step: everyone at the same time.
-ORDER_NOTE = re.compile(r'[(（]\s*(?:[^()（）：:]{0,30}?[，,；;、\s])?(?:需要?|要|先|請)?等(?:待|候|到)?(?![等級级於于])\s*')  # 「（等 」, also after another remark: 「（Claude，等 」
-ORDER_TAIL = re.compile(r'\s*(?:都|全部)?(?:先)?(?:交件|交出|交付|完成|做完|寫完|做好|寫好)?(?:成果)?(?:之?[後后])?(?:再(?:開始|做))?\s*[)）]')
+ORDER_WAIT = r'(?:需要?|必須|要|先|請)*等(?:待|候|到)?(?![等級级於于])\s*'
+ORDER_NOTE = re.compile(r'[(（]\s*(?:[^()（）：:]{0,30}?[，,；;、\s])?' + ORDER_WAIT)  # 「（等 」, also after another remark: 「（Claude，等 」
+ORDER_BODY = re.compile(r'(?:^\s*|(?P<paren>[(（])\s*|[，,。；;]\s*)' + ORDER_WAIT)  # the same words in what it is to do: 「成員：等 甲 完成後…」
+ORDER_DONE = r'(?:交件|交稿|交出|交付|完成|完稿|定稿|做完|做好|做出|寫完|寫好|寫出|畫完|畫好|剪完|剪好|整理完|整理好|提供|產出)'
+ORDER_TAIL = r'\s*(?:都|全部)?先?(?:%s(?:[^()（）：:、,，。；;]{0,12}?(?=之?[後后]|再))?|(?<=\s)%s[^()（）：:、,，。；;]{0,12}|的[^()（）：:、,，。；;]{0,12})?(?:成果)?(?:之?[後后])?(?:再(?:開始|做))?' % (ORDER_DONE, ORDER_DONE)
+ORDER_END = re.compile(ORDER_TAIL + r'\s*[)）]')
+ORDER_BODY_END = re.compile(r'\s*(?:都|全部)?先?(?:(?:%s|的)[^()（）：:、,，。；;]{0,12}?(?:之?[後后]|再)|%s(?=[)）\s,，。；;]|$)|的(?:成果|初稿|檔案)|(?=[)）\s,，。；;]|$))' % (ORDER_DONE, ORDER_DONE))
+ORDER_IDIOM = re.compile(r'一[下會会等]|比例|[寬高距長量值效分差身邊角](?=[)）\s,，、的比線圖放縮])|同(?=於|[)）])')  # 等一下, 等比例: nobody is waited for
+ORDER_OTHERS = re.compile(r'[^()（）,，。；;]{0,12}?(?:客戶|使用者|你|我|主管|回覆|確認|通知|核准|同意)')  # someone outside the group
 ORDER_JOIN = re.compile(r'[\s、,，/／&＆+＋]+|以及|[和與与及跟]')
 ORDER_PAREN = re.compile(r'\s*[(（][^()（）]*(?:[(（][^()（）]*[)）][^()（）]*)*[)）]')
 ORDER_OWN = re.compile(r'[\s#>*【]*我負責的部分')  # the host's own share starts here: no plan any more
@@ -16,34 +23,52 @@ def _named_at(text, at, bots):
     return max((b['name'] for b in bots if b.get('name') and text.startswith(b['name'], at)), key=len, default='')
 
 
+def _waits_at(text, at, bots):
+    """The names listed from here on, 「甲、乙」, and where the list ends."""
+    names = []
+    while True:
+        if text.startswith('@', at): at += 1
+        name = _named_at(text, at, bots)
+        if len(name) < 3 and text.startswith('主持人', at): name = '主持人'  # not a member called 「主持」
+        if name: names.append(name); at += len(name); continue
+        join = ORDER_JOIN.match(text, at)
+        if not join: return names, at
+        at = join.end()
+
+
+def _body_waits(body, bots):
+    """Whom 「等 甲 完成後…」 in what a member is to do waits for; None when it says 等 but not whom."""
+    found = []
+    for hit in ORDER_BODY.finditer(body):
+        names, end = _waits_at(body, hit.end(), bots)
+        if names and ORDER_BODY_END.match(body, end): found += names; continue
+        if ORDER_IDIOM.match(body, hit.end()) or not names and ORDER_OTHERS.match(body, hit.end()): continue
+        if hit.group('paren') or names and not body[:hit.start()].strip() or re.match(r'[^()（）：:,，。；;]{1,20}?%s[^()（）：:,，。；;]{0,12}?[後后再]' % ORDER_DONE, body[hit.end():]): return None
+    return found
+
+
 def split_line(line, bots):
     """A plan's line 「成員名稱（等 甲、乙）：要做的事」 as (member, the names it waits for, the line without that note); the names are None
-    when it says 等 but not whom. (None, [], line) for any other line."""
-    text = line.replace('*', ''); at = re.match(r'[\s>\-•・\d.、)）]*(?:【派工】)?\s*@?', text).end(); waits, plain = [], ''
+    when it says 等 but not whom. A heading 「### 成員名稱（等 甲）」 and 「成員名稱：等 甲 完成後…」 say it too. (None, [], line) for any other line."""
+    text = line.replace('*', ''); at = re.match(r'[\s>#\-•・\d.、)）]*(?:【派工】)?\s*@?', text).end(); waits, plain = [], ''
     bot = next((b for b in sorted(bots, key=lambda b: -len(b.get('name') or '')) if b.get('name') and text.startswith(b['name'], at) and re.match(r'\s*[(（：:]', text[at + len(b['name']):])), None)
     if not bot: return None, [], line
     start = at = at + len(bot['name']); told = False
     while re.match(r'\s*[(（]', text[at:]):
         skip = len(text[at:]) - len(text[at:].lstrip()); note = ORDER_NOTE.match(text, at + skip)
+        if note and not _named_at(text, note.end(), bots) and ORDER_IDIOM.match(text, note.end()): note = None
         if note:
-            told, spot = True, note.end()
-            while True:
-                if text.startswith('@', spot): spot += 1
-                name = _named_at(text, spot, bots)
-                if len(name) < 3 and text.startswith('主持人', spot): name = '主持人'  # not a member called 「主持」
-                if name: waits = waits + [name] if waits is not None else None; spot += len(name)
-                else:
-                    join = ORDER_JOIN.match(text, spot)
-                    if not join: break
-                    spot = join.end()
-            end = ORDER_TAIL.match(text, spot)
-            if end and spot > note.end(): at = end.end(); continue
+            told = True; names, spot = _waits_at(text, note.end(), bots); end = names and ORDER_END.match(text, spot)
+            if end: waits = waits + names if waits is not None else None; at = end.end(); continue
             waits = None  # 等, and then no member's name
         close = ORDER_PAREN.match(text, at)
         if not close: return None, [], line
         plain += '' if note else close.group(0); at = close.end()
-    if not told or not re.match(r'\s*[：:]', text[at:]): return None, [], line
-    return bot, waits, text[:start] + plain + text[at:]
+    colon = re.match(r'\s*(?:[：:]|$)', text[at:])
+    if not colon: return None, [], line
+    more = _body_waits(text[at + colon.end():], bots)
+    if not told and more == []: return None, [], line
+    return bot, waits + more if waits is not None and more is not None else None, text[:start] + plain + text[at:] if told else line
 
 
 def split_plain(said, bots):
@@ -111,13 +136,7 @@ def split_ready(store, group_id, run_id, step):
                 gone = [n for n in (m.get('missingFiles') or []) + (m.get('skippedFiles') or []) if not _same_file(n, pool, who)]
                 if m.get('status') == 'completed' and m.get('content') and not gone: continue
                 why = '%s 說交了 %s，但群組檔案裡找不到' % (who, '、'.join(gone)) if gone else '%s 沒有交出成果' % who
-                group['messages'].append(dict(id=ID(), role='system', missed=x, held=True, createdAt=NOW(), content='%s，%s 要等它的成果才能做，這次沒有開始；主持人會照現有的內容彙整。' % (why, task_member_name(store, x))))
+                group['messages'].append(dict(id=ID(), role='system', missed=x, held='%s，要等它的成果才能做，所以沒有開始' % why, createdAt=NOW(), content='%s，%s 要等它的成果才能做，這次沒有開始；主持人會照現有的內容彙整。' % (why, task_member_name(store, x))))
                 held.append(x); break
         if held: store.save()
     return dict(step, bots=[x for x in step['bots'] if x not in held])
-
-
-def split_held_lines(store, group):
-    """For whoever closes: why a member that waited for another did not start."""
-    missed = {b for b, _, _ in group_missed(store, group)}
-    return ['（Zook：%s）' % m['content'] for m in group['messages'][_ask_start(group):] if m.get('held') and m.get('missed') in missed]
