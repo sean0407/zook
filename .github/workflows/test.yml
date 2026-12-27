@@ -8,23 +8,38 @@ on:
 permissions:
   contents: read
 
+concurrency:  # a new push to a pull request cancels its older run; each run on main has a group of its own
+  group: test-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  test:
+  unit:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - name: Unit tests
         env:
           ZOOK_SKIP_UPDATE_CHECK: '1'
           ZOOK_SHELL_ENV: '0'
-        run: /usr/bin/python3 scripts/run_tests.py  # every test file at once, a few at a time
-      - name: Build the app
-        run: bash scripts/build.sh
-      - name: Check the built app
-        run: /usr/bin/python3 scripts/check_app.py build/Zook.app
+        run: /usr/bin/python3 scripts/run_tests.py --shard ${{ matrix.shard }}/4
 
-  e2e:  # key user journeys in a real browser (loop/journeys.md J01–J17); fake CLIs, no AI accounts
+  test:  # the required check: every part of the unit tests passed (one failed, cancelled or skipped is a failure)
+    runs-on: ubuntu-latest
+    needs: unit
+    if: always()
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        env:
+          RESULT: ${{ needs.unit.result }}
+        run: echo "unit = $RESULT"; [ "$RESULT" = success ]
+
+  e2e:  # key user journeys in a real browser (loop/journeys.md J01–J17); fake CLIs, no AI accounts. Then the built app
     runs-on: macos-15
     timeout-minutes: 20
     steps:
@@ -54,3 +69,7 @@ jobs:
             tests/e2e/test-results/
             tests/e2e/playwright-report/
           retention-days: 14
+      - name: Build the app
+        run: bash scripts/build.sh
+      - name: Check the built app
+        run: /usr/bin/python3 scripts/check_app.py build/Zook.app
