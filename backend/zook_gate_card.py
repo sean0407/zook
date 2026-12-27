@@ -562,29 +562,6 @@ def _sites_named(name, args):
     return [site(u) for w in words for u in re.findall(r'[a-z][a-z+.-]*://[^\s\'"<>|;&()]+', w)]
 
 
-CURL_PLAIN = CURL_PROXIES | {'', '--url', '--resolve', '--connect-to', '-s', '--silent', '-S', '--show-error', '-f', '--fail', '-o', '--output', '-O', '--remote-name', '-I', '--head', '-i', '--include', '-v', '--verbose', '-k', '--insecure', '-m', '--max-time',
-                             '--connect-timeout', '-H', '--header', '-A', '--user-agent', '-G', '--get', '-X', '--request', '-u', '--user', '--retry', '-w', '--write-out', '-C', '--continue-at', '-r', '--range', '-4', '-6', '-J', '--remote-header-name', '--compressed', '--create-dirs'}
-WGET_PLAIN, WGET_PLAIN_TAKES = {'-q', '--quiet', '-c', '--continue', '-nv', '--no-verbose', '-N', '-nc', '--no-check-certificate', '-S'}, {'-O', '-qO', '-P', '-T', '-t', '-U'}
-
-
-def _only_there(name, args):
-    """The addresses named are everywhere the command goes for sure: curl or wget typed itself, on its own, each option known to bring no
-    other (-L, -K, --next, -i may), nothing filled in when it runs."""
-    f, n = _at()
-    if f is None or len(_AT) != 1 or re.search(r'\(\s*\)|\b(?:alias|function)\b', _LINES[0]) or _PIPE.search(f['joins'][n]) or _piped_on(f, n): return False
-    words, read, _ = _redirects(f['parts'][n])
-    while words and ASSIGN.fullmatch(words[0]): words = words[1:]
-    if read or words[:1] not in ([name], ['/usr/bin/' + name]) or words[1:] != args or any(map(_varied, args)): return False
-    if name == 'curl': return all(k in CURL_PLAIN and (k not in ('', '--url') or _host(v or '') and not set(v) & set('{}[]')) for k, v in _curl_words(args))
-    if name != 'wget': return False
-    skip = False
-    for w in args:
-        if skip: skip = False
-        elif w in WGET_PLAIN_TAKES: skip = True
-        elif w not in WGET_PLAIN and not ('://' in w and _host(w)): return False
-    return True
-
-
 def _through_unseen(name, args, found):
     """Asked: what is sent or fetched goes through a computer known only when the line runs (all_proxy="$(pbpaste)" curl …): set right before
     this command, whatever it is, or earlier on the line for one that goes out."""
@@ -593,8 +570,12 @@ def _through_unseen(name, args, found):
     if not any(f['at'] in x and (out or f is _AT[-1]) or out and x and min(x) < f['at'] for f, x in zip(_AT, own)): return []
     read = _curl_words(args) if name == 'curl' else []; turned = _proxied([w for w in read if w[0] in ('--resolve', '--connect-to')]).partition('（實際連到')
     given = [' %s、' % _proxy_named(x) for k, v in read if k in CURL_PROXIES for x in _filled([v or ''])[:1]]
-    sites = _sites_named(name, args); more = '，可能還有看不出來的目的地' if set(sites) - {VARIED, NO_SITE} and not _only_there(name, args) else ''
-    return [_hit('send', '到 %s（會經過%s要執行時才知道的代理主機）%s' % (_few(sorted(sites or [NO_SITE], key=lambda s: s not in (VARIED, NO_SITE))) + more, ''.join(given), ''.join(turned[1:])))]
+    sites = sorted(_sites_named(name, args) or [NO_SITE], key=lambda x: x not in (VARIED, NO_SITE)); extra = ''.join(given), ''.join(turned[1:])
+    more = '，可能還有看不出來的目的地' if set(sites) - {VARIED, NO_SITE} else ''  # always: {a,b}, *, -L or a settings file may bring more
+    if not _PLAIN[0]: return [_hit('send', '到看不出來的電腦（代理主機要執行時才知道）')]  # what a card is measured by: the names never make it refused
+    said = lambda most, *extra: '到 %s（會經過%s要執行時才知道的代理主機）%s' % (most + more, *extra)
+    brief = said(_few([mid(x, 50) for x in sites], 1), '', '') + ('（其他主機名稱太長，沒有列出）' if any(extra) else '')
+    return [_fit('send', said(_few(sites), *extra), brief)]
 
 
 def _proxied(words=()):

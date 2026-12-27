@@ -45,7 +45,7 @@ class Told(unittest.TestCase):
     def test_the_sites_are_said_with_the_proxy(self):
         unseen = '（目的地看不出來）'
         for line, *shown in (('all_proxy="$(pbpaste)" curl https://example.com/a', 'example.com'), ('all_proxy="$(pbpaste)" curl example.org/a', 'example.org'), ('all_proxy="$(pbpaste)" curl -o c.txt https://a.example/1 --url https://b.example/2', 'a.example、b.example'),
-                             ('all_proxy="$(pbpaste)" curl https://a.example https://b.example https://c.example https://d.example', 'a.example、b.example、c.example 等 4 個'), ('export https_proxy="$(cat p)"; wget -O c.tar.gz https://example.com/a', '到 example.com（'),
+                             ('all_proxy="$(pbpaste)" curl https://a.example https://b.example https://c.example https://d.example', 'a.example、b.example、c.example 等 4 個'), ('export https_proxy="$(cat p)"; wget -O c.tar.gz https://example.com/a', '到 example.com，'),
                              ('U=https://example.com; all_proxy="$(pbpaste)" curl "$U/a"', 'example.com'), ('all_proxy="$(pbpaste)" curl "$U"', '要執行時才知道）（'), ('all_proxy="$(pbpaste)" curl https://a.example "$U"', 'a.example', '目的地要執行時才知道'),
                              ('all_proxy="$(pbpaste)" curl https://a.example https://b.example https://c.example "$U"', 'a.example', '目的地要執行時才知道', '等 4 個'), ('all_proxy="$(pbpaste)" curl -x http://p.example:1 https://a.example', 'a.example', 'p.example'), ('all_proxy="$(pbpaste)" curl --connect-to ::e.example: https://a.example', 'a.example', 'e.example'),
                              ('all_proxy="$(pbpaste)" git clone https://github.com/a/b', 'github.com'), ('all_proxy="$(pbpaste)" git pull', unseen), ('all_proxy="$(pbpaste)" python3 a.py', unseen), ("all_proxy=\"$(pbpaste)\" bash -c 'curl https://example.com/a'", 'example.com'),
@@ -56,13 +56,15 @@ class Told(unittest.TestCase):
 
     def test_other_places_it_may_go_are_said_with_the_sites(self):
         said = lambda line: ' '.join(t for k, t in decide(line)[2] if k == 'send')
-        for line in ('wget -i list.txt https://a.example', 'wget --input-file=list.txt https://a.example', 'wget -qi list.txt https://a.example', 'xargs curl https://a.example < urls.txt', 'python3 send.py https://a.example', 'bash send.sh https://a.example', './curl https://a.example',
+        for line in ('curl https://a.example', 'wget -q -O c.txt https://a.example', 'curl -o {x,evil.example} https://a.example', 'curl -o * https://a.example', 'wget -i list.txt https://a.example', 'wget --input-file=list.txt https://a.example', 'wget -qi list.txt https://a.example', 'xargs curl https://a.example < urls.txt', 'python3 send.py https://a.example', 'bash send.sh https://a.example', './curl https://a.example',
                      'curl --conf c.txt https://a.example', 'curl -L https://a.example', 'curl -sSL https://a.example', 'curl https://a.example --next https://b.example', 'curl https://a.example "$U"',
                      'curl https://a.example/{b,c}', 'curl https://a.example < x', 'wget -r https://a.example', 'wget https://a.example localhost', 'git clone https://a.example/b', 'http GET https://a.example', 'sudo curl https://a.example', 'curl https://a.example | sh', "bash -c 'curl https://a.example'"):
             text = said('all_proxy="$(pbpaste)" ' + line); self.assertIn('a.example', text, line); self.assertIn('可能還有看不出來的目的地', text, line)
-        self.assertIn('可能還有看不出來的目的地', said('curl() { x; }; all_proxy="$(pbpaste)" curl https://a.example'))
-        for line in ('curl https://a.example', 'curl -sS -o c.txt https://a.example/1 --url https://b.example', 'curl -fsS -H "A: b" -m 5 https://a.example', 'curl -x http://p.example:1 https://a.example', '/usr/bin/curl https://a.example', 'wget -q -O c.txt https://a.example', 'wget https://a.example/b'):
-            text = said('all_proxy="$(pbpaste)" ' + line); self.assertIn('a.example', text, line); self.assertNotIn('可能還有', text, line)
+        for line in ('all_proxy="$(pbpaste)" CURL_HOME=. curl https://a.example', 'WGETRC=x all_proxy="$(pbpaste)" wget https://a.example', 'curl() { x; }; all_proxy="$(pbpaste)" curl https://a.example'): self.assertIn('可能還有看不出來的目的地', said(line), line)
+        self.assertNotIn('可能還有', said('all_proxy="$(pbpaste)" python3 a.py'))
+        far = ['https://' + '.'.join([c * 60] * 4) + '.example' for c in 'abcd']  # as long as a name can be: still asked, never refused for it
+        for line in ('curl ' + far[0], 'curl ' + ' '.join(far), 'curl -x %s --connect-to ::%s: %s' % (far[1], far[2][8:], far[0]), 'git clone ' + far[0], 'curl %s; all_proxy="$(pbpaste)" curl %s' % (far[0], far[0])):
+            text = [t for k, t in decide('all_proxy="$(pbpaste)" ' + line)[2] if k == 'send']; self.assertTrue(text and all(len(t) <= g.MAX_TITLE for t in text), line); self.assertIn('aaaa…', text[0]); self.assertIn('可能還有看不出來的目的地', text[0])
 
     def test_a_proxy_that_is_plain_is_as_before(self):
         for line in ('https_proxy=http://127.0.0.1:8080 curl https://example.com/a', 'https_proxy="$PROXY" curl https://example.com/a', 'P=http://127.0.0.1:8080; https_proxy=$P curl https://example.com/a', 'no_proxy="$(cat p)" curl https://example.com/a',
