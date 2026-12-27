@@ -102,8 +102,9 @@ def code_hints(code):
     return bool(CODE_NET.search(re.sub(r'\baxios\s*=\s*require\(\s*[\'"]axios[\'"]\s*\)|\bimport\s+(?:axios\s+from\s+[\'"]axios[\'"]|WebSocket\s+from\s+[\'"]ws[\'"])', ' ', left) if here else left))
 
 
-CURL_VALUED = CURL_SEND | {'--url-query', '--aws-sigv4', '--proxy-header', '-H', '--header', '-o', '--output', '-u', '--user', '-A', '--user-agent', '-e', '--referer', '-X', '--request', '-b', '--cookie',
-                           '-c', '--cookie-jar', '-w', '--write-out', '-x', '--proxy', '-m', '--max-time', '--connect-timeout', '-r', '--range', '-E', '--cert',
+CURL_PROXIES = {'-x', '--proxy', '--preproxy', '--socks4', '--socks4a', '--socks5', '--socks5-hostname'}  # what follows is a computer it goes through
+CURL_VALUED = CURL_SEND | CURL_PROXIES | {'--url-query', '--aws-sigv4', '--proxy-header', '-H', '--header', '-o', '--output', '-u', '--user', '-A', '--user-agent', '-e', '--referer', '-X', '--request', '-b', '--cookie',
+                           '-c', '--cookie-jar', '-w', '--write-out', '-m', '--max-time', '--connect-timeout', '-r', '--range', '-E', '--cert',
                            '--key', '--cacert', '-U', '--proxy-user', '--retry', '--limit-rate', '-z', '--time-cond', '--resolve', '--connect-to', '-D',
                            '--dump-header', '-C', '--continue-at', '-Y', '-y', '--speed-limit', '--speed-time', '--max-redirs', '--interface', '--oauth2-bearer'}
 

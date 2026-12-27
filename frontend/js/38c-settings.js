@@ -54,7 +54,11 @@
       if (seq !== autoSave.seq) return 'late';  // saved, but a later answer is the one to show
       state.data.settings = out; state.savedFlash = {title, at: Date.now()}; setTimeout(showSavedFlash);
       return true;
-    } catch (err) { if (err.status === 409 && 'rulesBase' in change) return 'changed'; if (seq === autoSave.seq) toast(err.message); return false; }
+    } catch (err) {
+      if (err.status === 409 && 'rulesBase' in change) return 'changed';
+      if (err.changed) { const {rulesBase, ...made} = change; Object.assign(state.data.settings, made); toast(err.message); return true; }  // made, not on disk yet; the box being typed in is not drawn again
+      if (seq === autoSave.seq) toast(err.message); return false;
+    }
   }
   // One save at a time: the next one starts from what this one saved, so a change that is not from here is never taken for our own.
   async function saveRules(box) {

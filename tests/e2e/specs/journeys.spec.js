@@ -175,6 +175,29 @@ test('J10 建群組並對話：主持人分工，收到成員回覆', async ({ p
   await expect(main.getByText('工程師 回覆：完成我的部分')).toBeVisible();
 });
 
+test('J10 建立群組或 Bot 後馬上打字：視窗等新畫面好了才關，字不會不見', async ({ page }) => {
+  const slow = () => page.route('**/api/state', async route => { await new Promise(r => setTimeout(r, 1500)); await route.continue().catch(() => {}); });
+  const box = page.getByRole('textbox', { name: '輸入訊息' });
+  await sidebar(page).getByRole('button', { name: '新增群組' }).click();
+  const dialog = page.getByRole('dialog', { name: '新增群組' });
+  for (const name of ['研究助手', '工程師']) await dialog.getByRole('switch', { name }).setChecked(true);
+  await slow();
+  await dialog.getByRole('button', { name: '建立群組' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(box).toHaveAttribute('placeholder', /傳送訊息給群組/, { timeout: 100 });  // already the new group
+  await box.fill('先打的字');
+  await page.waitForTimeout(2000);
+  await expect(box).toHaveValue('先打的字');
+  await page.unroute('**/api/state');
+  await sidebar(page).getByRole('button', { name: '新增 Bot' }).click();
+  const bot = page.getByRole('dialog', { name: '新增 Bot' });
+  await bot.getByRole('textbox', { name: '為 Bot 命名（必填）' }).fill('慢慢來');
+  await slow();
+  await bot.getByRole('button', { name: '建立 Bot' }).click();
+  await expect(bot).toBeHidden();
+  await expect(box).toHaveAttribute('placeholder', /慢慢來/, { timeout: 100 });
+});
+
 test('J12 用量頁：每個帳號一張卡片、可調整順序；新增帳號視窗能開能關', async ({ page }) => {
   await openPage(page, '◷ 各模型使用量');
   const main = page.getByRole('main');

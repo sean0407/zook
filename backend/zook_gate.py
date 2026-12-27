@@ -45,13 +45,17 @@ _load('zook_gate_plain.py')  # the card's plain words (#234): only words, nothin
 _load('zook_gate_scratch.py')  # a Bot's own scratch folder: moving a file there is a delete (queue #261)
 
 
+_HELD = [False]  # a reply held to folders: $HOME_DIR/a is outside them, as if it began with $HOME (outside_roots)
+
+
 def _expand(path):
     path = str(path or '').strip().strip('"\'')
     if path.startswith('@'): path = path[1:]  # curl's @file
     if path.startswith('~'): path = os.path.expanduser(path)
-    path = path.replace('${HOME}', HOME).replace('$HOME', HOME)
+    end = '' if _HELD[0] else '(?![A-Za-z0-9_])'  # not the start of $HOME_DIR: another variable
+    path = re.sub(r'\$(?:\{HOME\}|HOME%s)' % end, lambda m: HOME, path)
     tmp = os.environ.get('TMPDIR', '')
-    if tmp: path = path.replace('${TMPDIR}', tmp.rstrip('/')).replace('$TMPDIR', tmp.rstrip('/'))
+    if tmp: path = re.sub(r'\$(?:\{TMPDIR\}|TMPDIR%s)' % end, lambda m: tmp.rstrip('/'), path)
     return path
 
 
@@ -636,19 +640,19 @@ def _argv_boundaries(argv, whole, depth):
         files += [v[1:].split(';')[0] for i, a in enumerate(args) for v in [a.split('=', 1)[1] if a.startswith('--') and '=' in a and a.split('=', 1)[0] in CURL_SEND else args[i + 1] if a in CURL_SEND and i + 1 < len(args) else '']
                   if '@' in v and v.split('=', 1)[-1].startswith('@') for v in [v.split('=', 1)[-1]]]
         urls = _curl_addresses(args)
-        globbed = any(set(u) & set('{}[]') for u in urls)  # curl may turn it into many addresses (host or path); -g can be undone by a later option
         if sends and any(a in ('-K', '--config') or a.startswith('--config=') or re.fullmatch(r'-[a-zA-Z]*K.*', a) and not a.startswith('--') for a in args):
             found.append(('split', '這個 curl 指令從設定檔讀取要傳的內容和目的地，看不出會傳幾次、傳到哪裡'))
-        elif sends and globbed: found.append(('split', _pattern_said(urls)))
+        elif sends and (why := _pattern_said(urls)): found.append(('split', why))
         elif sends and (len(urls) > 1 or len(files) > 1 or '--next' in args or '-:' in args):  # several sends in one call: each must be shown on its own
-            found.append(('split', _many_said(args, urls, files)))
-        elif sends: found.append(_hit('send', '%s到 %s' % (('檔案 %s ' % _names(files)) if files else '', _destination(urls[0]) if urls else '網路')))
+            found.append(('split', _many_said(urls, files)))
+        elif sends: found.append(_hit('send', '%s到 %s' % (('檔案 %s ' % _names(files)) if files else '', _destination(urls[0]) or NO_SITE if urls else '網路')))
     if name == 'wget' and any(a.startswith(WGET_SEND) for a in args): found.append(_hit('send', '到 %s' % (_url_hosts(args) or '網路')))
     if name in COPY_OUT and (name in ('sftp', 'ftp') or any(_remote(a) for a in plain)):
         local = [a for a in plain if not _remote(a)] if name in ('scp', 'rsync') else []
         found.append(_hit('send', '%s到 %s' % (('檔案 %s ' % _names(local)) if local else '', '、'.join(dict.fromkeys(_host(a) for a in plain if _remote(a) or name in ('sftp', 'ftp'))) or '其他電腦')))
     closer = {'curl': _curl, 'wget': _wget}.get(name) or (_copies_out if name in COPY_OUT else None)
     if closer: found = before + _stricter(found[len(before):], _either(closer, args, name if name in COPY_OUT else whole))
+    if name == 'curl' and not any(k == 'split' for k, _ in found) and (why := _curl_unsure(args, whole)): found.append(('split', why))
     found += _more_acts(name, args, plain, whole, depth, found)
     if name in CONNECT and plain: found.append(_connected(name, args, plain))
     if name in MAIL_COMMANDS: found.append(_mailed(name, args, plain))
@@ -865,7 +869,9 @@ _HEREDOC = [False]  # read a here-document's text as one action (#415): only whe
 def decide(tool, data, home=''):
     """(allowed, why) for one tool call. Read exactly as main; only a line main refuses as too much for one card (twenty openpyxl cells,
     each 「無法判讀」) is read again with each here-document's text as one action (#415), and asked on one card when it fits."""
-    away = outside_roots(tool, data, home)
+    _HELD[0] = True
+    try: away = outside_roots(tool, data, home)
+    finally: _HELD[0] = False
     if away: return False, held_refusal(away)
     was, _HEREDOC[0], _SEEN[0], _HIDDEN[0], _SCRIPTS[0] = _HEREDOC[0], False, {}, False, {}
     try:
@@ -906,14 +912,20 @@ def _verdict(tool, data, home):
 _TOOL_USE = ['']
 
 
-def _mark(what):
+def call_name(value):
+    """A CLI's own name for one tool call when it can be used to find the call again, '' otherwise. Read the same way on both sides (live.py)."""
+    return value if isinstance(value, str) and re.fullmatch(r'[\w-]{1,100}', value, re.A) else ''
+
+
+def _mark(what, call=None):
     """Leave Zook a sign that this hook really runs in this very CLI: the random word Zook gave this CLI when it started
-    (ZOOK_GATE_NONCE), added to its file (ZOOK_GATE_MARK). Nothing else knows the word, so no other Bot or program can leave it."""
+    (ZOOK_GATE_NONCE), added to its file (ZOOK_GATE_MARK). Nothing else knows the word, so no other Bot or program can leave it.
+    With the CLI's own name for the call the line is word:tool:<call>, so it can be found in what the CLI wrote (live.py); without, word:tool."""
     mark, nonce = os.environ.get('ZOOK_GATE_MARK'), os.environ.get('ZOOK_GATE_NONCE')
     if not mark or not nonce: return
     try:
         fd = os.open(mark, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0), 0o600)
-        try: os.write(fd, ('%s:%s\n' % (nonce, what)).encode())
+        try: os.write(fd, (':'.join([nonce, what] + ([call] if call_name(call) else [])) + '\n').encode())
         finally: os.close(fd)
     except OSError: pass
 
@@ -921,13 +933,15 @@ def _mark(what):
 def main():
     """Claude Code's PreToolUse hook. Always answers allow or deny: Zook gives Claude no tool in advance, so a tool runs only on this
     answer. Exits 2 on any failure, and the hook is set to block on failure too."""
+    raw, marked = b'', False
     try:
         raw = sys.stdin.buffer.read(MAX_INPUT + 1)
         if len(raw) > MAX_INPUT: raise ValueError('too large')
         event = json.loads(raw.decode('utf-8'))
         if not isinstance(event, dict): raise ValueError('not an object')
+        marked = True
         if event.get('hook_event_name') == 'SessionStart': _mark('start'); return 0  # only that Claude started: not that a tool was checked
-        _mark('tool')
+        _mark('tool', event.get('tool_use_id'))
         data = event.get('tool_input') if isinstance(event.get('tool_input'), dict) else {}
         _TOOL_USE[0] = str(event.get('tool_use_id') or '')[:100]  # so the record of this call can say the user allowed it
         allowed, why = decide(event.get('tool_name'), data, str(event.get('cwd') or ''))
@@ -936,6 +950,10 @@ def main():
                                                  'permissionDecisionReason': 'Zook 的安全檢查允許了這次動作。' if allowed else why}}, ensure_ascii=False))
         return 0
     except Exception:
+        if not marked:  # it did run, and refuses: for which call is only known when a too large event can be read whole
+            try: call = call_name(json.loads(raw + sys.stdin.buffer.read(16 * MAX_INPUT))['tool_use_id'])
+            except Exception: call = ''
+            _mark('tool' if call else 'unread', call)  # unread stands in for no call's check (gate.py)
         sys.stderr.write('Zook 的安全檢查出錯，所以擋下了這個動作。請直接告訴使用者。\n')
         return 2
 

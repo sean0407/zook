@@ -93,6 +93,17 @@ class MemberStallTest(unittest.TestCase):
         self.assertEqual(len(notes), 1, notes)
         self.assertIn('研究員', notes[0]); self.assertIn('你決定', notes[0]); self.assertNotIn('改用', notes[0])
 
+    def test_a_custom_cli_that_stalled_is_said_to_have_maybe_acted(self):
+        spec = self.m.P.spec; mine = 'custom-mine'
+        def custom(data, provider): return dict(id=mine, name='Mine', command='codex', kind='generic', tools=False, custom=True, args='') if provider == mine else spec(data, provider)
+        real = self.m.App._run_job
+        def run(app, job_id, prompt, provider, model, *a):
+            cli = app.store.dir.parent / mine; cli.write_text(SILENT); cli.chmod(0o755); app.store.data['bots'][0]['provider'] = mine; return real(app, job_id, prompt, mine, model, *a)
+        for extra in ({}, dict(origin='script')):
+            with mock.patch.object(self.m.P, 'spec', custom), mock.patch.object(self.m.App, '_run_job', run):
+                job, notes, _ = self.run_member(SILENT, backups=['claude'], extra=extra, patches=[('permission_mode', lambda *a: 'manual')])
+            self.assertEqual((job['status'], len(notes)), ('failed', 1), (job.get('error'), notes)); self.assertIn('你決定', notes[0]); self.assertNotIn('沒有可用的備用模型', notes[0])
+
     def test_stall_limit_only_for_group_replies(self):
         m = self.m
         self.assertEqual(m.MEMBER_STALL, 15 * 60)

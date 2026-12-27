@@ -74,6 +74,12 @@
       e.target.style.height = Math.min(e.target.scrollHeight, 140) + 'px'
     }
   });
+  // A change that failed: said, then the page shows what the Mac really has. One it could not write to disk stays made (err.changed, chatfiles.py).
+  async function showAfterFailed(err) {
+    toast(err.message);
+    try { if (err.changed && state.integrations) state.integrations = await api('integrations'); await refresh(); } catch (_) {}
+  }
+  async function switchFailed(el, was, err) { el.checked = was; el.disabled = false; await showAfterFailed(err); }
   document.addEventListener('change', async e => {
     if (e.target.dataset.remoteEnabled !== undefined || e.target.dataset.remoteRelay !== undefined) {
       const relayUrl = (document.querySelector('[data-remote-relay]')?.value || '').trim(), enabled = !!document.querySelector('[data-remote-enabled]')?.checked;
@@ -103,7 +109,7 @@
     if (e.target.dataset.scheduleSwitch !== undefined) {
       const on = e.target.checked;
       try { await post('schedules/' + encodeURIComponent(e.target.dataset.id), {on}, 'PATCH'); await refresh(); toast(on ? '已啟用排程' : '已停用排程'); }
-      catch (err) { e.target.checked = !on; toast(err.message); }
+      catch (err) { await switchFailed(e.target, !on, err); }
       return;
     }
     if (e.target.dataset.dirSwitch !== undefined) {
@@ -119,7 +125,7 @@
         render(true);
         toast(name ? (turnOn ? `已開啟「${name}」，移到「已開啟」，所有 Bot 都能用` : `已關閉「${name}」，移到「已關閉」，所有 Bot 都不會再用它`)
           : turnOn ? `已開放${what}給所有 Bot` : `已停用${what}，所有 Bot 都不會再用它`);
-      } catch (err) { e.target.checked = !turnOn; e.target.disabled = false; toast(err.message); }
+      } catch (err) { await switchFailed(e.target, !turnOn, err); }
       return;
     }
     if (e.target.dataset.pluginToggle) {
@@ -130,7 +136,7 @@
         state.data.settings = await post('settings', {disabledPlugins: [...off]}, 'PATCH');
         state.integrations = await api('integrations');
         render(true); toast(e.target.checked ? '已啟用插件' : '已停用插件，它的 Skill 與 MCP 不再提供給 Bot');
-      } catch (err) { e.target.checked = !e.target.checked; toast(err.message); }
+      } catch (err) { await switchFailed(e.target, !e.target.checked, err); }
       finally { if (e.target.isConnected) e.target.disabled = false; }
       return;
     }
@@ -139,7 +145,7 @@
       e.target.checked ? off.delete(id) : off.add(id);
       e.target.disabled = true;
       try { state.data.settings = await post('settings', {disabledSkills: [...off]}, 'PATCH'); render(true); toast(e.target.checked ? '已開放給所有 Bot' : '已停用此 Skill'); }
-      catch (err) { e.target.checked = !e.target.checked; toast(err.message); }
+      catch (err) { await switchFailed(e.target, !e.target.checked, err); }
       finally { if (e.target.isConnected) e.target.disabled = false; }
       return;
     }
@@ -150,7 +156,7 @@
       const values = new Set(b[key] || []); e.target.checked ? values.add(id) : values.delete(id);
       e.target.disabled = true;
       try { await post('bots/' + encodeURIComponent(b.id), {[key]: [...values]}, 'PATCH'); b[key] = [...values]; toast('已更新 Bot 能力'); }
-      catch (err) { e.target.checked = !e.target.checked; toast(err.message); }
+      catch (err) { await switchFailed(e.target, !e.target.checked, err); }
       finally { e.target.disabled = false; }
       return;
     }
@@ -223,12 +229,9 @@
           if (sameNameAgain(form, data.name)) return;  // #309①: a second press makes it anyway
           const result = await post('bots', data, 'POST');
           try { sessionStorage.removeItem('swarmr-new-bot-draft'); } catch (_) {}
-          closeModal();
-          await refresh();
-          state.selected = result.id || result.bot?.id || state.data.bots.at(-1)?.id;
-          state.page = 'chat';
-          render();
-          toast('已建立「' + (result.name || data.name) + '」', 3000);
+          try { await refresh(); }  // as for a group: closes onto the new Bot
+          finally { closeModal(); state.groupId = null; state.selected = result.id || result.bot?.id || state.data.bots.at(-1)?.id; state.page = 'chat'; render(true); }
+          toast('已建立「' + (result.name || data.name) + '」');
           return;
         }
         // #381: 備用模型, 圖片生成 and 內建瀏覽器 are one setting for all Bots; a Bot that had its own keeps it unless its row is changed here
@@ -260,15 +263,16 @@
         catch (error) { if (error.status === 409) { formNote(form, error.message, 'conflict'); return; } throw error; }  // stays open; nothing is overwritten
         closeModal();
         await refresh();
-        toast(result.autoNotice ? '已儲存 Bot。' + result.autoNotice : '已儲存 Bot', 3000);
+        toast(result.autoNotice ? '已儲存 Bot。' + result.autoNotice : '已儲存 Bot');
       } else if (form.id === 'mcp-bots-form') {
-        const id = form.dataset.id, chosen = new Set(new FormData(form).getAll('bots'));
+        const id = form.dataset.id, chosen = new Set(new FormData(form).getAll('bots')); let kept = null;
         for (const b of state.data.bots) {
           const has = (b.enabledMcp || []).includes(id);
           if (has === chosen.has(b.id)) continue;
           const next = has ? b.enabledMcp.filter(x => x !== id) : [...(b.enabledMcp || []), id];
-          await post('bots/' + encodeURIComponent(b.id), {enabledMcp: next}, 'PATCH');
+          try { await post('bots/' + encodeURIComponent(b.id), {enabledMcp: next}, 'PATCH'); } catch (err) { if (!err.changed) throw err; kept = err; }  // made: the other Bots follow
         }
+        if (kept) throw kept;
         closeModal(); await refresh(); toast('已更新使用這個連接器的 Bot');
       } else if (form.id === 'custom-provider-form') {
         const d = Object.fromEntries(new FormData(form));
@@ -338,10 +342,8 @@
         let result;
         try { result = await post(id ? 'groups/' + encodeURIComponent(id) : 'groups', data, id ? 'PATCH' : 'POST'); }
         catch (error) { if (id && error.status === 409) { formNote(form, error.message, 'conflict'); refresh().catch(() => {}); return; } throw error; }  // stays open with what was typed; opened again, it shows the newest
-        closeModal();
-        state.groupId = result.id;
-        state.page = 'chat';
-        await refresh();
+        try { await refresh(); }  // the window closes onto the new group: what is typed next must not go to the chat behind it
+        finally { closeModal(); state.groupId = result.id; state.page = 'chat'; render(true); }
         toast(id ? '已儲存群組' : '已建立群組');
       } else if (form.id === 'section-form') {
         const name = new FormData(form).get('name').trim(), old = form.dataset.old, names = sectionNames();
@@ -381,7 +383,7 @@
         if (!id) data.clientId = onceId(form);
         let saved;
         try { saved = await post(id ? 'schedules/' + encodeURIComponent(id) : 'schedules', data, id ? 'PATCH' : 'POST'); }
-        catch (error) { if (!err) throw error; err.textContent = error.message; err.hidden = false; err.scrollIntoView({block: 'nearest'}); return; }
+        catch (error) { if (!err || error.changed) throw error; err.textContent = error.message; err.hidden = false; err.scrollIntoView({block: 'nearest'}); return; }
         closeModal();
         await refresh();
         const next = scheduleNext(saved || {});
@@ -389,11 +391,12 @@
         toast(renamed + (next ? `已儲存排程，下次執行：${nextLabel(next)}` : '已儲存排程'));
       } else if (form.id === 'note-form') {
         try { knowError(form, ''); await saveNote(form, form.dataset.id ? '' : onceId(form)); }  // 36c-knowledge.js; a typed one is made once however often 儲存 is pressed
-        catch (err) { if (!form.isConnected) throw err; knowError(form, err.message); }  // said beside the field, and the window stays (#339③)
+        catch (err) { if (!form.isConnected || err.changed) throw err; knowError(form, err.message); }  // said beside the field, and the window stays (#339③)
       } else if (form.id === 'settings-form') {
         await saveModelSettings(form);  // Enter in the typed model name: saved like any change (38c-settings.js)
       }
     } catch (err) {
+      if (err.changed) { closeModal(); await showAfterFailed(err); return; }  // nothing to press again: pressed again it would seem changed elsewhere
       toast(/^(建立|新增)/.test(String(label || '').trim()) ? '建立失敗：' + err.message : err.message)
     } finally {
       delete form.dataset.busy;
