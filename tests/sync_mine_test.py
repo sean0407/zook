@@ -364,9 +364,9 @@ class MineTest(unittest.TestCase):
     def test_which_backup_could_not_be_made_and_why_is_told(self):
         self.spoil(); self.restore(); self.renamed(self.b, '家裡的 Mac'); real = self.a.m.backup_write; self.ask_mine()
         def fails(kind, exc):
-            def write(store, k, *more):
+            def write(store, k, *more, **how):
                 if k == kind: raise exc
-                return real(store, k, *more)
+                return real(store, k, *more, **how)
             return mock.patch.object(self.a.m, 'backup_write', side_effect=write)
         with fails('sync', OSError(errno.ENOSPC, 'full')): text = self.a.sync()['error']; [self.assertIn(x, text) for x in ('家裡的 Mac', '同步前', '磁碟滿了')]
         with fails('sync', OSError(errno.EACCES, 'no')): text = self.a.sync()['error']; [self.assertIn(x, text) for x in ('家裡的 Mac', '寫不進')]; self.assertNotIn('磁碟滿了', text)
@@ -375,13 +375,16 @@ class MineTest(unittest.TestCase):
         with fails('safety', self.a.m.BackupTooBig('x')): text = self.a.sync()['error']; [self.assertIn(x, text) for x in ('這台 Mac', '還原前', '太大')]; self.assertNotIn('家裡的 Mac', text)
         self.rounds(4); self.is_a()
 
-    def test_a_backup_made_on_an_earlier_try_stays(self):
+    def test_the_first_and_the_newest_backup_of_a_round_not_done_yet_stay(self):
         self.spoil(); self.restore(); self.ask_mine(); made = []
         for n in range(12):
             self.note(self.b, '第 %d 次' % n); self.b.sync()
             with mock.patch.object(self.a.store, 'save_chats', side_effect=OSError(errno.ENOSPC, 'full')): self.assertTrue(self.a.sync()['error'])
-            made += [x for x in self.theirs(self.a) if x not in made]; self.assertEqual(len(made), n + 1); self.assertEqual(set(made), set(self.theirs(self.a)))
-        self.rounds(4); self.is_a(); self.assertLessEqual(len(self.theirs(self.a)), 10)
+            now = self.theirs(self.a); made += [x for x in now if x not in made]; self.assertIn(made[0], now); self.assertLessEqual(len(now), 2)
+            self.assertIn('第 %d 次' % n, self.kept_words(self.a, 'sync'))
+        self.assertIn('第 0 次', self.kept_words(self.a, 'sync')); self.rounds(4); self.is_a()
+
+    def kept_words(self, mac, kind): return ' '.join(json.dumps(mac.m.backup_check(mac.m.backup_read(mac.m.backup_path(mac.store, x['name']))), ensure_ascii=False) for x in mac.m.backup_list(mac.store) if x['kind'] == kind)
 
     def test_a_copy_that_was_edited_is_never_written_over(self):
         for backed_up in (True, False):
@@ -430,12 +433,66 @@ class MineTest(unittest.TestCase):
         with mock.patch.object(self.a.m, 'backup_write', side_effect=AssertionError('not between two new ones')):
             for n in range(3): self.note(self.b, '新版 %d' % n); self.b.add('x', '話 %d' % n); self.rounds(1); self.a.sync()
         self.assertEqual(self.a.item('knowledge', 'k')['content'], '新版 2'); kept = {x['name'] for x in self.a.m.backup_list(self.a.store)}
-        for n in range(5): self.note(self.b, '舊版 %d' % n); self.b.add('x', '再說 %d' % n); self.b.sync(); self.as_older(self.b); self.a.sync(); self.a.sync()
-        self.assertEqual(self.a.item('knowledge', 'k')['content'], '舊版 4'); self.assertEqual(len(self.olders(self.a)), 1)  # everyday changes: one a day
-        for n in range(6):  # changed on both, and this one was not sent: every time
-            self.unsent(self.a, '沒送出 %d' % n); self.note(self.b, '較新 %d' % n); self.b.sync(); self.as_older(self.b); self.a.sync()
-        self.assertIn(len(self.olders(self.a)) - self.a.m.BACKUP_KEEP['older'], (0, 1))  # one more when several are made in one second
+        for n in range(5): self.b.add('x', '再說 %d' % n); self.from_older()
+        self.assertEqual(self.a.said('x')[0][-1], '再說 4'); self.assertEqual(self.olders(self.a), [])  # nothing of this Mac's is gone: no backup
+        for n in range(8): self.note(self.b, '舊版 %d' % n); self.from_older()
+        self.assertLessEqual(len(self.olders(self.a)), self.a.m.BACKUP_KEEP['older'] + 1)  # one more when several are made in one second
         self.assertLessEqual(kept, {x['name'] for x in self.a.m.backup_list(self.a.store)})
 
+    def from_older(self): self.b.sync(); self.as_older(self.b); self.a.sync(); self.a.sync()
+
+    def test_whatever_an_older_mac_takes_the_place_of_is_in_a_backup(self):
+        """By what it says, not by the day, and also when the other Mac's version grew from it. However many there were, none is trimmed away."""
+        said = ['好的']
+        for n in range(8):
+            self.note(self.b, '內容 %d' % n); self.from_older(); self.assertEqual(self.a.item('knowledge', 'k')['content'], '內容 %d' % n)
+            for text in said: self.assertIn(text, self.kept_words(self.a, 'older'))
+            said.append('內容 %d' % n)
+            if n == 4: self.a.open()
+        self.b.save(lambda d: self.b.bot('x')['messages'][1].update(content='二，改過')); self.b.save(lambda d: (d['memories'][0].update(content='新記憶'), d['settings'].update(rules='新規則'), self.b.bot('x').update(instructions='新指示'))); self.from_older()
+        self.b.save(lambda d: (d['memories'][0].update(content='更新的記憶'), d['settings'].update(rules='更新的規則'), self.b.bot('x').update(instructions='更新的指示'))); self.from_older()
+        self.b.drop('x'); self.from_older(); self.assertIsNone(self.a.bot('x')); self.note(self.b, '最後'); self.from_older()
+        newest = max(self.olders(self.a), key=lambda name: self.a.m.backup_path(self.a.store, name).stat().st_mtime_ns); before = len(self.a.store.data['bots'])
+        with self.a.store.lock: self.a.m.backup_restore(self.a.app, newest)
+        self.assertEqual(len(self.a.store.data['bots']), before + 1); held = self.a.bot(self.a.m.OLDER_BOT); talks = self.a.said(self.a.m.OLDER_BOT); whole = ' '.join(sum(talks, []))
+        for text in said[:-1] + ['好的記憶', '新記憶', '好的規則', '新規則', '新指示']: self.assertIn(text, whole)
+        self.assertIn(['一', '二'], talks); self.assertFalse(held.get('isAdmin')); self.assertEqual(self.a.m.bot_scope(held)[0], 'workspace')
+        self.a.open(); self.a.join('mine'); self.assertFalse(self.a.error()); self.note(self.b, '還原之後'); self.from_older(); self.assertIn('內容 3', self.kept_words(self.a, 'older'))
+
+    def test_a_backup_that_is_gone_does_not_count(self):
+        self.note(self.b, '甲'); self.from_older(); self.assertIn('好的', self.kept_words(self.a, 'older'))
+        for name in self.olders(self.a): self.a.m.backup_path(self.a.store, name).unlink()
+        self.note(self.b, '好的'); self.from_older(); self.note(self.b, '乙'); self.from_older(); self.assertIn('好的', self.kept_words(self.a, 'older'))
+
+    def test_joining_starts_only_with_a_backup_that_was_read_back(self):
+        for how in ('merge', 'replace', 'mine'):
+            with self.subTest(how):
+                if how != 'merge': self.setUp()
+                self.spoil(); self.restore(); was, notes = json.dumps(self.a.store.data['sync'], sort_keys=True), json.dumps(self.a.store.data['knowledge'])
+                with self.broken(self.a, 'safety'): code, text = self.a.join(how)
+                self.assertGreaterEqual(code, 400); self.assertIn('還原前', text); self.assertIn('讀回來', text)
+                with mock.patch.object(self.a.m, 'backup_write', side_effect=self.a.m.BackupTooBig('x')): self.assertIn('太大', self.a.join(how)[1])
+                self.assertEqual(json.dumps(self.a.store.data['sync'], sort_keys=True), was); self.assertEqual(json.dumps(self.a.store.data['knowledge']), notes)
+                self.assertTrue(self.a.m.sync_view(self.a.store)['restored']); self.assertFalse(self.file(self.a).exists()); self.assertTrue(self.a.join(how)['on'])
+
+    def test_a_backup_with_a_damaged_inside_is_made_again(self):
+        self.spoil(); self.restore(); self.ask_mine()
+        with mock.patch.object(self.a.store, 'save_chats', side_effect=OSError(errno.ENOSPC, 'full')): self.a.sync()
+        path = self.a.m.backup_path(self.a.store, self.theirs(self.a)[0]); raw = bytearray(path.read_bytes()); raw[10:60] = b'\xff' * 50; path.write_bytes(bytes(raw))
+        with self.assertRaises(ValueError) as told, self.a.store.lock: self.a.m.backup_restore(self.a.app, path.name)
+        self.assertIn('無法讀取', str(told.exception)); self.rounds(4); self.is_a()
+
+    def test_a_round_that_ends_in_an_unknown_way_is_told(self):
+        with mock.patch.object(self.a.m, 'sync_note', side_effect=KeyError('odd')), mock.patch('traceback.print_exc'):
+            self.assertIsNone(self.a.m.sync_if_on(self.a.app)); self.assertIn('沒有完成', self.a.error())
+            self.a.store.data['sync']['lastError'] = ''; self.a.app.sync_last = 0; self.a.app.sync_tick(); self.assertIn('沒有完成', self.a.error())
+        self.a.sync(); self.assertFalse(self.a.error())
+
+    def test_a_backup_that_cannot_be_read_back_costs_no_older_one(self):
+        self.spoil(); self.restore(); self.a.join('mine')
+        while self.safeties(self.b) < 5: self.b.m.backup_write(self.b.store, 'safety', self.b.store.data)
+        had = {x['name'] for x in self.b.m.backup_list(self.b.store)}
+        with self.broken(self.b, 'safety'): self.b.sync(); self.b.sync(); self.assertIn('還原前', self.b.error())
+        self.assertEqual({x['name'] for x in self.b.m.backup_list(self.b.store)}, had); self.rounds(4); self.is_a(); self.assertEqual(self.safeties(self.b), 5)
 
 if __name__ == '__main__': unittest.main()

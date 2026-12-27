@@ -76,7 +76,7 @@ class SaveFailTest(unittest.TestCase):
         m.backup_write = backup_write
         try: status, out = self.req('POST', '/api/sync', {'folder': str(self.folder), 'join': 'merge'})
         finally: m.backup_write = real
-        self.assertEqual((status, out['error']), (500, '同步設定沒能存檔（資料夾唯讀或磁碟滿），已維持暫停。'))
+        self.assertEqual((status, out['error']), (500, '開始同步之前，這台 Mac 的「還原前」備份沒有存好：寫不進這台 Mac 的備份資料夾。還沒有開始同步，設定和資料都沒有變動。請到「設定 > 資料控管」確認備份位置還在、可以寫入。'))
         with self.store.lock: self.assertEqual(json.dumps(self.store.data.get('sync'), sort_keys=True), was)
         self.assertEqual(list(self.folder.iterdir()), [])
 

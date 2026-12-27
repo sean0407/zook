@@ -9,7 +9,7 @@ It prints each picture and the page size with its ratio (16:9 slides should say 
 the one-slide copies sit in a hidden folder inside the output folder (the Bot's own scratch folder), removed on exit and on SIGTERM.
 Pages that could not be pictured are listed and the exit code is 1, so no page goes unchecked.
 """
-import ctypes, ctypes.util, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, zipfile
+import ctypes, ctypes.util, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, zipfile, zlib
 
 # PresentationML, transitional and strict: the prefix bound to it is whatever the file chose (p:, ps:, or the default namespace).
 PML = ('http://schemas.openxmlformats.org/presentationml/2006/main', 'http://purl.oclc.org/ooxml/presentationml/main')
@@ -249,7 +249,7 @@ def docx_pages(path, out, width=1600):
                     data = z.read(item)
                     if item.filename == 'word/document.xml': data = mark_page_breaks(data.decode('utf-8')).encode('utf-8')
                     copy.writestr(item.filename, data)
-        except (OSError, ValueError, zipfile.BadZipFile, UnicodeDecodeError): marked = os.path.abspath(path)
+        except (OSError, ValueError, KeyError, EOFError, RuntimeError, zipfile.BadZipFile, zlib.error): marked = os.path.abspath(path)
         if not _run(['/usr/bin/osascript', '-l', 'JavaScript', script, marked, os.path.join(work, 'part'), PAGE_MARK]): return [], []  # ran out of time: not a partial layout as if whole
         parts = sorted((n for n in os.listdir(work) if re.fullmatch(r'part-\d+\.pdf', n)), key=lambda n: int(n[5:-4]))
         done, missing, most = [], [], MOST[0]

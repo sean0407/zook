@@ -421,7 +421,7 @@ def backup_preview(store, name):
     if not path: raise LookupError('找不到這份備份。')
     if backup_too_big(path): raise ValueError('備份檔太大。')
     try: old = backup_check(backup_read(path))
-    except (OSError, EOFError, UnicodeError, RecursionError, KeyError, _zipfile.BadZipFile): raise ValueError('這份備份無法讀取。')
+    except (OSError, EOFError, UnicodeError, RecursionError, KeyError, json.JSONDecodeError, _zipfile.BadZipFile): raise ValueError('這份備份無法讀取。')
     now = store.data
     old_bots, old_groups = {b['id'] for b in old['bots']}, {g['id'] for g in old.get('groups') or []}
     old_chats = {key: {m.get('id') for m in messages} for key, _, messages, _ in chat_conversations(old)}
