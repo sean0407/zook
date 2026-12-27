@@ -291,7 +291,7 @@ def custom_open(item, *lines, again=True):
         with _secret_lock: _secret_cache.clear()
         values = blob_get(item.get('private')) or {}
     if not marks <= set(values):
-        raise RuntimeError('讀不到自訂 CLI「%s」的金鑰（不在這台 Mac，或鑰匙圈鎖住了）。請重新設定金鑰：在終端機用這個 CLI 自己的方式設定，再到「編輯設定」把【已存金鑰%s】拿掉。' % (item.get('name') or '', min(marks - set(values), key=int)))
+        raise RuntimeError('讀不到自訂 CLI「%s」的金鑰（不在這台 Mac，或鑰匙圈鎖住了）。請重新設定金鑰：在終端機用這個 CLI 自己的方式設定，再到「編輯設定」把寫著【已存金鑰】的部分拿掉。' % (item.get('name') or item.get('id')))
     return dict(item, **{k: keys_in(item[k], values) for k in lines if isinstance(item.get(k), str)})
 
 
