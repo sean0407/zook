@@ -514,6 +514,16 @@ class KeysMoveTest(unittest.TestCase):
         with patch.object(m, '_key_move', hangs), patch.object(m, '_keys_told', lambda *a: (ends.append(time.monotonic()), told(*a))): began = time.monotonic(); m.keys_move(self.store, 1)
         self.assertLess(ends[0] - began, 1); self.assertEqual(len(self.notices()), 1); self.assertTrue(self.disk()['settings']['keysMoveTold'])
 
+    def test_a_slow_activity_line_is_the_last_write(self):
+        """The activity line took the rest of the time: no save is begun, and the next save writes that it was said."""
+        real, save, saves = m.log_activity, self.store.save, []
+        def slow(*a, **k): real(*a, **k); m._keys_by.end = time.monotonic() - 1
+        with patch.object(m, '_key_move', lambda *a: False), patch.object(m, 'log_activity', slow), patch.object(self.store, 'save', lambda *a, **k: saves.append(a) or save(*a, **k)): m.keys_move(self.store, 5)
+        self.assertEqual(saves, []); self.assertEqual(len(self.notices()), 1)
+        self.store.save(); self.assertTrue(self.disk()['settings']['keysMoveTold'])
+        with patch.object(m, '_key_move', lambda *a: False): m.keys_move(self.store, 5)
+        self.assertEqual(len(self.notices()), 1)
+
     def test_a_key_in_use_is_never_deleted_whatever_became_of_its_note(self):
         real, save, over = m.key_noted, self.store.save, []
         def slow(*a, **k): save(*a, **k); over.append(1); m._keys_by.end = time.monotonic() - 1  # the save ends after the time is over

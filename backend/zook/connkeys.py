@@ -545,5 +545,6 @@ def _keys_told(store, left, stopped):
         log_activity(store, 'setting', text, by='Zook'); app = getattr(store, 'notice_app', None)
         if app is not None: app.notify('舊金鑰還沒搬進鑰匙圈', text, 'page', 'activity', '', always=True)
     else: st.pop('keysMoveTold')
+    if time.monotonic() >= _keys_by.end: return  # the line above took the rest of the time: no other write is begun, the next save writes this too
     try: store.save()
     except Exception: pass  # tried again by itself (chatfiles.py, save_again)
