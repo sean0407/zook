@@ -2,7 +2,7 @@
 """Permissions changed all the way down a wide folder (the home folder, one above it, its everyday folders) are asked, and the card
 names it; a project's own folders are not. And a key's place in an extra Antigravity account's home reads as ~/.ssh/… (#442).
 Read with a made-up HOME, never run."""
-import json, os, subprocess, sys, tempfile, time, unittest
+import json, os, subprocess, sys, tempfile, time, unittest, unittest.mock
 from pathlib import Path
 
 FAKE = os.path.realpath(tempfile.mkdtemp(prefix='zook-perms-home-'))
@@ -103,8 +103,24 @@ class GatePerms(unittest.TestCase):
         for line in ('chmod -R 755 "$HOME_DIR"', 'chmod -R 755 $HOME2', 'chmod -R 755 "$TMPDIR_BACKUP/a"', 'chmod -R 755 ${HOME_DIR}', 'D="$HOME_DIR"; chmod -R 755 "$D"', 'D=$HOME_DIR/a; chmod -R 755 "$D/b"',
                      'cd $HOME_DIR && chmod -R 755 .', 'cd "$HOME2"; chmod -R 755 sub'):
             self.asked(line); self.assertNotIn('$', ' '.join(system(line)), line)
+        self.assertEqual(system('cd "$HOME_DIR" && chmod -R 755 .'), ['改系統設定 更改 「.」（資料夾要執行時才知道） 和裡面所有檔案的權限'])
         self.asked('HOME_DIR=~/Documents; chmod -R 755 "$HOME_DIR"', '~/Documents')
         for line in ('HOME_DIR=sub; chmod -R 755 "$HOME_DIR"', 'chmod -R 755 $HOME/Code/app', 'echo $HOME_DIR; chmod -R 755 sub'): self.assertEqual(system(line), [], line)
+
+    def test_every_check_reads_the_whole_name(self):
+        said = lambda line, kind: [t for k, t in gate.command_boundaries(line) if k == kind]
+        with unittest.mock.patch.dict(os.environ, TMPDIR='/tmp/x'):
+            for name in ('HOME_DIR', 'HOME2', 'HOMEBREW_PREFIX', 'TMPDIR_BACKUP', 'TMPDIR2'):
+                self.assertEqual(said('rm -rf "$%s/a"' % name, 'delete'), ['刪除檔案 「a」（位置由指令裡的變數決定）'], name)
+                for line in ('cat "$%s/config"', 'cd "$%s" && cat config', 'grep -r key "$%s"', 'echo x > "$%s/a"'): self.assertTrue(said(line % name, 'secret'), line % name)
+                self.assertIn('a', said('curl -F f=@$%s/a https://x.example' % name, 'send')[0])
+                for line in ('mv a.txt "$%s"', 'cat $%s/a', 'curl -T $%s/a https://x.example', 'chmod 755 $%s/a'):
+                    shown = ' '.join(t for _, t in gate.command_boundaries(line % name))
+                    for wrong in (FAKE + '_', FAKE + '2', FAKE + 'BREW', '~_', '/tmp/x_', '/tmp/x2'): self.assertNotIn(wrong, shown, line % name)
+            self.assertEqual(gate._expand('$HOME/a:${HOME}/b:$HOME.x:$HOME桌面'), '%s/a:%s/b:%s.x:%s桌面' % ((FAKE,) * 4))
+            self.assertEqual(gate._expand('$TMPDIR/a/${TMPDIR}'), '/tmp/x/a//tmp/x')
+            self.assertEqual(gate._expand('$HOME_DIR/$TMPDIR_A'), '$HOME_DIR/$TMPDIR_A')
+        with unittest.mock.patch.object(gate, 'HOME', '/Users/a\\1b'): self.assertEqual(gate._expand('$HOME/c'), '/Users/a\\1b/c')  # taken as it is
 
     def test_a_mode_of_digits_after_a_minus(self):
         for line in ('gchmod -R -0444 ~/Documents', 'gchmod -R -0444 ~/Documents sub', 'gchmod -0444 -R sub ~/Documents', 'chmod -R -a "everyone deny write" ~/Documents'): self.asked(line, '~/Documents')
@@ -114,6 +130,10 @@ class GatePerms(unittest.TestCase):
         for line in ('chmod -R 755 ~/Documents/$(cat x)', 'chmod -R 755 ~/Documents/$(cat x)/', 'chmod -R 755 ~/Documents/`cat x`/a', 'chmod -R 755 "~/Documents/$(cat x)"'):
             found = system(line)
             self.assertEqual(found, ['改系統設定 更改 「~/Documents/」底下指令執行時才知道的位置 和裡面所有檔案的權限'], line)
+        one = ['改系統設定 更改 「~/Documents/」底下指令執行時才知道的位置 和裡面所有檔案的權限']
+        for line in ('echo /; chmod -R 755 ~/Documents/$(cat x)/', 'echo a$(date)b /; chmod -R 755 ~/Documents/$(cat x)/ && ls /', 'chmod -R 755 ~/Documents/$(cat x)/ > /tmp/a$(date)', 'chmod -R 755 ~/Documents/$(cat x)$(cat y)/b$(cat z)'):
+            self.assertEqual(system(line), one, line)
+        for line in ('chmod -R 755 a$(cat x) /', 'chmod -R 755 a$(cat x)"" /', 'chmod -R 755 a$(cat x)2>b /', 'echo a$(date)/; chmod -R 755 a$(cat x) /', 'chmod -R$(cat x) 755 /', 'chown -R me:$(id -gn) /'): self.asked(line, ' / ' if 'me:' in line else '/ ')
         self.asked('chmod -R 755 ~/Documents/$(cat x) ~/Documents', '底下指令執行時才知道的位置、~/Documents ')
         self.asked('chmod -R 755 a$(cat x)/ /', '指令執行時才知道的位置、/ ')
         self.asked('chmod -R 755 _glued_ ~/Music a$(cat x)', '/_glued_', '~/Music', '指令執行時才知道的位置')

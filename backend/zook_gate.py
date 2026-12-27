@@ -49,9 +49,9 @@ def _expand(path):
     path = str(path or '').strip().strip('"\'')
     if path.startswith('@'): path = path[1:]  # curl's @file
     if path.startswith('~'): path = os.path.expanduser(path)
-    path = path.replace('${HOME}', HOME).replace('$HOME', HOME)
+    path = re.sub(r'\$(?:\{HOME\}|HOME(?![A-Za-z0-9_]))', lambda m: HOME, path)  # not the start of $HOME_DIR: another variable
     tmp = os.environ.get('TMPDIR', '')
-    if tmp: path = path.replace('${TMPDIR}', tmp.rstrip('/')).replace('$TMPDIR', tmp.rstrip('/'))
+    if tmp: path = re.sub(r'\$(?:\{TMPDIR\}|TMPDIR(?![A-Za-z0-9_]))', lambda m: tmp.rstrip('/'), path)
     return path
 
 

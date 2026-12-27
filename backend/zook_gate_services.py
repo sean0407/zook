@@ -265,37 +265,41 @@ OWNER_PRINTED = re.compile(r'\s*(?:/usr/bin/)?(?:id(?:\s+-[A-Za-z]+)*(?:\s+[\w.-
 PERMS_VALUED = {w[:k] for w in ('--reference', '--from') for k in range(5, len(w) + 1)}  # GNU's, shortened too: --ref FILE is only looked at
 
 
-def _one_owner(word, glued):
+def _one_owner(word):
     """The mode or owner is one word for sure: plain text, "$NAME", or the user's own name or number ($USER, $(id -u):$(id -g)). Any other
     may be several words once the line runs, a folder among them."""
     if set(word) & set('*?[]{}`') - set('{}' * ('${' in word)) or '{' in word and (',' in word or '..' in word): return False
     names = set(re.findall(r'\$\{?(\w+)', word)) - OWNER_NAMES
-    if glued or 'ZOOKSUB' in names or GLUED in word:
+    if 'ZOOKSUB' in names or GLUED in word:
         inner = _all_inner(_LINES[-1]) if _LINES else []
-        if not inner or not all(map(OWNER_PRINTED.fullmatch, inner)): return ' ' in word  # in quotes: one word, whatever is printed
+        if not inner or not all(map(OWNER_PRINTED.fullmatch, inner)): return ' ' in word and not isinstance(word, _Glued)  # in quotes: one word, whatever is printed
     return not names - {'ZOOKSUB'} and not re.search(r'\$(?!\{?\w)', word) or isinstance(word, _Quoted)
 
 
-LONGER_NAME = re.compile(r'\$((?:HOME|TMPDIR)\w+)')  # $HOME_DIR is a name of its own, not $HOME and then _DIR (_expand puts $HOME in)
+class _Glued(str):
+    """A word that what $( … ) prints is part of, not in quotes: it may be several words once the line runs."""
 
 
-def _not_known(word):
-    """Where the word leads is known only when the line runs: _resolved's None, "$@", and a longer name than $HOME in it, in what a
-    variable of the line holds, or in the cd before it."""
-    found = _resolved(word)
-    if found is None or re.search(r'\$\{?[@*#?!-]', word) or any(map(LONGER_NAME.search, found)): return True
-    return not os.path.isabs(_expand(word)) and any(LONGER_NAME.search(x) and CD_WORDS.search(x) for line in _LINES for x in re.split(r'[;&|\n]', line))
-
-
-def _joined(words):
-    """The words with the mark for what $( … ) prints put back on the word it ends (~/a/$(cat x) is one place, not ~/a/ too), without what
-    is written right after it. Where a file is really named like the mark that cannot be told: every word is kept, and that is said."""
-    raw, out = _LINES[-1] if _LINES else GLUED, []
-    if GLUED in raw or GLUED in _LINES[0]: return words + ['%s$ZOOKSUB' % GLUED] * (GLUED in words and bool(re.search(r'\$\(|`', raw)))
-    tails = set(re.findall(r'[)`](/[^\s;&|()<>`"\'$]*)', raw)) - {x.strip('\'";&|') for x in raw.split()}
-    for k, w in enumerate(words):
-        if w == GLUED and out: out[-1] += '' if GLUED in out[-1] else ' ' + GLUED
-        elif not (k and words[k - 1] == GLUED and w in tails): out.append(w)
+def _joined(args):
+    """The words with the mark for what $( … ) prints put back in the word it is part of (~/a/$(cat x)/b is one place), told by what is
+    right after that very mark on the line. Where a file is really named like the mark this cannot be told: every word is kept, and that is said."""
+    frame, n = _at()
+    if GLUED not in args or frame is None: return list(args)
+    if GLUED in _LINES[-1] or GLUED in _LINES[0]: return list(args) + ['%s$ZOOKSUB' % GLUED] * bool(re.search(r'\$\(|`', _LINES[-1]))
+    key = ('glued', _LINES[-1])
+    if key not in _FOLDERS[0]: _FOLDERS[0][key] = _without_inner(_LINES[-1]).split(' %s ' % GLUED)[1:]
+    rests, part = _FOLDERS[0][key], frame['parts'][n]
+    k = sum(w.count(GLUED) for p in frame['parts'][:n] for w in p)  # how many marks of the line are before this word
+    out, at, last = [], 0, None
+    for w in args:
+        while at < len(part) and part[at] != w: k += part[at].count(GLUED); at += 1
+        at += 1
+        rest = rests[last] if last is not None and last < len(rests) else ''
+        if w == GLUED and out and out[-1][:1] != '-': out[-1] = _Glued('%s %s ' % (out[-1], w))
+        elif rest.startswith(w) and rest[len(w):][:1] in ('', ' ', '\t', '\n', ';', '&', '|', ')') and isinstance(out[-1], _Glued): out[-1] = _Glued(out[-1] + w)
+        else: out.append(w)
+        last = k if w == GLUED else None
+        k += w.count(GLUED)
     return out
 
 
@@ -315,23 +319,22 @@ def _wide_perms(name, args):
     name = name[1:] if name[:1] == 'g' else name  # gchmod: GNU's
     letters = lambda a, any_of: a[:1] == '-' and a[1:].isalpha() and bool(set(a) & set(any_of))
     if name not in PERMS or not any(letters(a, 'R') or len(a) > 4 and '--recursive'.startswith(a) for a in args): return []  # after -- too: it may be an option's value
-    words, opts, i, ended = [], [], 0, False
+    words, opts, i, ended, given = [], [], 0, False, args
+    args = _joined(args)
     while i < len(args):
         a, value, after = (list(args[i:i + 3]) + ['', ''])[:3]; i += 1
         if ended or a[:1] != '-' or a == '-': words.append(a)
         elif a == '--': ended = True
         else:
             opts.append(a)
-            if a in PERMS_VALUED and value[:1] != '-' and not set(value) & set('$`*?[]{}') and GLUED not in (value, after): i += 1  # plain text: one word
+            if a in PERMS_VALUED and value[:1] != '-' and not set(value) & set('$`*?[]{}') and GLUED not in value and after != GLUED: i += 1  # plain text: one word
     # No word for the mode or owner: --reference FILE, chmod -N and the like, and a mode that looks like an option (chmod -R -w x, -0444)
     if words and not any(a.startswith('--ref') or name == 'chmod' and a[:2] != '--' and not set(a[1:]) <= set('RfvchHLP') for a in opts):
-        glued = words[1:2] == [GLUED] and not (_LINES and GLUED in _LINES[0])  # me:$(id -gn): the rest of that word, not a file of that name
-        if _one_owner(words[0], glued): words = words[1 + glued:]
+        if _one_owner(words[0]): words = words[1:]
     said, places, (frame, n) = [], _wide_places(), _at()
-    if frame is not None and _handed_on(_redirects(frame['parts'][n])[0], args): said.append('另一個指令列出的檔案')
-    for t in _joined(words):
-        t = LONGER_NAME.sub(r'${\1}', t)
-        if _not_known(t):
+    if frame is not None and _handed_on(_redirects(frame['parts'][n])[0], given): said.append('另一個指令列出的檔案')
+    for t in words:
+        if _resolved(t) is None or re.search(r'\$\{?[@*#?!-]', t):  # "$@": not known here either
             if not _system_path(t) and not _guard_path(t): said.append(_names(_placed([t])))
         elif hits := _wide_hits(t, places): said.append(_said_wide(t, hits))
     return [_hit('system', '更改 %s 和裡面所有檔案的%s' % ('、'.join(dict.fromkeys(said)), PERMS[name]))] if said else []
