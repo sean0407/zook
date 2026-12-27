@@ -472,7 +472,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 if job.get('stallNow'): job['stallSwitch'] = job.pop('stallNow')  # said in the group when the backup starts
 
     def _run_attempt(self, job_id, prompt, provider, model, bot, inventory, final):
-        store = self.store; session = None; first_prompt, first_bot, again = prompt, copy.deepcopy(bot), False
+        store = self.store; session = None; gate_due = []; first_prompt, first_bot, again = prompt, copy.deepcopy(bot), False
         try:
             binary = find_cli(provider)
             if not binary: raise RuntimeError('找不到所選 CLI，請先安裝並登入。')
@@ -513,7 +513,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             features = active_features(bot, kind, native, planning, scope)
             cli_gate = native and scope == 'full' and (kind in CLI_GATE_KINDS and selected or provider == 'gemini')  # #390 #392: asked at the safety boundaries, as Claude and Cursor
             if cli_gate and provider == 'gemini': cli_cwd = workspace  # its hook is in the workspace's .gemini; it still reaches the home folder (--include-directories)
-            gate_before = claude_gate_env(store, env, ['Bash'], scope, root, workspace) if cli_gate else None  # only its mark: nothing is narrowed
+            gate_before = claude_gate_env(store, env, ['Bash'], scope, root, workspace, job=job) if cli_gate else None  # only its mark: nothing is narrowed
             with store.lock: job.update(features=features, nativeAccess=[scope, str(root), permission_mode(store, bot, kind), bool(native)], runKind=kind)
             resume = self.native_session(job, provider, model, account, cli_cwd)
             if resume and kind == 'cursor' and not cursor_has_session(store.dir, resume): resume = None  # it would start an empty one under that id
@@ -677,7 +677,8 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 # A conversation's CLI may be kept open between messages (live.py); otherwise it is started for this one reply.
                 kept = live_turn(self, job, provider, kind, args, cli_cwd, env, resume, prompt, feed)
                 proc = kept or bg_popen(self, job, args, cli_cwd, env, stdin_prompt, kind)  # under a runner when it may go on while Zook is closed (background.py)
-                kept = kept or bg_turn(proc, kind, feed, job); proc = kept or proc  # a kept CLI's reply taken up after a restart
+                kept = kept or bg_turn(proc, kind, feed, job, gate_before); proc = kept or proc  # a kept CLI's reply taken up after a restart
+                if kind == 'claude' and gate_before: gate_due.append((env, getattr(kept, 'gate', None) or gate_before))  # looked at however this ends (gate.py)
                 self.processes[job_id] = proc; note_cli_pid(store, job_id, proc, binary)  # resume.py
             bg_ready(self, proc)  # its runner's report is waited for with the lock let go (#290, background.py)
             with store.lock: stall_switch(store, job, provider, (account or {}).get('id', ''), model)  # a stalled part: said once its backup has really started, a runner's too (stall.py)
@@ -725,7 +726,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             if parsed['quota']: self.record_quota(provider, parsed['quota'], account['id'] if account else '')
             if resume and proc.returncode != 0 and session_lost((stderr or b'').decode('utf-8', 'replace')):
                 with store.lock: job['resumeGone'] = True
-            if kind == 'claude' and 'ZOOK_GATE_MARK' in env: claude_gate_after(store, env, getattr(kept, 'gate', None) or gate_before, any(w.get('_ref') for w in parsed.get('web') or []), stopped=now_job.get('status') == 'cancelled')
+            claude_gate_end(store, job_id, gate_due, web=parsed.get('web') or [])
             checked = cli_gate and cli_gate_after(store, kind, getattr(kept, 'gate', None) or gate_before, cli_used_tools(kind, output.decode('utf-8', errors='replace')) or any(str(w.get('name') or '').startswith('native_') for w in parsed.get('web') or []))
             if native and (native_acted(kind, output.decode('utf-8', errors='replace')) or checked == 'did'):
                 with store.lock: job['mayHaveActed'] = True  # these CLIs do not always report what their tools did when they fail
@@ -800,6 +801,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
             self.live_fails = self.__dict__.get('live_fails', 0) + 1
             with store.lock: (store.find('jobs', job_id) or {})['liveOff'] = True; again = True  # nothing was written or done: this one message goes the usual way
         except (OSError, RuntimeError, ValueError) as exc:
+            claude_gate_end(store, job_id, gate_due, locals().get('pipes'))  # before it shows as failed: the next message may come at once
             with store.lock:
                 job = store.find('jobs', job_id)
                 message = str(exc) if isinstance(exc, RuntimeError) else '無法啟動 CLI。'
@@ -808,6 +810,7 @@ class App(Scheduling, Resuming, GroupRuns, CheckOrder, TaskRuns, TaskChecks, Tri
                 elif job and job['status'] == 'running':
                     fail_reply(store, job, failed_after(job, message))
         finally:
+            claude_gate_end(store, job_id, gate_due, locals().get('pipes'))
             with store.lock: partial_end(job_id, (store.find('jobs', job_id) or {}).get('status') == 'running')  # under the lock, like 停止 (cancel_job); only now: the words stay on screen until the reply is marked finished, or another model starts
             with store.lock:
                 self.processes.pop(job_id, None); progress_end(job_id)

@@ -142,14 +142,22 @@ def claude_gate_env(store, env, tools, scope, root, workspace, files=(), group_b
     """The hook's environment for this reply: a new random word and a new file for its mark (claude_gate_after), and, without the whole
     Mac, what it may reach (ZOOK_GATE_ROOTS). A reply that only reads what was attached gets this reply's own files, one by one (and
     its group's shared files), never the whole attachments folder, and never an allow (ZOOK_GATE_DEFER). Returns the mark to check.
-    With the job, a refusal can also say why and where to save instead (ZOOK_GATE_WHY, ZOOK_GATE_SAVE); neither changes what is reached."""
-    folder = store.dir / 'tools' / 'claude-gate'; folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    With the job, a refusal can also say why and where to save instead (ZOOK_GATE_WHY, ZOOK_GATE_SAVE); neither changes what is reached.
+    The word is made from Zook's key and the file's name (bg_secret), so for a reply taken up after a restart (background.py) both are its
+    CLI's own again. Without its record, its file or the key, nothing its hook left is found: its tools count as not checked."""
+    folder = store.dir / 'tools' / 'claude-gate'; folder.mkdir(parents=True, exist_ok=True, mode=0o700); known = bg_gate_known(job)
+    if known:
+        try: os.utime(str(folder / known[0]))  # not cleared away just below
+        except OSError: pass
     for old in folder.iterdir():  # marks of replies long done
         try:
             if time.time() - old.stat().st_mtime > 86400: old.unlink()
         except OSError: pass
-    with store.lock: taken = (job or {}).get('gateTaken', claude_gate_taken(store, env))
-    gate = [str(folder / secrets.token_hex(12)), secrets.token_hex(16), 0, {'taken': taken}]
+    name, start = known[:2] if known else (secrets.token_hex(12), 0)
+    with store.lock:
+        taken = (job or {}).get('gateTaken', claude_gate_taken(store, env)); word = bg_secret(store, 'gate', name, '')
+        if known and (store.data.get('claudeGate') or {}).get(claude_gate_key(env)) is False: taken = None  # maybe taken back after this reply started: it never gives it again
+    gate = [str(folder / name), word, start, {'taken': taken}]
     env['ZOOK_GATE_MARK'], env['ZOOK_GATE_NONCE'] = gate[0], gate[1]
     if tools and scope != 'full': env['ZOOK_GATE_ROOTS'] = json.dumps([str(root), str(workspace)])
     if 'Bash' in tools and scope != 'full': env['ZOOK_GATE_SHELL'] = '1'  # commands too, with every path in them inside those folders
@@ -208,6 +216,18 @@ def claude_gate_after(store, env, gate, used_tools, stopped=False):
                 except Exception: names = ['Claude 的 Bot']  # telling never stops the reply
                 held_tell(store, names, 'Claude 這一次沒有執行 Zook 的安全檢查（可能被管理政策關掉）', '只限工作資料夾', '下次看到安全檢查生效時會自動恢復整台 Mac，不用另外設定。')
     return ran
+
+
+def claude_gate_end(store, job_id, due, pipes=None, web=None):
+    """claude_gate_after, once for a Claude CLI that was started (due: [(env, gate)], emptied here), however its reply ends. web: what its
+    whole output showed. Without it (out of time, too long, an error), that is worked out from what was read; what cannot be read counts as used."""
+    if not due: return
+    env, gate = due.pop(); more = False
+    if web is None:
+        try: output = pipes.result()[0] if pipes else b''; more = len(output) > MAX_CLI_OUTPUT; web = parse_cli_output('claude', output.decode('utf-8', 'replace')).get('web')
+        except Exception: more = True
+    with store.lock: stopped = (store.find('jobs', job_id) or {}).get('status') == 'cancelled'
+    claude_gate_after(store, env, gate, more or any(w.get('_ref') for w in web or []), stopped=stopped)
 
 
 # #390: Codex, Grok and Antigravity with the whole Mac ask at the same boundaries, through their own PreToolUse hook (backend/cli_gate.py).

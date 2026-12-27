@@ -107,8 +107,8 @@ class LiveCli:
             try: self.proc.stdin.write(data); self.proc.stdin.flush()
             except (OSError, ValueError): turn.done.set(); return
 
-    def begin(self, job_id, prompt, limit, on_output):
-        turn = LiveTurn(self, limit, on_output, prompt)
+    def begin(self, job_id, prompt, limit, on_output, gate=None):
+        turn = LiveTurn(self, limit, on_output, prompt, gate)
         with self.lock: self.turn, self.job_id = turn, job_id
         del self.err[:]; self.turns += 1; self.used = time.monotonic()
         if not self.reading:  # only now: whatever it prints at startup belongs to this first message
@@ -149,11 +149,11 @@ class LiveCli:
 
 class LiveTurn:
     """One message to a kept CLI. To the code that waits for a reply it looks like the process and its pipes in one."""
-    def __init__(self, cli, limit, on_output, prompt=''):
+    def __init__(self, cli, limit, on_output, prompt='', gate=None):
         self.cli, self.limit, self.on_output, self.out, self.done, self.finished, self.last = cli, limit, on_output, bytearray(), threading.Event(), False, time.monotonic()
         self.pid = cli.proc.pid; self.echoed = False; self.prompt = prompt; self.unclaimed = False  # an answer came that cannot be told to be this one's
         self.added, self.pending, self.answers, self.kept_bytes = 0, [], [], 0  # messages added during the reply; those the CLI has not read yet; each answer
-        self.gate = live_gate(getattr(cli, 'gate', None), cli.kind, not cli.__dict__.get('tooled'))  # before the message is sent: only what its hook writes from here on is this reply's
+        self.gate = gate or live_gate(getattr(cli, 'gate', None), cli.kind, not cli.__dict__.get('tooled'))  # before the message is sent: only what its hook writes from here on is this reply's
 
     def heard(self, said, sent):
         """Whether the message the CLI repeated is the one sent. Antigravity does not repeat the text, only that it read one."""
@@ -470,8 +470,9 @@ def live_turn(app, job, provider, kind, args, cwd, env, resume, prompt, on_outpu
             cli.gate = [env.get('ZOOK_GATE_MARK'), env.get('ZOOK_GATE_NONCE'), 0] if env.get('ZOOK_GATE_NONCE') else None  # its own word (gate.py)
             cli.ran = (provider, (job.get('ran') or ['', '', ''])[2] or ''); lives[key] = cli; ids[ident] = cli
         else: job['kept'] = True  # this reply did not have to start the CLI
-        bg_note(store, job, cli.proc, True, cli.cost); store.save()  # where this reply's output starts, on disk before the CLI gets the message (background.py)
-        turn = cli.begin(job['id'], prompt, MAX_CLI_OUTPUT, on_output)
+        gate = live_gate(cli.gate, kind, not cli.__dict__.get('tooled'))
+        bg_note(store, job, cli.proc, True, cli.cost, gate); store.save()  # where this reply's output and its hook's lines start, on disk before the CLI gets the message (background.py)
+        turn = cli.begin(job['id'], prompt, MAX_CLI_OUTPUT, on_output, gate)
         if (turn.gate or [])[3:]: turn.gate[3]['taken'] = job.get('gateTaken')  # not the number now: the one its access was decided on
         return turn
 
