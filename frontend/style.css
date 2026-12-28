@@ -2221,6 +2221,7 @@ html.zoomed .modal { max-height:calc((100vh - 80px) / var(--zoom, 1)); }
 .quota-row:hover > .bar-tip, .quota-row:focus-visible > .bar-tip, .quota-row:focus > .bar-tip { display:block; }
 html.dark .bar-tip { box-shadow:none; }
 .cli-version { font-size:12px; color:var(--muted); white-space:nowrap; }
+.cli-updated { color:#1a7f37; }
 .cli-update { display:inline-flex; align-items:center; gap:6px; }
 .cli-update::before { content:""; width:6px; height:6px; border-radius:50%; background:#2585f6; flex:none; }
 .usage-view .dd-btn { border:1px solid #e5e5e5; background:#fff; padding:9px 14px; gap:12px; }
