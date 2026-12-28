@@ -510,9 +510,14 @@ class KeysMoveTest(unittest.TestCase):
         with patch.object(m, '_lock_by', late), patch.object(m, '_key_move', fails), patch.object(self.store, 'save', lambda *a, **k: saves.append(a) or save(*a, **k)): m.keys_move(self.store, 5)
         self.assertEqual((saves, self.notices(), self.store.data['settings'].get('keysMoveTold')), ([], [], None))
         ends = []; told = m._keys_told
-        def hangs(*a): time.sleep(max(0, m._keys_by.end - time.monotonic())); return False  # every call takes all the time there is
-        with patch.object(m, '_key_move', hangs), patch.object(m, '_keys_told', lambda *a: (ends.append(time.monotonic()), told(*a))): began = time.monotonic(); m.keys_move(self.store, 1)
-        self.assertLess(ends[0] - began, 1); self.assertEqual(len(self.notices()), 1); self.assertTrue(self.disk()['settings']['keysMoveTold'])
+        class Clock:  # moved on by hand: the time is the real one, so what is kept for saying it is too, and a slow machine changes nothing
+            on = 0
+            def __getattr__(self, name): return getattr(time, name)
+            def monotonic(self): return time.monotonic() + self.on
+        clock = Clock()
+        def hangs(*a): clock.on += max(0, m._keys_by.end - clock.monotonic()); return False  # every call takes all the time there is
+        with patch.object(m, 'time', clock), patch.object(m, '_key_move', hangs), patch.object(m, '_keys_told', lambda *a: (ends.append(clock.monotonic()), told(*a))): began = clock.monotonic(); m.keys_move(self.store)
+        self.assertGreater(clock.on, m.KEYS_MOVE_SECONDS / 2); self.assertLess(ends[0] - began, m.KEYS_MOVE_SECONDS); self.assertEqual(len(self.notices()), 1); self.assertTrue(self.disk()['settings']['keysMoveTold'])
 
     def test_a_slow_activity_line_is_the_last_write(self):
         """The activity line took the rest of the time: no save is begun, and the next save writes that it was said."""
