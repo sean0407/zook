@@ -51,46 +51,7 @@ struct ChatView: View {
                 if let mac = model.handler(for: id) { Text("由 \(model.name(mac)) 處理").font(.caption).foregroundStyle(.secondary).padding(.top, 4) }
                 else if model.state == .online, let only = model.onlyOn(id) { Text("只在 \(only)，那台 Mac 現在連不到。").font(.caption).foregroundStyle(.secondary).padding(.top, 4) }
             }
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        if !loaded && api != nil { HStack { Spacer(); ProgressView(); Spacer() }.padding(.top, 40) }
-                        ForEach(messages) { message in
-                            Bubble(message: message, showName: kind == .group).id(message.id)
-                            ForEach(message.asked ?? []) { AnsweredCard(asked: $0) }
-                        }
-                        if kind == .bot, ready, !running, !sending, let last = messages.last, last.role != "user", last.status == "completed", let options = last.options, !options.isEmpty {
-                            ChoiceRow(options: options) { option in pick(option) }
-                        }
-                        ForEach(questions) { question in
-                            QuestionCard(question: question, busy: deciding.contains(question.id)) { text in answer(question, text) }.id("question-" + question.id)
-                        }
-                        ForEach(approvals) { approval in
-                            ApprovalCard(approval: approval, busy: deciding.contains(approval.id)) { approve in decide(approval, approve) }.id("approval-" + approval.id)
-                        }
-                        if let plan = awaiting?.plan {
-                            PlanCard(plan: plan, busy: deciding.contains(plan.mark), confirm: { settle(plan.mark) { try await $0.confirm(plan, group: id) } }, stop: { settle(plan.mark) { try await $0.stop(plan, group: id) } }).id("waits-" + plan.mark)
-                        }
-                        ForEach(awaiting?.gates ?? []) { gate in
-                            GateCard(gate: gate, busy: deciding.contains(gate.id)) { option in settle(gate.id) { try await $0.decide(gate: gate, option, group: id) } }.id("waits-" + gate.id)
-                        }
-                        if let resume = awaiting?.resume {
-                            ResumeCard(resume: resume, busy: deciding.contains(resume.runId)) { settle(resume.runId) { try await $0.resume(resume, group: id) } }.id("waits-" + resume.runId)
-                        }
-                        if kind == .group, running, !speaking.isEmpty { Text("\(speaking.joined(separator: "、")) 發言中…").font(.caption).foregroundStyle(.secondary) }
-                        Color.clear.frame(height: 1).id("bottom")
-                    }
-                    .padding(.horizontal).padding(.top, 10)
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .simultaneousGesture(TapGesture().onEnded { typing = false })   // tapping the conversation puts the keyboard away
-                .onChange(of: messages.last?.id) { _, _ in if approvals.isEmpty, waits.isEmpty { proxy.scrollTo("bottom") } }
-                .onChange(of: messages.last?.content.count) { _, _ in if approvals.isEmpty, waits.isEmpty { proxy.scrollTo("bottom") } }
-                .onChange(of: approvals.map(\.id)) { before, now in   // the new card from its first line: what it does is read before its buttons
-                    if let card = now.first(where: { !before.contains($0) }) ?? now.first { proxy.scrollTo("approval-" + card, anchor: .top) } else { proxy.scrollTo("bottom") }
-                }
-                .onChange(of: waits) { before, now in if approvals.isEmpty, let card = now.first(where: { !before.contains($0) }) { proxy.scrollTo("waits-" + card, anchor: .top) } }
-            }
+            conversation
             if let problem = problem { Text(problem).font(.footnote).foregroundStyle(.red).padding(.horizontal).padding(.top, 4) }
             composer
         }
@@ -113,6 +74,58 @@ struct ChatView: View {
         .sheet(isPresented: $showActivity) { ActivitySheet(items: activity) }
         .task(id: id) { await poll() }
         .onChange(of: model.handler(for: id)?.id) { _, _ in Task { await refresh() } }
+    }
+
+    /// In parts: as one expression it is too long for the compiler.
+    private var conversation: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    said
+                    groupCards
+                    if kind == .group, running, !speaking.isEmpty { Text("\(speaking.joined(separator: "、")) 發言中…").font(.caption).foregroundStyle(.secondary) }
+                    Color.clear.frame(height: 1).id("bottom")
+                }
+                .padding(.horizontal).padding(.top, 10)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .simultaneousGesture(TapGesture().onEnded { typing = false })   // tapping the conversation puts the keyboard away
+            .onChange(of: messages.last?.id) { _, _ in if approvals.isEmpty, waits.isEmpty { proxy.scrollTo("bottom") } }
+            .onChange(of: messages.last?.content.count) { _, _ in if approvals.isEmpty, waits.isEmpty { proxy.scrollTo("bottom") } }
+            .onChange(of: approvals.map(\.id)) { before, now in   // the new card from its first line: what it does is read before its buttons
+                if let card = now.first(where: { !before.contains($0) }) ?? now.first { proxy.scrollTo("approval-" + card, anchor: .top) } else { proxy.scrollTo("bottom") }
+            }
+            .onChange(of: waits) { before, now in if approvals.isEmpty, let card = now.first(where: { !before.contains($0) }) { proxy.scrollTo("waits-" + card, anchor: .top) } }
+        }
+    }
+
+    @ViewBuilder private var said: some View {
+        if !loaded && api != nil { HStack { Spacer(); ProgressView(); Spacer() }.padding(.top, 40) }
+        ForEach(messages) { message in
+            Bubble(message: message, showName: kind == .group).id(message.id)
+            ForEach(message.asked ?? []) { AnsweredCard(asked: $0) }
+        }
+        if kind == .bot, ready, !running, !sending, let last = messages.last, last.role != "user", last.status == "completed", let options = last.options, !options.isEmpty {
+            ChoiceRow(options: options) { option in pick(option) }
+        }
+        ForEach(questions) { question in
+            QuestionCard(question: question, busy: deciding.contains(question.id)) { text in answer(question, text) }.id("question-" + question.id)
+        }
+        ForEach(approvals) { approval in
+            ApprovalCard(approval: approval, busy: deciding.contains(approval.id)) { approve in decide(approval, approve) }.id("approval-" + approval.id)
+        }
+    }
+
+    @ViewBuilder private var groupCards: some View {
+        if let plan = awaiting?.plan {
+            PlanCard(plan: plan, busy: deciding.contains(plan.mark), confirm: { settle(plan.mark) { try await $0.confirm(plan, group: id) } }, stop: { settle(plan.mark) { try await $0.stop(plan, group: id) } }).id("waits-" + plan.mark)
+        }
+        ForEach(awaiting?.gates ?? []) { gate in
+            GateCard(gate: gate, busy: deciding.contains(gate.id)) { option in settle(gate.id) { try await $0.decide(gate: gate, option, group: id) } }.id("waits-" + gate.id)
+        }
+        if let resume = awaiting?.resume {
+            ResumeCard(resume: resume, busy: deciding.contains(resume.runId)) { settle(resume.runId) { try await $0.resume(resume, group: id) } }.id("waits-" + resume.runId)
+        }
     }
 
     private var composer: some View {
