@@ -203,7 +203,7 @@ class MobileDecide(unittest.TestCase):
         again = self.gate(); self.assertEqual(self.req('/api/groups/g1/gates/q1', {'answer': 'A 方案'}, device=None)[0], 200); self.assertEqual(again['status'], 'answered')  # the Mac's own page names none
 
     def test_a_pause_says_why(self):
-        self.pause(why='主持人 小美 一直在其他對話中工作，討論先停在這裡；等它有空，在 Mac 上按「繼續」再往下做。')
+        self.pause(why='主持人 小美 一直在其他對話中工作，討論先停在這裡；等它有空，在 Mac 或手機上按「繼續」再往下做。')
         self.assertEqual(self.view()['resume']['text'], '主持人 小美 一直在其他對話中工作，討論先停在這裡。'); self.assertEqual(self.req('/api/groups/g1/continue', {'runId': 'r1'})[0], 202)
         self.group['paused'] = dict(runId='r1'); self.assertIn('回合上限', self.view()['resume']['text'])
 

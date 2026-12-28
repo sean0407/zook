@@ -543,7 +543,7 @@ class GroupRuns:
                 if time.time() - step.get('busySince', 0) > GROUP_BUSY_WAIT:
                     names = '、'.join(b['name'] for b in (self.store.find('bots', x) for x in step['bots']) if b)
                     if paused:
-                        why = '主持人 %s 一直在其他對話中工作，討論先停在這裡；等它有空，在 Mac 上按「繼續」再往下做。' % names
+                        why = '主持人 %s 一直在其他對話中工作，討論先停在這裡；等它有空，在 Mac 或手機上按「繼續」再往下做。' % names
                         self._pause_group(group, 0, paused, why); self.store.save(); return False
                     for x in step['bots']: group['messages'].append(dict(id=ID(), role='system', missed=x, content='%s 一直在其他對話中工作，這次沒有補上它的部分；主持人會照現有的內容彙整。' % store_bot(self.store, x).get('name', '這位成員'), createdAt=NOW()))
                     self.store.save(); return []
