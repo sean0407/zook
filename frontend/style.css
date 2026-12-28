@@ -2236,14 +2236,34 @@ html.dark .bar-tip { box-shadow:none; }
 .ul-bots { font-variant-numeric:tabular-nums; }
 .ul-why { grid-column:span 2; }
 .ul-na { color:var(--muted); font-size:12px; }
-.ul-cell + .ul-cell .bar-tip { left:auto; right:0; }  /* 每週 is near the right edge */
+.ul-cell .bar-tip { left:auto; right:0; box-sizing:border-box; overflow-wrap:anywhere; }  /* both limits are near the right edge */
 /* #427: below 1280 wide the columns shrink so 每週 and 詳細 still fit without scrolling the page */
 @media (max-width: 1279px) { .ul-row { grid-template-columns:minmax(72px, .9fr) minmax(80px, 1.3fr) 66px 48px 24px minmax(80px, 1fr) minmax(80px, 1fr) 52px; gap:6px; padding:10px 10px; } .ul-prov { min-width:0; overflow-wrap:anywhere; } }
+/* The eight columns need 566px: in a narrow window each account is a block of its own: model, status and 詳細; the account; then the two limits (each bar says which it is) */
+@media (max-width: 920px) {
+  .ul-head { display:none; }
+  .ul-row { grid-template-columns:calc(50% - 6px) minmax(0, 1fr) auto; gap:8px 12px; padding:12px; }  /* the two limits get half each */
+  .ul-row > :nth-child(1) { grid-area:1 / 1; }
+  .ul-row > :nth-child(3) { grid-area:1 / 2; }
+  .ul-row > :last-child { grid-area:1 / 3; }
+  .ul-row > .ul-acct { grid-area:2 / 1 / auto / span 2; }
+  .ul-row > .uc-default { grid-area:2 / 3; }
+  .ul-row > .ul-bots { display:none; }  /* in 詳細, and in the bars' tips */
+  .ul-row > .ul-bots + .ul-cell { grid-area:3 / 1; }
+  .ul-row > .ul-cell + .ul-cell { grid-area:3 / 2 / auto / span 2; }
+  .ul-row > .ul-bots + .ul-why { grid-area:3 / 1 / auto / -1; }
+  .ul-row > .ul-cell { align-self:end; }
+  .ul-cell .quota-label > span:first-child::before { content:"每週 "; }  /* the column heads are gone */
+  .ul-bots + .ul-cell .quota-label > span:first-child::before { content:"5 小時 "; }
+  .ul-bots + .ul-cell .bar-tip { left:0; right:auto; }  /* here 5 小時 is at the left */
+}
 /* #437: the same thin bar and small type in the cards and the list */
 .uc-quota .quota-track, .ul-cell .quota-track { height:5px; }
 .uc-quota .quota-label, .ul-cell .quota-label { font-size:12px; margin-bottom:4px; }
 .uc-quota .quota-label > span:first-child, .ul-cell .quota-label > span:first-child { font-weight:400; color:var(--muted); }
 .uc-quota .quota-label b, .ul-cell .quota-label b { font-weight:600; }
+.ul-cell .quota-label { flex-wrap:wrap; }  /* a long kind of model takes its own line */
+.ul-cell .quota-label > span:last-child { margin-left:auto; white-space:nowrap; }
 
 /* #298: the memory page says first who keeps it */
 .memory-lead { font-weight: 600; margin: 0 0 8px; }

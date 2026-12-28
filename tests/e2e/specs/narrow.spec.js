@@ -47,3 +47,42 @@ for (const width of [320, 375]) test(`手機寬度 ${width}：很長的連接器
   await page.getByRole('dialog').getByRole('button', { name: '編輯設定' }).click(); await expect(page.getByRole('dialog').getByText('回覆用的參數')).toBeVisible(); await shot(page, `cli-edit-${width}`);
   expect(await wrong(page)).toEqual([]);
 });
+
+// The usage page as a list: eight columns do not fit a narrow window, so each account becomes a block of its own there.
+for (const width of [320, 375, 700, 920, 921, 1024]) test(`用量列表 ${width}：不超出右邊，也沒有欄位被擠扁`, async ({ page, zook }) => {
+  const LONG = 'a.very.long.name.for.marketing.taiwan@enterprise-company.example.com', now = new Date().toISOString();
+  const w = (label, usedPercent) => ({ label, usedPercent, resetsAt: Date.now() / 1000 + 7200 }), quota = (...windows) => ({ windows, updatedAt: now });
+  const signedIn = { installed: true, canInstall: true, canUpdate: true, status: 'logged_in' };
+  const ids = [...Array(12).keys()].map(i => 'p' + i);
+  await page.route('**/api/accounts', route => route.fulfill({ json: { providers: [
+    { ...signedIn, id: 'codex', name: 'Codex（OpenAI）', email: LONG, version: { current: '0.180.0', latest: '0.180.0', updateAvailable: false }, install: { state: 'succeeded', kind: 'update', log: [] },
+      profiles: ids.map((id, i) => ({ id, name: i % 2 ? LONG : '行銷部門台灣區第二組共用帳號正式環境備援用', type: 'login', status: i % 4 === 3 ? 'not_logged_in' : 'logged_in' })) },
+    { ...signedIn, id: 'antigravity', name: 'Antigravity', email: LONG, version: { current: '1.9.0', latest: '1.10.0', updateAvailable: true }, profiles: [] },
+    { ...signedIn, id: 'claude', name: 'Claude（Anthropic）', email: LONG, status: 'not_logged_in', profiles: [] }] } }));
+  await page.route('**/api/quota*', route => route.fulfill({ json: { providers: [
+    { id: 'codex', autoOn: true, quota: quota(w('5 小時', 100), w('每週', 52)), profiles: ids.map((id, i) => ({ id, autoOn: true, quota: i % 3 ? quota(w('5 小時', 4), w('每週', 88)) : quota(w('每週', 100)) })) },
+    { id: 'antigravity', autoOn: true, quota: quota(w('Claude 與 GPT 模型 · 每週', 85), w('Gemini 模型 · 5 小時', 10)), profiles: [] }, { id: 'claude', profiles: [] }] } }));
+  await page.addInitScript(() => localStorage.setItem('zook-usage-view', 'list'));
+  await page.setViewportSize({ width, height: 700 });
+  await page.goto(zook.url + '?again=1#usage');
+  const rows = page.locator('.usage-list .ul-row[data-row-key]'); await expect(rows).toHaveCount(15); await expect(page.locator('.usage-list .quota-track').first()).toBeVisible();
+  await shot(page, `usage-list-${width}`);
+  await expect(rows.first()).toContainText('✓ 已更新');
+  const bad = () => page.evaluate(() => {
+    const list = document.querySelector('.usage-list'), edge = Math.min(innerWidth, list.getBoundingClientRect().right) + 0.5, what = e => e.className + ' ' + e.textContent.trim().slice(0, 12);
+    const seen = [...list.querySelectorAll('*')].filter(e => e.getClientRects().length && !e.closest('.bar-tip, .ul-head'));
+    const wide = []; for (let e = list.parentElement; e; e = e.parentElement) if (e.scrollWidth > e.clientWidth + 1) wide.push('wider than the window: ' + e.tagName + '.' + e.className);
+    const over = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+    return wide.concat(seen.filter(e => e.getBoundingClientRect().right > edge).map(e => 'past the side: ' + what(e)))
+      .concat([...list.querySelectorAll('.quota-label > span')].filter(e => e.getBoundingClientRect().right > e.closest('.quota-row').getBoundingClientRect().right + 0.5).map(e => 'over the next column: ' + what(e)))
+      .concat([...list.querySelectorAll('.quota-label > span')].filter(e => e.getBoundingClientRect().height > 40).map(e => 'reads downwards: ' + what(e)))
+      .concat([...list.querySelectorAll('.ul-cell .quota-row')].filter(e => e.getBoundingClientRect().width < 70).map(e => 'squeezed: ' + what(e)))
+      .concat([...list.querySelectorAll('.ul-row[data-row-key]')].flatMap(r => { const c = [...r.children].filter(e => e.getClientRects().length && e.textContent.trim()); return c.flatMap((a, i) => c.slice(i + 1).filter(b => over(a.getBoundingClientRect(), b.getBoundingClientRect())).map(b => 'on top of each other: ' + what(a) + ' / ' + what(b))); }));
+  });
+  expect(await bad()).toEqual([]);
+  const said = await rows.first().locator('.quota-label > span:first-child').evaluateAll(els => els.map(e => getComputedStyle(e, '::before').content));
+  if (width <= 920) expect(said).toEqual(['"5 小時 "', '"每週 "']); else { expect(said).toEqual(['none', 'none']); await expect(page.locator('.ul-head')).toBeVisible(); }  // which limit each bar is
+  const bars = page.locator('.usage-list .quota-row');
+  for (const i of [0, 1]) { await bars.nth(i).focus(); await expect(bars.nth(i).locator('.bar-tip')).toBeVisible(); const b = await bars.nth(i).locator('.bar-tip').boundingBox(); expect(b.x).toBeGreaterThanOrEqual(0); expect(b.x + b.width).toBeLessThanOrEqual(width + 0.5); expect(await bad()).toEqual([]); }
+  await see(rows.last()); await expect(rows.last().getByRole('button', { name: '詳細' })).toBeInViewport({ ratio: 1 }); await shot(page, `usage-list-end-${width}`);
+});
