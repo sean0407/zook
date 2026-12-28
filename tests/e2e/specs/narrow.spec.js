@@ -55,7 +55,7 @@ for (const width of [320, 375, 700, 920, 921, 1024]) test(`用量列表 ${width}
   const signedIn = { installed: true, canInstall: true, canUpdate: true, status: 'logged_in' };
   const ids = [...Array(12).keys()].map(i => 'p' + i);
   await page.route('**/api/accounts', route => route.fulfill({ json: { providers: [
-    { ...signedIn, id: 'codex', name: 'Codex（OpenAI）', email: LONG, version: { current: '0.180.0', latest: '0.180.0', updateAvailable: false }, install: { state: 'succeeded', kind: 'update', log: [] },
+    { ...signedIn, id: 'codex', name: 'Codex（OpenAI）', email: LONG, version: { current: '0.180.0', latest: '0.180.0', updateAvailable: false }, install: { state: 'succeeded', kind: 'update', was: '0.179.0', log: [] },
       profiles: ids.map((id, i) => ({ id, name: i % 2 ? LONG : '行銷部門台灣區第二組共用帳號正式環境備援用', type: 'login', status: i % 4 === 3 ? 'not_logged_in' : 'logged_in' })) },
     { ...signedIn, id: 'antigravity', name: 'Antigravity', email: LONG, version: { current: '1.9.0', latest: '1.10.0', updateAvailable: true }, profiles: [] },
     { ...signedIn, id: 'claude', name: 'Claude（Anthropic）', email: LONG, status: 'not_logged_in', profiles: [] }] } }));

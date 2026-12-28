@@ -87,11 +87,12 @@ class Handler(BaseHTTPRequestHandler):
             for provider in P.active_ids(data):
                 item = account_status(provider); flow = logins.get(provider); inst = self.server.installs.get(provider)
                 s = P.spec(data, provider) or {}
+                shown = dict(inst.view(), was=getattr(inst, 'was', '')) if inst else None  # read before the version: never 完成 beside the old version
                 if inst and inst.state != 'running' and not getattr(inst, 'version_refreshed', False):
                     _version_cache.pop(provider, None); inst.version_refreshed = True
                 ver = provider_version(provider)
                 item.update(version={k: ver[k] for k in ('current', 'latest', 'updateAvailable', 'error')} if ver else None)
-                item.update(login=flow.view() if flow else None, install=inst.view() if inst else None, loginMethods=[dict(id=m, label=l) for m, l in login_methods(provider)],
+                item.update(login=flow.view() if flow else None, install=shown, loginMethods=[dict(id=m, label=l) for m, l in login_methods(provider)],
                             canInstall=bool(s.get('install') or s.get('update')), terminalLogin=bool(s.get('terminal_login')), installCommand=s.get('install', ''), canUpdate=bool(s.get('update')),
                             canLogout=bool(provider in ('codex', 'claude') or s.get('logout')), removable=provider not in P.DEFAULT_ADDED,
                             requires=s.get('requires', ''), requirementMet=not s.get('requires') or bool(P.find_binary(s['requires'])),
@@ -188,7 +189,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, {'ok': True})
             if action == 'install':
                 args, what = install_args(provider), 'update' if find_cli(provider) else 'install'  # #424: for the toast
+                before = (provider_version(provider) or {}).get('current', '')  # the page says 已更新 only when this changed
                 inst = flow_start(self.server.installs, provider, lambda: LoginFlow(provider, args, failure='安裝沒有完成，請確認網路連線後再試。', kind=what))
+                if inst: inst.was = before
                 return self.respond(202, inst.view()) if inst else self.error(409, '安裝流程已在進行中。')
             if action == 'check':  # one tiny request, to learn whether this sign-in can really be used
                 path = find_cli(provider); s = P.spec(self.server.store.data, provider) or {}
