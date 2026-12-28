@@ -28,13 +28,23 @@ def key_note(ident, pieces=0):
         except OSError: pass  # saving the data will say so
 
 
+def key_noted(ident):
+    """The data on the disk names this id now: an earlier version of Zook, which may not know where, does not delete it at its start."""
+    with _notes_lock:
+        folder = _active.get('dir'); notes = key_notes(folder) if folder else {}
+        if notes.pop(ident, None) is None: return
+        try: _write_whole(folder / KEY_NOTES, json.dumps(notes)) if notes else (folder / KEY_NOTES).unlink()
+        except OSError: pass
+
+
 def blob_set(blob_id, value):
     """Keep a small dictionary in the Keychain. Its pieces are in one of two groups: a new value goes into the group not in use, first
     piece last, and only then is the old group deleted, so a write that fails leaves what was there."""
     text = base64.urlsafe_b64encode(json.dumps(value, separators=(',', ':')).encode()).decode()
     pieces = [text[i:i + _BLOB_PART] for i in range(0, len(text), _BLOB_PART)]
     if not ACCOUNT_ID.fullmatch(blob_id or '') or len(pieces) > 40: raise RuntimeError('授權資料太大，無法保存。')
-    now = _blob_group(blob_id); group = 1 - now[1] if now else 0; made = []
+    now = _blob_group(blob_id)  # KeyLater when it cannot be read: nothing is written, or it could be over the value in use
+    group = 1 - now[1] if now else 0; made = []
     key_note(blob_id, max(len(pieces), (now[2] or 40) if now else 0))
     pieces[0] = '%d.%d:%s' % (now[0] + 1 if now else 1, len(pieces), pieces[0])
     try:
@@ -42,7 +52,7 @@ def blob_set(blob_id, value):
     except Exception:
         for index in made: secret_delete(_blob_part_id(blob_id, index, group))
         raise
-    if now: _blob_drop(blob_id, now[1])
+    if now: _blob_drop(blob_id, now[1], now[2] or 40)
 
 
 def _blob_part_id(blob_id, index, group=0):
@@ -51,10 +61,12 @@ def _blob_part_id(blob_id, index, group=0):
 
 def _blob_group(blob_id):
     """(turn, group, how many pieces) of the value in use, or None. The first piece starts with its turn and the number of pieces; one
-    written by an older version has neither (turn 0, count None). Two groups are there only when Zook ended in between: the later one counts."""
+    written by an older version has neither (turn 0, count None). Two groups are there only when Zook ended in between: the later one counts.
+    Raises KeyLater when either cannot be read now (connkeys.py): the other one may be the older."""
     found = []
     for group in (0, 1):
         first = secret_get(_blob_part_id(blob_id, 0, group))
+        if secret_unread(_blob_part_id(blob_id, 0, group)): raise KeyLater(KEYS_LATER)
         if not first.startswith('part:'): continue
         head = re.match(r'part:(\d+)\.(\d+):', first)
         found.append((int(head.group(1)), group, int(head.group(2))) if head else (0, group, None))
@@ -62,9 +74,11 @@ def _blob_group(blob_id):
 
 
 def blob_get(blob_id):
+    """None when there is none, and also when it cannot be read now: blob_unread tells the two apart."""
     if not ACCOUNT_ID.fullmatch(blob_id or ''): return None
     for _ in range(2):  # once more when it was renewed while it was read
-        now, pieces = _blob_group(blob_id), []
+        try: now, pieces = _blob_group(blob_id), []
+        except KeyLater: return None
         if not now: return None
         for index in range(now[2] or 40):
             piece = secret_get(_blob_part_id(blob_id, index, now[1]))
@@ -75,16 +89,25 @@ def blob_get(blob_id):
     return None
 
 
+def blob_size(blob_id):
+    """How many pieces to note before it is deleted (key_note)."""
+    try: now = _blob_group(blob_id) if ACCOUNT_ID.fullmatch(blob_id or '') else None
+    except KeyLater: now = None
+    return (now[2] or 40) if now else 40
+
+
 def blob_delete(blob_id):
-    if not ACCOUNT_ID.fullmatch(blob_id or ''): return
-    for group in (0, 1): _blob_drop(blob_id, group)
+    """Called once the data does not name it. Noted first, so what cannot be deleted now is deleted at a later start (keys_settle)."""
+    if not ACCOUNT_ID.fullmatch(blob_id or '') or blob_id in keys_used(_active['data']): return  # another one still has marks for it
+    _blob_gone.add(blob_id); _oauth_held.pop(blob_id, None)  # first: a reply still running with it neither uses it nor writes it back
+    pieces = blob_size(blob_id); key_note(blob_id, pieces)
+    if _active.get('dir'): pieces = max(pieces, key_notes(_active['dir']).get(blob_id, 0))
+    if all(_blob_drop(blob_id, group, pieces) for group in (0, 1)): key_noted(blob_id)
 
 
-def _blob_drop(blob_id, group):
-    for index in range(40):
-        part = _blob_part_id(blob_id, index, group)
-        if not secret_get(part): break
-        secret_delete(part)
+def _blob_drop(blob_id, group, pieces):
+    """True when nothing of it is left: each piece was deleted or is surely not there. A piece missing says nothing of the next one."""
+    return all(secret_delete(_blob_part_id(blob_id, index, group)) for index in range(pieces))
 
 
 def _is_local_host(host):
@@ -178,8 +201,11 @@ def oauth_discover(mcp_url):
 
 def oauth_begin(app, record, add=False):
     """Start a sign-in. Returns the page to open in the browser."""
+    if secret_hung(): raise RuntimeError(KEYS_LATER)  # said before the browser opens, not after the user signed in there
     if record.get('transport') != 'http': raise ValueError('只有遠端連接器可以登入。')
-    values = connector_values(record); meta = oauth_discover(keys_in(record['url'], values))  # a key in the address is in the Keychain (connkeys.py)
+    values = connector_values(record); url = keys_in(record['url'], values)  # a key in the address is in the Keychain (connkeys.py)
+    if KEY_MARK.search(url): raise RuntimeError(key_gone(record))
+    meta = oauth_discover(url)
     named = urllib.parse.unquote(meta['resource'])  # goes into the address the browser opens
     if any(urllib.parse.unquote(key) in named for key in values.values()): raise RuntimeError('這個連接器的網址裡有金鑰，登入時會被帶進瀏覽器，所以沒有開始登入。請用「編輯」把網址改成不含金鑰的，再登入。')
     if not meta['register']: raise RuntimeError('這個連接器需要事先申請的應用程式編號，Zook 目前不支援。')
@@ -245,15 +271,20 @@ def oauth_access(store, record):
     """A usable access token for this connector, refreshed when it is about to run out. '' when the user must sign in again."""
     info = record.get('oauth') or {}
     if info.get('url') != record.get('url'): return ''  # the token was issued for another address
-    return oauth_token(info, keys_in(info.get('resource') or record.get('url'), connector_values(record)), lambda: _oauth_lost(store, record['id'], info.get('secretId')))
+    resource = keys_in(info.get('resource') or record.get('url'), connector_values(record))
+    if KEY_MARK.search(resource): return ''  # its key is not on this Mac: the mark is never sent in its place
+    return oauth_token(info, resource, lambda: _oauth_lost(store, record['id'], info.get('secretId')))
 
 
 def oauth_token(info, resource, lost):
     """The access token kept for this sign-in, refreshed when needed. Calls lost() and returns '' when the user must sign in again."""
     if not info.get('secretId') or info.get('needsLogin'): return ''
     with _oauth_lock:
-        kept = blob_get(info['secretId'])
-        if not kept: return lost()
+        ident = info['secretId']; held = _oauth_held.get(ident)
+        if ident in _blob_gone: return ''
+        if held and not _oauth_save(ident, held): return ''
+        kept = held or blob_get(ident)
+        if not kept: return '' if blob_unread(ident) else lost()  # not read now: only this time without it, nothing is marked
         if kept['expiresAt'] - time.time() > min(1200, kept.get('life', 3600) / 2): return kept['access']  # a reply can run for 15 minutes
         if not kept.get('refresh'): return kept['access'] if kept['expiresAt'] - time.time() > min(30, kept.get('life', 3600) / 4) else lost()
         form = dict(grant_type='refresh_token', refresh_token=kept['refresh'], client_id=info['clientId'])
@@ -264,10 +295,28 @@ def oauth_token(info, resource, lost):
         except RuntimeError: return still  # offline: try again next time
         if status >= 300:  # only a clear refusal means signing in again; a busy or broken service is tried again later
             return lost() if status in (400, 401) and token.get('error') in ('invalid_grant', 'invalid_client', 'unauthorized_client', 'invalid_token') else still
-        if blob_get(info['secretId']) is None: return ''  # signed out while the request was in flight: nothing is written back
-        try: fresh = dict(_oauth_keep(token, kept), secret=kept.get('secret') or ''); blob_set(info['secretId'], fresh)
+        try: fresh = dict(_oauth_keep(token, kept), secret=kept.get('secret') or '')
         except RuntimeError: return still  # an answer without a token is a fault on their side, not a refusal
-        return fresh['access']
+        return fresh['access'] if _oauth_save(ident, fresh) else ''
+
+
+_blob_gone, _held_wait = set(), [0.0]  # the ids deleted in this run, even if the Keychain did not do it yet; and until when a write that hung is not tried again
+_oauth_held = {}  # renewed tokens the Keychain has not taken yet, only in memory: the ones it has may no longer be accepted
+
+
+def _oauth_save(ident, fresh):
+    """Write renewed tokens back. While the Keychain cannot be read or written they are held, and tried again at the next use.
+    False when it was signed out meanwhile: nothing is written back."""
+    there = blob_get(ident)
+    if ident in _blob_gone or there is None and not blob_unread(ident): _oauth_held.pop(ident, None); return False
+    _oauth_held[ident] = fresh
+    if there is not None and not secret_hung() and time.monotonic() >= _held_wait[0]:
+        began = time.monotonic()
+        try: blob_set(ident, fresh); _oauth_held.pop(ident, None)
+        except (RuntimeError, OSError):
+            if time.monotonic() - began > 1: _held_wait[0] = time.monotonic() + KEYS_HUNG_SECONDS
+    if ident in _blob_gone: blob_delete(ident); return False  # signed out while it was being written
+    return True
 
 
 def _mark_lost(accounts, secret_id):
@@ -373,9 +422,11 @@ def _google_endpoints():
 
 def google_begin(app, client_id, client_secret, write, add=False):
     """Start signing in to Google. Returns the page to open in the browser. Adding an account reuses the client already saved."""
+    if secret_hung(): raise ValueError(KEYS_LATER)  # said before the browser opens
     if add:
         with app.store.lock: saved = dict(app.store.data['settings'].get('google') or {})
         kept = blob_get(saved.get('secretId')) or {}
+        if not kept and blob_unread(saved.get('secretId')): raise ValueError(KEYS_LATER)
         if not saved.get('clientId') or not kept.get('secret'): raise ValueError('請先登入第一個 Google 帳號。')
         client_id, client_secret, write = saved['clientId'], kept['secret'], bool(saved.get('write'))
     if not isinstance(client_id, str) or not re.fullmatch(r'[A-Za-z0-9._-]{10,200}', client_id.strip()): raise ValueError('用戶端編號格式不對，請從 Google Cloud 複製完整的一串。')
@@ -451,3 +502,7 @@ def oauth_needs_login(store, connector_id):
 
 def google_needs_login(store):
     with store.lock: return bool((store.data['settings'].get('google') or {}).get('needsLogin'))
+
+
+def google_unread(store):
+    with store.lock: return blob_unread((store.data['settings'].get('google') or {}).get('secretId'))

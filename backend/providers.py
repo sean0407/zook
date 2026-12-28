@@ -145,11 +145,16 @@ def validate_custom(body, existing_ids):
                 install=text('install', 1000), login=text('login', 500), status=text('status', 500))
 
 
+# Set by Zook (connkeys.py): puts the keys kept in the Keychain back into the named lines of a custom CLI. Raises when one is missing.
+OPEN_KEYS = [lambda s, *lines: s]
+
+
 def command_args(s, prompt_file, prompt, model, full=False, binary=None):
     """argv for a generic/custom provider. Returns (argv, use_stdin).
     `full` adds the CLI's own switch for running every tool without asking, when the Bot may use the whole Mac."""
     binary = binary or find_binary(s.get('command') or s.get('binary'), s.get('extra_paths', ()))
     if not binary: raise RuntimeError('找不到這個 CLI，請先安裝。')
+    s = OPEN_KEYS[0](s, 'args', *(['model_args'] if model else []))
     template = s.get('args') or ''
     use_stdin = '{prompt}' not in template and '{prompt_file}' not in template
     argv = [binary] + [a.replace('{prompt_file}', prompt_file).replace('{prompt}', prompt.replace('\x00', '')) for a in shlex.split(template)]

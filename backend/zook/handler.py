@@ -105,19 +105,13 @@ class Handler(BaseHTTPRequestHandler):
                     view['login'] = sub.view() if sub else None
                     profiles.append(view)
                 record = (data.get('providerIssues') or {}).get(provider)
-                item.update(issue=(record or {}).get('issue', '') if item['status'] == 'logged_in' else '', needsCheck=provider_needs_check(s, item['status'], record))
+                item.update(issue=item.pop('keyIssue', '') or ((record or {}).get('issue', '') if item['status'] == 'logged_in' else ''), needsCheck=provider_needs_check(s, item['status'], record))
                 item.update(ability_view(self.server.store, provider))
                 item.update(profiles=profiles, canAddLogin=can_add_login(provider), canAddKey=provider in ACCOUNT_KEYS)
                 items.append(item)
             return self.respond(200, {'providers': items, 'catalog': P.catalog_view(data)})
         if len(parts) == 3 and parts[2] == 'custom' and self.command == 'POST':
-            store = self.server.store
-            with store.lock:
-                ids = set(P.CATALOG) | {c['id'] for c in P.custom_list(store.data)}
-                item = P.validate_custom(self.body(), ids); custom_no_key(item, P.spec(store.data, item['id']))  # connkeys.py
-                store.data['customProviders'] = [c for c in P.custom_list(store.data) if c['id'] != item['id']] + [item]
-                store.save()
-            return self.respond(201, item)
+            return self.respond(201, custom_save(self.server.store, self.body()))  # connkeys.py
         if len(parts) < 4 or self.command != 'POST' or not P.spec(self.server.store.data, parts[2]): return self.error(404, '找不到資源。')
         provider, action = parts[2], '/'.join(parts[3:])
         body = self.body(); store = self.server.store
@@ -179,17 +173,18 @@ class Handler(BaseHTTPRequestHandler):
                     st['hiddenProviders'] = [x for x in st.get('hiddenProviders') or [] if x != provider]; self.server.store.save()
                 return self.respond(200, {'ok': True})
             if action == 'remove':
-                store = self.server.store
+                store = self.server.store; private = (P.spec(store.data, provider) or {}).get('private') or ''; pieces = {private: blob_size(private)}
                 with store.lock:
                     if provider in P.DEFAULT_ADDED: return self.error(409, '內建的 Codex 和 Claude 不能移除。')
                     users = [b['name'] for b in store.data['bots'] if b.get('provider') == provider]
                     if users or store.data['settings'].get('provider') == provider:
                         return self.error(409, '還有 Bot 或預設設定在使用這個提供者：' + ('、'.join(users) or '預設模型') + '。請先改用其他提供者。')
-                    if provider.startswith(P.CUSTOM_PREFIX): store.data['customProviders'] = [c for c in P.custom_list(store.data) if c['id'] != provider]
+                    if provider.startswith(P.CUSTOM_PREFIX): private = (P.spec(store.data, provider) or {}).get('private') or ''; private and key_note(private, pieces.get(private, 40)); store.data['customProviders'] = [c for c in P.custom_list(store.data) if c['id'] != provider]
                     else:
                         st = store.data['settings']; st['hiddenProviders'] = list(dict.fromkeys((st.get('hiddenProviders') or []) + [provider]))
                         st['addedProviders'] = [x for x in st.get('addedProviders') or P.DEFAULT_ADDED if x != provider]
                     store.save()
+                blob_delete(private)  # its keys (connkeys.py)
                 return self.respond(200, {'ok': True})
             if action == 'install':
                 args, what = install_args(provider), 'update' if find_cli(provider) else 'install'  # #424: for the toast
@@ -570,8 +565,10 @@ class Handler(BaseHTTPRequestHandler):
                         on, test = connector_first_test(store, 'zook:' + record['id'], waiting=True)  # on for every Bot only once it worked (#303)
                         return self.respond(201, dict(id='zook:' + record['id'], name=record['name'], on=on, test=test))
                     if existing and self.command == 'DELETE':
+                        going = {x: blob_size(x) for x in connector_blob_ids(existing) + [existing.get('private')] if x}
                         with store.lock:
                             existing = next((c for c in store.data['connectors'] if c['id'] == existing['id']), existing)  # as it is now: an edit may have replaced its keys
+                            for blob in filter(None, connector_blob_ids(existing) + [existing.get('private')]): key_note(blob, going.get(blob, 40))  # before the data stops naming them (keys_settle)
                             store.data['connectors'] = [c for c in store.data['connectors'] if c['id'] != existing['id']]; connector_touch(existing['id'])
                             st = store.data['settings']; st['sharedMcp'] = [x for x in st.get('sharedMcp') or [] if x != 'zook:' + existing['id']]
                             store.save()
@@ -926,7 +923,7 @@ def main():
     def stop_server(signum, frame):
         threading.Thread(target=stop_serving, args=(app,), daemon=True).start()
     signal.signal(signal.SIGTERM, stop_server)
-    keys_settle(app.store)  # connkeys.py
+    keys_settle(app.store); keys_move_soon(app.store)  # connkeys.py
     prep_leftovers(app.store); auto_migrate(app.store)  # before anything can reply: Bots left on 自動選擇 get a fixed model, old switches and unfingerprinted checks dropped (routing.py)
     threading.Thread(target=app.sync_remote, daemon=True).start()
     threading.Thread(target=app.schedule_loop, daemon=True).start()

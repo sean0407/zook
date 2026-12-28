@@ -143,6 +143,7 @@ class AuthorizationNeeded(RuntimeError):
 class ProtocolClient:
     def __init__(self, config):
         config = dict(config)
+        if config.get('missingKey'): raise RuntimeError(config['missingKey'])
         for field in ('command', 'args', 'env', 'url', 'headers', 'http_headers'):
             if field in config: config[field] = _expand(config[field])
         self.config = config
