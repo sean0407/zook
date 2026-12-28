@@ -1,5 +1,5 @@
 // Checks which paired Mac takes the phone's messages (#414) on the Mac, no simulator needed; tests/ios_macs_test.py runs it:
-//   swiftc ios/ZookMobile/Core/{MacChoice,Models,ZookLink,RemoteCore}.swift ios/MacCheck/main.swift -o maccheck && ./maccheck
+//   swiftc ios/ZookMobile/Core/{MacChoice,PairingStore,Models,ZookLink,RemoteCore}.swift ios/MacCheck/main.swift -o maccheck && ./maccheck
 import Foundation
 
 var failures = 0
@@ -12,7 +12,8 @@ let office = PairedMac(credentials: creds("office"), name: "辦公室 Mac"), hom
 let old = try! JSONEncoder().encode(creds("office"))
 expect(PairingList.decode(old) == [PairedMac(credentials: creds("office"), name: "")], "an old single pairing becomes the first Mac")
 expect(PairingList.decode(PairingList.encode([home, office])!) == [home, office], "the list keeps its order")
-expect(PairingList.decode(Data("nonsense".utf8)).isEmpty, "unreadable data is no pairing")
+expect(PairingList.decode(Data("nonsense".utf8)) == nil && PairingList.decode(Data()) == nil, "data that says nothing is not an empty list")
+expect(PairingList.decode(PairingList.encode([])!) == [], "an empty list is one")
 
 // Scanning: a new Mac goes last; the same Mac again keeps its place and its name.
 var list = PairingList.adding(office, to: [])
@@ -104,6 +105,47 @@ func refused(_ seconds: Double, code: Int = 4001, hadSession: Bool = false, gree
 expect(refused(1), "closed right after the greeting: the Mac does not know this phone")
 expect(!refused(1, greeted: false) && !refused(1, hadSession: true) && !refused(1, code: 1006), "not greeted yet, already talking, or a lost connection: no refusal")
 expect(!refused(greetingSeconds) && !refused(greetingSeconds + 60), "a greeting that reached the Mac too late is not a refusal")
+
+// The saved list: "cannot be read now" is not "nothing saved" (a locked phone must not look unpaired, nor lose its Macs).
+final class FakeKeychain: PairingKeychain {
+    var item: Data?, readable = true, writable = true, touched = 0
+    func read() -> KeychainRead { !readable ? .unreadable : item.map { .found($0) } ?? .missing }
+    func write(_ data: Data) -> Bool { touched += 1; if writable { item = data }; return writable }
+    func remove() -> Bool { touched += 1; if writable { item = nil }; return writable }
+}
+let chain = FakeKeychain(), saved = PairingStore(keychain: chain)
+func problem(_ act: () throws -> [PairedMac]) -> PairingProblem? { do { _ = try act(); return nil } catch { return error as? PairingProblem } }
+func result(_ act: () throws -> [PairedMac]) -> [PairedMac]? { try? act() }
+expect(result { try saved.load() } == [], "nothing saved: no pairing")
+expect(result { try saved.change { PairingList.adding(office, to: $0) } } == [office] && result { try saved.load() } == [office], "the first pairing is saved")
+chain.readable = false; chain.touched = 0
+let before = chain.item
+expect(problem { try saved.load() } == .unreadable, "cannot be read: not an empty list")
+for startingOver in [false, true] {
+    expect(problem { try saved.change(startingOver: startingOver) { PairingList.adding(home, to: $0) } } == .unreadable, "cannot be read: a new pairing is not saved")
+}
+expect(problem { try saved.change { _ in [] } } == .unreadable, "cannot be read: nothing is unpaired")
+expect(chain.touched == 0 && chain.item == before, "cannot be read: neither written nor deleted")
+chain.readable = true
+expect(result { try saved.change { PairingList.adding(home, to: $0) } } == [office, home], "readable again: added to what was saved")
+expect(result { try saved.load() } == [office, home], "both Macs are kept")
+expect(result { try saved.change(startingOver: true) { PairingList.adding(home, to: $0) } } == [office, home], "a list that reads after all is kept, even when starting over")
+chain.writable = false
+expect(problem { try saved.change { _ in [] } } != nil && result { try saved.load() } == [office, home], "a write that fails says so and leaves the list")
+chain.writable = true
+expect(result { try saved.change { _ in [] } } == [] && chain.item == nil, "unpaired from every Mac: the item is gone")
+
+// Read, but it says nothing: kept as it is until the user chose 重新配對.
+let broken = Data("{\"macs\":[{\"name\"".utf8)
+chain.item = broken; chain.touched = 0
+expect(problem { try saved.load() } == .damaged, "broken: not an empty list, and not a locked phone")
+expect(problem { try saved.change { PairingList.adding(home, to: $0) } } == .damaged && problem { try saved.change { _ in [] } } == .damaged, "broken: neither paired over nor unpaired")
+expect(chain.touched == 0 && chain.item == broken, "broken: neither written nor deleted")
+expect(result { try saved.load(startingOver: true) } == [] && chain.item == broken, "choosing 重新配對 alone deletes nothing")
+expect(result { try saved.change(startingOver: true) { PairingList.adding(home, to: $0) } } == [home] && result { try saved.load() } == [home], "the new pairing takes its place")
+expect(PairingProblem.unreadable.localizedDescription != PairingProblem.damaged.localizedDescription, "two different screens")
+chain.item = old
+expect(result { try saved.load() } == [PairedMac(credentials: creds("office"), name: "")], "one Mac kept by an older version still reads")
 
 if failures > 0 { print("mac choice: \(failures) failed"); exit(1) }
 print("mac choice: ok")

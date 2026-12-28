@@ -21,7 +21,7 @@ def chat_intake(handler, body):
         box = taking.get(key) if key else None  # the same message sent again while it is still being taken in: one of them
         fresh = box is None
         if fresh:
-            box = dict(done=threading.Event(), answer=None, told=False, body=body, stops=handler.stops, phone=bool(device))
+            box = dict(done=threading.Event(), answer=None, told=False, body=body, stops=handler.stops, phone=device)
             if key: taking[key] = box
     if fresh: threading.Thread(target=chat_take, args=(app, body, device, key, box), daemon=True).start()
     box['done'].wait(SEND_ANSWER_WAIT)
@@ -40,7 +40,10 @@ def chat_take(app, body, device, key, box):
         send_order_wait(app, body)  # #142: after the message the app sent just before it
         inventory = inventory_for(store, tokens=False)  # a message only checks its Bot's choices; the reply signs in to connectors itself
         with store.lock:
-            try: status, out = (409, {'error': STOPPED_FIRST}) if box['stops'] != stop_count(app) else chat_take_locked(app, body, device, inventory, key)  # 全部停止 (stopall.py)
+            try:
+                device_still(store, device)  # before anything else is looked at: whatever is said below may be written into the conversation
+                status, out = (409, {'error': STOPPED_FIRST}) if box['stops'] != stop_count(app) else chat_take_locked(app, body, device, inventory, key)  # 全部停止 (stopall.py)
+            except DeviceGone as exc: status, out = 401, {'error': str(exc)}
             except ValueError as exc: status, out = 400, {'error': str(exc)}
             except NotSaved as exc: status, out = 500, {'error': str(exc)}  # nothing of it is kept (failures.py)
             except Exception: traceback.print_exc()
@@ -59,8 +62,9 @@ def chat_take_answer(app, key, box, status, out):
         app.__dict__['intake_taking'].pop(key, None); box['done'].set()
     if told and status >= 300 and not out.get('duplicate'):
         if box.get('phone'): send_remember(app, key, dict(out, refused=status))  # the phone asks again with the same id to hear it did not go in (#190)
-        if out.get('moved'): return True  # its conversation is not the one open here: written into none
-        try: chat_take_refused(app.store, box.get('body') or {}, out.get('error'))
+        if out.get('moved') or status == 401: return True  # its conversation is not the one open here, or the phone was revoked: written into none
+        try: chat_take_refused(app.store, box.get('body') or {}, out.get('error'), box.get('phone'))
+        except DeviceGone: pass
         except Exception: traceback.print_exc()
     return True
 
@@ -111,11 +115,12 @@ def send_again(first):
     return 202, dict(first, duplicate=True)
 
 
-def chat_take_refused(store, body, why):
+def chat_take_refused(store, body, why, device=None):
     """A message refused after the window was told it had been taken in: shown in the open conversation as not sent, with why."""
     content = body.get('content')
     text = content[:30000] if isinstance(content, str) and content.strip() else '（請看附件）'
     with store.lock:
+        device_still(store, device)  # also when it failed before its turn came
         bot = store.find('bots', body.get('botId'))
         if not bot: return
         ensure_chats(bot)

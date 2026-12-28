@@ -18,10 +18,11 @@ enum PairingList {
     private struct Saved: Codable { var macs: [PairedMac] }
 
     /// What is kept in the Keychain. A phone from before #414 kept one Mac on its own: it becomes the first in the list.
-    static func decode(_ data: Data) -> [PairedMac] {
+    /// nil when it is neither: broken, or from a version this one does not know. That is not an empty list.
+    static func decode(_ data: Data) -> [PairedMac]? {
         if let saved = try? JSONDecoder().decode(Saved.self, from: data) { return saved.macs }
         if let one = try? JSONDecoder().decode(Credentials.self, from: data) { return [PairedMac(credentials: one, name: "")] }
-        return []
+        return nil
     }
 
     static func encode(_ macs: [PairedMac]) -> Data? { try? JSONEncoder().encode(Saved(macs: macs)) }

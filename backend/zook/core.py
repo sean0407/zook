@@ -779,7 +779,8 @@ DEVICE_ALLOWED = [('GET', r'/api/state'), ('GET', r'/api/jobs/[^/]+'), ('POST', 
                   ('POST', r'/api/chat'), ('DELETE', r'/api/bots/[^/]+/queue/[^/]+'), ('GET', r'/api/groups/[^/]+'), ('POST', r'/api/groups/[^/]+/messages'), ('POST', r'/api/groups/[^/]+/stop'), ('POST', r'/api/stop-all'),
                   ('GET', r'/api/quota'), ('GET', r'/api/quota/auto'), ('POST', r'/api/quota/auto'), ('GET', r'/api/usage/bots'), ('GET', r'/api/integrations'), ('GET', r'/api/providers'), ('GET', r'/api/remote/me'),
                   ('GET', r'/api/mobile/home'), ('GET', r'/api/mobile/bots/[^/]+'), ('GET', r'/api/mobile/groups/[^/]+'), ('POST', r'/api/mobile/bots'), ('GET', r'/api/mobile/settings'),
-                  ('GET', r'/api/mobile/schedules'), ('POST', r'/api/mobile/schedules/[^/]+'), ('POST', r'/api/mobile/photos'), ('POST', r'/api/mobile/bots/[^/]+/chats'), ('GET', r'/api/notifications')]
+                  ('GET', r'/api/mobile/schedules'), ('POST', r'/api/mobile/schedules/[^/]+'), ('POST', r'/api/mobile/photos'), ('POST', r'/api/mobile/bots/[^/]+/chats'), ('GET', r'/api/notifications'),
+                  ('POST', r'/api/groups/[^/]+/tasks/confirm'), ('POST', r'/api/groups/[^/]+/gates/[^/]+'), ('POST', r'/api/groups/[^/]+/continue')]  # each only as shown: mobile_group_refused (mobile.py)
 
 
 UPDATE_WORDS = (('name', '名稱改為「%s」'), ('jobTitle', '職稱改為「%s」'), ('provider', '模型改為 %s'), ('model', '型號改為 %s'), ('account', '帳號改為 %s'),
@@ -841,6 +842,7 @@ def mobile_message(m, names):
     if m.get('attachments'): out['attachments'] = len(m['attachments'])  # the phone shows how many, not the files
     if isinstance(m.get('options'), list) and (_active['data'].get('settings') or {}).get('choiceButtons') is not False: out['options'] = [str(o) for o in m['options']][:4]
     if m.get('auto') and not m.get('note'): out['note'] = 'auto: ' + m['auto']
+    if (asked := mobile_asked(m)): out['asked'] = asked  # answered on the Mac
     return out
 
 
@@ -936,7 +938,7 @@ def mobile_group(store, group):
     speaking = [names.get(j['botId'], 'Bot') for j in jobs if j.get('status') == 'running']
     members = [dict(id=b['id'], name=b['name'], color=b.get('color'), shape=b.get('shape')) for b in (store.find('bots', x) for x in group['botIds']) if b]
     return dict(group=dict(id=group['id'], name=group['name']), members=members, messages=[mobile_message(m, names) for m in (group.get('messages') or [])[-100:]],
-                running=group.get('status') == 'running', speaking=speaking, approvals=mobile_approvals(store, jobs, names))
+                running=group.get('status') == 'running', speaking=speaking, approvals=mobile_approvals(store, jobs, names), awaiting=mobile_awaiting(store, group))
 
 
 def device_may(method, path):

@@ -64,7 +64,7 @@ class Phone(unittest.TestCase):
         self.assertNotRegex(self.chat, r'@State private var (draft|photos|sendId|sending|heard)\b')
         self.assertIn('kept: model.draft(for: id)', self.home)
         draft = self.app[self.app.index('final class ChatDraft'):]; draft = draft[:draft.index('\n}\n')]
-        self.assertNotIn('UserDefaults', draft); self.assertIn('drafts = [:]', body(self.app, 'func unpair()'))
+        self.assertNotIn('UserDefaults', draft); self.assertIn('drafts = [:]', body(self.app, 'func forgetAll()')); self.assertIn('forgetAll()', body(self.app, 'func unpair()'))
 
     def test_a_new_bot_is_sent_with_the_id_of_its_form(self):
         self.assertIn('clientId: formId', self.home); self.assertIn('"clientId": clientId])', source('ios/ZookMobile/Core/Models.swift'))
