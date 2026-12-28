@@ -134,6 +134,21 @@ class Cards(unittest.TestCase):
         self.assertNotIn('cli-version', head('grok'))  # no version known: nothing said
         self.assertEqual(self.html.count('cli-update'), 1)
 
+    def test_the_title_row_keeps_saying_updated(self):  # the toast is gone after 4 seconds, and an update can take minutes
+        got = run(SETUP + """const v = (install, updateAvailable = false) => versionInfo({id: 'codex', canInstall: true, install: install && {was: '0.179.0', ...install}, version: {current: '0.180.0', latest: updateAvailable ? '0.181.0' : '0.180.0', updateAvailable}});
+          console.log(JSON.stringify({done: v({state: 'succeeded', kind: 'update'}), fresh: v({state: 'succeeded', kind: 'install'}), failed: v({state: 'failed', kind: 'update'}),
+            running: v({state: 'running', kind: 'update'}), never: v(null), newer: v({state: 'succeeded', kind: 'update'}, true),
+            same: v({state: 'succeeded', kind: 'update', was: '0.180.0'}), unsaid: v({state: 'succeeded', kind: 'update', was: ''}),
+            blind: versionInfo({id: 'cursor', install: {state: 'succeeded', kind: 'update', was: '1.2.0'}, version: {current: '1.2.0', latest: '', updateAvailable: false}}),
+            words: installWords({id: 'cursor', name: 'Cursor', install: {state: 'succeeded', kind: 'update', was: '1.2.0'}, version: {current: '1.2.0'}})}))""")
+        self.assertEqual(got['done'], '<span class="cli-version cli-updated">✓ 已更新到 0.180.0</span>')
+        for k in ('fresh', 'failed', 'running', 'never', 'same', 'unsaid'): self.assertEqual(got[k], '<span class="cli-version">0.180.0（已是最新）</span>', k)
+        rows = run(SETUP + "globalThis.localStorage = {getItem: () => 'list'}; Object.assign(P.find(p => p.id === 'claude'), {install: {state: 'succeeded', kind: 'update', was: '2.4.2'}}); console.log(JSON.stringify(accountCards()))")
+        self.assertEqual(rows.count('✓ 已更新</span>'), 1)  # the list says it too, only on that CLI
+        self.assertEqual(got['blind'], '<span class="cli-version">1.2.0</span>')  # no newest version is known for this CLI: only a version that changed was updated
+        self.assertEqual(got['words'], 'Cursor 沒有更新，目前是 1.2.0')
+        self.assertIn('0.180.0 → 0.181.0 可更新', got['newer']); self.assertNotIn('已更新', got['newer'])  # still behind: never says it is updated
+
     def test_a_finished_install_is_a_toast_not_a_line_on_the_card(self):  # #424
         got = run(SETUP + """const before = {providers: [{id: 'codex', install: {state: 'running'}}, {id: 'grok', install: {state: 'running'}}, {id: 'claude', install: {state: 'succeeded'}}]};
           const after = {providers: [{id: 'codex', name: 'Codex（OpenAI）', install: {state: 'succeeded', kind: 'update'}, version: {current: '0.143.1'}}, {id: 'grok', name: 'Grok', install: {state: 'succeeded', kind: 'install'}},

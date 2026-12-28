@@ -204,14 +204,17 @@
   }
   // #424: the version beside a CLI's name, and 更新 (the same install as 詳細 and 全部更新) when the vendor has a newer one.
   const updateButton = p => p.canInstall && p.install?.state !== 'running' ? `<button class="secondary small-btn cli-update" data-action="provider-install" data-id="${esc(p.id)}" data-command="${esc(p.canUpdate ? '' : p.installCommand || '')}">更新</button>` : '';
+  // An update that finished keeps saying so (the toast is gone after 4 seconds), until a newer version is out or Zook restarts.
+  const justUpdated = p => p.install?.state === 'succeeded' && p.install.kind === 'update' && !!p.install.was && !!p.version?.current && p.version.current !== p.install.was && !p.version.updateAvailable;
   function versionInfo(p) {
     const v = p.version;
     if (!v?.current) return '';
     if (v.updateAvailable) return `<span class="cli-version">${esc(v.current)} → ${esc(v.latest)} 可更新</span>${updateButton(p)}`;
+    if (justUpdated(p)) return `<span class="cli-version cli-updated">✓ 已更新到 ${esc(v.current)}</span>`;
     return `<span class="cli-version">${esc(v.current)}${v.latest ? '（已是最新）' : ''}</span>`;  // #428: the version is always shown
   }
   // What a finished install or update says, for 4 seconds (#424): 已安裝 Codex / Codex 已更新到 0.143.1.
-  const installWords = p => p.install?.kind === 'update' ? `${cliShort(p)} 已更新到 ${p.version?.current || '最新版'}` : `已安裝 ${cliShort(p)}`;
+  const installWords = p => p.install?.kind === 'update' && p.install.was && p.install.was === p.version?.current ? `${cliShort(p)} 沒有更新，目前是 ${p.version.current}` : p.install?.kind === 'update' ? `${cliShort(p)} 已更新到 ${p.version?.current || '最新版'}` : `已安裝 ${cliShort(p)}`;
   function installDone(before, after) {
     const was = new Set((before?.providers || []).filter(p => p.install?.state === 'running').map(p => p.id));
     return (after?.providers || []).filter(p => was.has(p.id) && p.install?.state === 'succeeded').map(installWords).join('；');
@@ -235,7 +238,7 @@
     const {p, a} = r, q = quotaFor(p.id, a ? a.id : undefined), quota = cardQuota(p, a, q, []), tip = tipLines(p, a, q, r.lv, st), rows = barRows(quota.wins);
     const five = l => l.split(' · ').pop().includes('小時');
     const cells = quota.wins ? listCell(rows, five, '沒有 5 小時額度', tip) + listCell(rows, l => !five(l), '沒有每週額度', tip) : `<div class="ul-cell ul-why" role="cell"><span class="ul-na">${esc(quota.why)}</span></div>`;
-    return `<div class="ul-row" role="row" data-row-key="${esc(r.key)}"><span class="ul-prov" role="cell">${esc(cliShort(p))}${first && p.version?.updateAvailable ? updateButton(p) : ''}</span><span class="ul-acct" role="cell" title="${esc(accountName(p, a))}">${esc(accountName(p, a))}</span><span role="cell">${statusDot(st)}</span><span class="uc-default" role="cell">${isDefaultAccount(p, a) ? '✓ 預設' : ''}</span><span class="ul-bots" role="cell">${boundBots(p, a).length}</span>${cells}<span role="cell">${detailButton(p, a)}</span></div>`;
+    return `<div class="ul-row" role="row" data-row-key="${esc(r.key)}"><span class="ul-prov" role="cell">${esc(cliShort(p))}${first && p.version?.updateAvailable ? updateButton(p) : first && justUpdated(p) ? '<span class="cli-version cli-updated">✓ 已更新</span>' : ''}</span><span class="ul-acct" role="cell" title="${esc(accountName(p, a))}">${esc(accountName(p, a))}</span><span role="cell">${statusDot(st)}</span><span class="uc-default" role="cell">${isDefaultAccount(p, a) ? '✓ 預設' : ''}</span><span class="ul-bots" role="cell">${boundBots(p, a).length}</span>${cells}<span role="cell">${detailButton(p, a)}</span></div>`;
   }
   function usageList(fams, statuses) {
     const head = ['模型', '帳號', '狀態', '預設', 'Bot', '5 小時', '每週', '詳細'].map(t => `<span role="columnheader">${t}</span>`).join('');
@@ -389,7 +392,7 @@
     const a = account ? (p.profiles || []).find(x => x.id === account) : null, who = a || p;
     if (account && !a) return;
     const [cls, label] = !a && p.issue ? ['warn', '無法使用'] : ACCOUNT_BADGE[who.status] || ACCOUNT_BADGE.unknown;
-    const rows = [['登入狀態', `<span class="pill ${cls}">${label}</span>`], ['方式', esc(a?.type === 'key' ? 'API 金鑰' : who.method || '—')], ['方案', esc((who.plan || '').toUpperCase() || '—')], ['帳號', esc(who.email || '—')], ...(who.workspace ? [['工作區', esc(who.workspace)]] : [])];
+    const rows = [['登入狀態', `<span class="pill ${cls}">${label}</span>`], ['方式', esc(a?.type === 'key' ? 'API 金鑰' : who.method || '—')], ['方案', esc((who.plan || '').toUpperCase() || '—')], ['帳號', esc(who.email || '—')], ...(who.workspace ? [['工作區', esc(who.workspace)]] : []), ['綁定 Bot', boundBots(p, a).length + ' 個']];
     const v = p.version, upToDate = v && v.current && v.latest && !v.updateAvailable;
     const version = `${v?.current ? '版本 ' + esc(v.current) : '版本未知'}${v?.updateAvailable ? ` <span class="pill warn">有新版 ${esc(v.latest)}</span>` : upToDate ? ' <span class="pill ok">已是最新版</span>' : v?.error ? ` <span class="muted">${esc(v.error)}</span>` : ''}`;
     const install = p.canInstall && !(upToDate && p.installed) ? `<button class="${v?.updateAvailable ? 'primary' : 'secondary'}" data-action="provider-install" data-id="${esc(p.id)}" data-command="${esc(p.installed && p.canUpdate ? '' : p.installCommand)}">${v?.updateAvailable ? `更新到 ${esc(v.latest)}` : p.canUpdate ? '檢查並更新' : '重新安裝'}</button>` : '';
