@@ -1,7 +1,7 @@
   // Group discussions: host, discussion mode, turn limit, conclusion cards, cross-checks and shared files.
   // #106: what each way does, in plain words; 主持人分工 (one pass, in the conversation) and 自動 (a task board, several rounds) say how they differ.
   // #379: three ways; 輪流 became 自由, and 辯論、比較 are under 進階 at the end of the menu.
-  const GROUP_MODE_OPTIONS = [{id: 'free', name: '自由', hint: '跟問題有關的成員回覆，彼此可以 @ 接話；有主持人時由他帶討論和收尾'}, {id: 'split', name: '主持人分工', hint: '一輪做完：主持人在對話裡分好工，成員同時各做一部分，主持人核對後合成一份答案'}, {id: 'auto', name: '自動（主持人決定）', hint: '多步驟的工作：主持人拆成幾項、列在「任務板」派給成員，交出後由別家模型驗收，可以來回好幾輪直到完成'},
+  const GROUP_MODE_OPTIONS = [{id: 'free', name: '自由', hint: '跟問題有關的成員回覆，彼此可以 @ 接話；有主持人時由他帶討論和收尾'}, {id: 'split', name: '主持人分工', hint: '一輪做完：主持人在對話裡分好工，成員各做一部分（有先後的依序做），主持人核對後合成一份答案'}, {id: 'auto', name: '自動（主持人決定）', hint: '多步驟的工作：主持人拆成幾項、列在「任務板」派給成員，交出後由別家模型驗收，可以來回好幾輪直到完成'},
     {id: 'debate', name: '辯論', hint: '成員分正反兩方，各講兩輪互相反駁，最後裁定哪邊站得住', group: '進階'}, {id: 'compare', name: '比較', hint: '每位成員各自回答同一題、互相看不到，最後列出異同和最值得採用的', group: '進階'}];
   const savedGroupMode = g => GROUP_MODE_OPTIONS.some(o => o.id === g.mode) ? g.mode : 'free';  // a group saved as 輪流 discusses 自由
   if (!state.groupFiles) state.groupFiles = {};
@@ -78,7 +78,8 @@
     const families = members.map(botFamily), one = members.length >= 2 && families.every(f => f && f === families[0]);
     const el = form.querySelector('[data-group-problem]'), hint = form.querySelector('[data-group-hint]');
     if (el) { el.textContent = problem; el.hidden = !problem; }
-    const words = [one && mode === 'auto' ? `成員都是 ${providerShort(families[0])}，沒有跨家驗收：結果要你自己看，或加一位別家的 Bot。` : '', mode === 'auto' && form.elements.checkMode?.value !== 'pick' ? '「自動」討論方式會另外請別家成員驗收每一項工作，不受「驗收方式」影響（指定查核員除外）。' : '', splitNoHost(form, mode, host, members)].filter(Boolean).join(' ');
+    const unchecked = form.elements.checkMode?.value === 'none';
+    const words = [one && mode === 'auto' && !unchecked ? `成員都是 ${providerShort(families[0])}，沒有跨家驗收：結果要你自己看，或加一位別家的 Bot。` : '', mode === 'auto' && unchecked ? '成員交出後就算完成，不另外驗收，結果要你自己看；說交了卻找不到的檔案，仍會請它補存。' : mode === 'auto' && form.elements.checkMode?.value !== 'pick' ? '「自動」討論方式會另外請別家成員驗收每一項工作；「驗收方式」只有「不驗收」和「指定查核員」會影響它。' : '', splitNoHost(form, mode, host, members)].filter(Boolean).join(' ');
     if (hint) { hint.textContent = words; hint.hidden = !words; }
     const check = form.querySelector('[data-check-hint]'), said = mode === 'auto' ? '' : checkHint(form, ids, host || '');
     if (check) { check.textContent = said; check.hidden = !said; }
@@ -240,7 +241,7 @@
       '在下方說出要完成的事，例如「整理這三份報價，做成一張比較表」。',
       `${esc(hostName)} 會把工作拆成幾項，列在對話裡的「任務板」：每項寫明誰負責、做到哪裡，最上面的「下一步」會說要不要你做什麼。`,
       '工作排好後，要你按「照這個做」才會開始；不想做就按「不要，停止」。',
-      '成員各自做，交出後由別家的模型驗收；全部完成後主持人整理結果。'
+      `成員各自做，${checkModeOf(g) === 'none' ? '交出後就算完成，不另外驗收' : '交出後由別家的模型驗收'}；全部完成後主持人整理結果。`
     ] : [
       `目前的討論方式是「${esc(opt.name)}」：${esc(opt.hint)}。`,
       host ? `主持人是 ${esc(host.name)}，負責開場分派、收斂討論和總結。` : '沒有設主持人：按上方群組名稱可以指定一位。',

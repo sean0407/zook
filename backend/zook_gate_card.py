@@ -530,6 +530,49 @@ def _env_proxies():
     return [_as_written(w, m.group(2)) for p in f['parts'][:n + 1] for w in p for m in [ASSIGN.fullmatch(w)] if m and m.group(1).lower() in PROXIES and m.group(2)]
 
 
+READS_IN = {'read', 'mapfile', 'readarray', 'printf', 'print', 'for', 'select', 'vared', 'getopts'}  # with a variable's own name after it: what it holds is known only when it runs
+GOES_OUT = {'curl', 'wget', 'git', 'gh', 'node', 'nodejs', 'go', 'cargo', 'uv', 'uvx', 'npx', 'bunx', 'aws', 'gcloud', 'gsutil', 'xargs', 'parallel', 'source', '.'} | HTTP_CLIENTS | SHELLS | INTERPRETERS | set(UPLOADERS) | set(INSTALLERS) | set(NODE_INSTALLERS)
+
+
+def _unseen_proxies(f):
+    """The commands of a line being read that set a proxy to what a command prints or a file holds, by place; read once a line."""
+    if 'proxies' in f: return f['proxies']
+    f['proxies'] = out = {}
+    def unseen(name):
+        held = _known(name)
+        return (held is None or any('$ZOOKSUB' in v or GLUED in v for v in held)) and any(w == name and p[0] in READS_IN or (m := ASSIGN.fullmatch(w)) and m.group(1) == name for x in _AT for p in x['parts'] for w in p)
+    for n, p in enumerate(f['parts']) if 'proxy' in ' '.join(_LINES).lower() else ():
+        rest = _start(p)
+        for w in p if p[0] in READS_IN or rest and rest[0] in ('export', 'declare', 'typeset', 'readonly', 'local') else p[:len(p) - len(rest)]:  # not a word of what the command says
+            m = ASSIGN.fullmatch(w)
+            if m and m.group(1).lower() in PROXIES and ('$ZOOKSUB' in m.group(2) or GLUED in m.group(2) or '`' in m.group(2) or any(map(unseen, set(re.findall(r'\$\{?([A-Za-z_]\w*)', m.group(2))) - set(TRUSTED_ENV)))) \
+                or w.lower() in PROXIES and p[0] in READS_IN: out[n] = True
+    return out
+
+
+def _sites(args, measured=VARIED, most=3):
+    """Where the command's words lead, for the card: the sites of the words that are an http:// or https:// address, each name shortened (two
+    that read alike then are counted), and that there may be more; a word without is no site. Measured as before: by _url_hosts, or the word given."""
+    if _TEXT[0] or not _PLAIN[0]: return '到 ' + (_url_hosts(args) or measured)
+    words = _filled(args); hosts = list(dict.fromkeys(_host(w) for w in words if re.match('(?i)https?://', w)))
+    hosts = [h for h in hosts if re.fullmatch(r'[\w.-]+|[0-9a-f:.]+', h)]; shown = list(dict.fromkeys(mid(h, 50) for h in hosts))
+    if not hosts: return '到 ' + (VARIED if any(map(_varied, words)) else NO_SITE)
+    return '指令裡的網站：%s%s，可能還有看不出來的目的地' % (_few(shown, most), '，另有名稱太長的網站 %d 個' % (len(hosts) - len(shown)) if len(hosts) > len(shown) else '')
+
+
+def _through_unseen(name, args, found):
+    """Asked: what is sent or fetched goes through a computer known only when the line runs (all_proxy="$(pbpaste)" curl …): set right before
+    this command, whatever it is, or earlier on the line for one that goes out."""
+    if not _AT or name in READS_IN | {'export', 'declare', 'typeset', 'readonly', 'local'} or any(k == 'split' or '代理主機' in t or re.search('（經過 [^）]*' + VARIED, t) for k, t in found): return []  # setting it sends nothing yet
+    own = [_unseen_proxies(f) for f in _AT]; out = name in GOES_OUT or name.startswith('python')
+    if not any(f['at'] in x and (out or f is _AT[-1]) or out and x and min(x) < f['at'] for f, x in zip(_AT, own)): return []
+    if _BEFORE[0] and any(k == 'send' for k, _ in found): return []
+    if not _PLAIN[0]: return [_hit('send', '到看不出來的電腦（代理主機要執行時才知道）')]  # what a card is measured by: the names never make it refused
+    if any(k == 'send' for k, _ in found): return [_hit('send', '（上面的傳送可能會經過要執行時才知道的代理主機）')]
+    said = lambda most: _sites(args, most=most) + '（可能會經過要執行時才知道的代理主機）'
+    return [_fit('send', said(3), said(1))]
+
+
 def _proxied(words=()):
     """（經過 …） for curl and wget: a proxy given as an option or set on the line, and the computer --resolve or --connect-to turns to."""
     said, turned = [], []

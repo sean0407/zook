@@ -78,7 +78,7 @@ def _wild_keys(name, word):
         for at in _folders() or []:
             try: names = sorted(os.listdir(os.path.join(at, _expand(folder)) if folder else at))
             except OSError: continue
-            out += [os.path.normpath(os.path.join(at, _expand(folder), n)) for n in names if CREDENTIAL_NAMES.match(n) and not SAMPLE_KEY.search(n) and _component_match(n, base, _dots())]
+            out += [_found(os.path.normpath(os.path.join(at, _expand(folder), n))) for n in names if CREDENTIAL_NAMES.match(n) and not SAMPLE_KEY.search(n) and _component_match(n, base, _dots())]
     return [p for i, p in enumerate(dict.fromkeys(out)) if not i or sum(len(_abs(x)) for x in out[:i + 1]) < 130]  # a card with room
 
 
@@ -118,7 +118,7 @@ def _keys_under(folder):
     for top, dirs, files in os.walk(folder):
         dirs[:] = sorted(d for d in dirs if d not in NOT_WALKED)
         seen += len(dirs) + len(files)
-        out += [os.path.join(top, f) for f in sorted(files) if CREDENTIAL_NAMES.match(f) and not SAMPLE_KEY.search(f)]
+        out += [_found(os.path.join(top, f)) for f in sorted(files) if CREDENTIAL_NAMES.match(f) and not SAMPLE_KEY.search(f)]
         if seen > WALKED_MOST or len(out) > 200: break
     _FOLDERS[0][key] = out
     return list(out)

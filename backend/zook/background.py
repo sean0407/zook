@@ -23,6 +23,7 @@ import stat
 RUNNER_SCRIPT = pathlib.Path(__file__).with_name('runner.py')  # __file__ is backend/server.py in this namespace
 RUNNER_KEY_SERVICE = 'Zook runner key'  # its own Keychain service: never mistaken for an account's API key
 RUNNER_VERSION = 2
+BG_KEY_LOCK = threading.Lock()
 BG_BEGAN = time.time()  # when this Zook started: a call signed before then was meant for an earlier one
 
 
@@ -64,8 +65,11 @@ def bg_fits(job):
 def bg_key(store):
     """The key Zook uses to reach a runner, also after a restart. Zook's own data folder keeps it in the Keychain; a test's folder
     keeps it in memory, or in its own secrets folder (ZOOK_SECRETS_DIR)."""
-    cached = store.__dict__.get('_bg_key')
-    if cached: return cached
+    if store.__dict__.get('_bg_key'): return store.__dict__['_bg_key']
+    with BG_KEY_LOCK: return store.__dict__.get('_bg_key') or _bg_key_find(store)  # read once, also when two replies start together
+
+
+def _bg_key_find(store):
     real = str(store.dir).startswith(str(pathlib.Path.home() / 'Library' / 'Application Support') + os.sep)
     key = ''
     if real or os.environ.get('ZOOK_SECRETS_DIR'):
@@ -335,7 +339,7 @@ def bg_popen(app, job, args, cwd, env, use_stdin, kind, live=False, name=None):
     if not started:  # it could not be told apart from another process later: this reply runs the usual way instead
         runner.kill(); runner.wait(); bg_remove(folder); worker_keep(app, handed, runner)
         return worker_popen(app, args, cwd, env, use_stdin or live, kind)
-    job['runner'] = dict(dir=folder.name, salt=salt, live=bool(live), offset=0, cost=0.0, pid=runner.pid, started=started); store.save()
+    job['runner'] = dict(dir=folder.name, salt=salt, live=bool(live), offset=0, cost=0.0, pid=runner.pid, started=started, gate=bg_gate(store, job, env, folder.name, [env.get('ZOOK_GATE_MARK'), '', 0]), added=len(job.get('addedText') or [])); store.save()
     def send():
         try: runner.stdin.write(json.dumps(cfg, ensure_ascii=False).encode('utf-8') + b'\n'); runner.stdin.flush()
         except (OSError, ValueError): pass
@@ -396,11 +400,31 @@ def bg_starting(app, seconds=20):
     return waited
 
 
-def bg_note(store, job, proc, live, cost=0.0):
+def bg_gate_sign(store, job, env, run, known):
+    """Ties bg_gate's record to this very reply, its run and its Claude setup: one that names another reply's file does not fit."""
+    return bg_secret(store, 'gate-record', json.dumps([job['id'], run, claude_gate_key(env)] + known), '')
+
+
+def bg_gate(store, job, env, run, gate):
+    """What is kept of a reply's mark (gate.py claude_gate_env, live.py live_gate) to find it again after a restart: its file's name, where
+    this reply's lines start (None: not known) and whether no earlier reply of its CLI used a tool, signed (bg_gate_sign). Never the word itself."""
+    if not gate or not gate[0]: return None
+    known = [os.path.basename(gate[0]), gate[2], bool(gate[3].get('first', True)) if len(gate) > 3 else True]
+    return known + [bg_gate_sign(store, job, env, run, known)]
+
+
+def bg_gate_known(store, job, env):
+    """bg_gate's record of a reply that is being taken up after a restart, or None. Not under the lock: Zook's key may have to be read first."""
+    run = (job or {}).get('runner') or {}; known = run.get('gate') if (job or {}).get('reattach') else None
+    ok = isinstance(known, list) and len(known) == 4 and re.fullmatch(r'[0-9a-f]{24}', str(known[0])) and (known[1] is None or type(known[1]) is int and known[1] >= 0)
+    return known if ok and hmac.compare_digest(str(known[3]).encode(), bg_gate_sign(store, job, env, run.get('dir'), known[:3]).encode()) else None
+
+
+def bg_note(store, job, proc, live, cost=0.0, gate=None, env=None):
     """Lock held. What a later Zook needs to take this reply up again. A kept CLI's output starts where this reply's does, and
-    what it reports it has cost so far is counted for the replies before."""
+    what it reports it has cost so far is counted for the replies before. added: messages added during earlier tries, which it was told at once."""
     if not isinstance(proc, HostedProc): job.pop('runner', None); job.pop('runnerSalt', None); return
-    job['runner'] = dict(dir=proc.folder.name, salt=proc.salt, live=bool(live), offset=proc.size() if live else 0, cost=float(cost or 0), pid=proc.runner_pid, started=proc.started)
+    job['runner'] = dict(dir=proc.folder.name, salt=proc.salt, live=bool(live), offset=proc.size() if live else 0, cost=float(cost or 0), pid=proc.runner_pid, started=proc.started, gate=bg_gate(store, job, env, proc.folder.name, gate), added=len(job.get('addedText') or []))
 
 
 def bg_remove(folder):
@@ -469,15 +493,20 @@ class AdoptedCli(LiveCli):
         super().end(turn); threading.Thread(target=self.close, daemon=True).start()
 
 
-def bg_turn(proc, kind, feed, job):
+def bg_turn(proc, kind, feed, job, gate=None):
     """For a kept CLI that was taken up: its reply, read from where it started, ends with its answer (as a kept CLI's would).
-    A message the user added during it may not have been read before Zook closed: the reply then says so."""
+    A message the user added during it is waited for as before Zook closed: its answer, and the tools used for it, are part of this reply.
+    gate: this reply's mark (gate.py claude_gate_env); the calls to match with it are read again from the output."""
     if not isinstance(proc, HostedProc) or not proc.__dict__.get('live'): return None
     cli = AdoptedCli(proc, kind); cli.cost = float((job.get('runner') or {}).get('cost') or 0)
-    turn = LiveTurn(cli, MAX_CLI_OUTPUT, feed); turn.echoed = True  # its message was read before Zook closed
-    turn.unsure = bool(job.get('added'))
+    known = job.get('runner') or {}
+    if gate: gate = gate[:3] + ([dict(gate[3], calls={}, tools={}, first=gate[3].get('first') is True)] if kind == 'claude' else [])
+    turn = LiveTurn(cli, MAX_CLI_OUTPUT, feed, gate=gate); turn.echoed = True  # its message was read before Zook closed
+    if isinstance(known.get('added'), int): turn.pending = [INTERJECT_NOTE + text for text in (job.get('addedText') or [])[known['added']:]]
+    else: turn.unsure = bool(job.get('added'))  # begun by an earlier version
     with cli.lock: cli.turn, cli.job_id = turn, 'adopted'
-    for target in (cli._write, cli._read_err, cli._read): threading.Thread(target=target, daemon=True).start()
+    cli.readers = [threading.Thread(target=target, daemon=True) for target in (cli._read_err, cli._read)]
+    for thread in cli.readers + [threading.Thread(target=cli._write, daemon=True)]: thread.start()
     return turn
 
 

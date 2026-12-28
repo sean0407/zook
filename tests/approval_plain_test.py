@@ -44,10 +44,11 @@ class PlainCards(unittest.TestCase):
                         'T=/tmp/a | cat; rm -rf "$T/x"', "cat > f.py <<EOF\nT=/tmp/a\nEOF\nrm -rf \"$T/x\"", 'T=/tmp/a; T+=/b; rm -rf "$T/x"',
                         '(T=/tmp/a); rm -rf "$T/x"', 'T=/tmp/a || true; rm -rf "$T/x"', 'printf -v T x; T=/tmp/a; rm -rf "$T/x"',
                         'T="~/Desktop"; rm -rf "$T/x"', 'cd /tmp; T=reports; rm -rf "$T/x"', "cat <<< 'T=/tmp'; rm -rf \"$T/x\"", 'echo "a; T=/tmp/a"; rm -rf "$T/x"',
-                        "T=/tmp/a; rm -rf '$T/x'", "T='$HOME'; rm -rf \"$T/x\"", "bash -c 'local T=/tmp/a; rm -rf \"$T/x\"'", 'T=$(mktemp "$HOME/Documents/r.XXXX"); rm -rf "$T/x"',
+                        "T='$HOME'; rm -rf \"$T/x\"", "bash -c 'local T=/tmp/a; rm -rf \"$T/x\"'", 'T=$(mktemp "$HOME/Documents/r.XXXX"); rm -rf "$T/x"',
                         'T=$(mktemp -d ~/Documents/r.XXXX); rm -rf "$T/x"', 'T=$(mktemp); rm -rf "$T/x"',
                         "bash -c 'T=/tmp/a'; rm -rf \"$T/x\"", "T=/tmp/a; bash -c 'rm -rf \"$T/x\"'", "T=/tmp/safe; echo '<<EOF'; T=\"$HOME/Documents\"; rm -rf \"$T/x\""):
             self.assertEqual(titles(command, 'delete'), ['刪除檔案 「x」（位置由指令裡的變數決定）'], command)  # set only sometimes, or otherwise: never guessed
+        self.assertEqual(titles("T=/tmp/a; rm -rf '$T/x'", 'delete'), ['刪除檔案 /Users/someone/work/$T/x'])  # in '…': a name, not a variable
 
     def test_the_shell_around_a_command_is_not_shown(self):
         for command in ("/bin/zsh -lc 'T=$(mktemp -d); rm \"$T/x.png\"'", 'bash -c "T=\\$(mktemp -d); rm \\"\\$T/x.png\\""'):

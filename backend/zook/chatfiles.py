@@ -7,7 +7,7 @@
 #
 # The main file carries "layout": 2. A file without it (older data, a backup, a file another Mac wrote) has every conversation
 # inside it and is the whole truth: its conversations are written out as files and the main file is then saved in the new form.
-import gzip, datetime
+import gzip, datetime, zlib
 
 CHAT_LAYOUT = 2
 CHAT_FOLDER = 'chats'
@@ -362,7 +362,7 @@ def chats_from_backups(store, damaged):
     current = {key: messages for key, rel, messages, _ in chat_conversations(store.data)}
     for backup in backup_list(store) if wanted else []:
         path = backup_path(store, backup['name'])
-        if backup['kind'] == 'file' or not path or backup_too_big(path): continue
+        if backup['kind'] in ('file', 'sync') or not path or backup_too_big(path): continue
         try: old = backup_check(backup_read(path))
         except (OSError, ValueError, UnicodeError, RecursionError, EOFError, KeyError, _zipfile.BadZipFile): continue
         for key, rel, messages, _ in chat_conversations(old):
@@ -375,13 +375,16 @@ def chats_from_backups(store, damaged):
 
 
 def backup_raw(path):
-    """The data part of a backup, as it was written. New ones are compressed; older ones are plain."""
+    """The data part of a backup, as it was written. New ones are compressed; older ones are plain. Damage inside one that
+    is compressed is an OSError, as for any file that cannot be read: everyone who reads backups expects that."""
     most = 8 * MAX_BACKUP_FILE
     with open(str(path), 'rb') as f: head = f.read(2)
-    if head == b'PK':  # a backup with files: its data part (backupplus.py)
-        with _zipfile.ZipFile(str(path)) as z, z.open('data.json') as f: raw = f.read(most + 1)
-    else:
-        with (gzip.open if head == b'\x1f\x8b' else open)(str(path), 'rb') as f: raw = f.read(most + 1)
+    try:
+        if head == b'PK':  # a backup with files: its data part (backupplus.py)
+            with _zipfile.ZipFile(str(path)) as z, z.open('data.json') as f: raw = f.read(most + 1)
+        else:
+            with (gzip.open if head == b'\x1f\x8b' else open)(str(path), 'rb') as f: raw = f.read(most + 1)
+    except (zlib.error, EOFError, NotImplementedError, RuntimeError) as exc: raise OSError('damaged backup') from exc
     if len(raw) > most: raise ValueError('備份檔太大。')
     return raw
 

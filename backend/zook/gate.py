@@ -87,7 +87,8 @@ def claude_gate_key(env):
 
 def claude_gate_seen(store, env):
     """Lock held. Whether Zook has seen its hook run in this Claude setup, and not seen a tool run without it since."""
-    return (store.data.get('claudeGate') or {}).get(claude_gate_key(env)) is True
+    seen, key = store.data.get('claudeGate'), claude_gate_key(env)
+    return isinstance(seen, dict) and seen.get(key) is True and key not in store.__dict__.get('claude_gate_shut', ())
 
 
 def claude_gate_taken(store, env):
@@ -142,14 +143,23 @@ def claude_gate_env(store, env, tools, scope, root, workspace, files=(), group_b
     """The hook's environment for this reply: a new random word and a new file for its mark (claude_gate_after), and, without the whole
     Mac, what it may reach (ZOOK_GATE_ROOTS). A reply that only reads what was attached gets this reply's own files, one by one (and
     its group's shared files), never the whole attachments folder, and never an allow (ZOOK_GATE_DEFER). Returns the mark to check.
-    With the job, a refusal can also say why and where to save instead (ZOOK_GATE_WHY, ZOOK_GATE_SAVE); neither changes what is reached."""
-    folder = store.dir / 'tools' / 'claude-gate'; folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    With the job, a refusal can also say why and where to save instead (ZOOK_GATE_WHY, ZOOK_GATE_SAVE); neither changes what is reached.
+    The word is made from Zook's key and the file's name (bg_secret), so for a reply taken up after a restart (background.py) both are its
+    CLI's own again. Without its record, its file or the key, nothing its hook left is found: its tools count as not checked."""
+    folder = store.dir / 'tools' / 'claude-gate'; folder.mkdir(parents=True, exist_ok=True, mode=0o700); known = bg_gate_known(store, job, env)
+    if known:
+        try: os.utime(str(folder / known[0]))  # not cleared away just below
+        except OSError: pass
     for old in folder.iterdir():  # marks of replies long done
         try:
             if time.time() - old.stat().st_mtime > 86400: old.unlink()
         except OSError: pass
-    with store.lock: taken = (job or {}).get('gateTaken', claude_gate_taken(store, env))
-    gate = [str(folder / secrets.token_hex(12)), secrets.token_hex(16), 0, {'taken': taken}]
+    name, start, first = known[:3] if known else (secrets.token_hex(12), 0, False)
+    word = bg_secret(store, 'gate', name, '')  # outside the lock: the first time, Zook's key is read from the Keychain
+    with store.lock:
+        taken = (job or {}).get('gateTaken', claude_gate_taken(store, env))
+    if known: taken = None  # maybe taken back after this reply started: it never gives it
+    gate = [str(folder / name), word, start, dict(taken=taken, first=first, again=bool(known))]
     env['ZOOK_GATE_MARK'], env['ZOOK_GATE_NONCE'] = gate[0], gate[1]
     if tools and scope != 'full': env['ZOOK_GATE_ROOTS'] = json.dumps([str(root), str(workspace)])
     if 'Bash' in tools and scope != 'full': env['ZOOK_GATE_SHELL'] = '1'  # commands too, with every path in them inside those folders
@@ -198,7 +208,7 @@ def claude_gate_after(store, env, gate, used_tools, stopped=False):
         seen = store.data.setdefault('claudeGate', {}); key = claude_gate_key(env)
         taken = claude_gate_taken(store, env)
         if ran:
-            if info.get('taken', taken) == taken: seen[key] = True
+            if info.get('taken', taken) == taken: seen[key] = True; store.__dict__.get('claude_gate_shut', set()).discard(key)
         elif used_tools:
             was = seen.get(key) is True; seen[key] = False; store.claude_gate_takes[key] = info['taken'] = taken + 1  # looked at again, it counts from here, as gate_ran does
             log_activity(store, 'tool', 'Claude 用了內建工具，但這一次 Zook 的安全檢查沒有執行（可能被管理政策關掉）。之後 Claude 的 Bot 先只在工作資料夾裡做事，直到再看到安全檢查生效。', by='Zook')
@@ -208,6 +218,54 @@ def claude_gate_after(store, env, gate, used_tools, stopped=False):
                 except Exception: names = ['Claude 的 Bot']  # telling never stops the reply
                 held_tell(store, names, 'Claude 這一次沒有執行 Zook 的安全檢查（可能被管理政策關掉）', '只限工作資料夾', '下次看到安全檢查生效時會自動恢復整台 Mac，不用另外設定。')
     return ran
+
+
+def gate_end(store, job_id, due, pipes=None, output=None, parsed=None, code=None):
+    """claude_gate_after or cli_gate_after, once for a CLI that was started (due: [(env, gate, kind)], emptied here), however its reply ends.
+    output, parsed: its whole output, as it came and read. Without them (out of time, too long, an error) what was read so far is looked at; what cannot be read counts
+    as used. code: what it ended with. Only a reply that ended well (a whole answer, no error said, code 0, not stopped by the user) can give the
+    whole Mac; any other is only looked at for a tool without its check, and a failure alone takes nothing back. Never raises: when the look itself fails, it counts as not checked and the
+    reply ends as it would have. Returns what the look saw."""
+    if not due: return None
+    env, gate, kind = due.pop()
+    try:
+        more, whole = False, parsed is not None; info = gate[3] if len(gate) > 3 else {}
+        try:
+            if not whole: output = b''; output = pipes.result()[0] if pipes else b''
+            more = len(output) > MAX_CLI_OUTPUT and kind in PLAN_KINDS and 'calls' not in info  # a kept one's calls were noted as they came, past the limit too
+            if not whole: parsed = parse_cli_output(kind if kind in PLAN_KINDS else 'plain', output.decode('utf-8', 'replace'))
+        except Exception: more = True
+        web = (parsed or {}).get('web') or []
+        if kind != 'claude':
+            text = output.decode('utf-8', 'replace')
+            began = kind == 'codex' and re.search(r'"type":\s*"(?:command_execution|file_change)"', text)  # one that had not come back too, however it ended
+            return cli_gate_after(store, kind, gate, bool(more or began or cli_used_tools(kind, text) or any(str(w.get('name') or '').startswith('native_') for w in web)))
+        with store.lock: stopped = (store.find('jobs', job_id) or {}).get('status') == 'cancelled'
+        well = whole and code == 0 and not parsed['isError'] and not parsed['unparsable'] and not stopped
+        if not well: info['taken'] = None
+        if 'calls' not in info and (not well or info.get('again')):  # started for this one reply: each call has to have its own check, as with a kept one
+            info.update(calls={'': True} if more else {}, tools={}, first=True)
+            for line in output.split(b'\n'): gate_calls(info, line)
+        return claude_gate_after(store, env, gate, more or any(w.get('_ref') for w in web), stopped=stopped)
+    except Exception as exc:
+        print('%s 的安全檢查紀錄讀取失敗，當作沒有執行：%r' % (kind, exc), file=sys.stderr, flush=True)
+        try: claude_gate_shut(store, env) if kind == 'claude' else cli_gate_missed(store, kind)
+        except Exception: pass
+        return False
+
+
+def claude_gate_shut(store, env):
+    """The whole Mac is taken back in this Claude setup because it could not be told whether its hook ran. Kept in memory first, so it holds even
+    when the saved data cannot be changed; a later reply seen checking gives it again (claude_gate_after). Never raises."""
+    try:
+        with store.lock:
+            key, takes = claude_gate_key(env), store.__dict__.setdefault('claude_gate_takes', {})
+            store.__dict__.setdefault('claude_gate_shut', set()).add(key); takes[key] = takes.get(key, 0) + 1
+            if not isinstance(store.data.get('claudeGate'), dict): store.data['claudeGate'] = {}
+            store.data['claudeGate'][key] = False
+    except Exception as exc: print('收回 Claude 的整台 Mac 權限時沒能存檔：%r' % exc, file=sys.stderr, flush=True)
+    try: log_activity(store, 'tool', 'Zook 確認時出錯，當作這一次 Claude 的安全檢查沒有執行。之後 Claude 的 Bot 先只在工作資料夾裡做事，直到再看到安全檢查生效。', by='Zook')
+    except Exception: pass
 
 
 # #390: Codex, Grok and Antigravity with the whole Mac ask at the same boundaries, through their own PreToolUse hook (backend/cli_gate.py).
@@ -300,8 +358,13 @@ def gemini_gate_worker(app, job_id, bot, workspace, inventory, env):
 def cli_gate_after(store, kind, gate, used_tools):
     """After a reply of one of CLI_GATE_KINDS: a built-in tool that ran without the hook's mark was not checked. Said in the activity record.
     Returns what gate_ran saw, the only sign of a tool from a CLI whose output does not show them (Gemini)."""
-    ran = gate_ran(gate)
-    if ran or not used_tools: return ran
+    try: ran = gate_ran(gate)
+    except Exception: ran = False  # it cannot be told: said below as not checked, and the reply ends as it would have
+    if not ran and used_tools: cli_gate_missed(store, kind)
+    return ran
+
+
+def cli_gate_missed(store, kind):
     name = {'codex': 'Codex', 'grok': 'Grok', 'antigravity': 'Antigravity'}.get(kind, kind)
     with store.lock:
         log_activity(store, 'tool', '%s 用了內建工具，但這一次 Zook 的安全檢查沒有執行（可能被管理政策或 CLI 的設定關掉），刪除、對外送出這類動作沒有先問。' % name, by='Zook')

@@ -44,7 +44,7 @@ MODERATOR_RULES = {
                       '仍然不符合的，在回覆最前面寫「未通過的地方：」逐項列出，交給使用者決定，不要當成完成。', _NO_MENTION, GROUP_SUMMARY_FORMAT + '。', _ONLY_SAID],
     'split_follow': ['你是這個群組的主持人。這個群組用「主持人分工」：你派工、自己也負責一份，成員做各自的部分，最後由你彙整。使用者這次只點名你。',
                      '只是問問題、要你說明或找檔案時，直接回答，不用派工。',
-                     '需要做事時，照之前的分工計畫：成員負責的部分（還沒做的、要重做或要補的）在回覆最前面每位寫一行「【派工】成員名稱：要做的事」，Zook 會請他們做，做完再請你彙整。'
+                     '需要做事時，照之前的分工計畫：成員負責的部分（還沒做的、要重做或要補的）在回覆最前面每位寫一行「【派工】成員名稱：要做的事」，Zook 會請他們做，做完再請你彙整；要用到別人這次的成果才能做的，寫成「【派工】成員名稱（等 前面成員的名稱）：要做的事」。'
                      '你只做你自己那一份，不要把成員的部分自己做完；成員正在忙也照樣派給他，Zook 會等他有空再補上。', _ONLY_ASKED, _NO_MENTION],
     'compare': ['其他成員正同時回答同一個問題，你看不到他們的內容。用你自己的判斷完整作答，不要猜測或引用他們。', _NO_MENTION],
     'compare_diff': ['成員已經各自回答同一個問題。比較他們的答案：哪裡相同、哪裡不同、各自的強項，以及哪一個最值得採用。', _NO_MENTION, GROUP_SUMMARY_FORMAT + '。', _ONLY_SAID],
@@ -103,16 +103,16 @@ def group_skip_turn(group, bot, why):
     group['messages'].append(dict(id=ID(), role='system', content=bot['name'] + why, missed=bot['id'], createdAt=NOW()))
 
 
-def group_prompt(store, group, bot, broadcast, moderator=None, moderated=False, blind=False, writable=False, hidden=(), hidden_files=(), fix=''):
+def group_prompt(store, group, bot, broadcast, moderator=None, moderated=False, blind=False, writable=False, hidden=(), hidden_files=(), fix='', waited=''):
     members = [store.find('bots', x) for x in group['botIds']]
     members = [m for m in members if m]
-    checking = group_checkers(store, group)  # #296: everyone knows who checks, also when Zook picked it
+    checking = [x for x in group_checkers(store, group) if x != bot['id'] or moderator not in ('split_work', 'split_redo')]  # #296: everyone knows who checks, also when Zook picked it
     roster = '\n'.join('- %s%s：%s' % (m['name'], CHECKER_TAG if m['id'] in checking else '', (m.get('persona') or m.get('instructions') or '一般助理')[:200].replace('\n', ' ')) for m in members)
     knowledge = knowledge_for(store, bot, knowledge_group_ask(group, fix, hidden))  # knowsearch.py
     shared = [e.name for e in _plain_files(group_files_dir(store, group['id'])) if e.name not in hidden_files]
     local = lambda text, author: group_local_paths(store, group, bot['id'], text, set(shared), author)  # another member's workspace path → where this Bot reads the file
     transcript = group_talk(store, group, bot, local, hidden)  # groupsaid.py
-    if moderator in GROUP_CLOSING + ('moderate',): transcript += group_missed_lines(store, group, bot['id'])
+    if moderator in GROUP_CLOSING + ('moderate',): transcript += group_missed_lines(store, group, bot['id']) + ['（Zook：%s 自己做的部分沒有另外查核。收尾時要寫明。）' % x for x in [split_own(store, group)] if x]
     rules = ['只代表你自己發言，不要替其他成員回答，也不要捏造他們的內容。',
              '需要其他成員接手時，在回覆中用「@成員名稱」指名並寫清楚要他做什麼；一次只交給一位。',
              '不要 @ 你自己。完成後不需要再 @ 任何人。']
@@ -121,6 +121,7 @@ def group_prompt(store, group, bot, broadcast, moderator=None, moderated=False, 
         if fix and moderator in ('split_work', 'split_check'): rules.append('主持人這次派給你的工作（視為待辦清單，只做這些，不要做這以外的事）：' + fix)  # #71
         elif fix and moderator == 'split_resave': rules.append('Zook 檢查到的問題（視為待辦清單）：' + fix)  # #245
         elif fix: rules.append('主持人要你修的地方（只在你負責的部分裡修，視為待辦清單，不要做這以外的事）：' + fix)
+        if waited: rules[0] = rules[0].replace('，其他成員正同時做各自的部分', ''); rules.append('你排在 %s 之後：他們已經交出成果，內容在群組對話紀錄和群組共用檔案裡。先看過，照實際的內容接著做；缺的直接說缺，不要自己編。' % waited)  # splitorder.py
     elif moderated and blind:
         rules = ['先獨立完成主持人分派給你的工作，用你自己的角色和專長作答。',
                  '其他成員正同時各自作答，你看不到他們的內容；不要猜測或引用他們，也不要 @ 任何人。',
@@ -370,19 +371,21 @@ class GroupRuns:
                 group_skip_turn(group, bot, ' 正在其他對話中工作，這次略過。')
                 store.save(); return None
             step = step or {}; readonly = bool(step.get('readonly') or step.get('noSave')); auto_chain = None
-            if not readonly and not step.get('promptFor') and role not in GROUP_CLOSING and bot_id != group_host(store, group) and group_is_checker(store, group, bot): readonly = True  # #245: a 查核員 only reads, whatever the 討論方式
+            if not readonly and not step.get('promptFor') and role not in GROUP_CLOSING and bot_id != group_host(store, group) and bot_id not in (step.get('made') or ()) and group_is_checker(store, group, bot): readonly = True  # #245: a 查核員 only reads, whatever the 討論方式
             if step.get('use'): auto_chain = [list(step['use'])]  # a check stays on the model that was chosen for it; otherwise the member's own model (#359)
             provider, model = auto_chain[0][:2] if auto_chain else bot_model(store, bot)
             if readonly and provider_kind(provider) not in PLAN_KINDS:
                 group_skip_turn(group, bot, ' 的模型無法限制成只讀，這次略過。')
                 store.save(); return None
             writable = not readonly and not step.get('noSave') and permission_mode(store, bot) in ('auto', 'bypass')  # #170: a 查核員 only reads
-            prompt = step['promptFor'](bot, writable) if step.get('promptFor') else group_prompt(store, group, bot, may_pass, moderator=role, moderated=moderated, blind=blind, writable=writable, hidden=set(step.get('hide') or ()), hidden_files=set(step.get('hideFiles') or ()), fix=str((step.get('fixes') if isinstance(step.get('fixes'), dict) else {}).get(bot_id) or '')[:1000])
+            prompt = step['promptFor'](bot, writable) if step.get('promptFor') else group_prompt(store, group, bot, may_pass, moderator=role, moderated=moderated, blind=blind, writable=writable, hidden=set(step.get('hide') or ()), hidden_files=set(step.get('hideFiles') or ()), fix=str((step.get('fixes') if isinstance(step.get('fixes'), dict) else {}).get(bot_id) or '')[:1000], waited=_names(store, (step.get('after') or {}).get(bot_id) or []))
             msg = dict(id=ID(), role='assistant', botId=bot_id, content='', createdAt=NOW(), status='running')
             job = dict(id=ID(), botId=bot_id, groupId=group_id, messageId=msg['id'], status='running', content='', createdAt=NOW(), toolCalls=[], approvals=[],
                        effort=group.get('runEffort') if group.get('runEffort') not in (None, '', 'standard') else pick_effort(bot_effort(bot)))
             if job['effort'] != 'standard': msg['effort'] = job['effort']
             if readonly: job['plan'] = True
+            if (step.get('after') or {}).get(bot_id): msg['waitedFor'] = list(step['after'][bot_id])  # kept for work sent back (splitorder.py)
+            if bot_id in (step.get('made') or ()): msg['made'] = True  # a 查核員 at work (splitorder.py), not checking
             job.update({k: v for k, v in (step.get('job') or {}).items() if k not in ('autoNamed', 'redoOf', 'autoChain', 'ran')}); msg.update(step.get('msg') or {})  # 任務引擎: whose task this is; never a stand-in for the user's own choice
             job['groupFiles'] = True
             starter = next((m for m in reversed(group['messages']) if m.get('role') == 'user' and not m.get('interjected')), {})  # 插話 never changes who started it
@@ -474,7 +477,7 @@ class GroupRuns:
             if not group or group.get('runId') != run_id: return steps
             n = 2 if len(steps) > 1 and steps[1]['role'] == 'split_check' else 1  # #245: the check after the work waits only for those who work
             bots = [b for b in (self.store.find('bots', x) for x in steps[0]['bots']) if b] if steps[0]['role'] == 'split_work' else []  # a 查核員 is asked once the work is in, whatever the plan said
-            idle = split_idle(plan['job'].get('content') or '', bots)
+            idle = split_idle(split_plain(plan['job'].get('content'), bots), bots)
             if not idle: return steps
             group['messages'].append(dict(id=ID(), role='system', content='主持人沒有分工作給 %s，這次不用回覆。' % '、'.join(b['name'] for b in bots if b['id'] in idle), createdAt=NOW()))
             self.store.save()
@@ -500,14 +503,15 @@ class GroupRuns:
                 group['messages'].append(dict(id=ID(), role='system', content='主持人還有要修的地方，但已經自動退回過 %d 次，不再自動退回；請看主持人列的「未通過的地方」，由你決定下一步。' % GROUP_SEND_BACK, createdAt=NOW()))
                 self.store.save(); return steps
             asked = next((i for i in range(len(group['messages']) - 1, -1, -1) if group['messages'][i].get('role') == 'user'), 0)
+            made = {m.get('botId') for m in group['messages'][asked:] if m.get('made')}  # its work, not what it said when it checked
             for bot_id, fix in fixes.items():
-                work = next((m for m in reversed(group['messages'][asked:]) if m.get('role') == 'assistant' and m.get('botId') == bot_id and m.get('content') and not m.get('checkOf')), None)
+                work = next((m for m in reversed(group['messages'][asked:]) if m.get('role') == 'assistant' and m.get('botId') == bot_id and m.get('content') and not m.get('checkOf') and (m.get('made') or bot_id not in made)), None)
                 if work: work['sentBack'] = fix  # kept with that member's reply: what it said there did not pass
             group['messages'].append(dict(id=ID(), role='system', content='主持人驗收沒有通過，退回給 %s 修正（自動退回最多 %d 次）：%s' % (
                 '、'.join(b['name'] for b in bots if b['id'] in fixes), GROUP_SEND_BACK, '；'.join('%s：%s' % (b['name'], fixes[b['id']]) for b in bots if b['id'] in fixes)), createdAt=NOW()))
             self.store.save()
             redo, again = self._recheck(group_id, run_id, closer, fixes)  # #245: a 查核員 checks the new version before the second merge
-        return [x for x in (redo, again) if x] + [dict(role='split_remerge', bots=[closer], blind=False, sentBack=step.get('sentBack', 0) + 1)] + steps
+        return redo + ([again] if again else []) + [dict(role='split_remerge', bots=[closer], blind=False, sentBack=step.get('sentBack', 0) + 1)] + steps
 
     def _hand_out(self, group_id, run_id, turn, steps):
         """#71 主持人分工, a later message naming only the host: the work its reply hands out (「【派工】成員名稱：要做的事」) goes to
@@ -517,13 +521,13 @@ class GroupRuns:
             if not group or group.get('runId') != run_id or turn['job']['status'] != 'completed': return steps
             host = turn['bot']['id']
             bots = [b for b in (self.store.find('bots', x) for x in group['botIds']) if b and b['id'] != host]
-            work = split_send_back(turn['job'].get('content'), bots, '派工')
+            work = split_send_back(split_plain(turn['job'].get('content'), bots), bots, '派工')
             if not work: return steps
             group['messages'].append(dict(id=ID(), role='system', content='主持人照分工派給 %s，做完再由主持人彙整。' % '、'.join(b['name'] for b in bots if b['id'] in work), createdAt=NOW()))
             self.store.save()
             checking = group_checkers(self.store, group)
         handed = [b['id'] for b in bots if b['id'] in work]
-        return split_work_steps(self.store, group, handed + [b['id'] for b in bots if b['id'] not in work and b['id'] in checking and any(x['id'] not in checking for x in bots if x['id'] in work)], work, host) + [dict(role='split_merge', bots=[host], blind=False)] + steps  # #245: the group's 查核員 checks the work handed out
+        return split_in_order(self.store, group_id, run_id, turn['job'].get('content'), split_work_steps(self.store, group, handed + [b['id'] for b in bots if b['id'] not in work and b['id'] in checking and any(x['id'] not in checking for x in bots if x['id'] in work)], work, host)) + [dict(role='split_merge', bots=[host], blind=False)] + steps  # #245: the group's 查核員 checks the work handed out
 
     def _wait_free(self, group_id, run_id, step, paused=None):
         """#71 (decisions #5): a 分工 member that was busy in another conversation does its share once it is free. Returns the
@@ -619,6 +623,11 @@ class GroupRuns:
             if room <= 0: break
             hosting = step['role'] in GROUP_CLOSING + ('split_plan', 'split_follow')
             if hosting: step = dict(step, waitBusy=True)  # nothing starts or closes without the host: it is waited for
+            if step.get('after'):  # those before it have had their turn: only who really has something to go on from starts
+                step = split_ready(store, group_id, run_id, step)
+                if step is False: return
+                steps = ([step] if step['bots'] else []) + steps[1:]
+                if not step['bots']: continue
             if step.get('busySince'):  # 分工: only members busy elsewhere are left in this step
                 free = self._wait_free(group_id, run_id, step, dict(kind='steps', steps=[{k: v for k, v in x.items() if k != 'busySince'} for x in steps], broadcast=True) if hosting else None)
                 if free is False: return
@@ -638,7 +647,7 @@ class GroupRuns:
             steps = ([dict(step, bots=later, **unseen)] if later else []) + steps[1:]
             if step.get('blind') and done:  # the rest of this independent step, wherever it was put (later, busy), never sees these answers
                 for x in steps:
-                    if x['role'] == step['role'] and x.get('blind'):
+                    if x['role'] == step['role'] and x.get('blind') and x.get('wave') == step.get('wave'):  # a later batch reads them
                         x['hide'] = list(dict.fromkeys(list(x.get('hide') or []) + unseen['hide'])); x['hideFiles'] = list(dict.fromkeys(list(x.get('hideFiles') or []) + unseen['hideFiles']))
             if busy:  # #71 (decisions #5): the others go on now; a busy member does its share once free, before the merge
                 if hosting and not step.get('busySince'): self._host_busy_note(group_id, run_id, busy[0])
@@ -651,7 +660,7 @@ class GroupRuns:
                 at = 1 if later else 0  # members not run yet because of the turn limit go first; the busy ones wait after them
                 steps = steps[:at] + [dict(step, bots=busy, busySince=step.get('busySince') or time.time(), **unseen)] + steps[at:]
             if step['role'] == 'split_plan' and done and host_asks_first(done[0]['job'].get('content')): steps = ask_first_hold(store, group_id, run_id)  # #335: nobody starts before the user answers
-            if step['role'] == 'split_plan' and done and steps and steps[0]['role'] in ('split_work', 'split_check'): steps = self._skip_idle(group_id, run_id, done[0], steps)
+            if step['role'] == 'split_plan' and done and steps and steps[0]['role'] in ('split_work', 'split_check'): steps = split_in_order(store, group_id, run_id, done[0]['job'].get('content'), self._skip_idle(group_id, run_id, done[0], steps))
             if step['role'] == 'split_follow' and done: steps = ask_first_hold(store, group_id, run_id) + steps if host_asks_first(done[0]['job'].get('content')) else self._hand_out(group_id, run_id, done[0], steps)  # #335
             if step['role'] in GROUP_CLOSING and done:
                 before = steps
@@ -660,6 +669,7 @@ class GroupRuns:
                     group = store.find('groups', group_id)
                     if group and group.get('runId') == run_id:
                         for t in done: closing_mention_note(store, group, t, [x for s in steps[:2] if s['role'] in ('split_redo', 'split_check') for x in s['bots']] if steps is not before else ())
+                        if steps is before and split_own(store, group): group['messages'].append(dict(id=ID(), role='system', content='%s 自己做的部分沒有另外查核。' % split_own(store, group), createdAt=NOW()))
                         store.save()
         if steps:
             with store.lock:

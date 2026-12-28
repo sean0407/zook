@@ -259,6 +259,60 @@ class _Literal(str):
     """A word with such a $: read as it is written."""
 
 
+class _Single(_Literal):
+    """One written whole in '…', for no other shell to read again: the file of just that name. The card says so; what is asked is still
+    found by the name filled in too."""
+
+
+class _Tilde(str):
+    """A word (or NAME=word) whose first ~ is in quotes: a letter of the name, not the home folder. What is asked is still found by the home folder too."""
+    def __getitem__(self, k): return self._kept(str.__getitem__(self, k))  # --file='~/a': its value too
+    def split(self, *a): return [self._kept(x) for x in str.split(self, *a)]
+    def partition(self, mark): return tuple(map(self._kept, str.partition(self, mark)))
+    def _kept(self, part): return type(self)(part) if part.startswith('~') else part
+
+
+class _TildeLiteral(_Literal, _Tilde):
+    pass
+
+
+IN_TILDE = '\ue102'  # stands for that ~ while a line is split
+TILDE_QUOTED = re.compile(r'''(?<![^\s;&|()<>])(?:[\w-]+=)?(?:(?:''|"")*(?:['"]|\\|''|"")~|~[\w.-]*['"\\])''')  # '~/a', "~"/a, \~/a, ~"/a", D='~/a'
+
+
+def _tilde(word, whole):
+    text = word.replace(IN_TILDE, '~').replace(IN_SINGLE, '$').replace(IN_QUOTES, '$')
+    if not re.match(r'(?:[\w-]+=)?' + IN_TILDE, word): return (_Literal if IN_SINGLE in word else str)(text)
+    return (_TildeLiteral if IN_SINGLE in word and _by_itself(word) and text in whole else _Tilde)(text)
+
+
+READ_AGAIN = re.compile(r"""[\\`]|<<|\$['(]|(?<![\w.-])(?:eval|watch|parallel|entr|tmux|screen|ssh|su|hyperfine)(?![\w.-])""")  # another shell may fill the $ in
+
+
+def _names_whole(line):
+    """What this line writes whole in '…' for sure, by itself and by the line typed (sh -c "rm '$F'": filled in): none when another shell may read it."""
+    for x in [line] + _LINES[:1]:
+        if READ_AGAIN.search(x) or any(q[0] == '"' and "'" in q for q in QUOTED.findall(x)): return set()
+    ends = lambda c: not c or c in ' \t\n;&|()<>'
+    return {m.group()[1:-1] for m in QUOTED.finditer(line) if m.group()[0] == "'" and ends(line[max(m.start() - 1, 0):m.start()]) and ends(line[m.end():m.end() + 1])}
+
+
+def _by_itself(word):
+    """No $ or ` of this word is filled in: that the line writes the same letters in '…' elsewhere says nothing of this one."""
+    return not set(word) & {IN_QUOTES, '$', '`'}
+
+
+def _literal(word, whole):
+    """The word with its marked $ put back; a _Single when it is one of whole and not an option, a value, an address or curl's @file."""
+    if not _by_itself(word): whole = ()
+    word = word.replace(IN_QUOTES, '$').replace(IN_SINGLE, '$')
+    return (_Single if word in whole and not re.search(r'^[~@-]|[=:]|\$ZOOKSUB', word) else _Literal)(word)
+
+
+def _abs_single(word):
+    return os.path.join(_CWD[0], str(word))
+
+
 def _literal_dollars(command):
     """The line with each $ no shell fills in marked: '$H' is not what H holds."""
     def marked(m): return m.group().replace('$', IN_SINGLE) if m.group()[0] == "'" else re.sub(r'\\\$', IN_SINGLE, m.group())
@@ -294,7 +348,7 @@ def _filled(args, split=True):
     several words when its value is (OPTS='-X POST'; curl $OPTS; split=False: one word, as zsh takes it). A variable not known, or an array, stays as it is written."""
     out = []
     for a in args:
-        if isinstance(a, _Literal): out.append(a); continue
+        if isinstance(a, (_Literal, _Tilde)): out.append(a); continue
         text, whole = a, split and not isinstance(a, _Quoted) and re.fullmatch(r'\$\w+|\$\{\w+\}', a)
         for _ in range(3):
             names = [n for n in re.findall(r'\$\{?([A-Za-z_]\w*)', text) if n not in TRUSTED_ENV]
@@ -421,6 +475,18 @@ def _piped_on(f, k):
     return bool(re.match(r'\|(?!\|)', f['joins'][k + 1])) if k + 1 < len(f['joins']) else False
 
 
+def _not_filled(word):
+    """A cd's folder whose own $ or first ~ is in quotes, or that of a variable it is given in: where it leads is not guessed."""
+    if _BEFORE[0]: return False
+    if isinstance(word, (_Literal, _Tilde)): return True
+    names = set(re.findall(r'\$\{?(\w+)', word)) - {'HOME'}
+    return bool(names) and any(isinstance(w, (_Literal, _Tilde)) and w.split('=', 1)[0] in names for x in _LINES for p in _split(_without_inner(x))[0] for w in p)
+
+
+def _home_set():
+    return any(re.search(r'(?<![\w$])HOME=', x) for x in _LINES)
+
+
 def _walk(f, k):
     """Where the commands after the k-th one of the line run."""
     raw = _redirects(f['parts'][k])[0]; where = f['where']
@@ -442,7 +508,9 @@ def _walk(f, k):
     if _piped_on(f, k): return where  # cd x | …: a shell of its own
     if f['groups']: f['groups'][-1][2] = True
     if _PIPE.search(f['joins'][k]): return None  # … | cd x: bash runs it apart, zsh does not
-    rest = _filled([w for w in words[1:] if not re.fullmatch(r'-[LPeq@]+|--', w)])
+    rest = [w for w in words[1:] if not re.fullmatch(r'-[LPeq@]+|--', w)]
+    if any(map(_not_filled, rest)) or not _BEFORE[0] and (not rest or rest[0][:1] == '~') and _home_set(): return None
+    rest = _filled(rest)
     to = _expand(rest[0]) if rest else HOME
     if len(rest) > 1 or to[:1] in ('-', '+', '', '~') or set(to) & set('$`*?[]{}\\') or GLUED in to: return None
     if not os.path.isabs(to):
@@ -470,7 +538,8 @@ def _placed(paths):
     out = []
     moved = bool(_AT) and _elsewhere(_AT[-1])
     for p in paths:
-        home = str(p).startswith('~') and any(re.search(r'(?<![\w$])HOME=', x) for x in _LINES)
+        if isinstance(p, (_Single, _Tilde)): out.append(p); continue  # _by_letters
+        home = str(p).startswith('~') and _home_set()
         if not _AT or not p or '://' in p or set(p) & set('$`') or os.path.isabs(_expand(p)) and not home: out.append(p); continue
         where = None if home or moved else _here()
         out.append(_Unplaced(p) if where is None else p if where == _CWD[0] else os.path.join(where, _expand(p)))
@@ -548,3 +617,52 @@ def _launch_files(words, stripped, found):
     keys = [k for k in keys if not any(kind == 'secret' and _names([k]) in t for kind, t in found)]
     if log and log not in keys: return ([_hit('secret', '讀取 ' + _names(keys))] if keys else []) + _redirect_hits([], [log])
     return [_hit('secret', '讀取 ' + _names(keys))] if keys else []
+
+
+# ---- a line's text taken apart once: every command, variable and folder of a long line asked for the whole line again
+def _once(read, *also):
+    """What read makes of a text alone (and of the settings in also), kept for the next time it is asked; a few hundred texts at most."""
+    held = {}
+    def again(text):
+        key = (text, *(x[0] if x else None for x in also))
+        if key not in held:
+            if len(held) > 500: held.clear()
+            held[key] = read(text)
+        return held[key]
+    return again
+
+
+def _split_whole(command):
+    parts, clear = _split_text(command); return parts, clear, _PIPED[0], _JOINS[0]
+
+
+_split_text, _without_inner, _no_heredocs = _split, _once(_without_inner), _once(_no_heredocs)
+_split_held = _once(_split_whole, _MARKED, _AS_ONE, _LINES, _BEFORE)  # _LINES: the line typed says whether a quoted $ is a letter (_literal)
+
+
+def _split(command):
+    """_split_text, each caller given lists of its own; _PIPED and _JOINS are set as if it were read again."""
+    parts, clear, piped, joins = _split_held(command)
+    _PIPED[0], _JOINS[0] = set(piped), list(joins)
+    return [list(p) for p in parts], clear
+
+
+# ---- a line that takes too long to read is refused
+READ_LIMIT = 20  # seconds for reading one call, the wait for the user's answer not counted: with that wait (660) well inside every hook's own limit (720)
+TOO_LONG = '這個動作太長，Zook 的安全檢查讀不完，所以擋下了。也可能是電腦正忙，請再試一次，或分成幾個較短的指令。'
+
+
+def _too_long(*_):
+    sys.stderr.write(TOO_LONG + '\n'); sys.stderr.flush()
+    os._exit(2)
+
+
+def limit_reading(refuse=_too_long, seconds=READ_LIMIT):
+    """Reading one call ends within so many seconds in all, or it is refused: a CLI may run the tool when its hook runs out of time."""
+    asks = globals()['ask']
+    def asked(*given):
+        left = signal.setitimer(signal.ITIMER_REAL, 0)[0]
+        try: return asks(*given)
+        finally: signal.setitimer(signal.ITIMER_REAL, max(left, 0.001))  # goes on from where it stopped
+    globals()['ask'] = asked
+    signal.signal(signal.SIGALRM, refuse); signal.setitimer(signal.ITIMER_REAL, seconds)

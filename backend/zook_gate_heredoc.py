@@ -10,6 +10,7 @@ OWN_PROGRAMS = SYSTEM_PROGRAMS + ('/usr/local/bin/', '/opt/homebrew/bin/')
 AROUND = {'cd', 'mkdir', 'echo', 'printf', 'ls', 'pwd', 'true', 'qlmanage', 'file', 'unzip', 'zipinfo', 'soffice', 'libreoffice', 'sips',
           'wc', 'stat', 'du', 'textutil', 'pdftotext', 'mdls', 'shasum', 'md5'}  # what may sit beside a file written: looks at it, never runs it
 WRITTEN = re.compile(r'(?i)[^/]*[^./][^/]*\.(?:py|js|mjs|cjs|ts|rb|pl|php|lua|r|swift|csv|tsv|txt|md|json|html|css|xml|svg|ya?ml)')  # a plain file: never .zshrc, Makefile, x.sh, x.command
+PROGRAM_FILE = re.compile(r'(?i)\.(?:py|js|mjs|cjs|ts|rb|pl|php|lua|r|swift)$')
 # on a line of the shell around it: what may hand the text on to a shell, run the file written, or make the program's name another
 # program (a function, an alias, PATH, a grouping whose output is piped): then nothing is taken as one action
 NOT_SURE_LINE = re.compile(r'''[\\`#|(){}=$*?\[\]]|(?:^|[\s;&])(?:(?:[^\s;&]*/)?(?:sh|bash|zsh|dash|ksh|fish|csh|tcsh)|eval|source|\.|exec|alias|function|hash|enable|command|builtin|xargs|parallel|env|sudo|doas|osascript|chmod)(?=[\s;&]|$)''')
@@ -50,7 +51,7 @@ def _heredoc_owner(line, op):
         full = _expand(w)
         if set(w) & set('$`*?[]{}') or '..' in w or full.startswith('//') or full != '/dev/null' and any(x.lower().startswith('/dev') for x in (full, os.path.realpath(full) if os.path.isabs(full) else '')): return None
         if not WRITTEN.fullmatch(os.path.basename(full)) or re.search(r'/\.git/|/Launch(?:Agents|Daemons)/|/\.config/|/\.ssh/', full): return None  # .zshrc, Makefile, a hook: run later by something else
-        if sum(x.count(os.path.basename(full)) for x in _OUTER[0]) > 1 and not _run_by_program(os.path.basename(full)): return None
+        if not _NOTE[0] and sum(x.count(os.path.basename(full)) for x in _OUTER[0]) > 1 and not _run_by_program(os.path.basename(full)): return None
     prog, args = os.path.basename(stripped[0]), stripped[1:]
     if prog == 'cat': return ('cat', written[0]) if not args and len(written) == 1 and '&' not in text else None  # cat >&1 > f: to the output too
     program = prog in INTERPRETERS or re.fullmatch(r'python[23]?(\.\d+)?', prog)
@@ -58,6 +59,7 @@ def _heredoc_owner(line, op):
     return (prog, written[0] if written else '') if ok else None
 
 
+_NOTE = ['']  # the file, while a line that only writes it with cat > f <<'END' is read as one action (#461): _written_alone has read every other command
 _OUTER = [[]]  # the lines of the shell around the here-documents of the line being read
 
 
@@ -106,9 +108,9 @@ def _program_texts(command):
     try: who = [_heredoc_owner(line, m) for line, m, _ in owned]
     finally: _OUTER[0] = []
     if None in who: return None
-    if any(w[0] == 'cat' and not re.search(r'(?i)\.(?:py|js|mjs|cjs|ts|rb|pl|php|lua|r|swift)$', w[1] or '') for w in who): return None  # a note, a list,
+    if not _NOTE[0] and any(w[0] == 'cat' and not PROGRAM_FILE.search(w[1] or '') for w in who): return None  # a note, a list,
     # a page written (cat > report.md): never run, read exactly as main (its words are no program's)
-    if any(w[0] == 'cat' for w in who):  # a file written: every other command only looks at it or is an interpreter (make, open, at, git: as main);
+    if not _NOTE[0] and any(w[0] == 'cat' for w in who):  # a file written: every other command only looks at it or is an interpreter (make, open, at, git: as main);
         for line in [x for k, x in enumerate(lines) if not any(a <= k <= b for a, b in spans)]:  # every other command on the line: only cd, mkdir, echo … or a program run by an interpreter (make, open, at, git: as main)
             for part in _split(line)[0]:
                 stripped = _strip(_redirects(part)[0]); prog = os.path.basename(stripped[0]) if stripped else ''
@@ -126,15 +128,16 @@ LEAD_LINE = re.compile(r'''[ \t]*(?:(?:cd|mkdir[ \t]+-p)[ \t]+(?:[\w./~@+,:=-]+|
 LIKE_FORMULA = '%s（可能只是 Excel 公式裡的 $B2 這類儲存格，請確認）' % LABELS['secret']
 
 
-_FOLD = [None, ()]  # (the line, the places of its keys said as maybe a formula) as the card's words read it: the measured reading folds the same
+_FOLD = {}  # by _BEFORE: (the line, the places of its keys said as maybe a formula) as the card's words read it: the measured reading folds the same
 
 
 def _formula_words(command, found):
     """main's hits, every kind kept: the keys main asked only for where a variable points, when that variable is a cell's $ of an Excel
     formula ('=$B2<$C2') in the text of a plain python3 - <<'PY', are said once, in plain words: a sheet of formulas is one card, not
     one per cell (refused). The same places are folded on both readings (decide() compares them), so they never differ."""
-    if _PLAIN[0]: _FOLD[:] = [command, _formula_keys(command, found)]
-    at = _FOLD[1] if _FOLD[0] == command else _formula_keys(command, found)
+    if _PLAIN[0]: _FOLD[_BEFORE[0]] = command, _formula_keys(command, found)
+    line, at = _FOLD.get(_BEFORE[0]) or (None, ())
+    if line != command: at = _formula_keys(command, found)
     if not at or any(n >= len(found) or found[n][0] != 'secret' for n in at): return found
     out = [(k, LIKE_FORMULA if n == at[0] else t) for n, (k, t) in enumerate(found) if n == at[0] or n not in at]
     if len(out) < len(found): _MERGED[0] = True  # made one card only so: never 總是同意
@@ -258,7 +261,7 @@ def _read_once(command):
     """_command_boundaries(command, 0), read once a decide() for each wording: main's reading and the one with a here-document's text as
     one action start from the same reading (a sheet of formulas is read as fast as main)."""
     if _SEEN[0] is None: return _command_boundaries(command, 0)
-    key = (command, _PLAIN[0])
+    key = (command, _PLAIN[0], _BEFORE[0])
     if key not in _SEEN[0]: _SEEN[0][key] = _command_boundaries(command, 0)
     return list(_SEEN[0][key])
 
@@ -272,7 +275,8 @@ def _one_text(command, found):
     plus one; when what the text does cannot be read, exactly what main found. Every key main found stays (an Excel formula's
     '=$B2<$C2' too: only its words are plain, in command_boundaries)."""
     read = _program_texts(command)
-    hits, runs = (read and _code_hits(read[1])) or (None, False)
+    note = read and _NOTE[0] and not any(PROGRAM_FILE.search(f) for f in (read[1][0][1], _NOTE[0]))  # a page, a list, a table: its words are no program's
+    hits, runs = ([], False) if note else (read and _code_hits(read[1])) or (None, False)
     if hits is None: return found, ''  # its text not read: every key main found stays
     lean, texts = read
     outer = _command_boundaries(lean, 0)  # what the line does without that text
@@ -287,7 +291,7 @@ def _one_text(command, found):
             if keep <= 0: continue
             keep -= 1
         out.append(hit)
-    said = ['寫入檔案 %s（%d 行）' % (_names([f]), len(body)) if who == 'cat' else '執行 %s 程式（%d 行）' % (who, len(body)) for who, f, body in texts]
+    said = ['寫入檔案 %s（%d 行）' % (_names([_NOTE[0] or f]), len(body)) if who == 'cat' else '執行 %s 程式（%d 行）' % (who, len(body)) for who, f, body in texts]
     if runs and not any(k == 'unclear' for k, _ in out): out.append(_hit('unclear', '（程式可能執行其他指令）'))
     said = '%s：%s%s%s' % (LABELS['unclear'], '、'.join(said), '，程式可能執行其他指令' if runs else '', '，Zook 沒有逐行確認內容' if whole > MAX_ACTIONS else '')
     return out + [h for h in hits if h not in out], '' if rest or not (runs or whole > MAX_ACTIONS) else said  # otherwise main's words
@@ -296,11 +300,54 @@ def _one_text(command, found):
 LEAD_ALONE = re.compile(r'''[ \t]*(?:(?:cd|mkdir[ \t]+-p)[ \t]+(?:[\w./~@+,:=-]+|'[^'\n]*'|"[^"$`\\\n]*")(?:[ \t]*&&[ \t]*|[ \t]*$))*''')  # blank, cd …, mkdir -p …
 
 
+# The one form of a file written alone (#461), read on the line as it is written, from its start; every other way of writing it is refused as before.
+ONE_WORD = r"""(?:[\w./~@+,:=-]+|'[^'"&;|<>$`\\\x00-\x1f\x7f]+'|"[^'"&;|<>$`\\\x00-\x1f\x7f]+")"""  # plain, or all of it in one pair of quotes
+LEAD_STEP = re.compile(r'(cd|mkdir[ \t]+-p)[ \t]+(%s)[ \t]*&&[ \t\n]*' % ONE_WORD)
+PLAIN_CAT = re.compile(r"""cat[ \t]*(?:>[ \t]*(%s)[ \t]*<<(-?)[ \t]*(?:'([\w.-]+)'|"([\w.-]+)")|<<(-?)[ \t]*(?:'([\w.-]+)'|"([\w.-]+)")[ \t]*>[ \t]*(%s))[ \t]*\n""" % (ONE_WORD, ONE_WORD))
+LOOKS = re.compile(r'[ \t]*(?:(?:echo|ls|pwd|true|file|wc|stat|du|mdls|shasum|md5)(?:[ \t]+%s)*[ \t]*(?:(?:&&|;)[ \t]*|$))*' % ONE_WORD)  # after it: only these of AROUND, which open it for nothing else
+RUN_LATER = re.compile(r"""(?i)/\.(?!(?:zook-scratch|scratch|cache/ai-scratch)/)|/Library/(?:Launch(?:Agents|Daemons)|Application Scripts|Services|Scripts|StartupItems|Python)/|/(?:AutoLaunch|(?:site|dist)-packages|Code/User)/
+|/(?:package\.json|(?:tasks|launch)\.json|conftest\.py|(?:site|user)customize\.py|[^/]*\.config\.[a-z]+)$""".replace('\n', ''))  # run or read by something else later: .git, .vscode, .ipython, .hammerspoon …
+
+
+def _plain_place(word):
+    """A folder or file as the shell reads this one word, an @ before it kept (_expand takes it off, for curl); None when it is not plain."""
+    mark = word[:1] if word[:1] in ('"', "'") else ''
+    name = word[1:-1] if mark else word
+    if not name or name != name.strip() or set(name) & set('$`\\\'"') or name[0] in '-+=' or name[0] == '~' and (mark or name[1:2] not in ('', '/')): return None
+    return os.path.expanduser(name) if name[0] == '~' else name
+
+
+def _written_alone(command, home):
+    """The file, for the card, when the line does nothing but write it, one plain file, with cat > f <<'END' (its marker in quotes) and look at
+    it (#461): before it only cd … && and mkdir -p … &&; after it only LOOKS; and it is no key, setting, hook or check, nor
+    run by something later. '' when not, and when the folder or the file it leads to is not known for sure."""
+    if _cdpath(command): return ''
+    place, at = home or os.getcwd(), re.match(r'[ \t\n]*', command).end()
+    while step := LEAD_STEP.match(command, at):
+        at = step.end(); to = _plain_place(step.group(2))
+        if to is None: return ''
+        if step.group(1) == 'cd': place = os.path.join(place, to)
+    m = PLAIN_CAT.match(command, at); named = m and _plain_place(m.group(1) or m.group(8))
+    if not named: return ''
+    word = m.group(3) or m.group(4) or m.group(6) or m.group(7); lines = command[m.end():].split('\n')
+    end = next((k for k, x in enumerate(lines) if (x.lstrip('\t') if m.group(2) or m.group(5) else x) == word), None)
+    if end is None or any(not LOOKS.fullmatch(x) for x in lines[end + 1:]): return ''
+    full = os.path.normpath(os.path.join(place, named)); real = os.path.realpath(full)  # a link: what is written is the file it leads to
+    if re.search(r'''[$`\\'"*?\[\]{}\x00-\x1f\x7f]|/~|\s$''', full + real) or GLUED in real: return ''  # the card would read it otherwise than the disk does
+    if not WRITTEN.fullmatch(os.path.basename(real)) or os.path.islink(real) or os.path.exists(real) and (not os.path.isfile(real) or os.stat(real).st_nlink > 1): return ''
+    if any(check(x) for x in (full, real) for check in (_secret_path, _guard_path, _system_path, RUN_LATER.search)): return ''
+    return re.sub(r'^/private(?=/(?:tmp|var)/)', '', real)
+
+
 def _merged_card(tool, data, home):
     """The card of a line main refuses as too much for one card, read with its here-document's text as one action (#415); None (main's
-    refusal stands) unless the line is exactly one plain python3 - <<'PY' text: before it only blank lines, cd and mkdir -p; after it only
-    commands that look at what it made (AROUND); and every item of the line read without that text, as main reads it, is on the card."""
+    refusal stands) unless the line only writes one plain file (_written_alone) or is exactly one plain python3 - <<'PY' text: before it only
+    blank lines, cd and mkdir -p; after it only commands that look at what it made (AROUND); and every item of the line read without that text, as main reads it, is on the card."""
     command = data.get('command') if isinstance(data, dict) else None
+    if isinstance(command, str) and len(_read_once(command)) > MAX_ACTIONS and (alone := _written_alone(command, home)):
+        _NOTE[0] = alone
+        try: return _as_one(tool, data, home, _program_texts(command))
+        finally: _NOTE[0] = ''
     texts = _program_texts(command) if isinstance(command, str) else None
     if not texts or len(texts[1]) != 1 or texts[1][0][1] or not re.fullmatch(r'python3(?:\.\d+)?', os.path.basename(texts[1][0][0] or '')): return None
     lines = texts[0].split('\n'); at = [n for n, x in enumerate(lines) if '<<' in x]
@@ -310,6 +357,12 @@ def _merged_card(tool, data, home):
         for part in _split(line)[0]:
             stripped = _strip(_redirects(part)[0])
             if part and not (stripped and os.path.basename(stripped[0]) in AROUND - {'cd', 'mkdir'}): return None
+    return _as_one(tool, data, home, texts)
+
+
+def _as_one(tool, data, home, texts):
+    """The card with the here-document's text as one action; None when it cannot be read so, or does not hold every item of the line around it."""
+    if not texts or len(texts[1]) != 1: return None
     _HEREDOC[0] = True
     try: again = _verdict(tool, data, home)
     finally: _HEREDOC[0] = False

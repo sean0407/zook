@@ -185,6 +185,21 @@ def _marked(text):
     return GLUED in text and bool(_LINES) and ('$ZOOKSUB' in text or next(x for x in text.split('/') if GLUED in x).strip(' "\'') not in _LINES[0])
 
 
+class _Found(str):
+    """A path the disk gave (a link followed, a wildcard's match, a folder's list): its $, ` or ~ is a letter of the name, never read again."""
+
+
+def _found(path):
+    return _Found(path) if not _BEFORE[0] and (set(path) & set('$`~\'"') or path != path.strip() or path[:1] == '@') else path
+
+
+def _unfilled(path, as_is):
+    """_abs of a file tool's path; one with a $ or ` is also put in as_is, under it: the place no shell has read (~ alone is the home folder)."""
+    full = _abs(path)
+    if set(path) & set('$`') and '://' not in path and not isinstance(path, _Found): as_is[full] = _Found(os.path.join(_CWD[0], os.path.expanduser(path) if path[:1] == '~' else path))
+    return full
+
+
 def _where_plain(path):
     """Where a file is, whole, in plain words (#234): a variable set on the same line is shown as what it holds, one set elsewhere says
     so; this Bot's own folders and the Mac's temporary folder are named, not spelled out; a linked folder on the way is followed."""
@@ -192,6 +207,8 @@ def _where_plain(path):
         head = str(path).strip('"\'').split(GLUED)[0].rpartition('/')[0]
         return ('「%s/」底下' % mid(head, 60) if head and not set(head) & set('$`') else '') + '指令執行時才知道的位置'
     if isinstance(path, _Unplaced): return '「%s」（資料夾要執行時才知道）' % mid(str(path).strip('"\''), 60)
+    if isinstance(path, _Found): return _place_said(path)
+    if path and (said := _by_letters(path)): return said
     text = str(path or '').strip('"\'').replace('\\$', '$')  # \$ inside sh -c "…" is a $ once the inner shell reads it
     if '$' in text or '`' in text:
         known = None if '$ZOOKSUB' in text else _resolve(text)  # what $( … ) prints is not known here
@@ -204,10 +221,44 @@ def _where_plain(path):
         text = known
     if text.lower().startswith('file://'): text = _file_url(text)
     elif '://' in text: return _host(text) or '網址'
-    full = os.path.normpath(_abs(text))
+    return _place_said(_abs(text))
+
+
+AS_NAMED = {'rm', 'mv', 'cp', 'cat', 'echo', 'printf', 'tee', 'touch', 'mkdir', 'rmdir', 'ln', 'trash', 'unlink'}  # they take a name as it is; ssh, npm or a program may read ~ themselves
+
+
+def _as_named(*also):
+    f, n = _at(); return bool(f) and (_redirects(f['parts'][n])[0] or ['echo'])[0] in AS_NAMED | set(also)
+
+
+def _by_letters(path):
+    """The place of a word that is a name letter by letter ('$A/b', '~/a'), or that it is known only when the line runs; None for any other word."""
+    f, n = _at(); named = _as_named('cd', 'pushd') if isinstance(path, _Single) else _as_named()
+    if f and isinstance(path, _Tilde) and _is_text(f['parts'][n], f['own']): return None  # a program's text: it may read ~ itself
+    if not isinstance(path, _Tilde) and not (isinstance(path, _Single) and (named or _as_named('curl'))): return None  # awk '{print $1}' a: not each word is a file
+    if isinstance(path, _Tilde) and not isinstance(path, _Literal) and set(path) & set('$`'): return '指令裡變數指到的位置'
+    if not named: where = None
+    else: where = _CWD[0] if os.path.isabs(path) else None if _elsewhere(_AT[-1]) else _here()
+    return mid(_place_said(os.path.join(where, str(path))), 120) if where else '「%s」（資料夾要執行時才知道）' % mid(path, 60)
+
+
+def _place_said(full):
+    full = os.path.normpath(full)
     full = os.path.join(os.path.realpath(os.path.dirname(full)), os.path.basename(full)) if os.path.basename(full) else full
     home = next((h for h in (HOME, os.path.realpath(HOME)) if full == h or full.startswith(h + os.sep)), '')
     if home and full == home: return '家目錄'
     if home and any(under_plain(home, x) for d in _accounts_folder() for x in (d, os.path.realpath(d))) and any(under_plain(HOME + full[len(home):], d) for d in SECRET_DIRS if not d.endswith('/Keychains')):
         return '~' + full[len(home):]  # an extra Antigravity account's home (#442): ~/.ssh as the command says it; its own keychain and sign-in are Zook's data
     return _place(full) or ('~' + full[len(home):] if home else _place(full, temp=True) or full)  # never cut short: the card shows the whole target
+
+
+def _two_readings(tool, data, home, first):
+    """Why a call is refused whose reading in plain words and the one in main's words differ: a file changed between them only when the same
+    reading differs from itself too; otherwise where it goes is known only when it runs ($( … ) in a path), and that is said."""
+    held, _SEEN[0] = _SEEN[0], {} if _SEEN[0] is not None else None  # looked at again, not remembered
+    try: again = boundaries(tool, data, home)
+    finally: _SEEN[0] = held
+    if [k for k, _ in again] != [k for k, _ in first]: return '檔案在檢查時變動了，請再試一次。'
+    text = data.get('command') if isinstance(data, dict) else ''
+    if isinstance(text, str) and set(text) & set('$`'): return '這一步會動到的位置要執行時才知道，Zook 看不出會動到哪裡，所以擋下了。請改成直接寫出完整的位置，不要用變數或 $( … )。'
+    return 'Zook 看不準這一步會動到哪裡，所以擋下了。請分成幾個簡單的指令，並寫出完整的位置。'

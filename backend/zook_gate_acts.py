@@ -208,7 +208,7 @@ def _curl(args, whole):
     if sends and (why := _pattern_said(urls) or _proxy_unread(words)): return [('split', why)]
     if sends and (len(urls) > 1 or len(files) > 1 or '--next' in keys or '-:' in keys):  # several sends in one call: each must be shown on its own
         return [('split', _many_said(urls, files))]
-    where = next((w for w in map(_destination, urls) if w and '$' not in w), VARIED if any('$' in u or GLUED in u for u in urls) else NO_SITE if urls else '')
+    where = next((w for w in map(_host, urls) if w and '$' not in w), VARIED if any('$' in u or GLUED in u for u in urls) else NO_SITE if urls else '')
     through = '' if _TEXT[0] else _proxied(words)
     if sends:
         kind, said = _posted(words, files, where or '網路', whole)
@@ -217,15 +217,15 @@ def _curl(args, whole):
     marks = _file_marks('curl')
     told = CURL_PROXIES | {'-U', '--proxy-user', '--proxy-header', '', '--url', '--url-query', '-H', '--header', '-A', '--user-agent', '-e', '--referer', '-b', '--cookie', '-u', '--user', '--oauth2-bearer', '-Q', '--quote'}
     carried = [v for k, v in words if k in told and v and (_carries(v, whole) or any(m in v and (m != v or k not in ('', '--url')) for m in marks))]
-    return [_hit('send', '到 %s%s（網址或標頭帶入指令讀出的內容）' % (where or '網路', through))] if carried else []
+    return [_hit('send', '%s%s（網址或標頭帶入指令讀出的內容）' % (_sites(urls) if len(urls) > 1 and _PLAIN[0] and not _TEXT[0] else '到 ' + (where or '網路'), through))] if carried else []
 
 
 def _wget(args, whole):
     values, addresses = _wget_words(args); marks = _file_marks('wget')
-    if any(a.startswith(WGET_SEND) for a in args): return [_hit('send', '到 %s' % (VARIED if '$' in _url_hosts(args) else _url_hosts(args) or (VARIED if any(map(_varied, addresses)) else '網路')))]
+    if any(a.startswith(WGET_SEND) for a in args): return [_hit('send', '可能送出資料或檔案內容，' + _sites(args) if _PLAIN[0] and not _TEXT[0] else '到 %s' % (VARIED if '$' in _url_hosts(args) else _url_hosts(args) or (VARIED if any(map(_varied, addresses)) else '網路')))]
     told = addresses + values.get('U', []) + [a for i, a in enumerate(args) if re.match(r'--(?:header|user-agent|referer|user|password|http-user|http-password)\b', a) or i and args[i - 1] in ('--header', '--user-agent', '--referer', '--user', '--password')]
     if all(_host(u) in LOOPBACK for u in addresses) or not any(_carries(v, whole) or any(m in v and m != v for m in marks) for v in told): return []
-    return [_hit('send', '到 %s（網址或標頭帶入指令讀出的內容）' % (_url_hosts(addresses) or VARIED))]
+    return [_hit('send', _sites(addresses) + '（網址或標頭帶入指令讀出的內容）')]
 
 
 def _copies_out(args, name):
@@ -254,11 +254,11 @@ def _uploads(name, args, whole):
         return [_hit('send', ' '.join([name] + [w for w in map(_word, _shown(args, UPLOADERS[name], found)[:2] if found else plain[:2]) if w]))]
     if name == 'aws' and plain[:1] == ['s3'] and plain[1:2] in (['cp'], ['sync'], ['mv']) and plain[-1].startswith(('s3:', '$')): return [_hit('send', '到 %s' % (_host(plain[-1]) or 'aws s3'))]
     if name in HTTP_CLIENTS and '--offline' not in args and (any(re.fullmatch(r'(?i)post|put|patch|delete', a) for a in plain[:2]) or any(re.match(r'[\w.\[\]-]+(?::?=(?!=)|@)', a) for a in plain[1:])):
-        return [_hit('send', '到 %s' % (_url_hosts([a for a in plain if not re.match(r'[\w.-]+:?[=@]', a)]) or '網路'))]
+        return [_hit('send', _sites([a for a in plain if not re.match(r'[\w.-]+:?[=@]', a)], '網路'))]
     if name in HTTP_CLIENTS and '--offline' not in args:  # only fetches, with what was read in the address or a header
         marks = _file_marks(name); told = [a for a in args if _carries(a, whole) or any(m in a and m != a for m in marks)]
         away = [a for a in plain if not re.fullmatch(r'(?i)get|head|options', a) and not re.match(r':\d*(?:/|$)', a) and _host(a) not in LOOPBACK]  # http :3000/x is this Mac
-        if told and away: return [_hit('send', '到 %s（網址或標頭帶入指令讀出的內容）' % (_url_hosts(away) or VARIED))]
+        if told and away: return [_hit('send', _sites(away) + '（網址或標頭帶入指令讀出的內容）')]
     if name in ('lp', 'lpr'): return [_hit('send', '檔案 %s 到印表機' % (_names(_placed(plain[-1:])) or ''))]
     if name in ('shortcuts', 'automator') and (name == 'automator' or plain[:1] == ['run']): return [_hit('unclear', '（捷徑或自動化流程會做什麼，這裡看不到）')]
     return []
@@ -377,19 +377,60 @@ def _more_acts(name, args, plain, whole, depth, found):
     if name in ('zstd', 'unzstd', 'xz') and '--rm' in args or name in ('7z', '7za', '7zz') and '-sdel' in args: out.append(_hit('delete', '（%s 壓縮後刪除原檔）' % name))
     if name == 'osascript' and APPLE_SEND.search(' '.join(args) + (whole if '<<' in whole else '')): out.append(_hit('send', '（用 AppleScript 寄信或傳訊息）'))
     if name == 'osascript' and '<<' in whole and not any(k == 'delete' for k, _ in found) and re.search(r'\bdelete\b|\bmove\b.*\bto trash\b', whole, re.I): out.append(_hit('delete', '（用 AppleScript）'))
-    return out
+    return out + _through_unseen(name, args, found + out)
 
 
 # ---- holding a command line to folders
+def _line_filled(command, words):
+    """These words of a line with what it sets put in, each still one word."""
+    if not any('$' in w for w in words): return words
+    held = _FOLDERS[0]; _LINES.append(command); _FOLDERS[0] = {}
+    try: return _filled(words, False)
+    finally: _LINES.pop(); _FOLDERS[0] = held
+
+
+UPWARD = re.compile(r'(?:^|/)\.[^/]*[*?\[]|^=')  # .*: may be ..; zsh's =ls: where that program is
+
+
+def _loop_items(command, parts, n, name):
+    """What a for loop around the n-th command gives this variable, when each is plain text or a wildcard inside the folder and nothing
+    else on the line may set it (for f in a b; do … > "$f.txt"; done); [] when that is not sure."""
+    if name in SHELL_OWN or '<<' in command or any(w in MAY_SET or w == '.' for p in parts for w in p) or re.search(r'\bprintf\s+-v|\$\{%s(?!\})' % name, command): return []
+    heads, out = 0, []
+    for k, p in enumerate(parts):
+        p = p[next((i for i, w in enumerate(p) if w not in ('do', 'then', 'else', '{', '!')), len(p)):]
+        if p[:3] != ['for', name, 'in']: continue
+        heads += 1; depth, end = 1, k
+        while depth and end + 1 < len(parts):
+            end += 1; first = next((w for w in parts[end] if w not in ('do', 'then', 'else', '{', '!')), '')
+            depth += (first in ('for', 'while', 'until', 'select', 'repeat', 'foreach')) - (first == 'done')
+        if depth or not k < n < end: continue
+        if not p[3:] or any(w[:1] in ('', '/', '~', '=') or '..' in w or set(w) & set('$`\\{}<>') or UPWARD.search(w) for w in p[3:]): return []
+        out += p[3:]
+    return out if len(re.findall(r'(?<![\w$-])(?<!\$\{)%s(?!\w)' % name, command)) == heads else []
+
+
+def _each_target(command, parts, n, words):
+    """The files these words name, once for each item of the loops around them; $$ is a number. One not known stays as it is written."""
+    out = [w if isinstance(w, _Literal) else w.replace('$$', '1') for w in words]
+    for name in dict.fromkeys(x for w in out if not isinstance(w, _Literal) for x in re.findall(r'\$\{?([A-Za-z_]\w*)', w)):
+        items = _loop_items(command, parts, n, name); used = re.compile(r'\$\{%s\}|\$%s(?![\w\[:])' % (name, name))
+        if items and len(items) * len(out) <= 1000: out = [x for w in out for x in ([w] if isinstance(w, _Literal) else dict.fromkeys(used.sub(lambda m: i, w) for i in items))]
+    return out
+
+
 def _command_paths(command):
     """Every file or folder a command line names (its words that look like paths, and where it redirects), for holding it to folders.
     A command that cannot be read is outside, and so is a program given on the line itself (python3 -c, a here-document, a pipe)."""
     unread = ['（無法判讀的指令）']
     parts, clear = _split(_without_inner(command)); piped = _PIPED[0]
     if not clear or _inner(command): return unread
-    found = []
+    found, plain = [], [n for n in ('HOME', 'TMPDIR') if os.environ.get(n) and not re.search(r'(?<![\w$])%s(?![\w])(?!\})' % n, re.sub(r'\$\{?%s' % n, '', command))]  # set or read in again on the line: not where it was
+    def unseen(w): return not isinstance(w, _Literal) and ('`' in w or any(n not in plain for n in re.findall(r'\$\{?(\w+)', w)) or re.search(r'\$(?!\w|\{\w+\})', w))
     for n, argv in enumerate(parts):
         words, read, written = _redirects(argv); given = words
+        targets = _each_target(command, parts, n, _line_filled(command, read + written))
+        if any(map(unseen, targets)) or any(UPWARD.search(w) for w in targets if w not in read + written): return unread  # echo x > "$OUT": where it writes is not known here
         words = _start(words); name = os.path.basename(words[0]) if words else ''
         if words and ('$' in words[0] or name in SHELLS | {'eval'}): return unread
         if name in INTERPRETERS or name.startswith('python'):  # its program is on the line, or comes in on its input
@@ -399,7 +440,7 @@ def _command_paths(command):
         if least and ('$' in least[0] or os.path.basename(least[0]) in SHELLS | {'eval'}): return unread
         lead = given[:len(given) - len(words)]
         started = given[1:] if any(b in LAUNCHERS or b in LAUNCH_SUBS for b in (os.path.basename(_program(w)) for w in lead)) else []  # lockf FILE /x/tool: the tool too
-        for w in words[1:] + least[1:] + started + read + written + [x.split('=', 1)[-1] for x in lead]:
+        for w in words[1:] + least[1:] + started + read + written + targets + [x.split('=', 1)[-1] for x in lead]:
             if w.lower().startswith('file://'): w = _file_url(w)
             if '://' in w: continue
             if name not in ('echo', 'printf') and re.search(r'\$(?!HOME\b|\{HOME\})[\w{]', w): return unread  # where a variable points is not known here

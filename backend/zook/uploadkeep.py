@@ -37,7 +37,7 @@ def upload_bytes(store, meta):
 
 def _safety_names(store):
     """Every id the 還原前 copies still here name, so going back to one finds its attachments; None when one cannot be read now."""
-    known = store.__dict__.setdefault('_safety_ids', {}); kept = [x['name'] for x in backup_list(store) if x['kind'] == 'safety']
+    known = store.__dict__.setdefault('_safety_ids', {}); kept = [x['name'] for x in backup_list(store) if x['kind'] in ('safety', 'sync', 'older')]
     for name in set(known) - set(kept): del known[name]
     for name in kept:
         if name in known: continue

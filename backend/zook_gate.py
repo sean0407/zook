@@ -17,7 +17,7 @@ timeout) is a refusal.
 
 This is a careful reading of what the CLI asked for, not a sandbox: a program written to a file and run later is not read.
 """
-import glob, hmac, json, math, os, re, shlex, shutil, stat, sys, time, urllib.error, urllib.parse, urllib.request
+import glob, hmac, json, math, os, re, shlex, shutil, signal, stat, sys, time, urllib.error, urllib.parse, urllib.request
 
 MAX_INPUT = 4 * 1024 * 1024
 HOME = os.path.expanduser('~')
@@ -49,6 +49,7 @@ _HELD = [False]  # a reply held to folders: $HOME_DIR/a is outside them, as if i
 
 
 def _expand(path):
+    if isinstance(path, _Found): return path
     path = str(path or '').strip().strip('"\'')
     if path.startswith('@'): path = path[1:]  # curl's @file
     if path.startswith('~'): path = os.path.expanduser(path)
@@ -60,6 +61,7 @@ def _expand(path):
 
 
 _CWD = [os.getcwd()]
+_BEFORE = [False]  # read a quoted $ or ~ (a cd's folder, a name), HOME= and an address as before: only to measure whether one card holds the line (_verdict)
 _PIPED = [set()]
 HEREDOC = r'''(?<!<)<<(?!<)-?[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([^\s;&|<>()'"]+))'''  # <<EOF, <<-'END-TEXT': its marker word
 GLUED, TARS = '_glued_', ('tar', 'gtar', 'gnutar', 'bsdtar')  # GLUED: where $( … ) was, inside a word
@@ -68,7 +70,7 @@ _LINES = []  # the command line being read, and the ones around it (bash -c, $( 
 
 def _abs(path):
     p = _expand(path)
-    return p if os.path.isabs(p) else os.path.join(_CWD[0], p)
+    return p if os.path.isabs(p) else type(p)(os.path.join(_CWD[0], p))
 
 
 def _under(path, folders):
@@ -91,7 +93,7 @@ def _accounts_folder():
 def _secret_path(path):
     if not isinstance(path, str) or not path.strip(): return False
     if (os.path.normpath(_abs(path)) + os.sep).startswith(os.path.join(HOME, '.grok', 'bin') + os.sep): return False  # the program itself, not its sign-in
-    return _under(path, SECRET_DIRS + CREDENTIALS + _accounts_folder()) or secret_name(path) or _secret_new(path)  # ~/.s?h/id_* (#439), /System/Volumes/Data/Users/… (#441)
+    return _under(path, SECRET_DIRS + CREDENTIALS + _accounts_folder()) or secret_name(path) or _secret_new(path) or isinstance(path, _Single) and _secret_path(_Found(_abs_single(path)))  # ~/.s?h/id_* (#439), /System/Volumes/Data/Users/… (#441)
 
 
 ATTACHED = re.compile(r'^[0-9A-Za-z]{8}-(.+)$')  # an attachment is kept as 「8 characters of its id」-「the name it was uploaded with」
@@ -183,7 +185,7 @@ def _where_before(path):
 
 def _names(paths):
     if not _PLAIN[0] or _REMOTE[0]: return '、'.join(dict.fromkeys(_where(p) for p in paths if p))
-    return '、'.join(_where(p) for p in dict.fromkeys(p for p in paths if p))  # one line per file named, even when two read alike
+    return '、'.join(said for _, said in dict.fromkeys((p, _where(p)) for p in paths if p))  # one line per file named, even when two read alike, and one for each place the same letters mean ('$F' and "$F")
 
 
 def _word(text):
@@ -195,8 +197,10 @@ def _host(arg):
     """Where a URL or host:path goes: the host only (a password in the URL is never kept)."""
     arg = str(arg or '')
     if '://' in arg:
-        try: return urllib.parse.urlsplit(arg).hostname or ''
+        try: site = urllib.parse.urlsplit(arg)
         except ValueError: return ''
+        doubt = not _BEFORE[0] and (site.netloc.count('@') > 1 or re.search(r'[\\\s]', site.netloc) or '@' in arg.split('://', 1)[1].split('/')[0] and '@' not in site.netloc)  # programs read these in different ways
+        return '' if doubt else site.hostname or ''
     if arg.startswith('-'): return ''
     web = re.match(r'^(?:[^@/\s]+@)?([\w-]+(?:\.[\w-]+)+)(?::\d+)?/', arg)  # example.com/a/b: the site only, never the path
     if web: return web.group(1)
@@ -223,13 +227,8 @@ def _curl_addresses(args):
     return out
 
 
-def _destination(url):
-    """Where one send goes: the site only. A path or query may carry a token (a webhook's address often does), so neither is kept."""
-    return _host(url)
-
-
 def _url_hosts(args):
-    """The sites a curl or wget command talks to: from its addresses only, never from a header or a value."""
+    """The sites a curl or wget command talks to: from its addresses only, never from a header or a value. What a card is measured by (_sites)."""
     hosts = [_host(a) for a in args if '://' in a or re.fullmatch(r'[\w-]+(\.[\w-]+)+(:\d+)?(/\S*)?', a)]
     return '、'.join(dict.fromkeys(h for h in hosts if h))
 
@@ -239,14 +238,17 @@ def _hit(kind, what):
 
 
 # ---- reading a shell command
-def _opens(text):
+def _opens(text, at=0, quote=''):
     """(where each $( … ), <( … ), >( … ) (process substitution) or zsh's =( … ) starts, whether it is inside quotes read for sure: no
-    backslash, $( … ), $'…', backtick, comment or second line; whether it seems in '…', where a shell -c reads it, not this line)."""
-    quote, sure = '', not set(text) & set('\n`') and '$(' not in text and "$'" not in text and not re.search(r'\\(?:[\'"\\]|$)', text)  # a # comment: what follows it never runs
-    for j, c in enumerate(text[:-1]):
+    backslash, $( … ), $'…', backtick, comment or second line; the quote it seems in ('…': a shell -c reads it, not this line)).
+    at, quote: read on from there, inside that quote; from the start all the same when the quotes are read for sure."""
+    sure = not set(text) & set('\n`') and '$(' not in text and "$'" not in text and not re.search(r'\\(?:[\'"\\]|$)', text)  # a # comment: what follows it never runs
+    if sure: at, quote = 0, ''
+    for j in range(at, len(text) - 1):
+        c = text[j]
         if sure and not quote and c == '#' and text[j - 1:j] in ('', ' ', '\t', ';', '&', '|', '('): return  # a comment, read for sure
         if c in '\'"' and quote in ('', c) and (quote == "'" or text[j - 1:j] != '\\'): quote = '' if quote else c
-        elif text[j + 1] == '(' and (c in '$<>' or c == '=' and text[j - 1:j] in ('', ' ', '\t', '\n', ';', '&', '|', '(')): yield j, sure and bool(quote), quote == "'"
+        elif text[j + 1] == '(' and (c in '$<>' or c == '=' and text[j - 1:j] in ('', ' ', '\t', '\n', ';', '&', '|', '(')): yield j, sure and bool(quote), quote
 
 
 def _closing(text, start):
@@ -291,6 +293,8 @@ def _split(command):
     hidden = not set(command) & set('\\`') and "$'" not in command and '$(' not in command and not re.search('[\ue000-\ue0ff]', command)
     plain = command
     if '$' in command and set(command) & set("'\\"): command = _literal_dollars(command)
+    whole = _names_whole(plain) if IN_SINGLE in command and not _BEFORE[0] else ()
+    if '~' in command and not _BEFORE[0]: command = TILDE_QUOTED.sub(lambda m: m.group().replace('~', IN_TILDE), command)
     if hidden:  # ; | & ( ) < > in quotes are text, not where a command ends ('|')
         out, quote = [], ''
         for c in command:
@@ -315,7 +319,7 @@ def _split(command):
         else:
             w = re.sub('[\ue000-\ue0ff]', lambda m: chr(ord(m.group()) - 0xE000), w) if hidden else w  # the text in quotes as it was
             if _MARKED[0] == 'words': w = re.sub('[\ue200-\ue2ff]', lambda m: chr(ord(m.group()) - 0xE200), w)
-            current.append(_Literal(w.replace(IN_QUOTES, '$').replace(IN_SINGLE, '$')) if IN_SINGLE in w else _Quoted(w.replace(IN_QUOTES, '$')) if quoted and IN_QUOTES in w else w)
+            current.append(_tilde(w, whole) if IN_TILDE in w else _literal(w, whole) if IN_SINGLE in w else _Quoted(w.replace(IN_QUOTES, '$')) if quoted and IN_QUOTES in w else w)
     _PIPED[0], _JOINS[0] = piped, joins + [mark]  # which simple commands read what the one before them writes (… | bash)
     return parts, clear
 
@@ -440,11 +444,11 @@ def _without_inner(command):
     the program to run a variable; inside a word it splits the word as before (~/.aws$(…) still reads as ~/.aws), marked."""
     def instead(text, start):  # process substitution: the file name a shell puts there; glued to a word: GLUED, so a name built so is seen
         return '/dev/fd/63' if text[start] in '<>=' else '$ZOOKSUB' if start == 0 or text[start - 1] in ' \t\n;&|(=\'"' else ' %s ' % GLUED
-    out, i = re.sub(r'`[^`]*`', lambda m: instead(command, m.start()), command), 0
+    out, i = re.sub(r'`[^`]*`', lambda m: instead(command, m.start()), command), 0; quote = ''
     while True:
-        start = next((k for k, quoted, single in _opens(out) if k >= i and not quoted and not single), -1)  # in '…': left for bash -c
+        start, double = next(((k, held) for k, quoted, held in _opens(out, i, quote) if k >= i and not quoted and held != "'"), (-1, ''))  # in '…': left for bash -c
         if start < 0: return out
-        out = out[:start] + instead(out, start) + out[_closing(out, start)[0]:]; i = start
+        out = out[:start] + instead(out, start) + out[_closing(out, start)[0]:]; i, quote = start, double  # what is before it is not read again
 
 
 def merged(found):
@@ -593,9 +597,9 @@ def _argv_boundaries(argv, whole, depth):
         starts, reads = roots
         if name == 'find' and ('-delete' in args or any(a in ('-exec', '-execdir', '-ok', '-okdir') and i + 1 < len(args) and os.path.basename(args[i + 1]) in DELETE_COMMANDS for i, a in enumerate(args))):
             found.append(_fit('delete', '（%s）' % _find_words(args), '（find 在 %s 裡找到的檔案）' % (_names(_placed(starts)) or '目前資料夾')))
-        rooted, unknown = _rooted(starts)  # a relative folder from wherever the line's cds led
-        if any(_secret_path(s) for s in rooted + starts): found.append(_hit('secret', '讀取 ' + _names([s for s in rooted + starts if _secret_path(s)])))
-        if reads and not any(map(_secret_main, rooted + starts)) and any(_holds_any(s) for s in rooted): found.append(_hit('secret', '（搜尋 %s，範圍包含%s）' % (_names([s for s in rooted if _holds_any(s)]), _kept_in(rooted))))
+        letters = {_abs(s): s for s in starts if isinstance(s, _Tilde)}; rooted, unknown = _rooted(starts)  # a relative folder from wherever the line's cds led
+        if any(_secret_path(s) for s in rooted + starts): found.append(_hit('secret', '讀取 ' + _names([letters.get(s, s) for s in rooted + starts if _secret_path(s)])))
+        if reads and not any(map(_secret_main, rooted + starts)) and any(_holds_any(s) for s in rooted): found.append(_hit('secret', '（搜尋 %s，範圍%s包含%s）' % (_names([letters.get(s, s) for s in rooted if _holds_any(s)]), '可能' if letters else '', _kept_in(rooted))))
         elif unknown and not any(map(_secret_main, rooted + starts)): found.append(_hit('secret', '（搜尋的資料夾要執行時才知道，可能包含 ~/.ssh 等金鑰資料夾）'))
         if reads and name in GREPS and not any(k == 'secret' for k, _ in found): found += _keys_hit(_search_keys(name, args, rooted))
         if name in GREPS and not any(k == 'secret' for k, _ in found): found += _keys_hit(_every_line_keys(name, argv[1:]))
@@ -645,8 +649,8 @@ def _argv_boundaries(argv, whole, depth):
         elif sends and (why := _pattern_said(urls)): found.append(('split', why))
         elif sends and (len(urls) > 1 or len(files) > 1 or '--next' in args or '-:' in args):  # several sends in one call: each must be shown on its own
             found.append(('split', _many_said(urls, files)))
-        elif sends: found.append(_hit('send', '%s到 %s' % (('檔案 %s ' % _names(files)) if files else '', _destination(urls[0]) or NO_SITE if urls else '網路')))
-    if name == 'wget' and any(a.startswith(WGET_SEND) for a in args): found.append(_hit('send', '到 %s' % (_url_hosts(args) or '網路')))
+        elif sends: found.append(_hit('send', '%s到 %s' % (('檔案 %s ' % _names(files)) if files else '', _host(urls[0]) or NO_SITE if urls else '網路')))
+    if name == 'wget' and any(a.startswith(WGET_SEND) for a in args): found.append(_hit('send', _sites(args, '網路')))
     if name in COPY_OUT and (name in ('sftp', 'ftp') or any(_remote(a) for a in plain)):
         local = [a for a in plain if not _remote(a)] if name in ('scp', 'rsync') else []
         found.append(_hit('send', '%s到 %s' % (('檔案 %s ' % _names(local)) if local else '', '、'.join(dict.fromkeys(_host(a) for a in plain if _remote(a) or name in ('sftp', 'ftp'))) or '其他電腦')))
@@ -705,7 +709,7 @@ def _argv_boundaries(argv, whole, depth):
     bare = (plain or ['.'] * (name in BARE_LISTS)) if (roots is None or name == 'rsync') and (_folders() != [_CWD[0]] or _secret_path(_CWD[0])) else []  # after a cd, a bare name may be in a folder of keys (not a search's words)
     bare += [a for i, a in enumerate(args) if ('$' in a or GLUED in a) and a[:1] != '-' and '://' not in a and not (i and args[i - 1] in ('-m', '--message', '-e', '--regexp', '-t', '--title', '-b', '--body', '-p', '--pattern', '-c', '--command', '-d', '--data', '-H', '--header', '-u', '--user')) and not greps]  # a file named by a variable (not an option's value)
     hits = [x for x in list(map(_secret_any, touched)) + [_secret_any(a, name not in ('echo', 'printf', 'test', '[', '[[', 'export', 'cd', 'pushd', 'chdir', 'ls')) for a in bare] if x]
-    if extra := [h for h in hits if not any(k == 'secret' and _where(h) in {x.split(' ')[-1] for x in t.split('、')} for k, t in found)]: found.append(_hit('secret', _names(extra)))  # a key not on the card yet (cp ~/.ssh/a ~/.s?h/b)
+    if extra := [h for h in hits if not any(k == 'secret' and (_where(h) in {x.split(' ')[-1] for x in t.split('、')} or not _BEFORE[0] and isinstance(h, (_Single, _Tilde)) and any(x.endswith(' ' + _where(h)) for x in t.split('、'))) for k, t in found)]: found.append(_hit('secret', _names(extra)))  # a key not on the card yet (cp ~/.ssh/a ~/.s?h/b)
     found += _more_secret(more, unpacked, found)  # wget -P ~/.ssh … (#494): after every key line main finds
     return _said_there(name, args, found)
 
@@ -757,24 +761,26 @@ def boundaries(tool, data, home=''):
     _CWD[0] = home or os.getcwd()
     if low in SHELL_TOOLS or (isinstance(data.get('command'), str) and low not in READ_TOOLS | WRITE_TOOLS):
         return command_boundaries(data.get('command') or '')
-    paths = [_abs(x) for p in _paths(data) for x in dict.fromkeys([p, _file_url(p) if p.lower().startswith('file://') else p])]  # file:///…/.ssh/config too (#441)
-    if low == 'delete': return [_hit('delete', _names(paths) or '檔案')] + ([_hit('guard', '刪除 ' + _names([p for p in paths if _guard_path(p)]))] if any(_guard_path(p) for p in paths) else [])
+    as_is = {}  # a path with a $: where it is as written, which no shell fills in. Both places are checked, the one as written is named
+    paths = [_unfilled(x, as_is) for p in _paths(data) for x in dict.fromkeys([p, _file_url(p) if p.lower().startswith('file://') else p])]  # file:///…/.ssh/config too (#441)
+    either = lambda check, p: check(p) or p in as_is and check(as_is[p])
+    names = lambda ps: _names([as_is.get(p, p) if _PLAIN[0] else p for p in ps])
+    if low == 'delete': return [_hit('delete', names(paths) or '檔案')] + ([_hit('guard', '刪除 ' + names([p for p in paths if either(_guard_path, p)]))] if any(either(_guard_path, p) for p in paths) else [])
     if low == 'glob' and isinstance(data.get('pattern'), str):  # file:///…/.ssh/* as the file it names too (#494)
-        base, pat = paths[0] if paths else _CWD[0], data['pattern']
-        paths += [x if os.path.isabs(_expand(x)) else os.path.join(base, x) for x in dict.fromkeys([pat] + ([_file_url(pat), urllib.parse.unquote(re.sub(r'(?i)^file://[^/]*', '', pat))] if pat.lower().startswith('file://') else []))]  # ? is a wildcard, not a query
+        paths += _glob_places(paths, data['pattern'], as_is)
     found = []
-    secret = [p for p in paths if _secret_path(p)]
-    if secret: found.append(_hit('secret', '%s %s' % ('讀取' if low in READ_TOOLS else '修改', _names(secret))))
-    if low in ('grep', 'semanticsearch', 'codebasesearch', 'filesearch') and not any(_secret_main(_abs(p)) for p in _paths(data)) and any(_holds_any(p) for p in (paths or [_CWD[0]])):
-        found.append(_hit('secret', '（搜尋 %s，範圍包含%s）' % (_names([p for p in (paths or [_CWD[0]]) if _holds_any(p)]), _kept_in(paths or [_CWD[0]]))))
+    secret = [p for p in paths if either(_secret_path, p)]
+    if secret: found.append(_hit('secret', '%s %s' % ('讀取' if low in READ_TOOLS else '修改', names(secret))))
+    if low in ('grep', 'semanticsearch', 'codebasesearch', 'filesearch') and not any(_secret_main(_abs(p)) for p in _paths(data)) and any(either(_holds_any, p) for p in (paths or [_CWD[0]])):
+        found.append(_hit('secret', '（搜尋 %s，範圍包含%s）' % (names([p for p in (paths or [_CWD[0]]) if either(_holds_any, p)]), _kept_in(paths + list(as_is.values()) or [_CWD[0]]))))
     if low == 'grep' and not found:
         _FOLDERS[0] = {}
-        found += _keys_hit(_tool_keys(data, paths or [_CWD[0]], data.get('output_mode') in ('files_with_matches', 'count') or tool == 'Grep' and 'output_mode' not in data))
+        found += _keys_hit(_tool_keys(data, paths + list(as_is.values()) or [_CWD[0]], data.get('output_mode') in ('files_with_matches', 'count') or tool == 'Grep' and 'output_mode' not in data))
     if low in WRITE_TOOLS:
         for p in paths:
-            if _guard_path(p): found.append(_hit('guard', '修改 ' + _names([p])))
-            elif _system_path(p): found.append(_hit('system', '修改 ' + _names([p])))
-            if _emptied(p, data, low): found.append(_hit('delete', '清空 %s 的內容' % _names([p])))
+            if either(_guard_path, p): found.append(_hit('guard', '修改 ' + names([p])))
+            elif either(_system_path, p): found.append(_hit('system', '修改 ' + names([p])))
+            if either(lambda x: _emptied(x, data, low), p): found.append(_hit('delete', '清空 %s 的內容' % names([p])))
     return found
 
 
@@ -841,13 +847,14 @@ def outside_roots(tool, data, home=''):
         if os.environ.get('ZOOK_GATE_SHELL') != '1' or not isinstance(roots, list): return ['（指令）']
         named = _command_paths(data.get('command') or '')
         return [p for p in named if p.startswith('（') or not _under(p, [str(r) for r in roots if isinstance(r, str) and r])]
-    paths = [_abs(p) for p in _paths(data)]
+    as_is = {}
+    paths = [_unfilled(p, as_is) for p in _paths(data)]
     if low == 'glob' and isinstance(data.get('pattern'), str):  # file:///…/.ssh/* as the file it names too (#494)
-        base, pat = paths[0] if paths else _CWD[0], data['pattern']
-        paths += [x if os.path.isabs(_expand(x)) else os.path.join(base, x) for x in dict.fromkeys([pat] + ([_file_url(pat), urllib.parse.unquote(re.sub(r'(?i)^file://[^/]*', '', pat))] if pat.lower().startswith('file://') else []))]  # ? is a wildcard, not a query
+        paths += _glob_places(paths, data['pattern'], as_is)
+    paths += as_is.values()
     if low in ('grep', 'glob', 'ls', 'listdir', 'list_dir') and not paths: paths = [_CWD[0]]  # its default: where it started
     if not paths and low not in READ_TOOLS | WRITE_TOOLS | {'delete'}: return []
-    return [p for p in (paths or ['（沒有路徑）']) if not (isinstance(roots, list) and _under(re.split(r'[*?\[{]', p)[0] or '/', [str(r) for r in roots if isinstance(r, str) and r]))]
+    return [p for p in (paths or ['（沒有路徑）']) if not (isinstance(roots, list) and _under(type(p)(re.split(r'[*?\[{]', p)[0] or '/'), [str(r) for r in roots if isinstance(r, str) and r]))]
 
 
 def held_refusal(away):
@@ -893,19 +900,24 @@ def _verdict(tool, data, home):
     if not raw: return 'done', (True, '')
     split = [t for k, t in raw if k == 'split']
     if split: return 'done', (False, '%s。請拆成幾個指令，每次一個檔案、一個目的地，讓使用者逐一確認。' % split[0])
-    found = [(k, _cut(t) if k == 'unclear' else t) for k, t in merged(raw)] if _HEREDOC[0] else merged(raw)  # a long 無法判讀 cut short (#415)
-    whole = _MERGED[0] and _HEREDOC[0]
-    _PLAIN[0] = False  # a card too long is measured exactly as before #234: the new words never turn a refusal into a card
-    try: measured = boundaries(tool, data, home)
-    finally: _PLAIN[0] = True
-    if [k for k, _ in measured] != [k for k, _ in raw]: return 'done', (False, '檔案在檢查時變動了，請再試一次。')  # the two readings differ: nothing is asked
-    full = len(raw) > MAX_ACTIONS or any(len(t) > MAX_TITLE for _, t in merged(measured)) if not _HEREDOC[0] else \
-        len(raw) > MAX_ACTIONS or any(len(t) > MAX_TITLE and (k != 'unclear' or '、' in t or '（共' in t) for k, t in merged(measured)) \
+    fit = lambda hits: [(k, _cut(t) if k == 'unclear' else t) for k, t in merged(hits)] if _HEREDOC[0] else merged(hits)  # a long 無法判讀 cut short (#415)
+    found = fit(raw); whole = _MERGED[0] and _HEREDOC[0]
+    _BEFORE[0] = True  # a card too long is measured exactly as before #234: the new words never turn a refusal into a card
+    try:
+        was = boundaries(tool, data, home) if set(str(data)) & set('$~`') else None  # and what two readings differed on then is still refused
+        _PLAIN[0] = False; measured = same = boundaries(tool, data, home); _BEFORE[0] = False
+        if [k for k, _ in same] != [k for k, _ in raw]: same = boundaries(tool, data, home)  # a folder not known asks more than before
+    finally: _PLAIN[0], _BEFORE[0] = True, False
+    if [k for k, _ in same] != [k for k, _ in raw] or was and [k for k, _ in was] != [k for k, _ in measured]: return 'done', (False, _two_readings(tool, data, home, raw))  # they differ: nothing is asked
+    full = max(len(raw), len(measured)) > MAX_ACTIONS or any(len(t) > MAX_TITLE for _, t in merged(measured)) if not _HEREDOC[0] else \
+        max(len(raw), len(measured)) > MAX_ACTIONS or any(len(t) > MAX_TITLE and (k != 'unclear' or '、' in t or '（共' in t) for k, t in merged(measured)) \
         or any(len(t) > MAX_TITLE and ('、' in t or '（共' in t) for k, t in merged(raw) if k == 'unclear') \
-        or any(k == 'unclear' and len(m) > MAX_TITLE and len(f) > MAX_TITLE for (k, f), (_, m) in zip(found, merged(measured))) \
+        or any(k == 'unclear' and len(m) > MAX_TITLE and len(f) > MAX_TITLE for (k, f), (_, m) in zip(found, merged(same))) \
         or len(set(t for _, t in found)) < len(set(t for _, t in merged(raw))) \
         or any(set(t) & set('*?[') for t in [was for (_, t), (_, was) in zip(found, merged(raw)) if t != was])  # cut short alike, or a wildcard
-    if full: return 'full', (False, '這一步同時要做 %d 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。' % len(raw))
+    long = (False, '這一步同時要做 %d 件需要核准的事，或目標太長，一張核准卡放不下。請分成幾個較小的步驟，一次一件，讓使用者逐一確認。' % len(raw))
+    if full: return 'full', long
+    if was is not None and found != (old := fit(was)) and any(len(' '.join(t.split())) > MAX_TITLE for _, t in found + old): return 'done', long  # said in new words, and too long in either: no such card is shown (runtime.py)
     return 'ask', found, whole
 
 
@@ -935,6 +947,7 @@ def main():
     answer. Exits 2 on any failure, and the hook is set to block on failure too."""
     raw, marked = b'', False
     try:
+        limit_reading()
         raw = sys.stdin.buffer.read(MAX_INPUT + 1)
         if len(raw) > MAX_INPUT: raise ValueError('too large')
         event = json.loads(raw.decode('utf-8'))

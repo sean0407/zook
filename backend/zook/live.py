@@ -59,7 +59,8 @@ class LiveCli:
         self.lock = threading.Lock(); self.err = bytearray(); self.cost = 0.0; self.reading = False
         self.writes = queue.Queue()  # one writer, so messages reach the CLI in the order they were sent
         self.proc = popen(args, cwd, env) if popen else subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, cwd=str(cwd), env=dict(env, PWD=str(cwd)))  # PWD too: some CLIs take it as their folder
-        for target in (self._write, self._read_err): threading.Thread(target=target, daemon=True).start()
+        self.readers = [threading.Thread(target=self._read_err, daemon=True)]  # what is still being read once it has ended (LiveTurn.result)
+        for thread in self.readers + [threading.Thread(target=self._write, daemon=True)]: thread.start()
 
     def alive(self): return self.proc.poll() is None
 
@@ -106,12 +107,12 @@ class LiveCli:
             try: self.proc.stdin.write(data); self.proc.stdin.flush()
             except (OSError, ValueError): turn.done.set(); return
 
-    def begin(self, job_id, prompt, limit, on_output):
-        turn = LiveTurn(self, limit, on_output, prompt)
+    def begin(self, job_id, prompt, limit, on_output, gate=None):
+        turn = LiveTurn(self, limit, on_output, prompt, gate)
         with self.lock: self.turn, self.job_id = turn, job_id
         del self.err[:]; self.turns += 1; self.used = time.monotonic()
         if not self.reading:  # only now: whatever it prints at startup belongs to this first message
-            self.reading = True; threading.Thread(target=self._read, daemon=True).start()
+            self.reading = True; self.readers.append(threading.Thread(target=self._read, daemon=True)); self.readers[-1].start()
         self.send(live_line(self.kind, prompt), turn, self.turns > 1)
         return turn
 
@@ -125,8 +126,10 @@ class LiveCli:
             if self.turn is turn: self.turn, self.job_id = None, None
         self.used = time.monotonic()
         if (turn.gate or [])[3:]:
-            self.tooled = self.__dict__.get('tooled', False) or bool(turn.gate[3]['calls'])
-            if 'tool' in gate_lines(turn.gate)[0]: self.spoil('這個版本的 Claude 沒有告訴安全檢查是哪一次工具')  # its next reply could not be told apart: a new CLI for each
+            try:
+                self.tooled = self.__dict__.get('tooled', False) or bool(turn.gate[3]['calls'])
+                if 'tool' in gate_lines(turn.gate)[0]: self.spoil('這個版本的 Claude 沒有告訴安全檢查是哪一次工具')  # its next reply could not be told apart: a new CLI for each
+            except Exception: self.spoil('讀不到安全檢查的紀錄')  # never holds up the reply that just ended
 
     def close(self, wait=0):
         """End the CLI and everything it started. With wait, do not return until it is gone (Zook is closing)."""
@@ -148,11 +151,11 @@ class LiveCli:
 
 class LiveTurn:
     """One message to a kept CLI. To the code that waits for a reply it looks like the process and its pipes in one."""
-    def __init__(self, cli, limit, on_output, prompt=''):
+    def __init__(self, cli, limit, on_output, prompt='', gate=None):
         self.cli, self.limit, self.on_output, self.out, self.done, self.finished, self.last = cli, limit, on_output, bytearray(), threading.Event(), False, time.monotonic()
         self.pid = cli.proc.pid; self.echoed = False; self.prompt = prompt; self.unclaimed = False  # an answer came that cannot be told to be this one's
         self.added, self.pending, self.answers, self.kept_bytes = 0, [], [], 0  # messages added during the reply; those the CLI has not read yet; each answer
-        self.gate = live_gate(getattr(cli, 'gate', None), cli.kind, not cli.__dict__.get('tooled'))  # before the message is sent: only what its hook writes from here on is this reply's
+        self.gate = gate or live_gate(getattr(cli, 'gate', None), cli.kind, not cli.__dict__.get('tooled'))  # before the message is sent: only what its hook writes from here on is this reply's
 
     def heard(self, said, sent):
         """Whether the message the CLI repeated is the one sent. Antigravity does not repeat the text, only that it read one."""
@@ -220,7 +223,15 @@ class LiveTurn:
         self.cli.end(self)
         return True
 
-    def result(self): return bytes(self.out), bytes(self.cli.err)
+    def result(self):
+        """Its output and its error output. The two are read apart: why it failed may be read a moment after its last line, so that is waited for."""
+        end = time.monotonic() + 2
+        if not self.finished:  # it ended, or was ended
+            for reader in self.cli.readers: reader.join(max(0, end - time.monotonic()))
+        elif self.cli.kind == 'antigravity' and self.answers:
+            said = parse_cli_output('antigravity', self.answers[-1].decode('utf-8', 'replace'))
+            while (said['isError'] or not said['content']) and time.monotonic() < end and classify_error(said['error'] + '\n' + bytes(self.cli.err).decode('utf-8', 'replace')) == 'unknown': time.sleep(0.05)
+        return bytes(self.out), bytes(self.cli.err)
 
     def lost(self): return not self.finished and not self.out
 
@@ -461,8 +472,9 @@ def live_turn(app, job, provider, kind, args, cwd, env, resume, prompt, on_outpu
             cli.gate = [env.get('ZOOK_GATE_MARK'), env.get('ZOOK_GATE_NONCE'), 0] if env.get('ZOOK_GATE_NONCE') else None  # its own word (gate.py)
             cli.ran = (provider, (job.get('ran') or ['', '', ''])[2] or ''); lives[key] = cli; ids[ident] = cli
         else: job['kept'] = True  # this reply did not have to start the CLI
-        bg_note(store, job, cli.proc, True, cli.cost); store.save()  # where this reply's output starts, on disk before the CLI gets the message (background.py)
-        turn = cli.begin(job['id'], prompt, MAX_CLI_OUTPUT, on_output)
+        gate = live_gate(cli.gate, kind, not cli.__dict__.get('tooled'))
+        bg_note(store, job, cli.proc, True, cli.cost, gate, env); store.save()  # where this reply's output and its hook's lines start, on disk before the CLI gets the message (background.py)
+        turn = cli.begin(job['id'], prompt, MAX_CLI_OUTPUT, on_output, gate)
         if (turn.gate or [])[3:]: turn.gate[3]['taken'] = job.get('gateTaken')  # not the number now: the one its access was decided on
         return turn
 

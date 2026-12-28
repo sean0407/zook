@@ -103,6 +103,7 @@
 "gate_perf_realpath_test": 6.8,
 "gate_scratch_test": 2.8,
 "gate_script_file_test": 2.5,
+"gate_takeup_test": 60.0,
 "gate_test": 55.0,
 "git_commit_test": 4.8,
 "gmail_test": 3.8,
