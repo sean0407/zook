@@ -119,6 +119,11 @@ def skills_follow_now(store, found):
 
 
 
+def _key_later(data, item):
+    """A built-in connector whose key cannot be read now: it is set up, only not used until it can."""
+    item.update(needsSetup=False, needsKey=True, keyLater=True); data['_private']['mcp'][item['id']] = dict(transport='stdio', missingKey=KEY_LATER)
+
+
 def inventory_for(store, tokens=True, testing=''):
     """Discovered Skills/MCP minus anything from disabled plugins (also removed from the private config). tokens=False leaves out the
     sign-ins that may have to be renewed over the network: enough to check a Bot's choices, not to run a reply (marked '_light')."""
@@ -133,12 +138,14 @@ def inventory_for(store, tokens=True, testing=''):
     if gmail.get('address') and password:
         data['_private']['mcp'][GMAIL_ID] = dict(transport='stdio', command=sys.executable, args=[str(pathlib.Path(__file__).with_name('gmail_mcp.py'))],
                                                  env={'ZOOK_GMAIL_ADDRESS': gmail['address'], 'ZOOK_GMAIL_PASSWORD': password})
+    elif gmail.get('address') and secret_unread(gmail.get('secretId')): _key_later(data, item)
     else: item['needsSetup'] = True
     data['mcp'].insert(1, item)
     with store.lock: google = dict(store.data['settings'].get('google') or {})
     access = (google_access(store) if tokens else 'light') if google else ''
     data['mcp'].insert(2, {'id': GOOGLE_ID, 'name': 'Google（Gmail、行事曆、雲端硬碟）', 'source': 'builtin', 'transport': 'stdio', 'status': 'configured', 'google': True,
                            'address': google.get('email', ''), 'write': bool(google.get('write')), 'needsSetup': not access, 'needsLogin': bool(google) and google_needs_login(store), 'accounts': google_accounts(store)})
+    if not access and blob_unread(google.get('secretId')): _key_later(data, data['mcp'][2])
     if access and tokens:
         keys.append(access)
         data['_private']['mcp'][GOOGLE_ID] = dict(transport='stdio', command=sys.executable, args=[str(pathlib.Path(__file__).with_name('google_mcp.py'))],
@@ -158,14 +165,17 @@ def inventory_for(store, tokens=True, testing=''):
                 if access: config['headers']['Authorization'] = 'Bearer ' + access; keys.append(access)
             config['noCredentials'] = 'Authorization' not in config['headers']  # nothing to be refused: it has simply never been signed in
         values = connector_values(record); keys += values.values()  # typed into its settings (connkeys.py)
-        waiting = connector_open(config, values) or bool(record.get('secretName')) and not secret  # brought in from a pack: the key has not been pasted yet
+        waiting = connector_open(config, values)
+        waiting = waiting or bool(record.get('secretName')) and not secret  # brought in from a pack: the key has not been pasted yet
         for key, sid in (record.get('moreSecrets') or {}).items():
             value = secret_get(sid) if sid else ''; keys.append(value)
             if value and record['transport'] == 'stdio': config['env'][key] = value
             elif not value: waiting = True
+        later = keys_unread(record) or bool(config.get('noCredentials')) and blob_unread((record.get('oauth') or {}).get('secretId')); waiting = waiting or later
+        if waiting: config['missingKey'] = KEY_LATER if later else KEY_GONE  # never started or reached without its key, or with a mark in its place (runtime.py)
         data['_private']['mcp'][ident] = config
         data['mcp'].insert(3 + own.index(record), {'id': ident, 'name': record['name'], 'source': 'zook', 'transport': record['transport'], 'status': 'configured',
-                            'editable': True, 'config': connector_view(record), 'needsKey': waiting, 'icon': catalog_icon_for_url(record.get('url')) if record['transport'] == 'http' else None,
+                            'editable': True, 'config': connector_view(record), 'needsKey': waiting, 'keyLater': later, 'icon': catalog_icon_for_url(record.get('url')) if record['transport'] == 'http' else None,
                             'canLogin': record['transport'] == 'http' and not record.get('secretName') and not secret,
                             'signedIn': bool(record.get('oauth')) and not oauth_needs_login(store, record['id']),
                             'needsLogin': bool(record.get('oauth')) and oauth_needs_login(store, record['id']), 'accounts': oauth_accounts(record)})

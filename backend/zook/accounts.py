@@ -231,13 +231,13 @@ def _secret_file(account_id):
 
 def _secret_forget(account_id):
     """Drop a cached value, and keep a read that started before this from putting the old value back (secret_get)."""
-    with _secret_lock: _secret_cache.pop(account_id, None); _secret_gen[account_id] = _secret_gen.get(account_id, 0) + 1
+    with _secret_lock: _secret_cache.pop(account_id, None); _secret_failed.discard(account_id); _secret_gen[account_id] = _secret_gen.get(account_id, 0) + 1
 
 
 def secret_set(account_id, value):
     """Store an API key in the macOS Keychain. The key travels on stdin, never on a command line."""
     _secret_forget(account_id)
-    try: _secret_write(account_id, value)
+    try: _secret_write(account_id, value); _secret_hang[0] = 0.0  # read back too: it answers
     except (OSError, subprocess.TimeoutExpired): secret_delete(account_id); raise RuntimeError('無法把金鑰存進鑰匙圈，請確認磁碟還有空間、鑰匙圈沒有鎖住，再試一次。')
     finally: _secret_forget(account_id)  # again once written: a read made while it was being written may hold the old value
 
@@ -250,7 +250,7 @@ def _secret_write(account_id, value):
         with os.fdopen(fd, 'w') as f: f.write(value)
         return
     command = 'add-generic-password -U -s %s -a %s -w %s\n' % (shlex.quote(KEYCHAIN_SERVICE), account_id, shlex.quote(value))
-    p = subprocess.run(['/usr/bin/security', '-i'], input=command.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+    p = subprocess.run(['/usr/bin/security', '-i'], input=command.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=secret_wait())  # connkeys.py
     if p.returncode != 0 or _secret_read(account_id) != value:
         secret_delete(account_id); raise RuntimeError('無法把 API 金鑰存進鑰匙圈。')
 
@@ -258,27 +258,30 @@ def _secret_write(account_id, value):
 _secret_cache, _secret_gen, _secret_lock = {}, {}, threading.Lock()  # Keychain lookups are slow; a value is read once per run and refreshed when it changes.
 
 
-def secret_get(account_id):
+def secret_get(account_id):  # '' also when it cannot be read now: that is not kept, and secret_unread tells the two apart (connkeys.py)
     with _secret_lock:
         if account_id in _secret_cache: return _secret_cache[account_id]
+        if secret_hung(): _secret_failed.add(account_id); return ''
         gen = _secret_gen.get(account_id, 0)
-    value = _secret_read(account_id)
+    began = time.monotonic(); value = _secret_read(account_id)
+    if value is None: return secret_failed(account_id, began)
     with _secret_lock:
+        _secret_failed.discard(account_id); _secret_hang[0] = 0.0  # it answered
         if _secret_gen.get(account_id, 0) == gen: _secret_cache[account_id] = value  # not changed while it was read
     return value
 
 
-def _secret_read(account_id):
+def _secret_read(account_id):  # '' when there is no such item, None when it cannot be read
     if not ACCOUNT_ID.fullmatch(account_id or ''): return ''
     file = _secret_file(account_id)
     if file:
         try: return file.read_text().strip()
-        except OSError: return ''
+        except OSError as exc: return '' if isinstance(exc, FileNotFoundError) else None
     try:
         p = subprocess.run(['/usr/bin/security', 'find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', account_id, '-w'],
-                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
-    except (OSError, subprocess.TimeoutExpired): return ''
-    return p.stdout.decode('utf-8', 'replace').strip() if p.returncode == 0 else ''
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=secret_wait())
+    except (OSError, subprocess.TimeoutExpired): return None
+    return p.stdout.decode('utf-8', 'replace').strip() if p.returncode == 0 else '' if p.returncode == 44 else None
 
 
 def secret_delete(account_id):
@@ -292,7 +295,7 @@ def secret_delete(account_id):
         except OSError: return False
         return True
     try: p = subprocess.run(['/usr/bin/security', 'delete-generic-password', '-s', KEYCHAIN_SERVICE, '-a', account_id],
-                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=secret_wait())
     except (OSError, subprocess.TimeoutExpired): return False
     return p.returncode in (0, 44)  # 44: no such item
 
@@ -311,7 +314,7 @@ def provider_env(provider, account=None):
             settings.write_text(json.dumps({'security': {'auth': {'selectedType': 'gemini-api-key'}}}), encoding='utf-8')
     if account.get('type') == 'key':
         key = secret_get(account['id'])
-        if not key: raise RuntimeError('找不到帳號「%s」的 API 金鑰，請到「各模型使用量」頁重新新增。' % account.get('name', ''))
+        if not key: raise RuntimeError(('暫時讀不到帳號「%s」的 API 金鑰（鑰匙圈鎖住或沒有回應）。金鑰還在，請解鎖鑰匙圈，稍後再試。' if secret_unread(account['id']) else '找不到帳號「%s」的 API 金鑰，請到「各模型使用量」頁重新新增。') % account.get('name', ''))
         for name in ACCOUNT_KEYS.get(provider, ()): env[name] = key
     return env
 
@@ -321,7 +324,7 @@ def account_view(account):
     provider = account['provider']
     item = dict(id=account['id'], name=account['name'], type=account['type'], status='unknown', method='', plan='', email='', workspace='')
     if account['type'] == 'key':
-        item.update(status='logged_in' if secret_get(account['id']) else 'not_logged_in', method='API 金鑰')
+        item.update(status='logged_in' if secret_get(account['id']) else 'unknown' if secret_unread(account['id']) else 'not_logged_in', method='API 金鑰')
         return item
     full = account_status(provider, account)
     item.update({k: full.get(k, '') for k in ('status', 'method', 'plan', 'email', 'workspace')})
@@ -338,6 +341,7 @@ def account_status(provider, account=None):
     item = dict(id=provider, name=s.get('name', provider), installed=bool(path), status='not_installed' if not path else 'unknown', method='', plan='', email='',
                 kind=s.get('kind', ''), custom=bool(s.get('custom')), tools=bool(s.get('tools')), path=path or '', loginNote=s.get('login_note', ''))
     if not path: return item
+    if s.get('custom'): item['keyIssue'] = custom_key_issue(s)  # connkeys.py
     try:
         if s.get('kind') == 'grok':
             p = subprocess.run([path, 'models'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=15)
@@ -366,8 +370,9 @@ def account_status(provider, account=None):
             if s.get('signed_in_file'):  # only whether the CLI has signed in; the file is never opened
                 signed_in = os.path.exists(os.path.expanduser(s['signed_in_file'])) or bool(env.get('GEMINI_API_KEY'))
                 item.update(status='logged_in' if signed_in else 'not_logged_in', method='Google 帳號' if signed_in else '')
+            elif item.get('keyIssue'): pass  # not run with a mark in place of its key
             elif s.get('status'):
-                p = subprocess.run(shlex.split(s['status']), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+                p = subprocess.run(shlex.split(custom_open(s, 'status')['status']), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
                 item['status'] = 'logged_in' if p.returncode == 0 else 'not_logged_in'
             else: item['status'] = 'installed'
         elif provider == 'claude':
@@ -418,7 +423,7 @@ class LoginFlow:
     def __init__(self, provider, args, account=None, failure='登入沒有完成。請重試，或在終端機執行登入指令查看詳細訊息。', kind='', done=None):
         self.provider, self.lines, self.state, self.error = provider, [], 'running', ''
         self.failure, self.kind, self.done = failure, kind, done  # done: run once it succeeded, before that is said; kind: 'install' or 'update' for an install flow (#424: what the toast says)
-        self.started = time.time(); self.lock = threading.Lock()
+        self.started = time.time(); self.lock = threading.Lock(); self.keys = KeysOut(custom_keys(provider))  # connkeys.py: taken out of what it prints
         self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                      env=provider_env(provider, account), start_new_session=True)
         self.reader = threading.Thread(target=self._read, daemon=True); self.reader.start()
@@ -428,7 +433,7 @@ class LoginFlow:
         for raw in iter(self.proc.stdout.readline, b''):
             line = ANSI.sub('', raw.decode('utf-8', 'replace')).strip()
             if line:
-                with self.lock: self.lines = (self.lines + [line[:8000]])[-40:]
+                with self.lock: self.lines = self.keys.add(line)[-40:]
 
     def _watch(self):
         try: code = self.proc.wait(timeout=LOGIN_TIMEOUT)
@@ -706,7 +711,7 @@ def login_args(provider, method):
             hit = next((argv for m, _, argv in s['login'] if m == method), None)
             if not hit: raise ValueError('登入方式無效。')
             return [path] + hit
-        if s.get('login'): return shlex.split(s['login'])
+        if s.get('login'): return shlex.split(custom_open(s, 'login')['login'])
         raise RuntimeError('這個 CLI 沒有設定登入指令。')
     if provider == 'claude':
         if method not in ('claudeai', 'console'): raise ValueError('登入方式無效。')
@@ -758,7 +763,7 @@ def install_args(provider):
     if not s.get('install'): raise RuntimeError('這個提供者沒有設定安裝指令。')
     if s.get('requires') and not P.find_binary(s['requires']):
         raise RuntimeError('需要先安裝 %s 才能安裝這個 CLI。' % {'npm': 'Node.js（npm）'}.get(s['requires'], s['requires']))
-    return ['/bin/bash', '-lc', s['install']]
+    return ['/bin/bash', '-lc', custom_open(s, 'install')['install']]
 
 
 def logout_args(provider):
@@ -835,7 +840,7 @@ def connector_fields(body, existing=None):
 
 def connector_view(record):
     """What the interface may know about a Zook connector: everything except the secret itself."""
-    record = connector_hidden(record)[0]  # nor one typed into its settings (connkeys.py)
+    record = connector_shown(record)  # nor one typed into its settings (connkeys.py)
     return dict(command=record.get('command', ''), url=record.get('url', ''), env=record.get('env') or {},
                 secretName=record.get('secretName', ''), hasSecret=bool(record.get('secretId')),
                 moreSecrets=[dict(name=k, saved=bool(v)) for k, v in sorted((record.get('moreSecrets') or {}).items())])

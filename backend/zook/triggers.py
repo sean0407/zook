@@ -152,9 +152,11 @@ def mail_look(store, state):
     try:
         if gmail.get('address'):
             password = secret_get(gmail.get('secretId')) if gmail.get('secretId') else ''
+            if not password and secret_unread(gmail.get('secretId')): raise KeyLater(KEYS_LATER)
             if not password: raise RuntimeError('Gmail 的應用程式密碼不見了，請重新設定。')
             return mail_look_imap(gmail['address'], password.replace(' ', ''), state if 'uid' in state else {})
         token = google_access(store)
+        if not token and google_unread(store): raise KeyLater(KEYS_LATER)
         if not token: raise RuntimeError('Google 需要重新登入。')
         return mail_look_google(token, state if 'after' in state else {})
     except RuntimeError: raise
@@ -199,6 +201,7 @@ class Triggers:
             elif len(files) > MAX_SEEN: problem = '資料夾裡的檔案太多（超過 %d 個）。' % MAX_SEEN
         elif not backlog:  # mails already found are handed over first: the mailbox is not looked past until they are
             try: new_state, mails = mail_look(store, state)
+            except KeyLater: return  # the Keychain cannot be read now: looked again next time, nothing is noted
             except RuntimeError as exc: problem = str(exc)
         with store.lock:
             item = store.find('schedules', ident)

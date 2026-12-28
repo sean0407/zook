@@ -67,6 +67,10 @@ class Narrow(unittest.TestCase):
     def test_modal_fits_the_screen(self):
         self.assertRegex(CSS, r'\.modal\s*\{[^}]*width:\s*min\(440px,\s*100%\)')
 
+    def test_a_long_name_does_not_push_the_button_of_its_row_off_screen(self):  # tests/e2e/specs/narrow.spec.js looks at it in a browser
+        body = [b for h, b in blocks(CSS) if h == '.dir-body'][-1]
+        self.assertRegex(body, r'grid-template-columns:\s*minmax\(0,\s*1fr\)')
+
     def test_empty_required_field_is_marked(self):
         self.assertRegex(CSS, r'\.modal (input|textarea|select):user-invalid')
 

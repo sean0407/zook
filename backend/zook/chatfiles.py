@@ -275,7 +275,7 @@ class ChatFiles:
         root, fresh, aside = self.chat_root(), self.dir / (CHAT_FOLDER + '.new'), self.dir / (CHAT_FOLDER + '.old')
         if first and self.path.exists():  # the very first time: the data as it was stays on disk under another name, and as a backup
             kept = self.dir / 'swarmr-before-split.json'
-            if not kept.exists(): shutil.copy2(str(self.path), str(kept))
+            if not kept.exists() and not self.keep_aside: shutil.copy2(str(self.path), str(kept))  # not of a backup being put back: that is there already, and may hold keys (connkeys.py)
             if any(messages for _, _, messages, _ in chat_conversations(self.data)):
                 try: backup_write(self, 'safety', self.data)
                 except BackupTooBig: pass  # the copy above is there; Zook opens all the same
