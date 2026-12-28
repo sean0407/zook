@@ -1,0 +1,21 @@
+name: ios
+
+on:  # only when the iPhone App changes; not a required check
+  pull_request:
+    paths: ['ios/**', 'native/remote/RemoteCore.swift', '.github/workflows/ios.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the iPhone App for the simulator, unsigned
+        run: xcodebuild -project ios/ZookMobile.xcodeproj -target ZookMobile -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build

@@ -23,16 +23,20 @@ def mobile_schedule_action(store, schedule_id, action):
     store.save()
 
 
-def mobile_photo(store, body):
-    """Keep one photo sent from the phone as an upload, ready to attach to a message."""
+def mobile_photo(store, body, device=None):
+    """Keep one photo sent from the phone as an upload, ready to attach to a message. Written aside first, under a name nobody has been
+    given (sweep_uploads removes one a crash left); it becomes the upload in one step, with the phone's pairing checked under that lock."""
     try: raw = base64.b64decode(body.get('data') or '', validate=True)
     except (ValueError, TypeError): raise ValueError('照片資料無效。')
     kind = '.jpg' if raw[:3] == b'\xff\xd8\xff' else '.png' if raw[:8] == b'\x89PNG\r\n\x1a\n' else ''
     if not kind or len(raw) > MOBILE_PHOTO_BYTES: raise ValueError('照片太大或格式不支援。')
-    upload_id = ID(); folder = store.dir / 'uploads' / upload_id; folder.mkdir(parents=True, mode=0o700)
-    (folder / 'file').write_bytes(raw)
+    upload_id = ID(); root = store.dir / 'uploads'; aside = root / ID()
     meta = dict(id=upload_id, name='照片-%s%s' % (datetime.datetime.now().strftime('%m%d-%H%M%S'), kind), size=len(raw), kind='image', createdAt=NOW())
-    (folder / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False), encoding='utf-8')
+    try:
+        aside.mkdir(parents=True, mode=0o700); (aside / 'file').write_bytes(raw)
+        (aside / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False), encoding='utf-8')
+        with store.lock: device_still(store, device); os.rename(aside, root / upload_id)
+    except BaseException: shutil.rmtree(str(aside), ignore_errors=True); raise
     return meta
 
 
@@ -135,3 +139,102 @@ def remote_device(store, device_id):
     device = next((d for d in store.data.get('remoteDevices', []) if d['id'] == device_id), None)
     if device: device['lastSeenAt'] = NOW()
     return device
+
+
+DEVICE_GONE = '這台裝置尚未配對或已被撤銷。'
+
+
+class DeviceGone(Exception): pass
+
+
+def device_still(store, device):
+    """Lock held, before anything a phone asked for is changed: it may have been revoked while the request waited for the lock.
+    The handler answers 401. device None: the Mac itself."""
+    if device and not remote_device(store, device['id']): raise DeviceGone(DEVICE_GONE)
+
+
+# ---- What a group's work waits for the user to say, on the phone (L8): confirm the plan, answer a decision, go on. Nothing else: 重試,
+# 接受結果, 結束 and every setting stay on the Mac (DEVICE_ALLOWED).
+MOBILE_ACTION_BYTES = 16 * 1024  # one such request
+MOBILE_SPEC = 6000               # characters of one part of a task on the phone
+MOBILE_PLAN = 30000              # characters of a whole plan there; one longer than either is confirmed on the Mac
+MOBILE_ANSWER = 600              # characters of an answer already given
+MOBILE_DOES = {'none': '只讀', 'files': '會改檔案', 'external': '會對外動作'}
+MOBILE_MARKED = ('id', 'n', 'title', 'spec', 'doneWhen', 'assignee', 'suggested', 'kind', 'changes', 'deps', 'gate', 'decisions', 'check', 'parent', 'depth', 'why', 'basis', 'redo', 'feedback', 'question', 'answer')
+MOBILE_MOVED_ON = '群組已經往下進行了，請看過最新的內容再決定。'
+
+
+def mobile_plan(run):
+    """The tasks waiting for 「照這個做」, as task_route counts them."""
+    if not isinstance(run, dict) or run.get('status') != 'running' or not run.get('awaitingConfirm'): return []
+    return [t for t in run.get('tasks') or [] if not t.get('confirmed', True) and t['status'] in ('pending', 'ready', 'waiting') and not t.get('staged')]
+
+
+def mobile_plan_mark(store, run):
+    """What a plan says, in one word, from every word shown and every field that decides how its tasks run (not where they are in line).
+    The phone sends it back, so nothing changed since it was shown is confirmed unseen."""
+    said = [[task_member_name(store, t['assignee'])] + [t.get(k) for k in MOBILE_MARKED] for t in mobile_plan(run)]
+    return hashlib.sha256(json.dumps([run.get('id'), said], ensure_ascii=False).encode('utf-8', 'surrogatepass')).hexdigest()[:32]
+
+
+def mobile_plan_view(store, run):
+    """The plan as the phone shows it, None when none waits. blocked: why it can only be confirmed on the Mac (not every word of it is
+    here, or what a task does is not known); None when the phone may."""
+    left, tasks, unknown = MOBILE_PLAN, [], False
+    for t in mobile_plan(run):
+        said = dict(title=str(t.get('title') or ''), who=task_member_name(store, t['assignee']), doneWhen=str(t.get('doneWhen') or ''), spec=str(t.get('spec') or '')); shown = {}
+        for k, v in said.items(): shown[k] = v[:min(MOBILE_SPEC, left)]; left -= len(shown[k])
+        does = MOBILE_DOES.get(t['changes']) if isinstance(t.get('changes'), str) else None; unknown = unknown or not does
+        tasks.append(dict(shown, id=t['id'], n=t['n'], does=does or '看不出會做什麼', cut=shown != said))
+    blocked = '看不出會做什麼，請到 Mac 上確認。' if unknown else '內容較長，請到 Mac 上看完再確認。' if any(t['cut'] for t in tasks) else None
+    return dict(mark=mobile_plan_mark(store, run), tasks=tasks, blocked=blocked) if tasks else None
+
+
+def mobile_gate_mark(g):
+    """This asking of a decision: 重試 on the Mac opens the same one again (taskcheck.py), and an answer from a screen shown before
+    that, or before its words changed, is not taken."""
+    return hashlib.sha256(json.dumps([g.get(k) for k in ('id', 'createdAt', 'since', 'kind', 'question', 'options', 'tasks')], ensure_ascii=False).encode('utf-8', 'surrogatepass')).hexdigest()[:32]
+
+
+def mobile_gate(g):
+    """A decision as the phone shows it. At the check every TASK_CHECK_EVERY rounds only 繼續: 到此為止 ends the run, on the Mac only."""
+    check = g.get('kind') == 'checkpoint'
+    return dict(id=g['id'], mark=mobile_gate_mark(g), question=g['question'], options=[o for o in g['options'] if o == TASK_GO_ON] if check else g['options'],
+                note='主持人已在上面整理進度和還差什麼。選「繼續」再做下一段；要結束請到 Mac 上選。' if check else '等這個決定的工作：' + '、'.join(str(n) for n in g.get('tasks') or []))
+
+
+def mobile_awaiting(store, group):
+    """What the phone's cards show. An older phone app ignores it."""
+    run = group.get('taskRun') if isinstance(group.get('taskRun'), dict) else {}; paused = group.get('paused')
+    gates = [mobile_gate(g) for g in run.get('gates') or [] if g.get('status') == 'pending'] if run.get('status') == 'running' else []
+    resume = dict(runId=paused['runId'], text=str(paused['why']).split('；')[0].rstrip('。')[:300] + '。' if paused.get('why') else '這次詢問已達回合上限，討論還沒結束。') \
+        if isinstance(paused, dict) and isinstance(paused.get('runId'), str) and group.get('status') != 'running' else None
+    return dict(plan=mobile_plan_view(store, run), gates=gates, resume=resume)
+
+
+def mobile_group_refused(handler, store, group, parts):
+    """Lock held. (status, why) when a paired phone may not do this to the group, None when it may (and always for the Mac itself).
+    Looked at under the lock that makes the change, after device_still: not what its screen shows any more."""
+    if not handler.device or len(parts) < 4 or parts[3] not in ('tasks', 'gates', 'continue', 'stop'): return None
+    if parts[3] == 'stop' and (handler.headers.get('Content-Length') or '0') == '0': return None
+    body = handler.body(MOBILE_ACTION_BYTES)
+    if parts[3] == 'stop' and 'mark' not in body: return None  # the stop button (an older app has only that): whatever runs
+    if parts[3] in ('tasks', 'stop'):
+        plan = mobile_plan_view(store, group.get('taskRun'))
+        if not plan or body.get('mark') != plan['mark']: return 409, '分工已經變了，請看過最新的內容再決定。'
+        if parts[3] == 'tasks' and plan['blocked']: return 409, plan['blocked']
+    if parts[3] == 'gates':
+        item = next((g for g in (group.get('taskRun') or {}).get('gates') or [] if g['id'] == parts[4]), {}) if len(parts) == 5 else {}
+        if item.get('kind') == 'checkpoint' and body.get('answer') != TASK_GO_ON: return 403, '要結束請到 Mac 上選。'
+        if item and body.get('mark') != mobile_gate_mark(item): return 409, '這個決定已經變了，請重新整理，看過最新的內容再選。'
+    if parts[3] == 'continue':
+        if set(body) - {'runId'}: return 403, '這個動作只能在 Mac 上進行。'  # 結束 (discard) forgets what is left
+        shown = (mobile_awaiting(store, group)['resume'] or {}).get('runId')
+        if not shown or body.get('runId') != shown: return 409, MOBILE_MOVED_ON
+    return None
+
+
+def mobile_asked(message):
+    """The questions answered in this reply (choices.py keeps them on the message, on this Mac only), cut to a length for the phone."""
+    kept = [q for q in message.get('asked') or [] if isinstance(q, dict) and all(isinstance(q.get(k), str) and q[k] for k in ('id', 'question', 'answer'))] if isinstance(message.get('asked'), list) else []
+    return [dict(id=q['id'], question=q['question'][:500], answer=q['answer'] if len(q['answer']) <= MOBILE_ANSWER else q['answer'][:MOBILE_ANSWER - 1] + '…') for q in kept[-MAX_QUESTIONS:]]

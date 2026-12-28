@@ -10,6 +10,7 @@ struct ChatView: View {
     @State private var messages: [ChatMessage] = []
     @State private var approvals: [Approval] = []
     @State private var questions: [BotQuestion] = []
+    @State private var awaiting: GroupAwaiting?
     @State private var activity: [ActivityItem] = []
     @State private var running = false
     @State private var activeJob: String?
@@ -40,6 +41,9 @@ struct ChatView: View {
     /// The conversation on the screen and its last message (not one still waiting in line), for the Mac to compare with its open one.
     private var shown: (chat: String, last: String)? { openChat.map { ($0, messages.last { $0.status != "queued" }?.id ?? "") } }
 
+    /// The cards the group waits on, in order.
+    private var waits: [String] { [awaiting?.plan?.mark, awaiting?.resume?.runId].compactMap { $0 } + (awaiting?.gates ?? []).map(\.id) }
+
     var body: some View {
         VStack(spacing: 0) {
             OfflineBanner().padding(.top, model.state == .online ? 0 : 8)
@@ -51,7 +55,10 @@ struct ChatView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
                         if !loaded && api != nil { HStack { Spacer(); ProgressView(); Spacer() }.padding(.top, 40) }
-                        ForEach(messages) { message in Bubble(message: message, showName: kind == .group).id(message.id) }
+                        ForEach(messages) { message in
+                            Bubble(message: message, showName: kind == .group).id(message.id)
+                            ForEach(message.asked ?? []) { AnsweredCard(asked: $0) }
+                        }
                         if kind == .bot, ready, !running, !sending, let last = messages.last, last.role != "user", last.status == "completed", let options = last.options, !options.isEmpty {
                             ChoiceRow(options: options) { option in pick(option) }
                         }
@@ -61,6 +68,15 @@ struct ChatView: View {
                         ForEach(approvals) { approval in
                             ApprovalCard(approval: approval, busy: deciding.contains(approval.id)) { approve in decide(approval, approve) }.id("approval-" + approval.id)
                         }
+                        if let plan = awaiting?.plan {
+                            PlanCard(plan: plan, busy: deciding.contains(plan.mark), confirm: { settle(plan.mark) { try await $0.confirm(plan, group: id) } }, stop: { settle(plan.mark) { try await $0.stop(plan, group: id) } }).id("waits-" + plan.mark)
+                        }
+                        ForEach(awaiting?.gates ?? []) { gate in
+                            GateCard(gate: gate, busy: deciding.contains(gate.id)) { option in settle(gate.id) { try await $0.decide(gate: gate, option, group: id) } }.id("waits-" + gate.id)
+                        }
+                        if let resume = awaiting?.resume {
+                            ResumeCard(resume: resume, busy: deciding.contains(resume.runId)) { settle(resume.runId) { try await $0.resume(resume, group: id) } }.id("waits-" + resume.runId)
+                        }
                         if kind == .group, running, !speaking.isEmpty { Text("\(speaking.joined(separator: "、")) 發言中…").font(.caption).foregroundStyle(.secondary) }
                         Color.clear.frame(height: 1).id("bottom")
                     }
@@ -68,11 +84,12 @@ struct ChatView: View {
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .simultaneousGesture(TapGesture().onEnded { typing = false })   // tapping the conversation puts the keyboard away
-                .onChange(of: messages.last?.id) { _, _ in if approvals.isEmpty { proxy.scrollTo("bottom") } }
-                .onChange(of: messages.last?.content.count) { _, _ in if approvals.isEmpty { proxy.scrollTo("bottom") } }
+                .onChange(of: messages.last?.id) { _, _ in if approvals.isEmpty, waits.isEmpty { proxy.scrollTo("bottom") } }
+                .onChange(of: messages.last?.content.count) { _, _ in if approvals.isEmpty, waits.isEmpty { proxy.scrollTo("bottom") } }
                 .onChange(of: approvals.map(\.id)) { before, now in   // the new card from its first line: what it does is read before its buttons
                     if let card = now.first(where: { !before.contains($0) }) ?? now.first { proxy.scrollTo("approval-" + card, anchor: .top) } else { proxy.scrollTo("bottom") }
                 }
+                .onChange(of: waits) { before, now in if approvals.isEmpty, let card = now.first(where: { !before.contains($0) }) { proxy.scrollTo("waits-" + card, anchor: .top) } }
             }
             if let problem = problem { Text(problem).font(.footnote).foregroundStyle(.red).padding(.horizontal).padding(.top, 4) }
             composer
@@ -164,7 +181,7 @@ struct ChatView: View {
             } else {
                 let view = try await api.group(id)
                 guard model.handler(for: id) == from else { return }
-                messages = view.messages; approvals = view.approvals; running = view.running; speaking = view.speaking
+                messages = view.messages; approvals = view.approvals; running = view.running; speaking = view.speaking; awaiting = view.awaiting
             }
             loaded = true; shownOn = from?.id
             model.markSeen(id, at: seenAt)
@@ -274,6 +291,17 @@ struct ChatView: View {
         Task {
             do { try await api.answer(question.id, text) } catch { problem = error.localizedDescription }
             await refresh(); deciding.remove(question.id)
+        }
+    }
+
+    /// Sends what was pressed on a group's card to the Mac it came from. Refused because the group has moved on (409): the Mac's words are
+    /// shown and the screen is read again.
+    private func settle(_ card: String, _ send: @escaping (ZookAPI) async throws -> Void) {
+        guard ready, let api = api, !deciding.contains(card) else { return }
+        deciding.insert(card); problem = nil; Haptics.tap()
+        Task {
+            do { try await send(api) } catch { problem = error.localizedDescription }
+            await refresh(); deciding.remove(card)
         }
     }
 

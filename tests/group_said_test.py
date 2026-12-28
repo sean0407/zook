@@ -373,7 +373,7 @@ class TasksAndWords(Base):
 
     def test_the_board_says_where_to_decide(self):
         run = m.task_new_run('x', 'h', 'user'); run['awaitingConfirm'] = True; run['gates'] = [dict(id='q', question='選哪個', options=['一', '二'], status='pending')]
-        self.assertEqual(m.task_board_text(self.store, run).count('請到 Mac 上'), 2)
+        self.assertEqual(m.task_board_text(self.store, run).count('請在 Mac 或手機上'), 2)
         run = m.task_new_run('x', 'h', 'user'); run['tasks'] = [dict(id='t', n=1, title='報價', assignee='a', status='stuck', attempts=[])]
         self.assertIn('請到 Mac 上按「重試」', m.task_board_text(self.store, run))
 

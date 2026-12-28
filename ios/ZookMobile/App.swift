@@ -11,7 +11,7 @@ struct ZookMobileApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(model)
-                .onOpenURL { url in if url.scheme == "zook", model.macs.isEmpty { model.pendingCode = url.absoluteString } }   // once paired, another Mac joins only by scanning in 設定
+                .onOpenURL { url in if url.scheme == "zook", model.pairingProblem == nil, model.macs.isEmpty { model.pendingCode = url.absoluteString } }   // once paired, another Mac joins only by scanning in 設定
                 .onChange(of: phase) { _, new in model.scene(active: new == .active, background: new == .background) }
         }
     }
@@ -19,26 +19,28 @@ struct ZookMobileApp: App {
 
 /// The device's pairings, one for each Mac, kept in the iPhone Keychain (this device only, never synced).
 /// The same item as before #414: the one pairing an older phone kept becomes the first in the list (PairingList.decode).
-enum CredentialStore {
-    private static let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "app.zook.mobile", kSecAttrAccount as String: "pairing"]
+struct PhoneKeychain: PairingKeychain {
+    private let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "app.zook.mobile", kSecAttrAccount as String: "pairing"]
 
-    static func load() -> [PairedMac] {
+    func read() -> KeychainRead {
         var q = query; q[kSecReturnData as String] = true
         var out: AnyObject?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return [] }
-        return PairingList.decode(data)
+        switch SecItemCopyMatching(q as CFDictionary, &out) {
+        case errSecSuccess: return (out as? Data).map { .found($0) } ?? .unreadable
+        case errSecItemNotFound: return .missing
+        default: return .unreadable
+        }
     }
 
-    static func save(_ macs: [PairedMac]) {
-        guard !macs.isEmpty else { return clear() }
-        guard let data = PairingList.encode(macs) else { return }
+    func write(_ data: Data) -> Bool {
         // Updated in place: a write that fails (the phone locked meanwhile) leaves the pairings that were there.
-        guard SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary) == errSecItemNotFound else { return }
+        let updated = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        guard updated == errSecItemNotFound else { return updated == errSecSuccess }
         var q = query; q[kSecValueData as String] = data; q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        SecItemAdd(q as CFDictionary, nil)
+        return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
     }
 
-    static func clear() { SecItemDelete(query as CFDictionary) }
+    func remove() -> Bool { [errSecSuccess, errSecItemNotFound].contains(SecItemDelete(query as CFDictionary)) }
 }
 
 /// 「打開時要 Face ID」, kept in the iPhone Keychain (this device only: not synced, not restored to another phone) so it
@@ -85,6 +87,10 @@ final class ChatDraft: ObservableObject {
 final class AppModel: ObservableObject {
     /// The paired Macs, in the user's order (「Mac 優先順序」).
     @Published private(set) var macs: [PairedMac] = []
+    /// The saved pairings are not known: not shown as unpaired, and nothing is paired, changed or deleted meanwhile.
+    @Published private(set) var pairingProblem: PairingProblem?
+    private var startingOver = false   // the user chose 重新配對: the next pairing takes the place of a damaged list
+    private let store = PairingStore(keychain: PhoneKeychain())
     @Published private(set) var states: [String: LinkState] = [:]
     /// All of them together: online while any Mac is.
     @Published var state: LinkState = .connecting
@@ -151,11 +157,22 @@ final class AppModel: ObservableObject {
         let required = LockSetting.load()
         requireFaceID = required
         locked = LockPolicy.lockOnLaunch(required: required)
-        macs = CredentialStore.load()
         lastOnline = UserDefaults.standard.object(forKey: "lastOnline") as? Date
         if ProcessInfo.processInfo.environment["ZOOK_UI_TEST_UNLOCKED"] == "1" { locked = false }   // simulator checks only
         if let code = ProcessInfo.processInfo.environment["ZOOK_UI_TEST_PAIR"] { pendingCode = code }
+        loadPairings()
+    }
+
+    /// Reads the saved pairings and connects; also 「再試一次」, and coming back to the App after they could not be read.
+    func loadPairings() {
+        do { macs = try store.load(); pairingProblem = nil } catch { pairingProblem = error as? PairingProblem ?? .unreadable; return }
         if !macs.isEmpty { connect() }
+    }
+
+    /// 「重新配對」 on damaged pairings, once the user has said so. The damaged list stays until a new pairing is made.
+    func startOver() {
+        guard pairingProblem == .damaged else { return }
+        forgetAll(); startingOver = true; pairingProblem = nil
     }
 
     /// One lasting connection to every paired Mac (the relay says which ones are on).
@@ -198,12 +215,14 @@ final class AppModel: ObservableObject {
     private func learnName(_ id: String) async {
         guard let link = links[id], let named = try? await ZookAPI(link: link).settings().mac, !named.isEmpty,
               let at = macs.firstIndex(where: { $0.id == id }), macs[at].name != named else { return }
-        macs[at].name = named; CredentialStore.save(macs)
+        macs[at].name = named
+        _ = try? store.change { $0.map { var mac = $0; if mac.id == id { mac.name = named }; return mac } }   // not saved now: learned again next time
     }
 
     private func forget(_ id: String) {
         links.removeValue(forKey: id)?.stop(); states[id] = nil; homes[id] = nil; noticeSeqs[id] = nil; heardAt[id] = nil; pins = pins.filter { $0.value.mac != id }
-        macs.removeAll { $0.id == id }; CredentialStore.save(macs)
+        macs.removeAll { $0.id == id }
+        _ = try? store.change { $0.filter { $0.id != id } }   // not saved now: that Mac refuses this phone again next time
         if macs.isEmpty { unpair() } else { updateState(); home = MacChoice.merge(homes, order: order, online: online) }
     }
 
@@ -262,7 +281,8 @@ final class AppModel: ObservableObject {
 
     /// 「Mac 優先順序」.
     func place(_ id: String, at place: Int) {
-        macs = PairingList.placing(id, at: place, in: macs); CredentialStore.save(macs)
+        guard let saved = try? store.change({ PairingList.placing(id, at: place, in: $0) }) else { return }
+        macs = saved; connect()
         home = MacChoice.merge(homes, order: order, online: online)
     }
 
@@ -283,19 +303,27 @@ final class AppModel: ObservableObject {
     }
 
     func pair(code: String) async throws {
+        _ = try store.load(startingOver: startingOver)   // before the code, which works once, is used
         let name = UIDevice.current.name
         let made = PairedMac(credentials: try await ZookLink.pair(code: code, deviceName: name), name: "")
+        let saved = try store.change(startingOver: startingOver) { PairingList.adding(made, to: $0) }
         links.removeValue(forKey: made.id)?.stop(); states[made.id] = nil; noticeSeqs[made.id] = nil   // the same Mac paired again: reconnect with the new keys
-        macs = PairingList.adding(made, to: macs); CredentialStore.save(macs)
+        macs = saved; startingOver = false
         connect()
     }
 
-    /// Unpairs this phone from every Mac.
+    /// Unpairs this phone from every Mac. Pairings that cannot be deleted now are not shown as gone.
     func unpair() {
+        do { _ = try store.change { _ in [] } } catch { pairingProblem = error as? PairingProblem ?? .unreadable; return }
+        forgetAll()
+    }
+
+    /// Everything about the Macs that this phone holds while it runs.
+    private func forgetAll() {
         homeTask?.cancel(); homeTask = nil
         for link in links.values { link.stop() }
         links = [:]; states = [:]; homes = [:]; noticeSeqs = [:]; heardAt = [:]; pins = [:]; drafts = [:]
-        CredentialStore.clear(); macs = []; home = nil
+        macs = []; home = nil
     }
 
     func scene(active: Bool, background: Bool) {
@@ -310,6 +338,7 @@ final class AppModel: ObservableObject {
         if background { leftAt = Date() }
         if active, LockPolicy.lockOnReturn(required: requireFaceID, away: leftAt.map { Date().timeIntervalSince($0) }) { locked = true }
         if active { leftAt = nil }
+        if active, pairingProblem != nil { loadPairings() }
     }
 
     /// Face ID (or the device passcode) before anything is shown.

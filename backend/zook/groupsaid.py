@@ -80,7 +80,7 @@ def group_outcome(store, group, run_id, ended, hosted, engine=False):
     """Lock held. (done or failed, why, the reply that sums it up) for a discussion that is over. hosted: somebody was to close it."""
     said = [m for m in group['messages'][_ask_start(group):] if m.get('role') == 'assistant' and not m.get('taskId') and m.get('status') != 'running']
     replies = [m for m in said if m.get('status') == 'completed' and m.get('content')]
-    if group.get('paused'): return 'failed', group['paused'].get('why') or '已達回合上限，討論還沒結束；在 Mac 上到群組按「繼續」再往下做。', ''
+    if group.get('paused'): return 'failed', group['paused'].get('why') or '已達回合上限，討論還沒結束；在 Mac 或手機上到群組按「繼續」再往下做。', ''
     if any(m.get('status') == 'cancelled' for m in said): return 'failed', '討論被停止了。', ''
     if engine:
         run = group.get('taskRun') if isinstance(group.get('taskRun'), dict) else {}

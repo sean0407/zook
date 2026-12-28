@@ -36,6 +36,11 @@ class AppUsesThePolicy(unittest.TestCase):
         self.assertNotRegex(self.app, r'@Published var locked = true', 'the launch lock must follow the setting')
         self.assertIn('LockPolicy.lockOnLaunch(', self.app)
 
+    def test_a_setting_that_cannot_be_read_stays_locked(self):
+        load = self.app[self.app.index('enum LockSetting'):]; load = load[load.index('static func load()'):]; load = load[:load.index('\n    }\n')]
+        self.assertIn('== errSecSuccess else { return LockPolicy.required(stored: nil, preferenceOff: off) }', load)   # nil is on: LockCheck
+        self.assertNotIn('false', load)
+
     def test_return_lock_follows_the_setting(self):
         self.assertIn('LockPolicy.lockOnReturn(', self.app)
         self.assertNotRegex(self.app, r'> 60 \{ locked = true \}', 'the 60-second lock must follow the setting')
