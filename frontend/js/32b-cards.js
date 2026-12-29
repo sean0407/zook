@@ -73,7 +73,7 @@
   function viewLevel(v) {
     const wins = (v.windows || []).filter(w => w.left != null).map(w => ({left: w.left, resetsAt: w.resetsAt, group: String(w.label || '').includes(' · ') ? String(w.label).split(' · ')[0] : ''}));
     if (v.level === 'unknown') return {level: 'unknown', note: v.note || '額度無法確定'};
-    if (v.level === 'out') return {level: 'out', reset: v.outReset != null ? fmtReset(v.outReset) : '', clock: v.outReset != null ? resetClock(v.outReset) : '', why: v.limitNow ? limitWords(v.limitCode) : '', ...groupsOf(wins, v.outGroup)};
+    if (v.level === 'out') return {level: 'out', reset: v.outReset != null ? fmtReset(v.outReset) : '', clock: v.outReset != null ? resetClock(v.outReset) : '', /* outReset: a limit that is used up explains it, and it comes back without paying */ why: v.limitNow ? v.outReset != null ? LIMIT_WORDS.usage_limit_reached : limitWords(v.limitCode) : '', ...groupsOf(wins, v.outGroup)};
     if (v.level !== 'low') return {level: ''};
     const low = wins.filter(w => w.left < 20).sort((a, b) => a.left - b.left)[0];
     return {level: 'low', left: Math.round(low ? low.left : v.left), reset: low ? fmtReset(low.resetsAt) : '', ...groupsOf(wins, low?.group)};

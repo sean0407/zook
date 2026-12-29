@@ -149,6 +149,11 @@ class Cards(unittest.TestCase):
         self.assertEqual(got['words'], 'Cursor 沒有更新，目前是 1.2.0')
         self.assertIn('0.180.0 → 0.181.0 可更新', got['newer']); self.assertNotIn('已更新', got['newer'])  # still behind: never says it is updated
 
+    def test_a_limit_that_resets_does_not_ask_for_credits(self):  # 0.25.113
+        got = run(SETUP + """const v = outReset => viewLevel({level: 'out', limitNow: true, limitCode: 'workspace_owner_credits_depleted', outReset, windows: [{label: '5 小時', left: 0, resetsAt: outReset}, {label: '每週', left: 73}]}).why;
+          console.log(JSON.stringify([v(Date.now() / 1000 + 7200), v(null)]))""")
+        self.assertEqual(got[0], '額度用完了，等重置後才能再用'); self.assertIn('加值', got[1])
+
     def test_a_running_install_says_how_far_it_is(self):  # a slow download looked like a hang
         got = run(SETUP + """const run = (progress, id = 'claude', kind = 'update') => flowView({state: 'running', kind, progress, log: []}, 'install', id);
           Object.assign(P.find(p => p.id === 'claude'), {install: {state: 'running', kind: 'update', progress: {received: 84234567, elapsed: 200}}});

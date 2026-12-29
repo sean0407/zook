@@ -71,6 +71,13 @@ class QuotaSourceTest(unittest.TestCase):
         self.assertEqual((view['level'], view['windows'][0]['left'], view['limitCode']), ('out', 0, 'usage_limit_reached'))
         self.assertEqual([w['left'] for w in self.ring('codex')['windows']], [w['left'] for w in view['windows']])
 
+    def test_a_used_up_limit_leaves_the_others_as_they_are(self):  # 0.25.113: Codex says credits are out while only its five hours are used up
+        soon = time.time() + 7200
+        self.store.data['quota'] = {'codex': dict(windows=[dict(label='5 小時', usedPercent=100, resetsAt=soon), dict(label='每週', usedPercent=27, resetsAt=time.time() + 500000)], limitReached='workspace_owner_credits_depleted', updatedAt=iso(30))}
+        view = self.m.quota_view(self.store, 'codex'); ring = self.ring('codex')
+        self.assertEqual([r['left'] for r in view['windows']], [0, 73]); self.assertEqual((ring['fiveHour'], ring['week'], ring['left'], ring['out']), (0, 73, 0, True))
+        self.assertEqual((view['level'], view['left'], view['outReset']), ('out', 0, soon)); self.assertTrue(self.m.quota_exhausted(self.store, 'codex'))  # still not used now
+
     def test_the_reply_that_brought_the_reading_is_not_proof_against_it(self):
         self.store.data['quota'] = {'claude': dict(windows=[dict(label='5 小時', usedPercent=100, resetsAt=time.time() + 3600)], updatedAt=iso(20), source='reply')}
         self.answered('claude', seconds_ago=15)  # the same reply ended a moment after it reported the limit

@@ -436,7 +436,7 @@ class LoginFlow:
                 with self.lock: self.lines = self.keys.add(line)[-40:]
 
     def _watch(self):
-        try: code = self.proc.wait(timeout=LOGIN_TIMEOUT)
+        try: code = dl_wait(self, LOGIN_TIMEOUT) if self.kind else self.proc.wait(timeout=LOGIN_TIMEOUT)  # dlmeter.py: a slow download is not a hang
         except subprocess.TimeoutExpired:
             terminate_tree(self.proc); code = None
         self.reader.join(timeout=5)  # the last lines (who signed in) must be read before the result is announced
@@ -446,7 +446,7 @@ class LoginFlow:
             if code == 0: self.state = 'succeeded'
             else:
                 self.state = 'failed'
-                self.error = '登入逾時，請重試。' if code is None else self.failure
+                self.error = ('%d 分鐘沒有任何進度，已停止。請確認網路連線後再試。' % (LOGIN_TIMEOUT // 60) if self.kind else '登入逾時，請重試。') if code is None else self.failure
 
     def send(self, text):
         if self.state != 'running' or not self.proc.stdin: raise RuntimeError('登入流程已結束。')
@@ -454,7 +454,7 @@ class LoginFlow:
 
     def cancel(self):
         with self.lock:
-            if self.state == 'running': self.state, self.error = 'cancelled', '已取消登入。'
+            if self.state == 'running': self.state, self.error = 'cancelled', {'install': '已取消安裝。', 'update': '已取消更新。'}.get(self.kind, '已取消登入。')
         if self.proc.poll() is None: terminate_tree(self.proc)
 
     def view(self):
