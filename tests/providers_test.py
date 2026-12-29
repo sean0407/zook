@@ -150,6 +150,7 @@ class ProvidersTest(unittest.TestCase):
         self.assertEqual(inst['state'], 'succeeded')
         self.assertIn('Updated to 1.0.78', ' '.join(inst['log']))
         self.assertEqual((inst['kind'], inst['was']), ('update', '1.0.77'))  # the version before, so the page can tell whether it changed
+        self.assertEqual(set(inst['progress']), {'received', 'elapsed'})
 
     def test_custom_provider_lifecycle(self):
         self.assertEqual(self.req('POST', '/api/accounts/custom', {'name': 'X', 'command': 'echo-cli --bad'})[0], 400)

@@ -3,10 +3,15 @@
   // A card shows what is left; sign-in, version, abilities and removal are behind 詳細. CLIs that are not installed
   // stay out of the grid and are installed from ＋ 新增模型, except while an install is running or has just failed.
   const ACCOUNT_BADGE = {logged_in: ['ok', '已登入'], not_logged_in: ['warn', '尚未登入'], installed: ['', '已安裝'], unknown: ['', '狀態不明'], not_installed: ['warn', '未安裝']};
+  // What an install has downloaded so far and how long it has run: the CLIs say nothing meanwhile, and a slow line looked like a hang.
+  function downloadWords(l) {
+    const g = l?.progress, s = g?.elapsed || 0, mb = (g?.received || 0) / 1e6;
+    return g ? [mb >= 0.1 ? `已下載約 ${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB` : '', `已過 ${s < 60 ? s + ' 秒' : Math.floor(s / 60) + ' 分 ' + s % 60 + ' 秒'}`].filter(Boolean).join('・') : '';
+  }
   function flowView(l, kind, id, account = '') {
     if (!l) return '';
     if (l.state === 'running') {
-      if (kind === 'install') return `<div class="login-flow"><strong>正在安裝／更新…</strong>${l.log?.length ? `<pre class="flow-log">${esc(l.log.slice(-6).join('\n'))}</pre>` : ''}<button class="link" data-action="install-cancel" data-id="${esc(id)}">取消</button></div>`;
+      if (kind === 'install') return `<div class="login-flow"><strong>正在安裝／更新…</strong>${downloadWords(l) ? `<p class="muted">${downloadWords(l)}</p>` : ''}${id === 'codex' && l.kind === 'update' ? '<p class="muted">Codex 會更新主程式和背景服務兩份，可能會下載兩次。</p>' : ''}${l.log?.length ? `<pre class="flow-log">${esc(l.log.slice(-6).join('\n'))}</pre>` : ''}<button class="link" data-action="install-cancel" data-id="${esc(id)}">取消</button></div>`;
       return `<div class="login-flow"><strong>${l.deviceCode ? '請在登入頁輸入這組代碼' : '已在瀏覽器開啟登入頁'}</strong>${l.deviceCode ? `<div class="device-code">${esc(l.deviceCode)}</div>` : ''}${l.url ? `<p class="muted">沒有自動開啟？<a href="${esc(l.url)}" rel="noopener noreferrer">點這裡開啟登入頁</a></p>` : '<p class="muted">正在等待 CLI 提供登入網址…</p>'}${l.needsCode ? `<form class="code-form" id="account-code-form" data-id="${esc(id)}" data-account="${esc(account)}"><input name="code" placeholder="如果頁面顯示授權碼，貼在這裡" aria-label="授權碼" autocomplete="off"><button class="primary">送出</button></form>` : ''}<button class="link" data-action="account-cancel" data-id="${esc(id)}" data-account="${esc(account)}">取消登入</button></div>`;
     }
     if (l.state === 'succeeded') return kind === 'install' ? '' : '<div class="login-flow done">登入完成。</div>';  // #424: a finished install is a 4-second toast (installDone)
@@ -158,7 +163,7 @@
   // in, an install or sign-in in progress).
   function cardQuota(p, a, q, slots, tip = '') {
     const who = a || p, flow = a ? a.login : p.login, line = t => `<p class="quota-empty">${esc(t)}</p>`;
-    if (!a && p.install?.state === 'running') return {body: flowView(p.install, 'install', p.id), why: '正在安裝／更新'};
+    if (!a && p.install?.state === 'running') return {body: flowView(p.install, 'install', p.id), why: ['正在安裝／更新', downloadWords(p.install)].filter(Boolean).join('・')};
     if (flow?.state === 'running') return {body: flowView(flow, 'login', p.id, a ? a.id : ''), why: '正在登入'};
     const done = (!a && p.install && p.install.state !== 'running' ? flowView(p.install, 'install', p.id) : '') + (flow && flow.state !== 'running' ? flowView(flow, 'login', p.id, a ? a.id : '') : '');
     if (!p.installed) return {body: done || line('尚未安裝。'), why: '尚未安裝'};

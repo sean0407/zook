@@ -149,6 +149,16 @@ class Cards(unittest.TestCase):
         self.assertEqual(got['words'], 'Cursor 沒有更新，目前是 1.2.0')
         self.assertIn('0.180.0 → 0.181.0 可更新', got['newer']); self.assertNotIn('已更新', got['newer'])  # still behind: never says it is updated
 
+    def test_a_running_install_says_how_far_it_is(self):  # a slow download looked like a hang
+        got = run(SETUP + """const run = (progress, id = 'claude', kind = 'update') => flowView({state: 'running', kind, progress, log: []}, 'install', id);
+          Object.assign(P.find(p => p.id === 'claude'), {install: {state: 'running', kind: 'update', progress: {received: 84234567, elapsed: 200}}});
+          console.log(JSON.stringify({far: run({received: 84234567, elapsed: 200}), near: run({received: 2340000, elapsed: 8}), none: run({received: 0, elapsed: 4}), old: run(undefined),
+            codex: run({received: 0, elapsed: 4}, 'codex'), first: run({received: 0, elapsed: 4}, 'codex', 'install'), why: cardQuota(P.find(p => p.id === 'claude'), null, null, []).why}))""")
+        self.assertIn('已下載約 84 MB・已過 3 分 20 秒', got['far']); self.assertIn('已下載約 2.3 MB・已過 8 秒', got['near'])
+        self.assertIn('>已過 4 秒<', got['none']); self.assertNotIn('已過', got['old']); self.assertNotIn('已下載', got['none'])
+        self.assertIn('可能會下載兩次', got['codex']); self.assertNotIn('兩次', got['first'] + got['far'])
+        self.assertEqual(got['why'], '正在安裝／更新・已下載約 84 MB・已過 3 分 20 秒')  # the list says it too
+
     def test_a_finished_install_is_a_toast_not_a_line_on_the_card(self):  # #424
         got = run(SETUP + """const before = {providers: [{id: 'codex', install: {state: 'running'}}, {id: 'grok', install: {state: 'running'}}, {id: 'claude', install: {state: 'succeeded'}}]};
           const after = {providers: [{id: 'codex', name: 'Codex（OpenAI）', install: {state: 'succeeded', kind: 'update'}, version: {current: '0.143.1'}}, {id: 'grok', name: 'Grok', install: {state: 'succeeded', kind: 'install'}},
