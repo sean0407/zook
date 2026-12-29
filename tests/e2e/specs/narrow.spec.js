@@ -110,3 +110,19 @@ test('更新中數字一直變，開著的選單和選取的文字都還在', as
   const menu = page.locator('.page .dd').first(); await menu.locator('button').first().click(); await expect(page.locator('.dd.open')).toHaveCount(1);
   await next(); await next(); await expect(page.locator('.dd.open')).toHaveCount(1);
 });
+
+test('全部更新進行中，開著的選單不會自己關掉；做完才說結果', async ({ page, zook }) => {
+  let n = 0, state = '';
+  await page.route('**/api/accounts', route => route.fulfill({ json: { providers: [{ id: 'codex', name: 'Codex（OpenAI）', installed: true, canInstall: true, canUpdate: true, status: 'logged_in', email: 'a@example.com', profiles: [],
+    version: state === 'succeeded' ? { current: '0.181.0', latest: '0.181.0', updateAvailable: false } : { current: '0.180.0', latest: '0.181.0', updateAvailable: true },
+    install: state ? { state, kind: 'update', was: '0.180.0', log: [], progress: { received: 1e6 * ++n, elapsed: n } } : null }] } }));
+  await page.route('**/api/accounts/codex/install', route => { state = 'running'; return route.fulfill({ status: 202, json: { state } }); });
+  const checked = page.waitForResponse(r => new URL(r.url()).pathname === '/api/update');
+  await page.goto(zook.url + '?again=1#usage'); await checked; await page.waitForTimeout(500);
+  await page.locator('[data-action="update-all"]').click(); await page.getByRole('alertdialog').getByRole('button', { name: '更新', exact: true }).click();
+  const words = page.locator('.usage-card [data-download="codex"]'); await expect(words).toContainText('已下載約'); await page.waitForTimeout(1000);
+  await page.locator('.page .dd').first().locator('button').first().click(); await expect(page.locator('.dd.open')).toHaveCount(1);
+  for (let i = 0; i < 3; i++) { const old = await words.textContent(); await expect(words).not.toHaveText(old); }
+  await expect(page.locator('.dd.open')).toHaveCount(1); await expect(page.getByText('沒有更新成功')).toHaveCount(0);
+  await page.keyboard.press('Escape'); state = 'succeeded'; await expect(page.getByText('Codex 已更新到 0.181.0')).toBeVisible();
+});

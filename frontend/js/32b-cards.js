@@ -14,6 +14,14 @@
   function showDownloads() {
     document.querySelectorAll('[data-download]').forEach(e => { const words = downloadWords((state.accounts?.providers || []).find(p => p.id === e.dataset.download)?.install); e.textContent = words ? e.dataset.lead + words : ''; });
   }
+  // Waits for these CLIs to finish updating, however long a slow line takes; each is stopped by the backend when nothing comes in (dl_wait).
+  // The usage page already reads them again meanwhile (pollAccounts) without being redrawn, so this reads only while that one is not running.
+  async function updatesEnd(ids) {
+    while ((state.accounts?.providers || []).some(p => ids.includes(p.id) && p.install?.state === 'running')) {
+      await new Promise(r => setTimeout(r, 1500));
+      if (!state.accountPolling) await loadAccounts();
+    }
+  }
   function flowView(l, kind, id, account = '') {
     if (!l) return '';
     if (l.state === 'running') {

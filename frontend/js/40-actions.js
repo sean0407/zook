@@ -62,7 +62,7 @@
           try {
             const started = await Promise.all(list.map(p => post('accounts/' + encodeURIComponent(p.id) + '/install').then(() => p.id, () => null)));
             await loadAccounts();
-            for (let i = 0; i < 400 && state.accounts.providers.some(p => p.install?.state === 'running'); i++) { await new Promise(r => setTimeout(r, 1500)); await loadAccounts(); }
+            await updatesEnd(list.map(p => p.id));
             await detectUsage();
             const now = list.map(p => state.accounts.providers.find(x => x.id === p.id) || p), ok = now.filter(p => started.includes(p.id) && p.install?.state === 'succeeded');
             const failed = now.filter(p => !ok.includes(p)).map(cliShort);  // a request that was refused counts as not updated too
