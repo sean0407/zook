@@ -39,3 +39,14 @@ def dl_watch(flow):
     def follow():
         while flow.state == 'running': meter.look(); time.sleep(DL_EVERY)
     threading.Thread(target=follow, daemon=True).start()
+
+
+def dl_wait(flow, quiet):
+    """Wait for an install to end and give its exit code. TimeoutExpired once nothing was received or printed for `quiet` seconds, however long it has run."""
+    seen, since = None, time.monotonic()
+    while True:
+        try: return flow.proc.wait(timeout=min(DL_EVERY, quiet))
+        except subprocess.TimeoutExpired:
+            meter = getattr(flow, 'meter', None); now = (meter.shown['received'] if meter else 0, tuple(flow.lines))
+            if now != seen: seen, since = now, time.monotonic()
+            elif time.monotonic() - since >= quiet: raise

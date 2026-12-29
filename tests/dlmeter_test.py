@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """An install says how much it has downloaded and how long it has run (0.25.112): the CLIs print nothing meanwhile, and a slow line looked like a hang."""
-import http.server, os, pathlib, re, subprocess, threading, time, unittest
+import http.server, importlib.util, os, pathlib, re, subprocess, sys, threading, time, unittest
 
 SOURCE = pathlib.Path(__file__).resolve().parents[1] / 'backend/zook/dlmeter.py'
 Z = dict(re=re, subprocess=subprocess, threading=threading, time=time)
@@ -60,6 +60,37 @@ class DownloadMeterTest(unittest.TestCase):
             flow.state = 'succeeded'
             if flow.proc.poll() is None: flow.proc.terminate()
             flow.proc.wait(timeout=10); web.shutdown(); web.server_close()
+
+
+class SlowInstallTest(unittest.TestCase):
+    """0.25.113: an install was stopped after ten minutes even while it was still downloading, and said 登入逾時."""
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location('zook_dlwait', SOURCE.parents[1] / 'server.py'); cls.m = importlib.util.module_from_spec(spec); spec.loader.exec_module(cls.m)
+        cls.m.LOGIN_TIMEOUT, cls.m.DL_EVERY = 1.5, 0.2
+        cls.m.provider_env = lambda *a: dict(os.environ)
+
+    def flow(self, script, kind='update', received=None):
+        flow = self.m.LoginFlow('codex', [sys.executable, '-u', '-c', script], kind=kind, failure='x')
+        if received: flow.meter = type('Meter', (), {'shown': property(lambda _: dict(received=received(), elapsed=0))})()
+        self.addCleanup(flow.proc.wait); self.addCleanup(lambda: flow.proc.poll() is None and flow.proc.kill())
+        return flow
+
+    def end(self, flow):
+        until = time.time() + 12
+        while flow.state == 'running' and time.time() < until: time.sleep(0.05)
+        return flow.state
+
+    def test_it_goes_on_while_something_comes_in_and_stops_when_nothing_does(self):
+        data = self.flow('import time; time.sleep(4)', received=lambda: int(time.time() * 10)); words = self.flow('import time\nfor i in range(8): print(i); time.sleep(0.5)')
+        still = self.flow('import time; time.sleep(30)', received=lambda: 5); login = self.flow('import time\nfor i in range(60): print(i); time.sleep(0.5)', kind='')
+        self.assertEqual((self.end(data), self.end(words)), ('succeeded', 'succeeded'))  # both ran longer than the limit
+        self.assertEqual((self.end(still), self.end(login)), ('failed', 'failed'))
+        self.assertIn('沒有任何進度', still.error); self.assertEqual(login.error, '登入逾時，請重試。')  # a sign-in keeps its fixed time
+
+    def test_a_cancelled_install_does_not_say_sign_in(self):
+        for kind, words in (('install', '已取消安裝。'), ('update', '已取消更新。'), ('', '已取消登入。')):
+            flow = self.flow('import time; time.sleep(30)', kind=kind); flow.cancel(); self.assertEqual(flow.view()['error'], words)
 
 
 if __name__ == '__main__': unittest.main()

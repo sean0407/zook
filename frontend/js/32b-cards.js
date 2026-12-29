@@ -14,6 +14,14 @@
   function showDownloads() {
     document.querySelectorAll('[data-download]').forEach(e => { const words = downloadWords((state.accounts?.providers || []).find(p => p.id === e.dataset.download)?.install); e.textContent = words ? e.dataset.lead + words : ''; });
   }
+  // Waits for these CLIs to finish updating, however long a slow line takes; each is stopped by the backend when nothing comes in (dl_wait).
+  // The usage page already reads them again meanwhile (pollAccounts) without being redrawn, so this reads only while that one is not running.
+  async function updatesEnd(ids) {
+    while ((state.accounts?.providers || []).some(p => ids.includes(p.id) && p.install?.state === 'running')) {
+      await new Promise(r => setTimeout(r, 1500));
+      if (!state.accountPolling) await loadAccounts();
+    }
+  }
   function flowView(l, kind, id, account = '') {
     if (!l) return '';
     if (l.state === 'running') {
@@ -73,7 +81,7 @@
   function viewLevel(v) {
     const wins = (v.windows || []).filter(w => w.left != null).map(w => ({left: w.left, resetsAt: w.resetsAt, group: String(w.label || '').includes(' · ') ? String(w.label).split(' · ')[0] : ''}));
     if (v.level === 'unknown') return {level: 'unknown', note: v.note || '額度無法確定'};
-    if (v.level === 'out') return {level: 'out', reset: v.outReset != null ? fmtReset(v.outReset) : '', clock: v.outReset != null ? resetClock(v.outReset) : '', why: v.limitNow ? limitWords(v.limitCode) : '', ...groupsOf(wins, v.outGroup)};
+    if (v.level === 'out') return {level: 'out', reset: v.outReset != null ? fmtReset(v.outReset) : '', clock: v.outReset != null ? resetClock(v.outReset) : '', /* outReset: a limit that is used up explains it, and it comes back without paying */ why: v.limitNow ? v.outReset != null ? LIMIT_WORDS.usage_limit_reached : limitWords(v.limitCode) : '', ...groupsOf(wins, v.outGroup)};
     if (v.level !== 'low') return {level: ''};
     const low = wins.filter(w => w.left < 20).sort((a, b) => a.left - b.left)[0];
     return {level: 'low', left: Math.round(low ? low.left : v.left), reset: low ? fmtReset(low.resetsAt) : '', ...groupsOf(wins, low?.group)};

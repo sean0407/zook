@@ -60,7 +60,7 @@ def quota_view(store, provider, account_id='', now=None, model=''):
         elif read is None or now - read > QUOTA_NO_RESET_FRESH: left = None; stale = True  # no reset time, read long ago
         rows.append(dict(label=str(w.get('label') or ''), left=left, resetsAt=w.get('resetsAt')))
     empty = [r for r in rows if r['left'] is not None and r['left'] <= 0]
-    if limit_now: rows = [dict(r, left=0.0 if r['left'] is not None else None) for r in rows]  # the CLI just said it is reached: no bar says otherwise (#184②)
+    if limit_now and not empty: rows = [dict(r, left=0.0 if r['left'] is not None else None) for r in rows]  # the CLI just said it is reached: no bar says otherwise (#184②), unless one that is used up explains it: then the others keep what they have
     known = [r for r in rows if r['left'] is not None]
     view = dict(level='', note='', windows=rows, left=min(r['left'] for r in known) if known else None, limitNow=limit_now, limitCode=str(snap.get('limitReached') or '') if limit_now else '',
                 outGroup='', outReset=None, readAt=snap.get('updatedAt'))
