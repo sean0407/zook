@@ -58,7 +58,7 @@ for (const width of [320, 375, 700, 920, 921, 1024]) test(`用量列表 ${width}
     { ...signedIn, id: 'codex', name: 'Codex（OpenAI）', email: LONG, version: { current: '0.180.0', latest: '0.180.0', updateAvailable: false }, install: { state: 'succeeded', kind: 'update', was: '0.179.0', log: [] },
       profiles: ids.map((id, i) => ({ id, name: i % 2 ? LONG : '行銷部門台灣區第二組共用帳號正式環境備援用', type: 'login', status: i % 4 === 3 ? 'not_logged_in' : 'logged_in' })) },
     { ...signedIn, id: 'antigravity', name: 'Antigravity', email: LONG, version: { current: '1.9.0', latest: '1.10.0', updateAvailable: true }, profiles: [] },
-    { ...signedIn, id: 'claude', name: 'Claude（Anthropic）', email: LONG, install: { state: 'running', kind: 'update', log: [], progress: { received: 184e6, elapsed: 1265 } }, profiles: [] }] } }));
+    { ...signedIn, id: 'claude', name: 'Claude（Anthropic）', email: LONG, install: { state: 'running', kind: 'update', log: [], progress: { received: 184e6, elapsed: 575 } }, profiles: [] }] } }));
   await page.route('**/api/quota*', route => route.fulfill({ json: { providers: [
     { id: 'codex', autoOn: true, quota: quota(w('5 小時', 100), w('每週', 52)), profiles: ids.map((id, i) => ({ id, autoOn: true, quota: i % 3 ? quota(w('5 小時', 4), w('每週', 88)) : quota(w('每週', 100)) })) },
     { id: 'antigravity', autoOn: true, quota: quota(w('Claude 與 GPT 模型 · 每週', 85), w('Gemini 模型 · 5 小時', 10)), profiles: [] }, { id: 'claude', profiles: [] }] } }));
@@ -67,7 +67,7 @@ for (const width of [320, 375, 700, 920, 921, 1024]) test(`用量列表 ${width}
   await page.goto(zook.url + '?again=1#usage');
   const rows = page.locator('.usage-list .ul-row[data-row-key]'); await expect(rows).toHaveCount(15); await expect(page.locator('.usage-list .quota-track').first()).toBeVisible();
   await shot(page, `usage-list-${width}`);
-  await expect(rows.first()).toContainText('✓ 已更新'); await expect(rows.last()).toContainText('已下載約 184 MB・已過 21 分 5 秒');
+  await expect(rows.first()).toContainText('✓ 已更新'); await expect(rows.last()).toContainText('已下載約 184 MB・已過 9 分 35 秒');
   const bad = () => page.evaluate(() => {
     const list = document.querySelector('.usage-list'), edge = Math.min(innerWidth, list.getBoundingClientRect().right) + 0.5, what = e => e.className + ' ' + e.textContent.trim().slice(0, 12);
     const seen = [...list.querySelectorAll('*')].filter(e => e.getClientRects().length && !e.closest('.bar-tip, .ul-head'));
@@ -90,9 +90,23 @@ for (const width of [320, 375, 700, 920, 921, 1024]) test(`用量列表 ${width}
 for (const width of [320, 375, 1024]) test(`更新中的卡片 ${width}：看得到下載了多少、過了多久`, async ({ page, zook }) => {
   const log = ['==> Downloading Codex CLI', 'https://example.com/' + 'a-very-long-path/'.repeat(12)];
   await page.route('**/api/accounts', route => route.fulfill({ json: { providers: [
-    { id: 'codex', name: 'Codex（OpenAI）', installed: true, canInstall: true, canUpdate: true, status: 'logged_in', email: 'a@example.com', profiles: [], install: { state: 'running', kind: 'update', log, progress: { received: 184e6, elapsed: 1265 } } }] } }));
+    { id: 'codex', name: 'Codex（OpenAI）', installed: true, canInstall: true, canUpdate: true, status: 'logged_in', email: 'a@example.com', profiles: [], install: { state: 'running', kind: 'update', log, progress: { received: 184e6, elapsed: 575 } } }] } }));
   await page.setViewportSize({ width, height: 700 });
   await page.goto(zook.url + '?again=1#usage');
-  const flow = page.locator('.usage-card .login-flow'); await see(flow); await expect(flow).toContainText('已下載約 184 MB・已過 21 分 5 秒'); await expect(flow).toContainText('可能會下載兩次');
+  const flow = page.locator('.usage-card .login-flow'); await see(flow); await expect(flow).toContainText('已下載約 184 MB・已過 9 分 35 秒'); await expect(flow).toContainText('可能會下載兩次');
   await see(flow.getByRole('button', { name: '取消' })); await shot(page, `updating-${width}`); expect(await wrong(page)).toEqual([]);
+});
+
+test('更新中數字一直變，開著的選單和選取的文字都還在', async ({ page, zook }) => {
+  let elapsed = 1;
+  await page.route('**/api/accounts', route => route.fulfill({ json: { providers: [
+    { id: 'codex', name: 'Codex（OpenAI）', installed: true, canInstall: true, canUpdate: true, status: 'logged_in', email: 'a@example.com', profiles: [], install: { state: 'running', kind: 'update', log: ['==> Downloading Codex CLI'], progress: { received: 1e6 * elapsed, elapsed: elapsed++ } } }] } }));
+  const checked = page.waitForResponse(r => new URL(r.url()).pathname === '/api/update');  // Zook looks for its own update a few seconds in, and draws the page once more then
+  await page.goto(zook.url + '?again=1#usage');
+  const words = page.locator('.usage-card [data-download="codex"]'); await expect(words).toContainText('已下載約'); await checked; await page.waitForTimeout(500);
+  await page.evaluate(() => { getSelection().selectAllChildren(document.querySelector('.flow-log')); });
+  const next = async () => { const old = await words.textContent(); await expect(words).not.toHaveText(old); };
+  await next(); await next(); expect(await page.evaluate(() => getSelection().toString())).toContain('Downloading Codex CLI');
+  const menu = page.locator('.page .dd').first(); await menu.locator('button').first().click(); await expect(page.locator('.dd.open')).toHaveCount(1);
+  await next(); await next(); await expect(page.locator('.dd.open')).toHaveCount(1);
 });

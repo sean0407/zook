@@ -1,6 +1,6 @@
 # How far an install or update has come: what its programs have received so far and how long it has run. The CLIs print nothing while
 # they download, so a slow line looks like a hang. Only counted, never touched. Loaded by backend/server.py into one shared namespace.
-DL_EVERY = 2  # seconds between two looks
+DL_EVERY = 1  # seconds between two looks
 
 
 def dl_tree(listing, known):
@@ -14,8 +14,8 @@ def dl_tree(listing, known):
 
 
 def dl_received(listing):
-    """{pid: bytes received} from nettop's `name.pid,bytes,` lines; a name may have dots and commas in it."""
-    return {int(m.group(1)): int(m.group(2)) for m in re.finditer(r'\.(\d+),(\d+),?[ \t]*$', listing, re.M)}
+    """{connection: bytes received} from nettop's `tcp4 here<->there,bytes,` lines. The line of the program itself is only the sum of what is open now."""
+    return {m.group(1): int(m.group(2)) for m in re.finditer(r'^(\S+ \S+<->\S+?),(\d+),?[ \t]*$', listing, re.M)}
 
 
 class DownloadMeter:
@@ -27,8 +27,8 @@ class DownloadMeter:
         try:
             self.known = dl_tree(out('/bin/ps', '-axo', 'pid=,ppid='), self.known)
             if self.known:
-                got = dl_received(out('/usr/bin/nettop', '-P', '-x', '-n', '-L', '1', '-J', 'bytes_in', *[x for pid in sorted(self.known) for x in ('-p', str(pid))]))
-                for pid in self.known & set(got): self.most[pid] = max(self.most.get(pid, 0), got[pid])
+                got = dl_received(out('/usr/bin/nettop', '-x', '-n', '-L', '1', '-J', 'bytes_in', *[x for pid in sorted(self.known) for x in ('-p', str(pid))]))
+                for link, size in got.items(): self.most[link] = max(self.most.get(link, 0), size)  # a closed connection is no longer listed: keep what it had
         except (OSError, ValueError, subprocess.SubprocessError): pass  # the time is still right
         self.shown = dict(received=sum(self.most.values()), elapsed=int(time.time() - self.started))
 

@@ -612,7 +612,8 @@
         waited = true;
         await new Promise(r => setTimeout(r, 1500));
         const next = await api('accounts');
-        if (JSON.stringify(next) !== JSON.stringify(state.accounts)) { const done = installDone(state.accounts, next); state.accounts = next; if (done && state.usageBusy !== 'update') toast(done, 4000); if (state.page === 'usage' && !$('#account-code-form input:focus')) render(true); }
+        if (sameButDownload(next, state.accounts)) { state.accounts = next; showDownloads(); }
+        else { const done = installDone(state.accounts, next); state.accounts = next; if (done && state.usageBusy !== 'update') toast(done, 4000); if (state.page === 'usage' && !$('#account-code-form input:focus')) render(true); }
       }
       if (waited) refreshQuota();  // a sign-in or install just finished
       state.providers = (await api('providers')).providers;
