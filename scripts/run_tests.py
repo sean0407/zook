@@ -4,6 +4,7 @@
     /usr/bin/python3 scripts/run_tests.py            # all of tests/*_test.py
     /usr/bin/python3 scripts/run_tests.py -j 4       # at most 4 files at once
     /usr/bin/python3 scripts/run_tests.py intro_test gate_test
+    /usr/bin/python3 scripts/run_tests.py --strict           # a file that only passes when run again fails the run
     /usr/bin/python3 scripts/run_tests.py --shard 1/4         # the first of 4 parts, as on GitHub: every machine splits the same way
     /usr/bin/python3 scripts/run_tests.py --weights-from *.log  # update tests/shard_weights.json from the logs of those parts
 
@@ -11,7 +12,7 @@ Each test file runs in a process of its own (its own temporary folders and its o
 not share anything, and is loaded exactly as `unittest discover -s tests` always loaded it. The longest files start first.
 A file passes only when unittest really ran tests in it and said OK; no tests, no summary, a crash or a timeout is a failure.
 A file that fails is run once more on its own: if it passes then, it is listed as 不穩定 with the first failure printed, so a
-busy machine does not fail the run but the flaky test is still seen. Exit code 0 when every file passed, 1 otherwise.
+busy machine does not fail the run but the flaky test is still seen (--strict fails it). Exit code 0 when every file passed, 1 otherwise.
 The same command runs on GitHub (.github/workflows/test.yml).
 """
 import argparse, concurrent.futures, json, os, pathlib, re, signal, subprocess, sys, tempfile, time
@@ -23,6 +24,9 @@ DEFAULT_WEIGHT = 13.0  # seconds for a file not in it yet: about the average
 FILE_TIMEOUT = 900  # seconds one test file may take
 # Switches a caller may have in its own environment that would change what a test checks; each test sets what it needs.
 CLEAR_ENV = ('ZOOK_NO_INTRO',)
+# The caller's AI provider keys stay out too: a test must never be able to reach a real account. Fake ones are set by each test.
+API_KEY_ENV = ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'OPENAI_API_KEY', 'CODEX_API_KEY',
+               'XAI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'CURSOR_API_KEY')
 # This Mac's own setup stays out of the tests, as on GitHub: no CLIs found in its install folders (a test lists its own),
 # and no login shell read for its variables. Each test can still set them itself.
 TEST_ENV = {'ZOOK_CLI_DIRS': '', 'ZOOK_SHELL_ENV': '0'}
@@ -31,9 +35,31 @@ TEST_ENV = {'ZOOK_CLI_DIRS': '', 'ZOOK_SHELL_ENV': '0'}
 RUN_MARK = 'zt%d-%s' % (os.getpid(), os.urandom(4).hex())  # in the environment of everything a test file starts
 
 
-def leftovers(mark):
-    """Processes a test file started that are still running (servers, runners, stand-in CLIs): found by the mark in their
-    environment, which only this user's own processes show (ps -E)."""
+def program(words):
+    """The program and its script only: never its arguments (a test may pass a password) or environment."""
+    name = os.path.basename(words[0]) if words else ''
+    script = words[1] if len(words) > 1 and 'python' in name.lower() and words[1].endswith('.py') else ''  # a Python script's own name
+    return (name + ' ' + os.path.basename(script)).strip()
+
+
+def proc_marked(mark, root='/proc'):
+    """[(pid, program)] on Linux, from each process's own environment file (readable for this user's processes only)."""
+    want, found = ('ZOOK_TEST_RUN=' + mark).encode(), []
+    try: entries = os.listdir(root)
+    except OSError: return []
+    for pid in entries:
+        if not pid.isdigit() or int(pid) == os.getpid(): continue
+        try:
+            with open(os.path.join(root, pid, 'environ'), 'rb') as f: environ = f.read()
+            if want not in environ.split(b'\0'): continue
+            with open(os.path.join(root, pid, 'cmdline'), 'rb') as f: command = f.read()
+        except OSError: continue  # ended meanwhile, or another user's
+        found.append((int(pid), program(command.decode('utf-8', 'replace').rstrip('\0').split('\0'))))
+    return sorted(found)
+
+
+def ps_marked(mark):
+    """[(pid, program)] on macOS, where only ps -E shows another process's environment."""
     try: lines = subprocess.run(['/bin/ps', '-E', '-axww', '-o', 'pid=,command='], capture_output=True, text=True, timeout=20).stdout.splitlines()
     except (OSError, subprocess.SubprocessError): return []
     pids = []
@@ -43,12 +69,14 @@ def leftovers(mark):
     if not pids: return []
     try: named = subprocess.run(['/bin/ps', '-ww', '-o', 'pid=,command=', '-p', ','.join(pids)], capture_output=True, text=True, timeout=20).stdout.splitlines()
     except (OSError, subprocess.SubprocessError): named = []
-    def program(command):  # the program and its script only: never its arguments (a test may pass a password) or environment
-        words = command.split(); name = os.path.basename(words[0]) if words else ''
-        script = words[1] if len(words) > 1 and 'python' in name.lower() and words[1].endswith('.py') else ''  # a Python script's own name
-        return (name + ' ' + os.path.basename(script)).strip()
-    out = {int(l.split()[0]): program(l.strip().partition(' ')[2]) for l in named if l.strip()}
+    out = {int(l.split()[0]): program(l.strip().partition(' ')[2].split()) for l in named if l.strip()}
     return [(int(p), out.get(int(p), '')) for p in pids]
+
+
+def leftovers(mark):
+    """Processes a test file started that are still running (servers, runners, stand-in CLIs): found by the mark in their
+    environment."""
+    return proc_marked(mark) if sys.platform.startswith('linux') else ps_marked(mark)
 
 
 def sweep(mark):
@@ -56,6 +84,7 @@ def sweep(mark):
     end = time.monotonic() + 10
     while leftovers(mark) and time.monotonic() < end: time.sleep(0.5)
     left = leftovers(mark)
+    if not left: return []  # nothing to end: no waiting
     for sig in (signal.SIGTERM, signal.SIGKILL):
         for pid, _ in leftovers(mark):
             try: os.kill(pid, sig)
@@ -66,7 +95,7 @@ def sweep(mark):
 
 def run_one(name):
     started = time.monotonic()
-    env = {k: v for k, v in os.environ.items() if k not in CLEAR_ENV}; env['PYTHONDONTWRITEBYTECODE'] = '1'
+    env = {k: v for k, v in os.environ.items() if k not in CLEAR_ENV + API_KEY_ENV}; env['PYTHONDONTWRITEBYTECODE'] = '1'
     env.update(TEST_ENV)
     mark = '%s-%s' % (RUN_MARK, name); env['ZOOK_TEST_RUN'] = mark
     proc = subprocess.Popen([sys.executable, '-m', 'unittest', 'discover', '-s', 'tests', '-p', name + '.py'], cwd=str(ROOT),
@@ -132,6 +161,7 @@ def main():
     ap.add_argument('-j', type=int, default=0, help='files at once (default: the number of processors, at most 8)')
     ap.add_argument('--shard', metavar='I/N', help='run only part I of N')
     ap.add_argument('--weights-from', nargs='+', metavar='LOG', help='update the seconds per file from these logs, and run nothing')
+    ap.add_argument('--strict', action='store_true', help='a file that only passes on its second run counts as failed')
     args = ap.parse_args()
     shard = re.fullmatch(r'([0-9]{1,4})/([0-9]{1,4})', args.shard or '')
     if args.shard is not None and not (shard and 1 <= int(shard.group(1)) <= int(shard.group(2))): ap.error('--shard 要寫成 1/4 這樣')
@@ -170,6 +200,7 @@ def main():
     if shard:
         for r in results: print('秒數 %s %.1f' % (r['name'], r['seconds']))  # for --weights-from
     failed = [r['name'] for r in results if not r['ok']]
+    if args.strict: failed += [n for n, _, _ in flaky]
     total, skipped = sum(r['ran'] for r in results), sum(r['skipped'] for r in results)
     slowest = sorted(results, key=lambda r: -r['seconds'])[:5]
     print('\nRan %d tests in %.0fs（%d 個檔案、同時 %d 個；最久：%s）' % (total, time.monotonic() - started, len(results), workers, '、'.join('%s %.0fs' % (r['name'], r['seconds']) for r in slowest)))
